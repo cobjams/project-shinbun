@@ -46,12 +46,30 @@ def get_comdata_entry(exe: bytes, com: bytes, idx: int) -> bytes:
 
 def decode_page_conditions(cond_bytes: bytes, items_by_id: dict, heroes_by_id: dict) -> list[dict]:
     """
-    Decode 2-byte event page conditions `(hi, lo)` following `cbyte` (`(cbyte >> 4) & 0xFE` bytes).
+    Decode variable-length event page conditions following `cbyte` (`cond_len = cbyte & 0x1F`):
+      - 0x00..0x5F: 2 bytes [hi, lo] (switch_on/off 12-bit id, hero_in/not_in_party, has/not_has_item)
+      - 0x60..0x7F: 3 bytes [b0, hi, lo] (gold_gte / gold_lt with 16-bit big-endian amount)
     """
     conds = []
-    for i in range(0, len(cond_bytes) - 1, 2):
-        hi, lo = cond_bytes[i], cond_bytes[i + 1]
+    i = 0
+    n = len(cond_bytes)
+    while i < n:
+        hi = cond_bytes[i]
         kind_nibble = hi & 0xF0
+        if kind_nibble in (0x60, 0x70):
+            if i + 2 >= n:
+                break
+            amount = (cond_bytes[i + 1] << 8) | cond_bytes[i + 2]
+            if kind_nibble == 0x60:
+                conds.append({"type": "gold_gte", "amount": amount, "desc": f"Change >= {amount}"})
+            else:
+                conds.append({"type": "gold_lt", "amount": amount, "desc": f"Change < {amount}"})
+            i += 3
+            continue
+
+        if i + 1 >= n:
+            break
+        lo = cond_bytes[i + 1]
         sub_hi = hi & 0x0F
         val = (sub_hi << 8) | lo
         if kind_nibble == 0x00:
@@ -72,12 +90,35 @@ def decode_page_conditions(cond_bytes: bytes, items_by_id: dict, heroes_by_id: d
             conds.append({"type": "not_has_item", "item_id": lo, "desc": f"No Item '{iname}' (0x{lo:02X})"})
         else:
             conds.append({"type": f"cond_0x{hi:02X}", "value": lo, "raw": [hi, lo], "desc": f"Cond(0x{hi:02X}, 0x{lo:02X})"})
+        i += 2
     return conds
 
 
-def disassemble_bytecode(code: bytes, items_by_id: dict, magics_by_id: dict, heroes_by_id: dict, monsters_by_id: dict, map_names: dict) -> tuple[list[dict], list[str]]:
+def resolve_sprite_byte(b2: int, spr_manifest: dict) -> tuple[str, int, str | None]:
+    if b2 == 0x80:
+        return "none", 0, None
+    if b2 > 0x80:
+        cid = b2 - 0x80
+        if cid >= 0x45 and str(cid) in spr_manifest["custom_characters"]:
+            return "custom_char", cid, spr_manifest["custom_characters"][str(cid)]["file"]
+        return "builtin_char", cid, spr_manifest["builtin_characters"].get(str(cid), {}).get("file")
+    return "map_object", b2, spr_manifest["map_objects"].get(str(b2), {}).get("file")
+
+
+def disassemble_bytecode(
+    code: bytes,
+    len_tbl: list[int],
+    items_by_id: dict,
+    magics_by_id: dict,
+    heroes_by_id: dict,
+    monsters_by_id: dict,
+    map_names: dict,
+    spr_manifest: dict,
+) -> tuple[list[dict], list[str]]:
     """
-    Disassemble PS1 RPG Maker event bytecode into structured commands and extract all dialogue strings.
+    Disassemble PS1 RPG Maker event bytecode using the exact RPG3.EXE 0x80094278 length
+    table plus variable-length rules (0x10, 0x32, 0x35, 0x36), and compute `branch_indices`
+    matching 0x80044274.
     """
     cmds = []
     dialogues = []
@@ -101,173 +142,330 @@ def disassemble_bytecode(code: bytes, items_by_id: dict, magics_by_id: dict, her
         op = code[i]
         start = i
 
-        # 0x00: End of block / page
-        if op == 0x00:
-            cmds.append({"offset": start, "op": "END", "opcode": 0x00})
-            i += 1
-            continue
-
-        # 0x10: Message / Dialogue Box: 10 <style:u8> <num_lines:u8> (<cstring> * num_lines)
-        if op == 0x10 and i + 2 < n and 1 <= code[i + 2] <= 30:
+        if op == 0x10 and i + 2 < n:
             style = code[i + 1]
             nlines = code[i + 2]
             pos = i + 3
             lines = []
-            valid = True
             for _ in range(nlines):
                 if pos >= n:
-                    valid = False
                     break
                 line, pos = read_cstring(pos)
                 lines.append(line)
-            if valid and any(len(ln.strip()) > 0 for ln in lines):
-                text = "\n".join(lines)
+            text = "\n".join(lines)
+            if any(len(ln.strip()) > 0 for ln in lines):
                 dialogues.append(text)
-                cmds.append({
-                    "offset": start,
-                    "op": "MESSAGE",
-                    "opcode": 0x10,
-                    "style": style,
-                    "lines": lines,
-                    "text": text,
-                })
-                i = pos
-                continue
+            cmds.append({
+                "offset": start,
+                "op": "MESSAGE",
+                "opcode": 0x10,
+                "style": style,
+                "lines": lines,
+                "text": text,
+            })
+            i = pos
+            continue
 
-        # 0x35 / 0x36: Multi-Choice prompt: <op> <count:u8> (<cstring> * count)
-        if op in (0x35, 0x36) and i + 2 < n and 1 <= code[i + 1] <= 6:
+        if op in (0x35, 0x36) and i + 1 < n:
             cnt = code[i + 1]
             pos = i + 2
             choices = []
-            valid = True
             for _ in range(cnt):
-                if pos >= n or not (32 <= code[pos] < 127):
-                    valid = False
+                if pos >= n:
                     break
                 ch_str, pos = read_cstring(pos)
                 choices.append(ch_str)
-            if valid and choices:
-                cmds.append({
-                    "offset": start,
-                    "op": "CHOICE",
-                    "opcode": op,
-                    "choices": choices,
-                })
-                i = pos
-                continue
-
-        # 0x33: Yes/No Choice prompt
-        if op == 0x33:
-            cmds.append({"offset": start, "op": "CHOICE_YES_NO", "opcode": 0x33})
-            i += 1
-            continue
-
-        # 0x39: End Choice / Branch
-        if op == 0x39:
-            cmds.append({"offset": start, "op": "END_CHOICE_BRANCH", "opcode": 0x39})
-            i += 1
-            continue
-
-        # 0x0F: Set/Clear Switch: 0F <sw_lo:u8> <state_or_hi:u8>
-        if op == 0x0F and i + 2 < n:
-            b1, b2 = code[i + 1], code[i + 2]
             cmds.append({
                 "offset": start,
-                "op": "SET_SWITCH",
-                "opcode": 0x0F,
-                "switch_id": b1,
-                "value": b2,
+                "op": "CHOICE" if op == 0x35 else "CHOICE_CONT",
+                "opcode": op,
+                "choices": choices,
             })
-            i += 3
+            i = pos
             continue
 
-        # 0x32: Map Teleport / Transfer Party: 32 <map_id:u8> <x:u8> <y:u8> <dir_or_fade:u8>
-        if op == 0x32 and i + 4 < n:
-            mid, tx, ty, tdir = code[i + 1], code[i + 2], code[i + 3], code[i + 4]
-            mname = map_names.get(mid, f"Map#{mid}")
+        if op == 0x32 and i + 1 < n:
+            sub = code[i + 1]
+            if sub == 4:
+                nxt = min(n, i + 5)
+            elif sub in (7, 10):
+                nxt = min(n, i + 3)
+            else:
+                nxt = min(n, i + 4)
+            cmds.append({
+                "offset": start,
+                "op": "SCREEN_EFFECT",
+                "opcode": 0x32,
+                "sub": sub,
+                "args": list(code[i + 2 : nxt]),
+            })
+            i = nxt
+            continue
+
+        step = len_tbl[op] if op < len(len_tbl) and len_tbl[op] > 0 else 1
+        nxt = min(n, i + step)
+        args = list(code[i + 1 : nxt])
+
+        if op == 0x00:
+            cmds.append({"offset": start, "op": "END", "opcode": 0x00})
+        elif op == 0x01 and len(args) == 5:
+            tdir = args[0]
+            mid = args[1] | (args[2] << 8)
+            tx, ty = args[3], args[4]
             cmds.append({
                 "offset": start,
                 "op": "TELEPORT",
-                "opcode": 0x32,
+                "opcode": 0x01,
+                "dir": tdir,
                 "map_id": mid,
-                "map_name": mname,
+                "map_name": map_names.get(mid, f"Map#{mid}"),
                 "x": tx,
                 "y": ty,
-                "dir": tdir,
             })
-            i += 5
-            continue
-
-        # 0x13: Play BGM: 13 <bgm_id:u8>
-        if op == 0x13 and i + 1 < n:
-            cmds.append({"offset": start, "op": "PLAY_BGM", "opcode": 0x13, "bgm_id": code[i + 1]})
-            i += 2
-            continue
-
-        # 0x14: Play Sound Effect: 14 <sfx_id:u8>
-        if op == 0x14 and i + 1 < n:
-            cmds.append({"offset": start, "op": "PLAY_SFX", "opcode": 0x14, "sfx_id": code[i + 1]})
-            i += 2
-            continue
-
-        # 0x02: Wait frames: 02 <frames:u8>
-        if op == 0x02 and i + 1 < n:
-            cmds.append({"offset": start, "op": "WAIT", "opcode": 0x02, "frames": code[i + 1]})
-            i += 2
-            continue
-
-        # 0x11 / 0x12: Sprite / Party Movement or Facing: <op> <arg:u8>
-        if op in (0x11, 0x12) and i + 1 < n:
+        elif op == 0x02 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "WAIT", "opcode": 0x02, "frames": args[0]})
+        elif op in (0x03, 0x04) and len(args) >= 2:
+            sw = args[0] | (args[1] << 8)
             cmds.append({
                 "offset": start,
-                "op": "MOVE_STEP" if op == 0x11 else "SET_FACING",
+                "op": "SET_SWITCH" if op == 0x03 else "CLEAR_SWITCH",
                 "opcode": op,
-                "arg": code[i + 1],
+                "switch_id": sw,
+                "value": 1 if op == 0x03 else 0,
             })
-            i += 2
-            continue
-
-        # 0x38: Start Fixed Battle Encounter: 38 <mon_group_or_id:u8> ...
-        if op == 0x38 and i + 1 < n:
-            mid = code[i + 1]
-            mname = monsters_by_id.get(mid, {}).get("name", f"Monster#{mid}")
+        elif op in (0x05, 0x06) and len(args) >= 4:
+            sw_s = args[0] | (args[1] << 8)
+            sw_e = args[2] | (args[3] << 8)
             cmds.append({
                 "offset": start,
-                "op": "BATTLE",
-                "opcode": 0x38,
-                "monster_id": mid,
-                "monster_name": mname,
+                "op": "SET_SWITCH_RANGE" if op == 0x05 else "CLEAR_SWITCH_RANGE",
+                "opcode": op,
+                "start_id": sw_s,
+                "end_id": sw_e,
+                "value": 1 if op == 0x05 else 0,
             })
-            i += 2
-            continue
-
-        # 0x16: State / Inventory / Gold / Stat / Party / Variable Operation
-        if op == 0x16 and i + 4 < n:
-            sub1, sub2, a1, a2 = code[i + 1], code[i + 2], code[i + 3], code[i + 4]
-            # Gold change: 16 1C 0D 1C <u16_le>
-            if sub1 == 0x1C and i + 5 < n:
-                amt = struct.unpack_from("<H", code, i + 4)[0]
-                cmds.append({
-                    "offset": start,
-                    "op": "CHANGE_GOLD",
-                    "opcode": 0x16,
-                    "sub": [sub1, sub2, a1],
-                    "amount": amt,
-                })
-                i += 6
-                continue
+        elif op == 0x07 and len(args) >= 2:
+            cmds.append({"offset": start, "op": "SCREEN_FLASH", "opcode": 0x07, "color": args[0], "speed": args[1]})
+        elif op == 0x08:
+            cmds.append({"offset": start, "op": "SCREEN_SHAKE", "opcode": 0x08})
+        elif op == 0x09:
+            cmds.append({"offset": start, "op": "FLASH_BRIEF", "opcode": 0x09})
+        elif op == 0x0A:
+            cmds.append({"offset": start, "op": "FADE_OUT", "opcode": 0x0A})
+        elif op == 0x0B and len(args) >= 4:
             cmds.append({
                 "offset": start,
-                "op": "STATE_OP",
-                "opcode": 0x16,
-                "args": list(code[i + 1 : min(n, i + 6)]),
+                "op": "FADE_SCREEN_TINT",
+                "opcode": 0x0B,
+                "speed": args[0],
+                "r": args[1],
+                "g": args[2],
+                "b": args[3],
             })
-            i += min(n - i, 6)
-            continue
+        elif op == 0x0C and len(args) >= 4:
+            cmds.append({
+                "offset": start,
+                "op": "SET_SCREEN_TINT",
+                "opcode": 0x0C,
+                "mode": args[0],
+                "r": args[1],
+                "g": args[2],
+                "b": args[3],
+            })
+        elif op == 0x0D:
+            cmds.append({"offset": start, "op": "RESTORE_SCREEN", "opcode": 0x0D})
+        elif op == 0x0F and len(args) >= 2:
+            cmds.append({
+                "offset": start,
+                "op": "CALL_EVENT",
+                "opcode": 0x0F,
+                "event_id": args[0],
+                "page_num": args[1],
+            })
+        elif op == 0x11 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "PLAY_BGM", "opcode": 0x11, "bgm_id": args[0]})
+        elif op == 0x12 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "SFX_TRIGGER", "opcode": 0x12, "sfx_id": args[0]})
+        elif op == 0x13 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "PLAY_ME", "opcode": 0x13, "track_id": args[0]})
+        elif op == 0x14 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "SET_BGM_FADE", "opcode": 0x14, "arg": args[0]})
+        elif op == 0x16 and len(args) >= 2:
+            cmds.append({"offset": start, "op": "PLAY_SFX", "opcode": 0x16, "sfx_id": args[0], "param": args[1]})
+        elif op in (0x1A, 0x1B) and len(args) >= 1:
+            iid = args[0]
+            cmds.append({
+                "offset": start,
+                "op": "GIVE_ITEM" if op == 0x1A else "TAKE_ITEM",
+                "opcode": op,
+                "item_id": iid,
+                "item_name": items_by_id.get(iid, {}).get("name", f"Item#{iid}"),
+            })
+        elif op == 0x1C and len(args) >= 3:
+            amt = args[0] | (args[1] << 8) | (args[2] << 16)
+            if amt & 0x800000:
+                amt -= 0x1000000
+            cmds.append({"offset": start, "op": "CHANGE_GOLD", "opcode": 0x1C, "amount": amt})
+        elif op in (0x24, 0x25) and len(args) >= 2:
+            amt = struct.unpack_from("<h", bytes(args[:2]), 0)[0]
+            cmds.append({
+                "offset": start,
+                "op": "CHANGE_HP" if op == 0x24 else "CHANGE_MP",
+                "opcode": op,
+                "amount": amt,
+            })
+        elif op == 0x26 and len(args) >= 3:
+            amt = args[0] | (args[1] << 8) | (args[2] << 16)
+            cmds.append({"offset": start, "op": "GIVE_EXP", "opcode": 0x26, "amount": amt})
+        elif op == 0x27:
+            cmds.append({"offset": start, "op": "REVIVE_ALL", "opcode": 0x27})
+        elif op == 0x2A:
+            cmds.append({"offset": start, "op": "CURE_STATUS", "opcode": 0x2A})
+        elif op in (0x2B, 0x2C) and len(args) >= 2:
+            hid, mid = args[0], args[1]
+            cmds.append({
+                "offset": start,
+                "op": "LEARN_MAGIC" if op == 0x2B else "FORGET_MAGIC",
+                "opcode": op,
+                "hero_id": hid,
+                "hero_name": heroes_by_id.get(hid, {}).get("name", f"Hero#{hid}"),
+                "magic_id": mid,
+                "magic_name": magics_by_id.get(mid, {}).get("name", f"Juke#{mid}"),
+            })
+        elif op in (0x2D, 0x2E) and len(args) >= 8:
+            shop_ids = [x for x in args[:8] if x > 0]
+            cmds.append({
+                "offset": start,
+                "op": "SHOP" if op == 0x2D else "EQUIP_SHOP",
+                "opcode": op,
+                "item_ids": shop_ids,
+                "item_names": [items_by_id.get(x, {}).get("name", f"Item#{x}") for x in shop_ids],
+            })
+        elif op in (0x30, 0x31) and len(args) >= 7:
+            bg_id = args[0]
+            mids = [x for x in args[1:7] if x > 0]
+            no_flee = bool(args[7]) if (op == 0x31 and len(args) >= 8) else False
+            cmds.append({
+                "offset": start,
+                "op": "BATTLE" if op == 0x30 else "BOSS_BATTLE",
+                "opcode": op,
+                "bg_id": bg_id,
+                "monster_ids": mids,
+                "monster_names": [monsters_by_id.get(m, {}).get("name", f"Monster#{m}") for m in mids],
+                "no_flee": no_flee,
+            })
+        elif op == 0x33:
+            cmds.append({"offset": start, "op": "CHOICE_YES_NO", "opcode": 0x33})
+        elif op == 0x34:
+            cmds.append({"offset": start, "op": "CHOICE_KEY", "opcode": 0x34})
+        elif op == 0x37 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "RAND_BRANCH_2", "opcode": 0x37, "chance": args[0]})
+        elif op == 0x38 and len(args) >= 2:
+            cmds.append({"offset": start, "op": "RAND_BRANCH_3", "opcode": 0x38, "chance1": args[0], "chance2": args[1]})
+        elif op == 0x39:
+            cmds.append({"offset": start, "op": "END_BRANCH", "opcode": 0x39})
+        elif op == 0x3A:
+            cmds.append({"offset": start, "op": "ELSE_BRANCH", "opcode": 0x3A})
+        elif op == 0x3C:
+            cmds.append({"offset": start, "op": "OPEN_SAVE_MENU", "opcode": 0x3C})
+        elif op == 0x3F:
+            cmds.append({"offset": start, "op": "OPEN_SAVE_MENU", "opcode": 0x3F})
+        elif op == 0x40:
+            cmds.append({"offset": start, "op": "HIDE_HERO", "opcode": 0x40})
+        elif op == 0x41:
+            cmds.append({"offset": start, "op": "SHOW_HERO", "opcode": 0x41})
+        elif op == 0x42 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "SHOW_PORTRAIT", "opcode": 0x42, "arg": args[0]})
+        elif op == 0x43 and len(args) >= 3:
+            cmds.append({"offset": start, "op": "SET_HERO_GFX", "opcode": 0x43, "hero_id": args[0], "sprite_id": args[1], "facing": args[2]})
+        elif op == 0x44:
+            cmds.append({"offset": start, "op": "TOGGLE_HERO", "opcode": 0x44})
+        elif op in (0x45, 0x46) and len(args) >= 1:
+            hid = args[0]
+            cmds.append({
+                "offset": start,
+                "op": "ADD_PARTY" if op == 0x45 else "REMOVE_PARTY",
+                "opcode": op,
+                "hero_id": hid,
+                "hero_name": heroes_by_id.get(hid, {}).get("name", f"Hero#{hid}"),
+            })
+        elif op == 0x47 and len(args) >= 4:
+            hids = [x for x in args[:4] if x > 0]
+            cmds.append({"offset": start, "op": "SET_PARTY", "opcode": 0x47, "hero_ids": hids})
+        elif op == 0x48 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "SET_LEADER", "opcode": 0x48, "hero_id": args[0]})
+        elif op == 0x49 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "SET_HERO_FACING", "opcode": 0x49, "facing": args[0]})
+        elif op == 0x4A and len(args) >= 2:
+            cmds.append({"offset": start, "op": "STEP_HERO", "opcode": 0x4A, "dir": args[0], "steps": args[1]})
+        elif op == 0x4B and len(args) >= 2:
+            cmds.append({"offset": start, "op": "MOVE_PARTY_TO", "opcode": 0x4B, "x": args[0], "y": args[1]})
+        elif op == 0x4C:
+            cmds.append({"offset": start, "op": "RESET_CAMERA", "opcode": 0x4C})
+        elif op == 0x4F and len(args) >= 3:
+            cmds.append({"offset": start, "op": "MOVE_SELF", "opcode": 0x4F, "dir": args[0], "steps": args[1], "speed": args[2]})
+        elif op == 0x50 and len(args) >= 3:
+            cmds.append({"offset": start, "op": "MOVE_EVENT_TO", "opcode": 0x50, "x": args[0], "y": args[1], "speed": args[2]})
+        elif op == 0x54 and len(args) >= 2:
+            stype, sid, sfile = resolve_sprite_byte(args[0], spr_manifest)
+            cmds.append({
+                "offset": start,
+                "op": "SET_EVENT_GFX",
+                "opcode": 0x54,
+                "gfx_byte": args[0],
+                "facing": args[1],
+                "sprite_type": stype,
+                "sprite_id": sid,
+                "sprite_file": sfile,
+            })
+        elif op == 0x55:
+            cmds.append({"offset": start, "op": "HIDE_EVENT", "opcode": 0x55})
+        elif op == 0x56:
+            cmds.append({"offset": start, "op": "SHOW_EVENT", "opcode": 0x56})
+        elif op == 0x57:
+            cmds.append({"offset": start, "op": "WAIT_EFFECT", "opcode": 0x57})
+        elif op == 0x5A and len(args) >= 1:
+            cmds.append({"offset": start, "op": "PLAY_CREDITS", "opcode": 0x5A, "credits_id": args[0]})
+        elif op == 0x5B:
+            cmds.append({"offset": start, "op": "INN_RESTORE", "opcode": 0x5B})
+        else:
+            cmds.append({"offset": start, "op": f"OP_0x{op:02X}", "opcode": op, "args": args})
 
-        # Fallback raw byte(s) so 100% of bytecode is preserved
-        cmds.append({"offset": start, "op": f"OP_0x{op:02X}", "opcode": op})
-        i += 1
+        i = nxt
+
+    # Compute exact branch_indices for all 2-way (0x33/34/35/37) and 3-way (0x36/38) starters
+    stack = []
+    for idx, cmd in enumerate(cmds):
+        op = cmd["opcode"]
+        if op in (0x33, 0x34, 0x35, 0x37):
+            stack.append({"cmd_idx": idx, "need_3a": False, "seps": []})
+        elif op in (0x36, 0x38):
+            stack.append({"cmd_idx": idx, "need_3a": True, "seps": []})
+        elif op == 0x39 and stack:
+            top = stack[-1]
+            top["seps"].append(idx)
+            if not top["need_3a"]:
+                cmds[top["cmd_idx"]]["branch_indices"] = [top["cmd_idx"] + 1, idx + 1]
+                stack.pop()
+            elif len(top["seps"]) >= 2:
+                cmds[top["cmd_idx"]]["branch_indices"] = [top["cmd_idx"] + 1, top["seps"][0] + 1, idx + 1]
+                stack.pop()
+        elif op == 0x3A:
+            while stack and not stack[-1]["need_3a"]:
+                unclosed = stack.pop()
+                cmds[unclosed["cmd_idx"]]["branch_indices"] = [unclosed["cmd_idx"] + 1, idx]
+            if stack and stack[-1]["need_3a"]:
+                top = stack.pop()
+                sep0 = top["seps"][0] + 1 if top["seps"] else idx + 1
+                cmds[top["cmd_idx"]]["branch_indices"] = [top["cmd_idx"] + 1, sep0, idx + 1]
+
+    while stack:
+        unclosed = stack.pop()
+        bi = [unclosed["cmd_idx"] + 1] + [s + 1 for s in unclosed["seps"]]
+        need = 3 if unclosed["need_3a"] else 2
+        while len(bi) < need:
+            bi.append(len(cmds))
+        cmds[unclosed["cmd_idx"]]["branch_indices"] = bi[:need]
 
     return cmds, dialogues
 
@@ -285,6 +483,37 @@ def main():
         spr_manifest = json.load(f)
     with open(ASSETS_DIR / "monsters" / "manifest.json") as f:
         mon_manifest = json.load(f)
+
+    global_l2_info = ts_manifest.get("global_l2", {})
+    global_l2_atlas_fname = global_l2_info.get("atlas_file", "tileset_global_l2.png")
+    global_l2_pass = global_l2_info.get("pass_meta", [])
+    if not global_l2_pass:
+        t_addr_g = struct.unpack_from("<I", exe_data, 0x18)[0]
+        off_g = (0x800944BC - t_addr_g) + 0x800
+        global_l2_pass = list(exe_data[off_g : off_g + 194])
+
+    def compute_passability(g_l1, g_l2, g_l2_meta, p_meta):
+        out = []
+        for yy in range(len(g_l1)):
+            prow = []
+            for xx in range(len(g_l1[yy])):
+                t1 = g_l1[yy][xx]
+                p1 = p_meta[t1] if 0 <= t1 < len(p_meta) else 0
+                v2 = g_l2[yy][xx]
+                if v2 < 0:
+                    prow.append(1 if (p1 & 0x80) == 0 else 0)
+                else:
+                    if v2 < 200:
+                        p2 = global_l2_pass[v2] if v2 < len(global_l2_pass) else 0
+                    else:
+                        m2 = g_l2_meta[yy][xx]
+                        p2 = p_meta[m2] if 0 <= m2 < len(p_meta) else 0
+                    if ((p2 & 0x40) != 0 and (p2 & 0x80) == 0) or ((p1 & 0x80) == 0 and (p2 & 0x80) == 0):
+                        prow.append(1)
+                    else:
+                        prow.append(0)
+            out.append(prow)
+        return out
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     MAPS_DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -487,24 +716,29 @@ def main():
             l1_raw = get_comdata_entry(exe_data, com_data, tinfo["l1_comdata"])
             l2_raw = get_comdata_entry(exe_data, com_data, tinfo["l2_comdata"]) if tinfo["l2_comdata"] is not None else b""
             c1 = tinfo["c1"]
+            c2 = tinfo["c2"]
+            pass_meta = tinfo["pass_meta"]
             grid_l1 = [[0] * w for _ in range(h)]
             grid_l2 = [[-1] * w for _ in range(h)]
+            grid_l2_meta = [[-1] * w for _ in range(h)]
             for y in range(h):
                 for x in range(w):
                     k = y * w + x
                     if k < len(l1_raw):
                         grid_l1[y][x] = l1_raw[k]
                     if k < len(l2_raw) and l2_raw[k] != 0:
-                        tid2 = l2_raw[k]
-                        if c1 > 200 and tid2 >= 200:
-                            tid2 = c1 + (tid2 - 200)
-                        grid_l2[y][x] = tid2
+                        raw2 = l2_raw[k]
+                        grid_l2[y][x] = (c2 + (raw2 - 200)) if raw2 >= 200 else raw2
+                        grid_l2_meta[y][x] = (c1 + (raw2 - 200)) if raw2 >= 200 else raw2
+            passable = compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta)
             sys_blocks[idx] = {
                 "sys_index": idx,
                 "name": name,
                 "mode": "template",
                 "bgm_id": bgm_id,
                 "tileset_rec_id": rec_id,
+                "c1": c1,
+                "c2": c2,
                 "sub_mode": sub_mode,
                 "sub_id": sub_id,
                 "width": w,
@@ -512,6 +746,7 @@ def main():
                 "border_tile": 0,
                 "layer1": grid_l1,
                 "layer2": grid_l2,
+                "passable": passable,
             }
             pos += 19
         else:
@@ -520,21 +755,24 @@ def main():
             rec_id = rec[16]
             tinfo = ts_manifest["primary_tilesets"][str(rec_id)]
             c1 = tinfo["c1"]
+            c2 = tinfo["c2"]
+            pass_meta = tinfo["pass_meta"]
             x0, y0, w1, h1, s1 = struct.unpack_from("<BBBBH", sys_data, pos + 17)
             u0, v0, w2, h2, s2 = struct.unpack_from("<BBBBH", sys_data, pos + 23)
             sub_mode = rec[29]
             sub_id = rec[30]
             flags = rec[31]
-            border_tile = flags >> 2
+            border_tile = 0
             l1_len = s1 * 3 if (flags & 1) else w1 * h1
             l2_len = s2 * 3 if (flags & 2) else w2 * h2
             l1_raw = sys_data[pos + 32 : pos + 32 + l1_len]
             l2_raw = sys_data[pos + 32 + l1_len : pos + 32 + l1_len + l2_len]
 
-            w = max(x0 + w1, u0 + w2, 20)
+            w = max(x0 + w1, u0 + w2, 24)
             h = max(y0 + h1, v0 + h2, 20)
-            grid_l1 = [[border_tile] * w for _ in range(h)]
+            grid_l1 = [[0] * w for _ in range(h)]
             grid_l2 = [[-1] * w for _ in range(h)]
+            grid_l2_meta = [[-1] * w for _ in range(h)]
 
             if flags & 1:
                 for i in range(0, l1_len, 3):
@@ -550,19 +788,19 @@ def main():
 
             if flags & 2:
                 for i in range(0, l2_len, 3):
-                    tx, ty, tid = l2_raw[i], l2_raw[i + 1], l2_raw[i + 2]
-                    if tid != 0xFF and ty < h and tx < w:
-                        if c1 > 200 and tid >= 200:
-                            tid = c1 + (tid - 200)
-                        grid_l2[ty][tx] = tid
+                    tx, ty, raw2 = l2_raw[i], l2_raw[i + 1], l2_raw[i + 2]
+                    if raw2 != 0 and ty < h and tx < w:
+                        grid_l2[ty][tx] = (c2 + (raw2 - 200)) if raw2 >= 200 else raw2
+                        grid_l2_meta[ty][tx] = (c1 + (raw2 - 200)) if raw2 >= 200 else raw2
             else:
                 for ry in range(h2):
                     for rx in range(w2):
-                        tid = l2_raw[ry * w2 + rx]
-                        if tid != 0xFF and (v0 + ry) < h and (u0 + rx) < w:
-                            if c1 > 200 and tid >= 200:
-                                tid = c1 + (tid - 200)
-                            grid_l2[v0 + ry][u0 + rx] = tid
+                        raw2 = l2_raw[ry * w2 + rx]
+                        if raw2 != 0 and (v0 + ry) < h and (u0 + rx) < w:
+                            grid_l2[v0 + ry][u0 + rx] = (c2 + (raw2 - 200)) if raw2 >= 200 else raw2
+                            grid_l2_meta[v0 + ry][u0 + rx] = (c1 + (raw2 - 200)) if raw2 >= 200 else raw2
+
+            passable = compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta)
 
             sys_blocks[idx] = {
                 "sys_index": idx,
@@ -570,6 +808,8 @@ def main():
                 "mode": "custom",
                 "bgm_id": bgm_id,
                 "tileset_rec_id": rec_id,
+                "c1": c1,
+                "c2": c2,
                 "sub_mode": sub_mode,
                 "sub_id": sub_id,
                 "width": w,
@@ -577,6 +817,7 @@ def main():
                 "border_tile": border_tile,
                 "layer1": grid_l1,
                 "layer2": grid_l2,
+                "passable": passable,
             }
             pos += 32 + l1_len + l2_len
 
@@ -611,6 +852,37 @@ def main():
         if sy > 0 and sy in sys_blocks:
             map_names[mid] = sys_blocks[sy]["name"]
 
+    # Load exact RPG3.EXE event bytecode length table (0x80094278, 92 entries)
+    t_addr = struct.unpack_from("<I", exe_data, 0x18)[0]
+    len_tbl_off = (0x80094278 - t_addr) + 0x800
+    len_tbl = list(exe_data[len_tbl_off : len_tbl_off + 0x5C])
+
+    def parse_page_record(rec_bytes: bytes, pg_idx: int) -> dict:
+        b2, b3, b4, b5, cb = rec_bytes[2:7]
+        cond_len = cb & 0x1F
+        cond_raw = rec_bytes[7 : 7 + cond_len]
+        code_raw = rec_bytes[7 + cond_len :]
+        spr_type, spr_id, spr_file = resolve_sprite_byte(b2, spr_manifest)
+        conds = decode_page_conditions(cond_raw, items_by_id, heroes_by_id)
+        cmds, dlg = disassemble_bytecode(
+            code_raw, len_tbl, items_by_id, magics_by_id, heroes_by_id, monsters_by_id, map_names, spr_manifest
+        )
+        return {
+            "page_index": pg_idx,
+            "gfx_byte": b2,
+            "sprite_type": spr_type,
+            "sprite_id": spr_id,
+            "sprite_file": spr_file,
+            "move_byte": b3,
+            "trigger_byte": b4,
+            "extra_byte": b5,
+            "cond_header": cb,
+            "conditions": conds,
+            "commands": cmds,
+            "dialogues": dlg,
+            "bytecode_hex": code_raw.hex(),
+        }
+
     # 11. Walk all 32 SCE Scenario Blocks (0x082C..0x1DD63)
     sce_blocks = {}
     pos = 0x082C
@@ -620,12 +892,14 @@ def main():
         pt_size = struct.unpack_from("<I", sce_data, pos + 7)[0]
         num_hdrs = struct.unpack_from("<H", sce_data, pos + 12)[0]
 
-        # Parse placement/header records
-        pt_records = []
+        # Parse map-load intro event pages (pt_records starting at pos + 14)
+        intro_pages = []
         p = pos + 14
-        for _ in range(num_hdrs):
+        for pg_idx in range(num_hdrs):
             rlen = struct.unpack_from("<H", sce_data, p)[0]
-            pt_records.append(list(sce_data[p : p + rlen]))
+            rec_bytes = sce_data[p : p + rlen]
+            if b_idx > 0 or rlen > 7:
+                intro_pages.append(parse_page_record(rec_bytes, pg_idx))
             p += rlen
 
         # Parse events (full events with pages + 7-byte cloned event placements)
@@ -651,51 +925,8 @@ def main():
                 pp = ep + 7
                 for pg_idx in range(npages):
                     plen = struct.unpack_from("<H", sce_data, pp)[0]
-                    b2, b3, b4, b5, cb = sce_data[pp + 2 : pp + 7]
-                    cond_len = (cb >> 4) & 0xFE
-                    cond_raw = sce_data[pp + 7 : pp + 7 + cond_len]
-                    code_raw = sce_data[pp + 7 + cond_len : pp + plen]
-
-                    # Determine sprite graphic from b2
-                    if b2 == 0x80:
-                        spr_type = "none"
-                        spr_id = 0
-                        spr_file = None
-                    elif b2 > 0x80:
-                        cid = b2 - 0x80
-                        if cid >= 0x45 and str(cid) in spr_manifest["custom_characters"]:
-                            spr_type = "custom_char"
-                            spr_id = cid
-                            spr_file = spr_manifest["custom_characters"][str(cid)]["file"]
-                        else:
-                            spr_type = "builtin_char"
-                            spr_id = cid
-                            spr_file = spr_manifest["builtin_characters"].get(str(cid), {}).get("file")
-                    else:
-                        spr_type = "map_object"
-                        spr_id = b2
-                        spr_file = spr_manifest["map_objects"].get(str(b2), {}).get("file")
-
-                    conds = decode_page_conditions(cond_raw, items_by_id, heroes_by_id)
-                    cmds, dlg = disassemble_bytecode(
-                        code_raw, items_by_id, magics_by_id, heroes_by_id, monsters_by_id, map_names
-                    )
-
-                    pages.append({
-                        "page_index": pg_idx,
-                        "gfx_byte": b2,
-                        "sprite_type": spr_type,
-                        "sprite_id": spr_id,
-                        "sprite_file": spr_file,
-                        "move_byte": b3,
-                        "trigger_byte": b4,
-                        "extra_byte": b5,
-                        "cond_header": cb,
-                        "conditions": conds,
-                        "commands": cmds,
-                        "dialogues": dlg,
-                        "bytecode_hex": code_raw.hex(),
-                    })
+                    rec_bytes = sce_data[pp : pp + plen]
+                    pages.append(parse_page_record(rec_bytes, pg_idx))
                     pp += plen
 
                 ev_obj = {
@@ -707,7 +938,8 @@ def main():
                     "pages": pages,
                 }
                 raw_events.append(ev_obj)
-                full_events_by_id[eid] = ev_obj
+                if eid not in full_events_by_id:
+                    full_events_by_id[eid] = ev_obj
                 full_events_list.append(ev_obj)
             ep += elen
 
@@ -738,7 +970,7 @@ def main():
             "byte_offset": pos,
             "byte_length": blen,
             "header_meta": hdr_meta,
-            "placement_headers": pt_records,
+            "intro_event": intro_pages,
             "events": resolved_events,
         }
         pos += blen
@@ -762,6 +994,31 @@ def main():
                 sprite_img_cache[spr_fname] = None
         return sprite_img_cache[spr_fname]
 
+    def eval_initial_conditions(pg: dict) -> bool:
+        for c in pg.get("conditions", []):
+            ctype = c.get("type")
+            if ctype == "switch_on":
+                return False
+            elif ctype == "switch_off":
+                continue
+            elif ctype == "hero_in_party":
+                if c.get("hero_id") != 1:
+                    return False
+            elif ctype == "hero_not_in_party":
+                if c.get("hero_id") == 1:
+                    return False
+            elif ctype == "has_item":
+                return False
+            elif ctype == "not_has_item":
+                continue
+            elif ctype == "gold_gte":
+                if 0 < c.get("amount", 0):
+                    return False
+            elif ctype == "gold_lt":
+                if not (0 < c.get("amount", 0)):
+                    return False
+        return True
+
     showcase_maps = {
         1: "map_01_NSK_Entrance.png",
         2: "map_02_Cafeteria.png",
@@ -781,13 +1038,23 @@ def main():
             continue
 
         sblk = sys_blocks[sy]
-        eblk = sce_blocks.get(sc, {"events": []})
+        eblk = sce_blocks.get(sc, {"intro_event": [], "events": []})
         w, h = sblk["width"], sblk["height"]
         rec_id = sblk["tileset_rec_id"]
         tinfo = ts_manifest["primary_tilesets"][str(rec_id)]
         atlas_fname = tinfo["atlas_file"]
         pass_meta = tinfo["pass_meta"]
         enc_zone = encounter_zones[sy - 1] if 1 <= sy <= len(encounter_zones) else None
+
+        sub_mode = sblk["sub_mode"]
+        sub_id = sblk["sub_id"]
+        sub_tileset_file = None
+        sub_tile_map = None
+        if sub_mode == 1 and str(sub_id) in ts_manifest.get("sub_tilesets", {}):
+            sub_info = ts_manifest["sub_tilesets"][str(sub_id)]
+            if sub_info.get("atlas_file") and sub_info.get("tile_map"):
+                sub_tileset_file = sub_info["atlas_file"]
+                sub_tile_map = sub_info["tile_map"]
 
         safe_name = "".join(c if c.isalnum() else "_" for c in sblk["name"]).strip("_")
         json_fname = f"map_{map_id:02d}_{safe_name}.json"
@@ -804,26 +1071,35 @@ def main():
             "bgm_id": sblk["bgm_id"],
             "bgm_file": f"bgm_{sblk['bgm_id']:02d}.mid" if sblk["bgm_id"] > 0 else None,
             "tileset_rec_id": rec_id,
+            "c1": sblk["c1"],
+            "c2": sblk["c2"],
             "tileset_atlas": atlas_fname,
-            "sub_mode": sblk["sub_mode"],
-            "sub_id": sblk["sub_id"],
+            "sub_mode": sub_mode,
+            "sub_id": sub_id,
+            "sub_tileset_file": sub_tileset_file,
+            "sub_tile_map": sub_tile_map,
             "border_tile": sblk["border_tile"],
             "pass_meta": pass_meta,
+            "passable": sblk["passable"],
             "encounter_zone": enc_zone,
             "layer1": sblk["layer1"],
             "layer2": sblk["layer2"],
+            "intro_event": eblk.get("intro_event", []),
             "events": eblk["events"],
         }
 
         with open(MAPS_DATA_DIR / json_fname, "w") as f:
             json.dump(map_json, f, indent=2)
 
-        # Render full-resolution composite PNG (Layer 1 + Layer 2 + Default Page Event Sprites)
+        # Render full-resolution composite PNG (Sub Backdrop + Layer 1 + Layer 2 + Initial Event Sprites)
         atlas_img = get_atlas_img(atlas_fname)
+        global_l2_img = get_atlas_img(global_l2_atlas_fname)
+        sub_atlas_img = get_atlas_img(sub_tileset_file) if sub_tileset_file else None
         map_img = Image.new("RGBA", (w * 24, h * 24), (0, 0, 0, 255))
 
-        # Pre-slice tiles from atlas
         tile_slice_cache = {}
+        gl2_slice_cache = {}
+        sub_slice_cache = {}
 
         def get_tile_slice(tid: int) -> Image.Image:
             if tid not in tile_slice_cache:
@@ -835,30 +1111,58 @@ def main():
                     tile_slice_cache[tid] = None
             return tile_slice_cache[tid]
 
+        def get_gl2_slice(tid: int) -> Image.Image:
+            if tid not in gl2_slice_cache:
+                tx = (tid % 10) * 24
+                ty = (tid // 10) * 24
+                if ty + 24 <= global_l2_img.height:
+                    gl2_slice_cache[tid] = global_l2_img.crop((tx, ty, tx + 24, ty + 24))
+                else:
+                    gl2_slice_cache[tid] = None
+            return gl2_slice_cache[tid]
+
+        def get_sub_slice(tid: int) -> Image.Image:
+            if tid not in sub_slice_cache:
+                tx = (tid % 10) * 24
+                ty = (tid // 10) * 24
+                if sub_atlas_img is not None and ty + 24 <= sub_atlas_img.height:
+                    sub_slice_cache[tid] = sub_atlas_img.crop((tx, ty, tx + 24, ty + 24))
+                else:
+                    sub_slice_cache[tid] = None
+            return sub_slice_cache[tid]
+
         for ry in range(h):
             row1 = sblk["layer1"][ry]
             row2 = sblk["layer2"][ry]
             for rx in range(w):
-                t1 = get_tile_slice(row1[rx])
-                if t1 is not None:
-                    map_img.paste(t1, (rx * 24, ry * 24), t1)
+                if sub_atlas_img is not None and sub_tile_map:
+                    sub_tid = sub_tile_map[(rx % 13) + (ry % 10) * 13]
+                    st = get_sub_slice(sub_tid)
+                    if st is not None:
+                        map_img.paste(st, (rx * 24, ry * 24), st)
+                tid1 = row1[rx]
+                if sub_mode != 1 or tid1 != 0:
+                    t1 = get_tile_slice(tid1)
+                    if t1 is not None:
+                        map_img.paste(t1, (rx * 24, ry * 24), t1)
                 tid2 = row2[rx]
                 if tid2 >= 0:
-                    t2 = get_tile_slice(tid2)
+                    t2 = get_gl2_slice(tid2) if tid2 < 200 else get_tile_slice(tid2)
                     if t2 is not None:
                         map_img.paste(t2, (rx * 24, ry * 24), t2)
 
-        # Draw Event Sprites (using initial/default page = last page P(N-1) if unconditional, else P0)
+        # Draw Event Sprites (strict P0..P(N-1) first page whose initial conditions pass)
         for ev in eblk["events"]:
             pages = ev.get("pages", [])
             if not pages:
                 continue
-            # Pick last page with 0 conditions (initial state when all switches are OFF), or P[-1]
-            default_pg = pages[-1]
+            default_pg = None
             for pg in pages:
-                if len(pg.get("conditions", [])) == 0:
+                if eval_initial_conditions(pg):
                     default_pg = pg
                     break
+            if default_pg is None:
+                continue
             sfile = default_pg.get("sprite_file")
             stype = default_pg.get("sprite_type")
             if not sfile or stype == "none":
@@ -868,7 +1172,6 @@ def main():
                 continue
             ex, ey = ev["x"], ev["y"]
             if stype in ("builtin_char", "custom_char"):
-                # 72x96 sheet (3 cols x 3 rows of 24x32): extract middle-top frame (col 1, row 0 = facing down)
                 frame = simg.crop((24, 0, 48, 32))
                 px = ex * 24
                 py = ey * 24 - 8
@@ -898,6 +1201,9 @@ def main():
             "bgm_id": sblk["bgm_id"],
             "tileset_rec_id": rec_id,
             "tileset_atlas": atlas_fname,
+            "sub_mode": sub_mode,
+            "sub_id": sub_id,
+            "intro_pages": len(eblk.get("intro_event", [])),
             "event_count": len(eblk["events"]),
             "json_file": json_fname,
             "png_file": png_fname,
@@ -932,10 +1238,13 @@ def main():
             "map_id": 1,
             "map_name": "NSK Entrance",
             "x": 18,
-            "y": 14,
+            "y": 2,
+            "facing": 2,
             "initial_party_hero_ids": [1],
-            "initial_gold": 50,
+            "initial_gold": 0,
         },
+        "global_l2_atlas": global_l2_atlas_fname,
+        "global_l2_pass_meta": global_l2_pass,
         "terminology": terminology,
         "heroes": heroes,
         "classes": classes,

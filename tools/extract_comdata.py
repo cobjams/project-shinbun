@@ -257,6 +257,40 @@ def extract_tilesets(exe: bytes, com: bytes) -> dict:
         "pass_meta": f_pass_meta,
     }
 
+    # Global Layer 2 Shared Object Tileset (tiles 0..193 used when map layer2 raw byte < 200)
+    # Pixels: COMDATA[683] (0..99) + COMDATA[684] (100..193); CLUT: COMDATA[687] (448x4)
+    # Palettes: COMDATA[682] (194B); Passability flags: RPG3.EXE 0x800944BC (194B)
+    gl2_p0 = parse_tim(get_comdata_entry(exe, com, 683))["pix"]
+    gl2_p1 = parse_tim(get_comdata_entry(exe, com, 684))["pix"]
+    gl2_clut = parse_tim(get_comdata_entry(exe, com, 687))["clut"]["raw"]
+    gl2_pal_meta = list(get_comdata_entry(exe, com, 682))
+    t_addr = struct.unpack_from("<I", exe, 0x18)[0]
+    gl2_pass_off = (0x800944BC - t_addr) + 0x800
+    gl2_pass_meta = list(exe[gl2_pass_off : gl2_pass_off + 194])
+    gl2_rows = (len(gl2_pal_meta) + 9) // 10
+    gl2_atlas = Image.new("RGBA", (240, gl2_rows * 24), (0, 0, 0, 0))
+    for tid in range(len(gl2_pal_meta)):
+        pinfo = gl2_p0 if tid < 100 else gl2_p1
+        lid = tid % 100
+        tr, tc = lid // 10, lid % 10
+        if (tr + 1) * 24 > pinfo["ph"]:
+            continue
+        pal_id = gl2_pal_meta[tid]
+        prow, pcol = pal_id // 28, pal_id % 28
+        poff = (prow * 448 + pcol * 16) * 2
+        pal = decode_palette(gl2_clut[poff : poff + 32], 16, transparent_zero=True)
+        timg = render_4bpp_tile(
+            pinfo["raw"], pinfo["pw"] * 2, tc * 24, tr * 24, 24, 24, pal, transparent_zero=True
+        )
+        gl2_atlas.paste(timg, (tc * 24, (tid // 10) * 24))
+    gl2_atlas.save(out_ts_dir / "tileset_global_l2.png")
+    manifest["global_l2"] = {
+        "atlas_file": "tileset_global_l2.png",
+        "num_tiles": len(gl2_pal_meta),
+        "pal_meta": gl2_pal_meta,
+        "pass_meta": gl2_pass_meta,
+    }
+
     # Build a showcase image of Rec[0] (Modern/Factory NSK) + Rec[1] (Fantasy/Dungeon) side by side for docs/assets
     ts0 = Image.open(out_ts_dir / "tileset_rec_000.png")
     ts1 = Image.open(out_ts_dir / "tileset_rec_001.png")

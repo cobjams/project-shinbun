@@ -9,9 +9,13 @@
   "bgm_id": 15,
   "bgm_file": "bgm_15.mid",
   "tileset_rec_id": 14,
+  "c1": 256,
+  "c2": 256,
   "tileset_atlas": "tileset_rec_012.png",
   "sub_mode": 0,
   "sub_id": 0,
+  "sub_tileset_file": null,
+  "sub_tile_map": null,
   "border_tile": 0,
   "pass_meta": [
     128,
@@ -280,6 +284,791 @@
     32,
     32,
     32
+  ],
+  "passable": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
   ],
   "encounter_zone": {
     "sys_index": 23,
@@ -1937,6 +2726,71 @@
       -1
     ]
   ],
+  "intro_event": [
+    {
+      "page_index": 0,
+      "gfx_byte": 0,
+      "sprite_type": "map_object",
+      "sprite_id": 0,
+      "sprite_file": "obj_00.png",
+      "move_byte": 0,
+      "trigger_byte": 0,
+      "extra_byte": 0,
+      "cond_header": 34,
+      "conditions": [
+        {
+          "type": "switch_on",
+          "switch_id": 330,
+          "desc": "Switch[330] is ON"
+        }
+      ],
+      "commands": [
+        {
+          "offset": 0,
+          "op": "SET_SCREEN_TINT",
+          "opcode": 12,
+          "mode": 1,
+          "r": 72,
+          "g": 128,
+          "b": 128
+        }
+      ],
+      "dialogues": [],
+      "bytecode_hex": "0c01488080"
+    },
+    {
+      "page_index": 1,
+      "gfx_byte": 0,
+      "sprite_type": "map_object",
+      "sprite_id": 0,
+      "sprite_file": "obj_00.png",
+      "move_byte": 0,
+      "trigger_byte": 0,
+      "extra_byte": 0,
+      "cond_header": 0,
+      "conditions": [],
+      "commands": [
+        {
+          "offset": 0,
+          "op": "SET_SCREEN_TINT",
+          "opcode": 12,
+          "mode": 1,
+          "r": 72,
+          "g": 128,
+          "b": 128
+        },
+        {
+          "offset": 5,
+          "op": "CALL_EVENT",
+          "opcode": 15,
+          "event_id": 1,
+          "page_num": 1
+        }
+      ],
+      "dialogues": [],
+      "bytecode_hex": "0c014880800f0101"
+    }
+  ],
   "events": [
     {
       "is_clone": false,
@@ -1959,33 +2813,13 @@
           "commands": [
             {
               "offset": 0,
-              "op": "OP_0x01",
-              "opcode": 1
-            },
-            {
-              "offset": 1,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 2,
-              "op": "OP_0x1B",
-              "opcode": 27
-            },
-            {
-              "offset": 3,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 4,
-              "op": "OP_0x0A",
-              "opcode": 10
-            },
-            {
-              "offset": 5,
-              "op": "OP_0x09",
-              "opcode": 9
+              "op": "TELEPORT",
+              "opcode": 1,
+              "dir": 0,
+              "map_id": 27,
+              "map_name": "Maze 3",
+              "x": 10,
+              "y": 9
             }
           ],
           "dialogues": [],
@@ -2020,23 +2854,11 @@
           "commands": [
             {
               "offset": 0,
-              "op": "OP_0x4F",
-              "opcode": 79
-            },
-            {
-              "offset": 1,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 2,
-              "op": "OP_0x01",
-              "opcode": 1
-            },
-            {
-              "offset": 3,
-              "op": "END",
-              "opcode": 0
+              "op": "MOVE_SELF",
+              "opcode": 79,
+              "dir": 0,
+              "steps": 1,
+              "speed": 0
             }
           ],
           "dialogues": [],
@@ -2056,30 +2878,18 @@
           "commands": [
             {
               "offset": 0,
-              "op": "OP_0x4B",
-              "opcode": 75
+              "op": "MOVE_PARTY_TO",
+              "opcode": 75,
+              "x": 13,
+              "y": 15
             },
             {
-              "offset": 1,
-              "op": "OP_0x0D",
-              "opcode": 13
-            },
-            {
-              "offset": 2,
-              "op": "SET_SWITCH",
-              "opcode": 15,
-              "switch_id": 80,
-              "value": 13
-            },
-            {
-              "offset": 5,
-              "op": "OP_0x0E",
-              "opcode": 14
-            },
-            {
-              "offset": 6,
-              "op": "END",
-              "opcode": 0
+              "offset": 3,
+              "op": "MOVE_EVENT_TO",
+              "opcode": 80,
+              "x": 13,
+              "y": 14,
+              "speed": 0
             },
             {
               "offset": 7,
@@ -2095,22 +2905,24 @@
             },
             {
               "offset": 79,
-              "op": "STATE_OP",
+              "op": "PLAY_SFX",
               "opcode": 22,
-              "args": [
-                74,
-                0,
-                3,
-                74,
-                1
-              ]
+              "sfx_id": 74,
+              "param": 0
+            },
+            {
+              "offset": 82,
+              "op": "SET_SWITCH",
+              "opcode": 3,
+              "switch_id": 330,
+              "value": 1
             },
             {
               "offset": 85,
-              "op": "SET_SWITCH",
+              "op": "CALL_EVENT",
               "opcode": 15,
-              "switch_id": 2,
-              "value": 2
+              "event_id": 2,
+              "page_num": 2
             }
           ],
           "dialogues": [
@@ -2147,25 +2959,23 @@
           "commands": [
             {
               "offset": 0,
-              "op": "STATE_OP",
+              "op": "PLAY_SFX",
               "opcode": 22,
-              "args": [
-                65,
-                0,
-                2,
-                10,
-                15
-              ]
+              "sfx_id": 65,
+              "param": 0
             },
             {
-              "offset": 6,
-              "op": "OP_0x03",
-              "opcode": 3
+              "offset": 3,
+              "op": "WAIT",
+              "opcode": 2,
+              "frames": 10
             },
             {
-              "offset": 7,
-              "op": "OP_0x02",
-              "opcode": 2
+              "offset": 5,
+              "op": "CALL_EVENT",
+              "opcode": 15,
+              "event_id": 3,
+              "page_num": 2
             }
           ],
           "dialogues": [],
@@ -2215,445 +3025,39 @@
           "commands": [
             {
               "offset": 0,
-              "op": "STATE_OP",
+              "op": "PLAY_SFX",
               "opcode": 22,
-              "args": [
-                65,
-                0,
-                16,
-                0,
-                8
-              ]
-            },
-            {
-              "offset": 6,
-              "op": "OP_0x4A",
-              "opcode": 74
-            },
-            {
-              "offset": 7,
-              "op": "OP_0x61",
-              "opcode": 97
-            },
-            {
-              "offset": 8,
-              "op": "OP_0x6D",
-              "opcode": 109
-            },
-            {
-              "offset": 9,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 10,
-              "op": "OP_0x73",
-              "opcode": 115
-            },
-            {
-              "offset": 11,
-              "op": "OP_0x3A",
-              "opcode": 58
-            },
-            {
-              "offset": 12,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 13,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 14,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 15,
-              "op": "OP_0x4F",
-              "opcode": 79
-            },
-            {
-              "offset": 16,
-              "op": "OP_0x68",
-              "opcode": 104
-            },
-            {
-              "offset": 17,
-              "op": "OP_0x2C",
-              "opcode": 44
-            },
-            {
-              "offset": 18,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 19,
-              "op": "OP_0x67",
-              "opcode": 103
-            },
-            {
-              "offset": 20,
-              "op": "OP_0x72",
-              "opcode": 114
-            },
-            {
-              "offset": 21,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 22,
-              "op": "OP_0x73",
-              "opcode": 115
-            },
-            {
-              "offset": 23,
-              "op": "OP_0x73",
-              "opcode": 115
-            },
-            {
-              "offset": 24,
-              "op": "OP_0x21",
-              "opcode": 33
-            },
-            {
-              "offset": 25,
-              "op": "OP_0x21",
-              "opcode": 33
-            },
-            {
-              "offset": 26,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 27,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 28,
-              "op": "OP_0x43",
-              "opcode": 67
-            },
-            {
-              "offset": 29,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 30,
-              "op": "OP_0x6C",
-              "opcode": 108
-            },
-            {
-              "offset": 31,
-              "op": "OP_0x62",
-              "opcode": 98
-            },
-            {
-              "offset": 32,
-              "op": "OP_0x79",
-              "opcode": 121
-            },
-            {
-              "offset": 33,
-              "op": "OP_0x3A",
-              "opcode": 58
-            },
-            {
-              "offset": 34,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 35,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 36,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 37,
-              "op": "OP_0x43",
-              "opcode": 67
-            },
-            {
-              "offset": 38,
-              "op": "OP_0x61",
-              "opcode": 97
-            },
-            {
-              "offset": 39,
-              "op": "OP_0x6E",
-              "opcode": 110
-            },
-            {
-              "offset": 40,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 41,
-              "op": "OP_0x77",
-              "opcode": 119
-            },
-            {
-              "offset": 42,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 43,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 44,
-              "op": "OP_0x68",
-              "opcode": 104
-            },
-            {
-              "offset": 45,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 46,
-              "op": "OP_0x6C",
-              "opcode": 108
-            },
-            {
-              "offset": 47,
-              "op": "OP_0x70",
-              "opcode": 112
-            },
-            {
-              "offset": 48,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 49,
-              "op": "OP_0x68",
-              "opcode": 104
-            },
-            {
-              "offset": 50,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 51,
-              "op": "OP_0x6D",
-              "opcode": 109
-            },
-            {
-              "offset": 52,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 53,
-              "op": "OP_0x73",
-              "opcode": 115
-            },
-            {
-              "offset": 54,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 55,
-              "op": "OP_0x6D",
-              "opcode": 109
-            },
-            {
-              "offset": 56,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 57,
-              "op": "OP_0x68",
-              "opcode": 104
-            },
-            {
-              "offset": 58,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 59,
-              "op": "OP_0x77",
-              "opcode": 119
-            },
-            {
-              "offset": 60,
-              "op": "OP_0x3F",
-              "opcode": 63
-            },
-            {
-              "offset": 61,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 62,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 63,
-              "op": "OP_0x43",
-              "opcode": 67
-            },
-            {
-              "offset": 64,
-              "op": "OP_0x72",
-              "opcode": 114
-            },
-            {
-              "offset": 65,
-              "op": "OP_0x61",
-              "opcode": 97
-            },
-            {
-              "offset": 66,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 67,
-              "op": "OP_0x67",
-              "opcode": 103
-            },
-            {
-              "offset": 68,
-              "op": "OP_0x3A",
-              "opcode": 58
-            },
-            {
-              "offset": 69,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 70,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 71,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 72,
-              "op": "OP_0x54",
-              "opcode": 84
-            },
-            {
-              "offset": 73,
-              "op": "OP_0x72",
-              "opcode": 114
-            },
-            {
-              "offset": 74,
-              "op": "OP_0x79",
-              "opcode": 121
-            },
-            {
-              "offset": 75,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 76,
-              "op": "OP_0x74",
-              "opcode": 116
-            },
-            {
-              "offset": 77,
-              "op": "OP_0x68",
-              "opcode": 104
-            },
-            {
-              "offset": 78,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 79,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 80,
-              "op": "OP_0x41",
-              "opcode": 65
-            },
-            {
-              "offset": 81,
-              "op": "OP_0x6E",
-              "opcode": 110
-            },
-            {
-              "offset": 82,
-              "op": "OP_0x74",
-              "opcode": 116
-            },
-            {
-              "offset": 83,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 84,
-              "op": "OP_0x64",
-              "opcode": 100
-            },
-            {
-              "offset": 85,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 86,
-              "op": "OP_0x74",
-              "opcode": 116
-            },
-            {
-              "offset": 87,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 88,
-              "op": "OP_0x2E",
-              "opcode": 46
-            },
-            {
-              "offset": 89,
-              "op": "END",
-              "opcode": 0
+              "sfx_id": 65,
+              "param": 0
+            },
+            {
+              "offset": 3,
+              "op": "MESSAGE",
+              "opcode": 16,
+              "style": 0,
+              "lines": [
+                "James:",
+                "  Oh, gross!!",
+                "",
+                "Colby:",
+                "  Can we help him somehow?",
+                "",
+                "Craig:",
+                "  Try the Antidote."
+              ],
+              "text": "James:\n  Oh, gross!!\n\nColby:\n  Can we help him somehow?\n\nCraig:\n  Try the Antidote."
             },
             {
               "offset": 90,
-              "op": "SET_SWITCH",
+              "op": "CALL_EVENT",
               "opcode": 15,
-              "switch_id": 4,
-              "value": 1
+              "event_id": 4,
+              "page_num": 1
             }
           ],
-          "dialogues": [],
+          "dialogues": [
+            "James:\n  Oh, gross!!\n\nColby:\n  Can we help him somehow?\n\nCraig:\n  Try the Antidote."
+          ],
           "bytecode_hex": "1641001000084a616d65733a0020204f682c2067726f737321210000436f6c62793a00202043616e2077652068656c702068696d20736f6d65686f773f000043726169673a0020205472792074686520416e7469646f74652e000f0401"
         },
         {
@@ -2812,25 +3216,20 @@
           "commands": [
             {
               "offset": 0,
-              "op": "OP_0x54",
-              "opcode": 84
-            },
-            {
-              "offset": 1,
-              "op": "OP_0xA3",
-              "opcode": 163
-            },
-            {
-              "offset": 2,
-              "op": "OP_0x03",
-              "opcode": 3
+              "op": "SET_EVENT_GFX",
+              "opcode": 84,
+              "gfx_byte": 163,
+              "facing": 3,
+              "sprite_type": "builtin_char",
+              "sprite_id": 35,
+              "sprite_file": "char_builtin_23.png"
             },
             {
               "offset": 3,
-              "op": "SET_SWITCH",
+              "op": "CALL_EVENT",
               "opcode": 15,
-              "switch_id": 1,
-              "value": 2
+              "event_id": 1,
+              "page_num": 2
             }
           ],
           "dialogues": [],
@@ -2859,608 +3258,100 @@
           "commands": [
             {
               "offset": 0,
-              "op": "STATE_OP",
+              "op": "PLAY_SFX",
               "opcode": 22,
-              "args": [
-                65,
-                9,
-                2,
-                20,
-                16
-              ]
-            },
-            {
-              "offset": 6,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 7,
-              "op": "OP_0x0B",
-              "opcode": 11
-            },
-            {
-              "offset": 8,
-              "op": "OP_0x43",
-              "opcode": 67
-            },
-            {
-              "offset": 9,
-              "op": "OP_0x72",
-              "opcode": 114
-            },
-            {
-              "offset": 10,
-              "op": "OP_0x61",
-              "opcode": 97
-            },
-            {
-              "offset": 11,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 12,
-              "op": "OP_0x67",
-              "opcode": 103
-            },
-            {
-              "offset": 13,
-              "op": "OP_0x3A",
-              "opcode": 58
-            },
-            {
-              "offset": 14,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 15,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 16,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 17,
-              "op": "OP_0x49",
-              "opcode": 73
-            },
-            {
-              "offset": 18,
-              "op": "OP_0x73",
-              "opcode": 115
-            },
-            {
-              "offset": 19,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 20,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 21,
-              "op": "OP_0x74",
-              "opcode": 116
-            },
-            {
-              "offset": 22,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 23,
-              "op": "OP_0x77",
-              "opcode": 119
-            },
-            {
-              "offset": 24,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 25,
-              "op": "OP_0x72",
-              "opcode": 114
-            },
-            {
-              "offset": 26,
-              "op": "OP_0x6B",
-              "opcode": 107
-            },
-            {
-              "offset": 27,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 28,
-              "op": "OP_0x6E",
-              "opcode": 110
-            },
-            {
-              "offset": 29,
-              "op": "OP_0x67",
-              "opcode": 103
-            },
-            {
-              "offset": 30,
-              "op": "OP_0x3F",
-              "opcode": 63
-            },
-            {
-              "offset": 31,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 32,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 33,
-              "op": "OP_0x54",
-              "opcode": 84
-            },
-            {
-              "offset": 34,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 35,
-              "op": "OP_0x6D",
-              "opcode": 109
-            },
-            {
-              "offset": 36,
-              "op": "OP_0x3A",
-              "opcode": 58
-            },
-            {
-              "offset": 37,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 38,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 39,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 40,
-              "op": "OP_0x49",
-              "opcode": 73
-            },
-            {
-              "offset": 41,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 42,
-              "op": "OP_0x64",
-              "opcode": 100
-            },
-            {
-              "offset": 43,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 44,
-              "op": "OP_0x6E",
-              "opcode": 110
-            },
-            {
-              "offset": 45,
-              "op": "OP_0x27",
-              "opcode": 39
-            },
-            {
-              "offset": 46,
-              "op": "OP_0x74",
-              "opcode": 116
-            },
-            {
-              "offset": 47,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 48,
-              "op": "OP_0x6B",
-              "opcode": 107
-            },
-            {
-              "offset": 49,
-              "op": "OP_0x6E",
-              "opcode": 110
-            },
-            {
-              "offset": 50,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 51,
-              "op": "OP_0x77",
-              "opcode": 119
-            },
-            {
-              "offset": 52,
-              "op": "OP_0x2E",
-              "opcode": 46
-            },
-            {
-              "offset": 53,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 54,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 55,
-              "op": "OP_0x43",
-              "opcode": 67
-            },
-            {
-              "offset": 56,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 57,
-              "op": "OP_0x6C",
-              "opcode": 108
-            },
-            {
-              "offset": 58,
-              "op": "OP_0x62",
-              "opcode": 98
-            },
-            {
-              "offset": 59,
-              "op": "OP_0x79",
-              "opcode": 121
-            },
-            {
-              "offset": 60,
-              "op": "OP_0x3A",
-              "opcode": 58
-            },
-            {
-              "offset": 61,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 62,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 63,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 64,
-              "op": "OP_0x4D",
-              "opcode": 77
-            },
-            {
-              "offset": 65,
-              "op": "OP_0x61",
-              "opcode": 97
-            },
-            {
-              "offset": 66,
-              "op": "OP_0x79",
-              "opcode": 121
-            },
-            {
-              "offset": 67,
-              "op": "OP_0x62",
-              "opcode": 98
-            },
-            {
-              "offset": 68,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 69,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 70,
-              "op": "OP_0x77",
-              "opcode": 119
-            },
-            {
-              "offset": 71,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 72,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 73,
-              "op": "OP_0x73",
-              "opcode": 115
-            },
-            {
-              "offset": 74,
-              "op": "OP_0x68",
-              "opcode": 104
-            },
-            {
-              "offset": 75,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 76,
-              "op": "OP_0x75",
-              "opcode": 117
-            },
-            {
-              "offset": 77,
-              "op": "OP_0x6C",
-              "opcode": 108
-            },
-            {
-              "offset": 78,
-              "op": "OP_0x64",
-              "opcode": 100
-            },
-            {
-              "offset": 79,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 80,
-              "op": "OP_0x67",
-              "opcode": 103
-            },
-            {
-              "offset": 81,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 82,
-              "op": "OP_0x76",
-              "opcode": 118
-            },
-            {
-              "offset": 83,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 84,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 85,
-              "op": "OP_0x68",
-              "opcode": 104
-            },
-            {
-              "offset": 86,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 87,
-              "op": "OP_0x6D",
-              "opcode": 109
-            },
-            {
-              "offset": 88,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 89,
-              "op": "OP_0x6D",
-              "opcode": 109
-            },
-            {
-              "offset": 90,
-              "op": "OP_0x6F",
-              "opcode": 111
-            },
-            {
-              "offset": 91,
-              "op": "OP_0x72",
-              "opcode": 114
-            },
-            {
-              "offset": 92,
-              "op": "OP_0x65",
-              "opcode": 101
-            },
-            {
-              "offset": 93,
-              "op": "OP_0x2E",
-              "opcode": 46
-            },
-            {
-              "offset": 94,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 95,
-              "op": "OP_0x54",
-              "opcode": 84
-            },
-            {
-              "offset": 96,
-              "op": "OP_0x69",
-              "opcode": 105
-            },
-            {
-              "offset": 97,
-              "op": "OP_0x6D",
-              "opcode": 109
-            },
-            {
-              "offset": 98,
-              "op": "OP_0x3A",
-              "opcode": 58
-            },
-            {
-              "offset": 99,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 100,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 101,
-              "op": "OP_0x20",
-              "opcode": 32
-            },
-            {
-              "offset": 102,
-              "op": "OP_0x4F",
-              "opcode": 79
-            },
-            {
-              "offset": 103,
-              "op": "OP_0x4B",
-              "opcode": 75
-            },
-            {
-              "offset": 104,
-              "op": "OP_0x2D",
-              "opcode": 45
-            },
-            {
-              "offset": 105,
-              "op": "END",
-              "opcode": 0
+              "sfx_id": 65,
+              "param": 9
+            },
+            {
+              "offset": 3,
+              "op": "WAIT",
+              "opcode": 2,
+              "frames": 20
+            },
+            {
+              "offset": 5,
+              "op": "MESSAGE",
+              "opcode": 16,
+              "style": 0,
+              "lines": [
+                "Craig:",
+                "  Is it working?",
+                "",
+                "Tim:",
+                "  I don't know.",
+                "",
+                "Colby:",
+                "  Maybe we should give him",
+                "more.",
+                "Tim:",
+                "  OK-"
+              ],
+              "text": "Craig:\n  Is it working?\n\nTim:\n  I don't know.\n\nColby:\n  Maybe we should give him\nmore.\nTim:\n  OK-"
             },
             {
               "offset": 106,
-              "op": "STATE_OP",
+              "op": "PLAY_SFX",
               "opcode": 22,
-              "args": [
-                6,
-                8,
-                22,
-                10,
-                4
-              ]
+              "sfx_id": 6,
+              "param": 8
+            },
+            {
+              "offset": 109,
+              "op": "PLAY_SFX",
+              "opcode": 22,
+              "sfx_id": 10,
+              "param": 4
             },
             {
               "offset": 112,
-              "op": "STATE_OP",
+              "op": "PLAY_SFX",
               "opcode": 22,
-              "args": [
-                18,
-                7,
-                2,
-                5,
-                22
-              ]
+              "sfx_id": 18,
+              "param": 7
             },
             {
-              "offset": 118,
-              "op": "PLAY_BGM",
-              "opcode": 19,
-              "bgm_id": 3
+              "offset": 115,
+              "op": "WAIT",
+              "opcode": 2,
+              "frames": 5
+            },
+            {
+              "offset": 117,
+              "op": "PLAY_SFX",
+              "opcode": 22,
+              "sfx_id": 19,
+              "param": 3
             },
             {
               "offset": 120,
-              "op": "OP_0x5B",
+              "op": "INN_RESTORE",
               "opcode": 91
             },
             {
               "offset": 121,
-              "op": "OP_0x30",
-              "opcode": 48
-            },
-            {
-              "offset": 122,
-              "op": "OP_0x03",
-              "opcode": 3
-            },
-            {
-              "offset": 123,
-              "op": "OP_0x24",
-              "opcode": 36
-            },
-            {
-              "offset": 124,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 125,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 126,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 127,
-              "op": "END",
-              "opcode": 0
-            },
-            {
-              "offset": 128,
-              "op": "END",
-              "opcode": 0
+              "op": "BATTLE",
+              "opcode": 48,
+              "bg_id": 3,
+              "monster_ids": [
+                36
+              ],
+              "monster_names": [
+                "HUDDLE!"
+              ],
+              "no_flee": false
             },
             {
               "offset": 129,
-              "op": "OP_0x03",
-              "opcode": 3
-            },
-            {
-              "offset": 130,
-              "op": "OP_0x4C",
-              "opcode": 76
-            },
-            {
-              "offset": 131,
-              "op": "OP_0x01",
-              "opcode": 1
+              "op": "SET_SWITCH",
+              "opcode": 3,
+              "switch_id": 332,
+              "value": 1
             }
           ],
-          "dialogues": [],
+          "dialogues": [
+            "Craig:\n  Is it working?\n\nTim:\n  I don't know.\n\nColby:\n  Maybe we should give him\nmore.\nTim:\n  OK-"
+          ],
           "bytecode_hex": "164109021410000b43726169673a002020497320697420776f726b696e673f000054696d3a0020204920646f6e2774206b6e6f772e0000436f6c62793a0020204d617962652077652073686f756c6420676976652068696d006d6f72652e0054696d3a0020204f4b2d00160608160a0416120702051613035b3003240000000000034c01"
         }
       ]
@@ -3507,30 +3398,25 @@
           "commands": [
             {
               "offset": 0,
-              "op": "SET_FACING",
+              "op": "SFX_TRIGGER",
               "opcode": 18,
-              "arg": 62
+              "sfx_id": 62
             },
             {
               "offset": 2,
-              "op": "OP_0x54",
-              "opcode": 84
+              "op": "SET_EVENT_GFX",
+              "opcode": 84,
+              "gfx_byte": 1,
+              "facing": 2,
+              "sprite_type": "map_object",
+              "sprite_id": 1,
+              "sprite_file": "obj_01.png"
             },
             {
-              "offset": 3,
-              "op": "OP_0x01",
-              "opcode": 1
-            },
-            {
-              "offset": 4,
-              "op": "WAIT",
-              "opcode": 2,
-              "frames": 18
-            },
-            {
-              "offset": 6,
-              "op": "OP_0x4C",
-              "opcode": 76
+              "offset": 5,
+              "op": "SFX_TRIGGER",
+              "opcode": 18,
+              "sfx_id": 76
             },
             {
               "offset": 7,
@@ -3544,13 +3430,10 @@
             },
             {
               "offset": 34,
-              "op": "OP_0x1A",
-              "opcode": 26
-            },
-            {
-              "offset": 35,
-              "op": "OP_0x32",
-              "opcode": 50
+              "op": "GIVE_ITEM",
+              "opcode": 26,
+              "item_id": 50,
+              "item_name": "Nether Key"
             }
           ],
           "dialogues": [
