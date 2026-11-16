@@ -1,0 +1,1222 @@
+{
+  "bgm_tracks": [
+    {
+      "bgm_id": 1,
+      "hex_id": "0x01",
+      "sound0_indices": {
+        "vh": 104,
+        "vb": 105,
+        "seq": 106
+      },
+      "midi_file": "midi/bgm_01.mid",
+      "bpm": 126.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 9
+    },
+    {
+      "bgm_id": 2,
+      "hex_id": "0x02",
+      "sound0_indices": {
+        "vh": 101,
+        "vb": 102,
+        "seq": 103
+      },
+      "midi_file": "midi/bgm_02.mid",
+      "bpm": 160.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 3,
+      "hex_id": "0x03",
+      "sound0_indices": {
+        "vh": 98,
+        "vb": 99,
+        "seq": 100
+      },
+      "midi_file": "midi/bgm_03.mid",
+      "bpm": 150.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 4,
+      "hex_id": "0x04",
+      "sound0_indices": {
+        "vh": 95,
+        "vb": 96,
+        "seq": 97
+      },
+      "midi_file": "midi/bgm_04.mid",
+      "bpm": 110.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 9
+    },
+    {
+      "bgm_id": 5,
+      "hex_id": "0x05",
+      "sound0_indices": {
+        "vh": 92,
+        "vb": 93,
+        "seq": 94
+      },
+      "midi_file": "midi/bgm_05.mid",
+      "bpm": 110.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 6,
+      "hex_id": "0x06",
+      "sound0_indices": {
+        "vh": 86,
+        "vb": 87,
+        "seq": 88
+      },
+      "midi_file": "midi/bgm_06.mid",
+      "bpm": 90.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 7,
+      "hex_id": "0x07",
+      "sound0_indices": {
+        "vh": 83,
+        "vb": 84,
+        "seq": 85
+      },
+      "midi_file": "midi/bgm_07.mid",
+      "bpm": 100.0,
+      "ppqn": 480,
+      "note_count": 735,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 8,
+      "hex_id": "0x08",
+      "sound0_indices": {
+        "vh": 80,
+        "vb": 81,
+        "seq": 82
+      },
+      "midi_file": "midi/bgm_08.mid",
+      "bpm": 100.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 12
+    },
+    {
+      "bgm_id": 9,
+      "hex_id": "0x09",
+      "sound0_indices": {
+        "vh": 77,
+        "vb": 78,
+        "seq": 79
+      },
+      "midi_file": "midi/bgm_09.mid",
+      "bpm": 110.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 11
+    },
+    {
+      "bgm_id": 10,
+      "hex_id": "0x0A",
+      "sound0_indices": {
+        "vh": 74,
+        "vb": 75,
+        "seq": 76
+      },
+      "midi_file": "midi/bgm_10.mid",
+      "bpm": 90.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 15
+    },
+    {
+      "bgm_id": 11,
+      "hex_id": "0x0B",
+      "sound0_indices": {
+        "vh": 71,
+        "vb": 72,
+        "seq": 73
+      },
+      "midi_file": "midi/bgm_11.mid",
+      "bpm": 90.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 19
+    },
+    {
+      "bgm_id": 12,
+      "hex_id": "0x0C",
+      "sound0_indices": {
+        "vh": 68,
+        "vb": 69,
+        "seq": 70
+      },
+      "midi_file": "midi/bgm_12.mid",
+      "bpm": 66.0,
+      "ppqn": 480,
+      "note_count": 651,
+      "instruments": 7
+    },
+    {
+      "bgm_id": 13,
+      "hex_id": "0x0D",
+      "sound0_indices": {
+        "vh": 65,
+        "vb": 66,
+        "seq": 67
+      },
+      "midi_file": "midi/bgm_13.mid",
+      "bpm": 120.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 14,
+      "hex_id": "0x0E",
+      "sound0_indices": {
+        "vh": 62,
+        "vb": 63,
+        "seq": 64
+      },
+      "midi_file": "midi/bgm_14.mid",
+      "bpm": 90.0,
+      "ppqn": 480,
+      "note_count": 733,
+      "instruments": 7
+    },
+    {
+      "bgm_id": 15,
+      "hex_id": "0x0F",
+      "sound0_indices": {
+        "vh": 59,
+        "vb": 60,
+        "seq": 61
+      },
+      "midi_file": "midi/bgm_15.mid",
+      "bpm": 78.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 6
+    },
+    {
+      "bgm_id": 16,
+      "hex_id": "0x10",
+      "sound0_indices": {
+        "vh": 50,
+        "vb": 51,
+        "seq": 52
+      },
+      "midi_file": "midi/bgm_16.mid",
+      "bpm": 96.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 6
+    },
+    {
+      "bgm_id": 17,
+      "hex_id": "0x11",
+      "sound0_indices": {
+        "vh": 17,
+        "vb": 18,
+        "seq": 19
+      },
+      "midi_file": "midi/bgm_17.mid",
+      "bpm": 150.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 18,
+      "hex_id": "0x12",
+      "sound0_indices": {
+        "vh": 41,
+        "vb": 42,
+        "seq": 43
+      },
+      "midi_file": "midi/bgm_18.mid",
+      "bpm": 110.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 10
+    },
+    {
+      "bgm_id": 19,
+      "hex_id": "0x13",
+      "sound0_indices": {
+        "vh": 23,
+        "vb": 24,
+        "seq": 25
+      },
+      "midi_file": "midi/bgm_19.mid",
+      "bpm": 100.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 8
+    },
+    {
+      "bgm_id": 20,
+      "hex_id": "0x14",
+      "sound0_indices": {
+        "vh": 38,
+        "vb": 39,
+        "seq": 40
+      },
+      "midi_file": "midi/bgm_20.mid",
+      "bpm": 134.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 20
+    },
+    {
+      "bgm_id": 21,
+      "hex_id": "0x15",
+      "sound0_indices": {
+        "vh": 35,
+        "vb": 36,
+        "seq": 37
+      },
+      "midi_file": "midi/bgm_21.mid",
+      "bpm": 78.0,
+      "ppqn": 480,
+      "note_count": 625,
+      "instruments": 8
+    },
+    {
+      "bgm_id": 22,
+      "hex_id": "0x16",
+      "sound0_indices": {
+        "vh": 32,
+        "vb": 33,
+        "seq": 34
+      },
+      "midi_file": "midi/bgm_22.mid",
+      "bpm": 130.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 12
+    },
+    {
+      "bgm_id": 23,
+      "hex_id": "0x17",
+      "sound0_indices": {
+        "vh": 29,
+        "vb": 30,
+        "seq": 31
+      },
+      "midi_file": "midi/bgm_23.mid",
+      "bpm": 78.0,
+      "ppqn": 480,
+      "note_count": 520,
+      "instruments": 6
+    },
+    {
+      "bgm_id": 24,
+      "hex_id": "0x18",
+      "sound0_indices": {
+        "vh": 14,
+        "vb": 15,
+        "seq": 16
+      },
+      "midi_file": "midi/bgm_24.mid",
+      "bpm": 140.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 8
+    },
+    {
+      "bgm_id": 25,
+      "hex_id": "0x19",
+      "sound0_indices": {
+        "vh": 11,
+        "vb": 12,
+        "seq": 13
+      },
+      "midi_file": "midi/bgm_25.mid",
+      "bpm": 114.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 9
+    },
+    {
+      "bgm_id": 26,
+      "hex_id": "0x1A",
+      "sound0_indices": {
+        "vh": 8,
+        "vb": 9,
+        "seq": 10
+      },
+      "midi_file": "midi/bgm_26.mid",
+      "bpm": 136.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 9
+    },
+    {
+      "bgm_id": 27,
+      "hex_id": "0x1B",
+      "sound0_indices": {
+        "vh": 5,
+        "vb": 6,
+        "seq": 7
+      },
+      "midi_file": "midi/bgm_27.mid",
+      "bpm": 78.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 8
+    },
+    {
+      "bgm_id": 28,
+      "hex_id": "0x1C",
+      "sound0_indices": {
+        "vh": 107,
+        "vb": 108,
+        "seq": 109
+      },
+      "midi_file": "midi/bgm_28.mid",
+      "bpm": 60.0,
+      "ppqn": 480,
+      "note_count": 390,
+      "instruments": 5
+    },
+    {
+      "bgm_id": 29,
+      "hex_id": "0x1D",
+      "sound0_indices": {
+        "vh": 89,
+        "vb": 90,
+        "seq": 91
+      },
+      "midi_file": "midi/bgm_29.mid",
+      "bpm": 120.0,
+      "ppqn": 480,
+      "note_count": 679,
+      "instruments": 7
+    },
+    {
+      "bgm_id": 30,
+      "hex_id": "0x1E",
+      "sound0_indices": {
+        "vh": 20,
+        "vb": 21,
+        "seq": 22
+      },
+      "midi_file": "midi/bgm_30.mid",
+      "bpm": 112.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 9
+    },
+    {
+      "bgm_id": 31,
+      "hex_id": "0x1F",
+      "sound0_indices": {
+        "vh": 56,
+        "vb": 57,
+        "seq": 58
+      },
+      "midi_file": "midi/bgm_31.mid",
+      "bpm": 126.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 9
+    },
+    {
+      "bgm_id": 32,
+      "hex_id": "0x20",
+      "sound0_indices": {
+        "vh": 53,
+        "vb": 54,
+        "seq": 55
+      },
+      "midi_file": "midi/bgm_32.mid",
+      "bpm": 106.0,
+      "ppqn": 480,
+      "note_count": 496,
+      "instruments": 6
+    },
+    {
+      "bgm_id": 33,
+      "hex_id": "0x21",
+      "sound0_indices": {
+        "vh": 26,
+        "vb": 27,
+        "seq": 28
+      },
+      "midi_file": "midi/bgm_33.mid",
+      "bpm": 117.0,
+      "ppqn": 480,
+      "note_count": 800,
+      "instruments": 9
+    },
+    {
+      "bgm_id": 34,
+      "hex_id": "0x22",
+      "sound0_indices": {
+        "vh": 47,
+        "vb": 48,
+        "seq": 49
+      },
+      "midi_file": "midi/bgm_34.mid",
+      "bpm": 144.0,
+      "ppqn": 480,
+      "note_count": 485,
+      "instruments": 7
+    },
+    {
+      "bgm_id": 35,
+      "hex_id": "0x23",
+      "sound0_indices": {
+        "vh": 44,
+        "vb": 45,
+        "seq": 46
+      },
+      "midi_file": "midi/bgm_35.mid",
+      "bpm": 120.0,
+      "ppqn": 480,
+      "note_count": 436,
+      "instruments": 4
+    }
+  ],
+  "sfx_samples": [
+    {
+      "sfx_id": 1,
+      "vag_bytes": 2544,
+      "pcm_samples": 4424,
+      "wav_file": "sfx/sfx_001.wav"
+    },
+    {
+      "sfx_id": 2,
+      "vag_bytes": 6816,
+      "pcm_samples": 11928,
+      "wav_file": "sfx/sfx_002.wav"
+    },
+    {
+      "sfx_id": 3,
+      "vag_bytes": 3088,
+      "pcm_samples": 5376,
+      "wav_file": "sfx/sfx_003.wav"
+    },
+    {
+      "sfx_id": 4,
+      "vag_bytes": 624,
+      "pcm_samples": 1064,
+      "wav_file": "sfx/sfx_004.wav"
+    },
+    {
+      "sfx_id": 5,
+      "vag_bytes": 1056,
+      "pcm_samples": 1820,
+      "wav_file": "sfx/sfx_005.wav"
+    },
+    {
+      "sfx_id": 6,
+      "vag_bytes": 7392,
+      "pcm_samples": 12908,
+      "wav_file": "sfx/sfx_006.wav"
+    },
+    {
+      "sfx_id": 7,
+      "vag_bytes": 3520,
+      "pcm_samples": 6160,
+      "wav_file": "sfx/sfx_007.wav"
+    },
+    {
+      "sfx_id": 8,
+      "vag_bytes": 1552,
+      "pcm_samples": 2688,
+      "wav_file": "sfx/sfx_008.wav"
+    },
+    {
+      "sfx_id": 9,
+      "vag_bytes": 3664,
+      "pcm_samples": 6384,
+      "wav_file": "sfx/sfx_009.wav"
+    },
+    {
+      "sfx_id": 10,
+      "vag_bytes": 2144,
+      "pcm_samples": 3724,
+      "wav_file": "sfx/sfx_010.wav"
+    },
+    {
+      "sfx_id": 11,
+      "vag_bytes": 2448,
+      "pcm_samples": 4284,
+      "wav_file": "sfx/sfx_011.wav"
+    },
+    {
+      "sfx_id": 12,
+      "vag_bytes": 1456,
+      "pcm_samples": 2548,
+      "wav_file": "sfx/sfx_012.wav"
+    },
+    {
+      "sfx_id": 13,
+      "vag_bytes": 640,
+      "pcm_samples": 1120,
+      "wav_file": "sfx/sfx_013.wav"
+    },
+    {
+      "sfx_id": 14,
+      "vag_bytes": 352,
+      "pcm_samples": 616,
+      "wav_file": "sfx/sfx_014.wav"
+    },
+    {
+      "sfx_id": 15,
+      "vag_bytes": 3312,
+      "pcm_samples": 5796,
+      "wav_file": "sfx/sfx_015.wav"
+    },
+    {
+      "sfx_id": 16,
+      "vag_bytes": 1168,
+      "pcm_samples": 2044,
+      "wav_file": "sfx/sfx_016.wav"
+    },
+    {
+      "sfx_id": 17,
+      "vag_bytes": 1344,
+      "pcm_samples": 2352,
+      "wav_file": "sfx/sfx_017.wav"
+    },
+    {
+      "sfx_id": 18,
+      "vag_bytes": 656,
+      "pcm_samples": 1148,
+      "wav_file": "sfx/sfx_018.wav"
+    },
+    {
+      "sfx_id": 19,
+      "vag_bytes": 1120,
+      "pcm_samples": 1960,
+      "wav_file": "sfx/sfx_019.wav"
+    },
+    {
+      "sfx_id": 20,
+      "vag_bytes": 1824,
+      "pcm_samples": 3192,
+      "wav_file": "sfx/sfx_020.wav"
+    },
+    {
+      "sfx_id": 21,
+      "vag_bytes": 1376,
+      "pcm_samples": 2408,
+      "wav_file": "sfx/sfx_021.wav"
+    },
+    {
+      "sfx_id": 22,
+      "vag_bytes": 5008,
+      "pcm_samples": 8764,
+      "wav_file": "sfx/sfx_022.wav"
+    },
+    {
+      "sfx_id": 23,
+      "vag_bytes": 976,
+      "pcm_samples": 1708,
+      "wav_file": "sfx/sfx_023.wav"
+    },
+    {
+      "sfx_id": 24,
+      "vag_bytes": 704,
+      "pcm_samples": 1232,
+      "wav_file": "sfx/sfx_024.wav"
+    },
+    {
+      "sfx_id": 25,
+      "vag_bytes": 864,
+      "pcm_samples": 1512,
+      "wav_file": "sfx/sfx_025.wav"
+    },
+    {
+      "sfx_id": 26,
+      "vag_bytes": 896,
+      "pcm_samples": 1568,
+      "wav_file": "sfx/sfx_026.wav"
+    },
+    {
+      "sfx_id": 27,
+      "vag_bytes": 1552,
+      "pcm_samples": 2716,
+      "wav_file": "sfx/sfx_027.wav"
+    },
+    {
+      "sfx_id": 28,
+      "vag_bytes": 1024,
+      "pcm_samples": 1792,
+      "wav_file": "sfx/sfx_028.wav"
+    },
+    {
+      "sfx_id": 29,
+      "vag_bytes": 208,
+      "pcm_samples": 364,
+      "wav_file": "sfx/sfx_029.wav"
+    },
+    {
+      "sfx_id": 30,
+      "vag_bytes": 848,
+      "pcm_samples": 1484,
+      "wav_file": "sfx/sfx_030.wav"
+    },
+    {
+      "sfx_id": 31,
+      "vag_bytes": 816,
+      "pcm_samples": 1428,
+      "wav_file": "sfx/sfx_031.wav"
+    },
+    {
+      "sfx_id": 32,
+      "vag_bytes": 912,
+      "pcm_samples": 1596,
+      "wav_file": "sfx/sfx_032.wav"
+    },
+    {
+      "sfx_id": 33,
+      "vag_bytes": 576,
+      "pcm_samples": 1008,
+      "wav_file": "sfx/sfx_033.wav"
+    },
+    {
+      "sfx_id": 34,
+      "vag_bytes": 1168,
+      "pcm_samples": 2044,
+      "wav_file": "sfx/sfx_034.wav"
+    },
+    {
+      "sfx_id": 35,
+      "vag_bytes": 1040,
+      "pcm_samples": 1820,
+      "wav_file": "sfx/sfx_035.wav"
+    },
+    {
+      "sfx_id": 36,
+      "vag_bytes": 736,
+      "pcm_samples": 1288,
+      "wav_file": "sfx/sfx_036.wav"
+    },
+    {
+      "sfx_id": 37,
+      "vag_bytes": 784,
+      "pcm_samples": 1372,
+      "wav_file": "sfx/sfx_037.wav"
+    },
+    {
+      "sfx_id": 38,
+      "vag_bytes": 624,
+      "pcm_samples": 1092,
+      "wav_file": "sfx/sfx_038.wav"
+    },
+    {
+      "sfx_id": 39,
+      "vag_bytes": 1040,
+      "pcm_samples": 1820,
+      "wav_file": "sfx/sfx_039.wav"
+    },
+    {
+      "sfx_id": 40,
+      "vag_bytes": 1296,
+      "pcm_samples": 2268,
+      "wav_file": "sfx/sfx_040.wav"
+    },
+    {
+      "sfx_id": 41,
+      "vag_bytes": 1424,
+      "pcm_samples": 2492,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 42,
+      "vag_bytes": 1248,
+      "pcm_samples": 2184,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 43,
+      "vag_bytes": 1408,
+      "pcm_samples": 2464,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 44,
+      "vag_bytes": 1104,
+      "pcm_samples": 1932,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 45,
+      "vag_bytes": 1328,
+      "pcm_samples": 2324,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 46,
+      "vag_bytes": 1328,
+      "pcm_samples": 2324,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 47,
+      "vag_bytes": 2976,
+      "pcm_samples": 5208,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 48,
+      "vag_bytes": 2336,
+      "pcm_samples": 4088,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 49,
+      "vag_bytes": 1744,
+      "pcm_samples": 3052,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 50,
+      "vag_bytes": 2192,
+      "pcm_samples": 3836,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 51,
+      "vag_bytes": 608,
+      "pcm_samples": 1064,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 52,
+      "vag_bytes": 1312,
+      "pcm_samples": 2296,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 53,
+      "vag_bytes": 10336,
+      "pcm_samples": 18088,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 54,
+      "vag_bytes": 5344,
+      "pcm_samples": 9352,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 55,
+      "vag_bytes": 1920,
+      "pcm_samples": 3360,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 56,
+      "vag_bytes": 5920,
+      "pcm_samples": 10360,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 57,
+      "vag_bytes": 1904,
+      "pcm_samples": 3332,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 58,
+      "vag_bytes": 1648,
+      "pcm_samples": 2884,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 59,
+      "vag_bytes": 6016,
+      "pcm_samples": 10528,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 60,
+      "vag_bytes": 1824,
+      "pcm_samples": 3192,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 61,
+      "vag_bytes": 5952,
+      "pcm_samples": 10416,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 62,
+      "vag_bytes": 1840,
+      "pcm_samples": 3220,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 63,
+      "vag_bytes": 1392,
+      "pcm_samples": 2436,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 64,
+      "vag_bytes": 5280,
+      "pcm_samples": 9240,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 65,
+      "vag_bytes": 1072,
+      "pcm_samples": 1876,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 66,
+      "vag_bytes": 1120,
+      "pcm_samples": 1960,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 67,
+      "vag_bytes": 1920,
+      "pcm_samples": 3360,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 68,
+      "vag_bytes": 1024,
+      "pcm_samples": 1792,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 69,
+      "vag_bytes": 944,
+      "pcm_samples": 1652,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 70,
+      "vag_bytes": 1808,
+      "pcm_samples": 3164,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 71,
+      "vag_bytes": 1488,
+      "pcm_samples": 2604,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 72,
+      "vag_bytes": 768,
+      "pcm_samples": 1344,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 73,
+      "vag_bytes": 4224,
+      "pcm_samples": 7392,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 74,
+      "vag_bytes": 752,
+      "pcm_samples": 1316,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 75,
+      "vag_bytes": 944,
+      "pcm_samples": 1652,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 76,
+      "vag_bytes": 864,
+      "pcm_samples": 1512,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 77,
+      "vag_bytes": 1648,
+      "pcm_samples": 2884,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 78,
+      "vag_bytes": 1088,
+      "pcm_samples": 1904,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 79,
+      "vag_bytes": 1248,
+      "pcm_samples": 2184,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 80,
+      "vag_bytes": 3120,
+      "pcm_samples": 5460,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 81,
+      "vag_bytes": 1840,
+      "pcm_samples": 3220,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 82,
+      "vag_bytes": 1552,
+      "pcm_samples": 2716,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 83,
+      "vag_bytes": 6096,
+      "pcm_samples": 10668,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 84,
+      "vag_bytes": 784,
+      "pcm_samples": 1372,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 85,
+      "vag_bytes": 656,
+      "pcm_samples": 1148,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 86,
+      "vag_bytes": 928,
+      "pcm_samples": 1624,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 87,
+      "vag_bytes": 672,
+      "pcm_samples": 1176,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 88,
+      "vag_bytes": 3392,
+      "pcm_samples": 5936,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 89,
+      "vag_bytes": 5744,
+      "pcm_samples": 10052,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 90,
+      "vag_bytes": 2304,
+      "pcm_samples": 4032,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 91,
+      "vag_bytes": 352,
+      "pcm_samples": 616,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 92,
+      "vag_bytes": 8320,
+      "pcm_samples": 14560,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 93,
+      "vag_bytes": 256,
+      "pcm_samples": 448,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 94,
+      "vag_bytes": 6304,
+      "pcm_samples": 11032,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 95,
+      "vag_bytes": 1376,
+      "pcm_samples": 2408,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 96,
+      "vag_bytes": 3760,
+      "pcm_samples": 6580,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 97,
+      "vag_bytes": 3952,
+      "pcm_samples": 6916,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 98,
+      "vag_bytes": 8336,
+      "pcm_samples": 14588,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 99,
+      "vag_bytes": 1344,
+      "pcm_samples": 2352,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 100,
+      "vag_bytes": 2928,
+      "pcm_samples": 5124,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 101,
+      "vag_bytes": 1936,
+      "pcm_samples": 3388,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 102,
+      "vag_bytes": 1776,
+      "pcm_samples": 3108,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 103,
+      "vag_bytes": 816,
+      "pcm_samples": 1428,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 104,
+      "vag_bytes": 992,
+      "pcm_samples": 1736,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 105,
+      "vag_bytes": 720,
+      "pcm_samples": 1260,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 106,
+      "vag_bytes": 4576,
+      "pcm_samples": 8008,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 107,
+      "vag_bytes": 672,
+      "pcm_samples": 1148,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 108,
+      "vag_bytes": 1424,
+      "pcm_samples": 2464,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 109,
+      "vag_bytes": 1472,
+      "pcm_samples": 2548,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 110,
+      "vag_bytes": 1952,
+      "pcm_samples": 3388,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 111,
+      "vag_bytes": 2688,
+      "pcm_samples": 4676,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 112,
+      "vag_bytes": 2080,
+      "pcm_samples": 3612,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 113,
+      "vag_bytes": 3104,
+      "pcm_samples": 5404,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 114,
+      "vag_bytes": 2000,
+      "pcm_samples": 3472,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 115,
+      "vag_bytes": 1616,
+      "pcm_samples": 2800,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 116,
+      "vag_bytes": 1104,
+      "pcm_samples": 1904,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 117,
+      "vag_bytes": 736,
+      "pcm_samples": 1260,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 118,
+      "vag_bytes": 832,
+      "pcm_samples": 1456,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 119,
+      "vag_bytes": 1104,
+      "pcm_samples": 1904,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 120,
+      "vag_bytes": 3200,
+      "pcm_samples": 5572,
+      "wav_file": null
+    },
+    {
+      "sfx_id": 121,
+      "vag_bytes": 528,
+      "pcm_samples": 896,
+      "wav_file": null
+    }
+  ]
+}

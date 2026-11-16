@@ -1,0 +1,1687 @@
+{
+  "custom_characters": {
+    "69": {
+      "sprite_id": 69,
+      "name": "Tim",
+      "file": "char_custom_45_Tim.png",
+      "width": 72,
+      "height": 96
+    },
+    "70": {
+      "sprite_id": 70,
+      "name": "James",
+      "file": "char_custom_46_James.png",
+      "width": 72,
+      "height": 96
+    },
+    "71": {
+      "sprite_id": 71,
+      "name": "Vend",
+      "file": "char_custom_47_Vend.png",
+      "width": 72,
+      "height": 96
+    },
+    "72": {
+      "sprite_id": 72,
+      "name": "740",
+      "file": "char_custom_48_740.png",
+      "width": 72,
+      "height": 96
+    },
+    "73": {
+      "sprite_id": 73,
+      "name": "Jim",
+      "file": "char_custom_49_Jim.png",
+      "width": 72,
+      "height": 96
+    },
+    "74": {
+      "sprite_id": 74,
+      "name": "Colby",
+      "file": "char_custom_4A_Colby.png",
+      "width": 72,
+      "height": 96
+    },
+    "75": {
+      "sprite_id": 75,
+      "name": "Craig",
+      "file": "char_custom_4B_Craig.png",
+      "width": 72,
+      "height": 96
+    },
+    "76": {
+      "sprite_id": 76,
+      "name": "Cart",
+      "file": "char_custom_4C_Cart.png",
+      "width": 72,
+      "height": 96
+    },
+    "77": {
+      "sprite_id": 77,
+      "name": "840",
+      "file": "char_custom_4D_840.png",
+      "width": 72,
+      "height": 96
+    }
+  },
+  "builtin_characters": {
+    "1": {
+      "sprite_id": 1,
+      "file": "char_builtin_01.png",
+      "width": 72,
+      "height": 96
+    },
+    "2": {
+      "sprite_id": 2,
+      "file": "char_builtin_02.png",
+      "width": 72,
+      "height": 96
+    },
+    "3": {
+      "sprite_id": 3,
+      "file": "char_builtin_03.png",
+      "width": 72,
+      "height": 96
+    },
+    "4": {
+      "sprite_id": 4,
+      "file": "char_builtin_04.png",
+      "width": 72,
+      "height": 96
+    },
+    "5": {
+      "sprite_id": 5,
+      "file": "char_builtin_05.png",
+      "width": 72,
+      "height": 96
+    },
+    "6": {
+      "sprite_id": 6,
+      "file": "char_builtin_06.png",
+      "width": 72,
+      "height": 96
+    },
+    "7": {
+      "sprite_id": 7,
+      "file": "char_builtin_07.png",
+      "width": 72,
+      "height": 96
+    },
+    "8": {
+      "sprite_id": 8,
+      "file": "char_builtin_08.png",
+      "width": 72,
+      "height": 96
+    },
+    "9": {
+      "sprite_id": 9,
+      "file": "char_builtin_09.png",
+      "width": 72,
+      "height": 96
+    },
+    "10": {
+      "sprite_id": 10,
+      "file": "char_builtin_0A.png",
+      "width": 72,
+      "height": 96
+    },
+    "11": {
+      "sprite_id": 11,
+      "file": "char_builtin_0B.png",
+      "width": 72,
+      "height": 96
+    },
+    "12": {
+      "sprite_id": 12,
+      "file": "char_builtin_0C.png",
+      "width": 72,
+      "height": 96
+    },
+    "13": {
+      "sprite_id": 13,
+      "file": "char_builtin_0D.png",
+      "width": 72,
+      "height": 96
+    },
+    "14": {
+      "sprite_id": 14,
+      "file": "char_builtin_0E.png",
+      "width": 72,
+      "height": 96
+    },
+    "15": {
+      "sprite_id": 15,
+      "file": "char_builtin_0F.png",
+      "width": 72,
+      "height": 96
+    },
+    "16": {
+      "sprite_id": 16,
+      "file": "char_builtin_10.png",
+      "width": 72,
+      "height": 96
+    },
+    "17": {
+      "sprite_id": 17,
+      "file": "char_builtin_11.png",
+      "width": 72,
+      "height": 96
+    },
+    "18": {
+      "sprite_id": 18,
+      "file": "char_builtin_12.png",
+      "width": 72,
+      "height": 96
+    },
+    "19": {
+      "sprite_id": 19,
+      "file": "char_builtin_13.png",
+      "width": 72,
+      "height": 96
+    },
+    "20": {
+      "sprite_id": 20,
+      "file": "char_builtin_14.png",
+      "width": 72,
+      "height": 96
+    },
+    "21": {
+      "sprite_id": 21,
+      "file": "char_builtin_15.png",
+      "width": 72,
+      "height": 96
+    },
+    "22": {
+      "sprite_id": 22,
+      "file": "char_builtin_16.png",
+      "width": 72,
+      "height": 96
+    },
+    "23": {
+      "sprite_id": 23,
+      "file": "char_builtin_17.png",
+      "width": 72,
+      "height": 96
+    },
+    "24": {
+      "sprite_id": 24,
+      "file": "char_builtin_18.png",
+      "width": 72,
+      "height": 96
+    },
+    "25": {
+      "sprite_id": 25,
+      "file": "char_builtin_19.png",
+      "width": 72,
+      "height": 96
+    },
+    "26": {
+      "sprite_id": 26,
+      "file": "char_builtin_1A.png",
+      "width": 72,
+      "height": 96
+    },
+    "27": {
+      "sprite_id": 27,
+      "file": "char_builtin_1B.png",
+      "width": 72,
+      "height": 96
+    },
+    "28": {
+      "sprite_id": 28,
+      "file": "char_builtin_1C.png",
+      "width": 72,
+      "height": 96
+    },
+    "29": {
+      "sprite_id": 29,
+      "file": "char_builtin_1D.png",
+      "width": 72,
+      "height": 96
+    },
+    "30": {
+      "sprite_id": 30,
+      "file": "char_builtin_1E.png",
+      "width": 72,
+      "height": 96
+    },
+    "31": {
+      "sprite_id": 31,
+      "file": "char_builtin_1F.png",
+      "width": 72,
+      "height": 96
+    },
+    "32": {
+      "sprite_id": 32,
+      "file": "char_builtin_20.png",
+      "width": 72,
+      "height": 96
+    },
+    "33": {
+      "sprite_id": 33,
+      "file": "char_builtin_21.png",
+      "width": 72,
+      "height": 96
+    },
+    "34": {
+      "sprite_id": 34,
+      "file": "char_builtin_22.png",
+      "width": 72,
+      "height": 96
+    },
+    "35": {
+      "sprite_id": 35,
+      "file": "char_builtin_23.png",
+      "width": 72,
+      "height": 96
+    },
+    "36": {
+      "sprite_id": 36,
+      "file": "char_builtin_24.png",
+      "width": 72,
+      "height": 96
+    },
+    "37": {
+      "sprite_id": 37,
+      "file": "char_builtin_25.png",
+      "width": 72,
+      "height": 96
+    },
+    "38": {
+      "sprite_id": 38,
+      "file": "char_builtin_26.png",
+      "width": 72,
+      "height": 96
+    },
+    "39": {
+      "sprite_id": 39,
+      "file": "char_builtin_27.png",
+      "width": 72,
+      "height": 96
+    },
+    "40": {
+      "sprite_id": 40,
+      "file": "char_builtin_28.png",
+      "width": 72,
+      "height": 96
+    },
+    "41": {
+      "sprite_id": 41,
+      "file": "char_builtin_29.png",
+      "width": 72,
+      "height": 96
+    },
+    "42": {
+      "sprite_id": 42,
+      "file": "char_builtin_2A.png",
+      "width": 72,
+      "height": 96
+    },
+    "43": {
+      "sprite_id": 43,
+      "file": "char_builtin_2B.png",
+      "width": 72,
+      "height": 96
+    },
+    "44": {
+      "sprite_id": 44,
+      "file": "char_builtin_2C.png",
+      "width": 72,
+      "height": 96
+    },
+    "45": {
+      "sprite_id": 45,
+      "file": "char_builtin_2D.png",
+      "width": 72,
+      "height": 96
+    },
+    "46": {
+      "sprite_id": 46,
+      "file": "char_builtin_2E.png",
+      "width": 72,
+      "height": 96
+    },
+    "47": {
+      "sprite_id": 47,
+      "file": "char_builtin_2F.png",
+      "width": 72,
+      "height": 96
+    },
+    "48": {
+      "sprite_id": 48,
+      "file": "char_builtin_30.png",
+      "width": 72,
+      "height": 96
+    },
+    "49": {
+      "sprite_id": 49,
+      "file": "char_builtin_31.png",
+      "width": 72,
+      "height": 96
+    },
+    "50": {
+      "sprite_id": 50,
+      "file": "char_builtin_32.png",
+      "width": 72,
+      "height": 96
+    },
+    "51": {
+      "sprite_id": 51,
+      "file": "char_builtin_33.png",
+      "width": 72,
+      "height": 96
+    },
+    "52": {
+      "sprite_id": 52,
+      "file": "char_builtin_34.png",
+      "width": 72,
+      "height": 96
+    },
+    "53": {
+      "sprite_id": 53,
+      "file": "char_builtin_35.png",
+      "width": 72,
+      "height": 96
+    },
+    "54": {
+      "sprite_id": 54,
+      "file": "char_builtin_36.png",
+      "width": 72,
+      "height": 96
+    },
+    "55": {
+      "sprite_id": 55,
+      "file": "char_builtin_37.png",
+      "width": 72,
+      "height": 96
+    },
+    "56": {
+      "sprite_id": 56,
+      "file": "char_builtin_38.png",
+      "width": 72,
+      "height": 96
+    },
+    "57": {
+      "sprite_id": 57,
+      "file": "char_builtin_39.png",
+      "width": 72,
+      "height": 96
+    },
+    "58": {
+      "sprite_id": 58,
+      "file": "char_builtin_3A.png",
+      "width": 72,
+      "height": 96
+    },
+    "59": {
+      "sprite_id": 59,
+      "file": "char_builtin_3B.png",
+      "width": 72,
+      "height": 96
+    },
+    "60": {
+      "sprite_id": 60,
+      "file": "char_builtin_3C.png",
+      "width": 72,
+      "height": 96
+    },
+    "61": {
+      "sprite_id": 61,
+      "file": "char_builtin_3D.png",
+      "width": 72,
+      "height": 96
+    },
+    "62": {
+      "sprite_id": 62,
+      "file": "char_builtin_3E.png",
+      "width": 72,
+      "height": 96
+    },
+    "63": {
+      "sprite_id": 63,
+      "file": "char_builtin_3F.png",
+      "width": 72,
+      "height": 96
+    },
+    "64": {
+      "sprite_id": 64,
+      "file": "char_builtin_40.png",
+      "width": 72,
+      "height": 96
+    },
+    "65": {
+      "sprite_id": 65,
+      "file": "char_builtin_41.png",
+      "width": 72,
+      "height": 96
+    },
+    "66": {
+      "sprite_id": 66,
+      "file": "char_builtin_42.png",
+      "width": 72,
+      "height": 96
+    },
+    "67": {
+      "sprite_id": 67,
+      "file": "char_builtin_43.png",
+      "width": 72,
+      "height": 96
+    },
+    "68": {
+      "sprite_id": 68,
+      "file": "char_builtin_44.png",
+      "width": 72,
+      "height": 96
+    }
+  },
+  "map_objects": {
+    "0": {
+      "sprite_id": 0,
+      "frames": [
+        1
+      ],
+      "file": "obj_00.png",
+      "width": 24,
+      "height": 24
+    },
+    "1": {
+      "sprite_id": 1,
+      "frames": [
+        2
+      ],
+      "file": "obj_01.png",
+      "width": 24,
+      "height": 24
+    },
+    "2": {
+      "sprite_id": 2,
+      "frames": [
+        3
+      ],
+      "file": "obj_02.png",
+      "width": 24,
+      "height": 24
+    },
+    "3": {
+      "sprite_id": 3,
+      "frames": [
+        4
+      ],
+      "file": "obj_03.png",
+      "width": 24,
+      "height": 24
+    },
+    "4": {
+      "sprite_id": 4,
+      "frames": [
+        5
+      ],
+      "file": "obj_04.png",
+      "width": 24,
+      "height": 24
+    },
+    "5": {
+      "sprite_id": 5,
+      "frames": [
+        6
+      ],
+      "file": "obj_05.png",
+      "width": 24,
+      "height": 24
+    },
+    "6": {
+      "sprite_id": 6,
+      "frames": [
+        7
+      ],
+      "file": "obj_06.png",
+      "width": 24,
+      "height": 24
+    },
+    "7": {
+      "sprite_id": 7,
+      "frames": [
+        8
+      ],
+      "file": "obj_07.png",
+      "width": 24,
+      "height": 24
+    },
+    "8": {
+      "sprite_id": 8,
+      "frames": [
+        9
+      ],
+      "file": "obj_08.png",
+      "width": 24,
+      "height": 24
+    },
+    "9": {
+      "sprite_id": 9,
+      "frames": [
+        10
+      ],
+      "file": "obj_09.png",
+      "width": 24,
+      "height": 24
+    },
+    "10": {
+      "sprite_id": 10,
+      "frames": [
+        11
+      ],
+      "file": "obj_0A.png",
+      "width": 24,
+      "height": 24
+    },
+    "11": {
+      "sprite_id": 11,
+      "frames": [
+        12
+      ],
+      "file": "obj_0B.png",
+      "width": 24,
+      "height": 24
+    },
+    "12": {
+      "sprite_id": 12,
+      "frames": [
+        13
+      ],
+      "file": "obj_0C.png",
+      "width": 24,
+      "height": 24
+    },
+    "13": {
+      "sprite_id": 13,
+      "frames": [
+        14
+      ],
+      "file": "obj_0D.png",
+      "width": 24,
+      "height": 24
+    },
+    "14": {
+      "sprite_id": 14,
+      "frames": [
+        15
+      ],
+      "file": "obj_0E.png",
+      "width": 24,
+      "height": 24
+    },
+    "15": {
+      "sprite_id": 15,
+      "frames": [
+        16
+      ],
+      "file": "obj_0F.png",
+      "width": 24,
+      "height": 24
+    },
+    "16": {
+      "sprite_id": 16,
+      "frames": [
+        17
+      ],
+      "file": "obj_10.png",
+      "width": 24,
+      "height": 24
+    },
+    "17": {
+      "sprite_id": 17,
+      "frames": [
+        18
+      ],
+      "file": "obj_11.png",
+      "width": 24,
+      "height": 24
+    },
+    "18": {
+      "sprite_id": 18,
+      "frames": [
+        19
+      ],
+      "file": "obj_12.png",
+      "width": 24,
+      "height": 24
+    },
+    "19": {
+      "sprite_id": 19,
+      "frames": [
+        20
+      ],
+      "file": "obj_13.png",
+      "width": 24,
+      "height": 24
+    },
+    "20": {
+      "sprite_id": 20,
+      "frames": [
+        21
+      ],
+      "file": "obj_14.png",
+      "width": 24,
+      "height": 24
+    },
+    "21": {
+      "sprite_id": 21,
+      "frames": [
+        22
+      ],
+      "file": "obj_15.png",
+      "width": 24,
+      "height": 24
+    },
+    "22": {
+      "sprite_id": 22,
+      "frames": [
+        23
+      ],
+      "file": "obj_16.png",
+      "width": 24,
+      "height": 24
+    },
+    "23": {
+      "sprite_id": 23,
+      "frames": [
+        24
+      ],
+      "file": "obj_17.png",
+      "width": 24,
+      "height": 24
+    },
+    "24": {
+      "sprite_id": 24,
+      "frames": [
+        25
+      ],
+      "file": "obj_18.png",
+      "width": 24,
+      "height": 24
+    },
+    "25": {
+      "sprite_id": 25,
+      "frames": [
+        26
+      ],
+      "file": "obj_19.png",
+      "width": 24,
+      "height": 24
+    },
+    "26": {
+      "sprite_id": 26,
+      "frames": [
+        27
+      ],
+      "file": "obj_1A.png",
+      "width": 24,
+      "height": 24
+    },
+    "27": {
+      "sprite_id": 27,
+      "frames": [
+        28
+      ],
+      "file": "obj_1B.png",
+      "width": 24,
+      "height": 24
+    },
+    "28": {
+      "sprite_id": 28,
+      "frames": [
+        29
+      ],
+      "file": "obj_1C.png",
+      "width": 24,
+      "height": 24
+    },
+    "29": {
+      "sprite_id": 29,
+      "frames": [
+        30
+      ],
+      "file": "obj_1D.png",
+      "width": 24,
+      "height": 24
+    },
+    "30": {
+      "sprite_id": 30,
+      "frames": [
+        31
+      ],
+      "file": "obj_1E.png",
+      "width": 24,
+      "height": 24
+    },
+    "31": {
+      "sprite_id": 31,
+      "frames": [
+        32
+      ],
+      "file": "obj_1F.png",
+      "width": 24,
+      "height": 24
+    },
+    "32": {
+      "sprite_id": 32,
+      "frames": [
+        33
+      ],
+      "file": "obj_20.png",
+      "width": 24,
+      "height": 24
+    },
+    "33": {
+      "sprite_id": 33,
+      "frames": [
+        34
+      ],
+      "file": "obj_21.png",
+      "width": 24,
+      "height": 24
+    },
+    "34": {
+      "sprite_id": 34,
+      "frames": [
+        35
+      ],
+      "file": "obj_22.png",
+      "width": 24,
+      "height": 24
+    },
+    "35": {
+      "sprite_id": 35,
+      "frames": [
+        36
+      ],
+      "file": "obj_23.png",
+      "width": 24,
+      "height": 24
+    },
+    "36": {
+      "sprite_id": 36,
+      "frames": [
+        37
+      ],
+      "file": "obj_24.png",
+      "width": 24,
+      "height": 24
+    },
+    "37": {
+      "sprite_id": 37,
+      "frames": [
+        38
+      ],
+      "file": "obj_25.png",
+      "width": 24,
+      "height": 24
+    },
+    "38": {
+      "sprite_id": 38,
+      "frames": [
+        39
+      ],
+      "file": "obj_26.png",
+      "width": 24,
+      "height": 24
+    },
+    "39": {
+      "sprite_id": 39,
+      "frames": [
+        40
+      ],
+      "file": "obj_27.png",
+      "width": 24,
+      "height": 24
+    },
+    "40": {
+      "sprite_id": 40,
+      "frames": [
+        41
+      ],
+      "file": "obj_28.png",
+      "width": 24,
+      "height": 24
+    },
+    "41": {
+      "sprite_id": 41,
+      "frames": [
+        42
+      ],
+      "file": "obj_29.png",
+      "width": 24,
+      "height": 24
+    },
+    "42": {
+      "sprite_id": 42,
+      "frames": [
+        43
+      ],
+      "file": "obj_2A.png",
+      "width": 24,
+      "height": 24
+    },
+    "43": {
+      "sprite_id": 43,
+      "frames": [
+        44
+      ],
+      "file": "obj_2B.png",
+      "width": 24,
+      "height": 24
+    },
+    "44": {
+      "sprite_id": 44,
+      "frames": [
+        45
+      ],
+      "file": "obj_2C.png",
+      "width": 24,
+      "height": 24
+    },
+    "45": {
+      "sprite_id": 45,
+      "frames": [
+        46
+      ],
+      "file": "obj_2D.png",
+      "width": 24,
+      "height": 24
+    },
+    "46": {
+      "sprite_id": 46,
+      "frames": [
+        47
+      ],
+      "file": "obj_2E.png",
+      "width": 24,
+      "height": 24
+    },
+    "47": {
+      "sprite_id": 47,
+      "frames": [
+        48
+      ],
+      "file": "obj_2F.png",
+      "width": 24,
+      "height": 24
+    },
+    "48": {
+      "sprite_id": 48,
+      "frames": [
+        49
+      ],
+      "file": "obj_30.png",
+      "width": 24,
+      "height": 24
+    },
+    "49": {
+      "sprite_id": 49,
+      "frames": [
+        50
+      ],
+      "file": "obj_31.png",
+      "width": 24,
+      "height": 24
+    },
+    "50": {
+      "sprite_id": 50,
+      "frames": [
+        51
+      ],
+      "file": "obj_32.png",
+      "width": 24,
+      "height": 24
+    },
+    "51": {
+      "sprite_id": 51,
+      "frames": [
+        52
+      ],
+      "file": "obj_33.png",
+      "width": 24,
+      "height": 24
+    },
+    "52": {
+      "sprite_id": 52,
+      "frames": [
+        53
+      ],
+      "file": "obj_34.png",
+      "width": 24,
+      "height": 24
+    },
+    "53": {
+      "sprite_id": 53,
+      "frames": [
+        54
+      ],
+      "file": "obj_35.png",
+      "width": 24,
+      "height": 24
+    },
+    "54": {
+      "sprite_id": 54,
+      "frames": [
+        55
+      ],
+      "file": "obj_36.png",
+      "width": 24,
+      "height": 24
+    },
+    "55": {
+      "sprite_id": 55,
+      "frames": [
+        56
+      ],
+      "file": "obj_37.png",
+      "width": 24,
+      "height": 24
+    },
+    "56": {
+      "sprite_id": 56,
+      "frames": [
+        57
+      ],
+      "file": "obj_38.png",
+      "width": 24,
+      "height": 24
+    },
+    "57": {
+      "sprite_id": 57,
+      "frames": [
+        58
+      ],
+      "file": "obj_39.png",
+      "width": 24,
+      "height": 24
+    },
+    "58": {
+      "sprite_id": 58,
+      "frames": [
+        59
+      ],
+      "file": "obj_3A.png",
+      "width": 24,
+      "height": 24
+    },
+    "59": {
+      "sprite_id": 59,
+      "frames": [
+        60
+      ],
+      "file": "obj_3B.png",
+      "width": 24,
+      "height": 24
+    },
+    "60": {
+      "sprite_id": 60,
+      "frames": [
+        61
+      ],
+      "file": "obj_3C.png",
+      "width": 24,
+      "height": 24
+    },
+    "61": {
+      "sprite_id": 61,
+      "frames": [
+        62
+      ],
+      "file": "obj_3D.png",
+      "width": 24,
+      "height": 24
+    },
+    "62": {
+      "sprite_id": 62,
+      "frames": [
+        63
+      ],
+      "file": "obj_3E.png",
+      "width": 24,
+      "height": 24
+    },
+    "63": {
+      "sprite_id": 63,
+      "frames": [
+        64
+      ],
+      "file": "obj_3F.png",
+      "width": 24,
+      "height": 24
+    },
+    "64": {
+      "sprite_id": 64,
+      "frames": [
+        65
+      ],
+      "file": "obj_40.png",
+      "width": 24,
+      "height": 24
+    },
+    "65": {
+      "sprite_id": 65,
+      "frames": [
+        66
+      ],
+      "file": "obj_41.png",
+      "width": 24,
+      "height": 24
+    },
+    "66": {
+      "sprite_id": 66,
+      "frames": [
+        67
+      ],
+      "file": "obj_42.png",
+      "width": 24,
+      "height": 24
+    },
+    "67": {
+      "sprite_id": 67,
+      "frames": [
+        68
+      ],
+      "file": "obj_43.png",
+      "width": 24,
+      "height": 24
+    },
+    "68": {
+      "sprite_id": 68,
+      "frames": [
+        69
+      ],
+      "file": "obj_44.png",
+      "width": 24,
+      "height": 24
+    },
+    "69": {
+      "sprite_id": 69,
+      "frames": [
+        70
+      ],
+      "file": "obj_45.png",
+      "width": 24,
+      "height": 24
+    },
+    "70": {
+      "sprite_id": 70,
+      "frames": [
+        71
+      ],
+      "file": "obj_46.png",
+      "width": 24,
+      "height": 24
+    },
+    "71": {
+      "sprite_id": 71,
+      "frames": [
+        72
+      ],
+      "file": "obj_47.png",
+      "width": 24,
+      "height": 24
+    },
+    "72": {
+      "sprite_id": 72,
+      "frames": [
+        73
+      ],
+      "file": "obj_48.png",
+      "width": 24,
+      "height": 24
+    },
+    "73": {
+      "sprite_id": 73,
+      "frames": [
+        74
+      ],
+      "file": "obj_49.png",
+      "width": 24,
+      "height": 24
+    },
+    "74": {
+      "sprite_id": 74,
+      "frames": [
+        75
+      ],
+      "file": "obj_4A.png",
+      "width": 24,
+      "height": 24
+    },
+    "75": {
+      "sprite_id": 75,
+      "frames": [
+        76
+      ],
+      "file": "obj_4B.png",
+      "width": 24,
+      "height": 24
+    },
+    "76": {
+      "sprite_id": 76,
+      "frames": [
+        77
+      ],
+      "file": "obj_4C.png",
+      "width": 24,
+      "height": 24
+    },
+    "77": {
+      "sprite_id": 77,
+      "frames": [
+        78
+      ],
+      "file": "obj_4D.png",
+      "width": 24,
+      "height": 24
+    },
+    "78": {
+      "sprite_id": 78,
+      "frames": [
+        79
+      ],
+      "file": "obj_4E.png",
+      "width": 24,
+      "height": 24
+    },
+    "79": {
+      "sprite_id": 79,
+      "frames": [
+        80
+      ],
+      "file": "obj_4F.png",
+      "width": 24,
+      "height": 24
+    },
+    "80": {
+      "sprite_id": 80,
+      "frames": [
+        81
+      ],
+      "file": "obj_50.png",
+      "width": 24,
+      "height": 24
+    },
+    "81": {
+      "sprite_id": 81,
+      "frames": [
+        82
+      ],
+      "file": "obj_51.png",
+      "width": 24,
+      "height": 24
+    },
+    "82": {
+      "sprite_id": 82,
+      "frames": [
+        83
+      ],
+      "file": "obj_52.png",
+      "width": 24,
+      "height": 24
+    },
+    "83": {
+      "sprite_id": 83,
+      "frames": [
+        84
+      ],
+      "file": "obj_53.png",
+      "width": 24,
+      "height": 24
+    },
+    "84": {
+      "sprite_id": 84,
+      "frames": [
+        85
+      ],
+      "file": "obj_54.png",
+      "width": 24,
+      "height": 24
+    },
+    "85": {
+      "sprite_id": 85,
+      "frames": [
+        86
+      ],
+      "file": "obj_55.png",
+      "width": 24,
+      "height": 24
+    },
+    "86": {
+      "sprite_id": 86,
+      "frames": [
+        87,
+        88
+      ],
+      "file": "obj_56.png",
+      "width": 24,
+      "height": 48
+    },
+    "87": {
+      "sprite_id": 87,
+      "frames": [
+        89,
+        90
+      ],
+      "file": "obj_57.png",
+      "width": 24,
+      "height": 48
+    },
+    "88": {
+      "sprite_id": 88,
+      "frames": [
+        91,
+        92
+      ],
+      "file": "obj_58.png",
+      "width": 24,
+      "height": 48
+    },
+    "89": {
+      "sprite_id": 89,
+      "frames": [
+        93,
+        94
+      ],
+      "file": "obj_59.png",
+      "width": 24,
+      "height": 48
+    },
+    "90": {
+      "sprite_id": 90,
+      "frames": [
+        95,
+        96
+      ],
+      "file": "obj_5A.png",
+      "width": 24,
+      "height": 48
+    },
+    "91": {
+      "sprite_id": 91,
+      "frames": [
+        97,
+        98
+      ],
+      "file": "obj_5B.png",
+      "width": 24,
+      "height": 48
+    },
+    "92": {
+      "sprite_id": 92,
+      "frames": [
+        99,
+        100
+      ],
+      "file": "obj_5C.png",
+      "width": 24,
+      "height": 48
+    },
+    "93": {
+      "sprite_id": 93,
+      "frames": [
+        101,
+        102
+      ],
+      "file": "obj_5D.png",
+      "width": 24,
+      "height": 48
+    },
+    "94": {
+      "sprite_id": 94,
+      "frames": [
+        103,
+        104
+      ],
+      "file": "obj_5E.png",
+      "width": 24,
+      "height": 48
+    },
+    "95": {
+      "sprite_id": 95,
+      "frames": [
+        105,
+        106
+      ],
+      "file": "obj_5F.png",
+      "width": 24,
+      "height": 48
+    },
+    "96": {
+      "sprite_id": 96,
+      "frames": [
+        107,
+        108
+      ],
+      "file": "obj_60.png",
+      "width": 24,
+      "height": 48
+    },
+    "97": {
+      "sprite_id": 97,
+      "frames": [
+        109,
+        110
+      ],
+      "file": "obj_61.png",
+      "width": 24,
+      "height": 48
+    },
+    "98": {
+      "sprite_id": 98,
+      "frames": [
+        111,
+        112
+      ],
+      "file": "obj_62.png",
+      "width": 24,
+      "height": 48
+    },
+    "99": {
+      "sprite_id": 99,
+      "frames": [
+        113,
+        114
+      ],
+      "file": "obj_63.png",
+      "width": 24,
+      "height": 48
+    },
+    "100": {
+      "sprite_id": 100,
+      "frames": [
+        115,
+        116
+      ],
+      "file": "obj_64.png",
+      "width": 24,
+      "height": 48
+    },
+    "101": {
+      "sprite_id": 101,
+      "frames": [
+        117,
+        118
+      ],
+      "file": "obj_65.png",
+      "width": 24,
+      "height": 48
+    },
+    "102": {
+      "sprite_id": 102,
+      "frames": [
+        119,
+        120
+      ],
+      "file": "obj_66.png",
+      "width": 24,
+      "height": 48
+    },
+    "103": {
+      "sprite_id": 103,
+      "frames": [
+        121,
+        122
+      ],
+      "file": "obj_67.png",
+      "width": 24,
+      "height": 48
+    },
+    "104": {
+      "sprite_id": 104,
+      "frames": [
+        123,
+        124
+      ],
+      "file": "obj_68.png",
+      "width": 24,
+      "height": 48
+    },
+    "105": {
+      "sprite_id": 105,
+      "frames": [
+        125,
+        126
+      ],
+      "file": "obj_69.png",
+      "width": 24,
+      "height": 48
+    },
+    "106": {
+      "sprite_id": 106,
+      "frames": [
+        127,
+        128
+      ],
+      "file": "obj_6A.png",
+      "width": 24,
+      "height": 48
+    },
+    "107": {
+      "sprite_id": 107,
+      "frames": [
+        129,
+        130
+      ],
+      "file": "obj_6B.png",
+      "width": 24,
+      "height": 48
+    },
+    "108": {
+      "sprite_id": 108,
+      "frames": [
+        131,
+        132
+      ],
+      "file": "obj_6C.png",
+      "width": 24,
+      "height": 48
+    },
+    "109": {
+      "sprite_id": 109,
+      "frames": [
+        133,
+        134
+      ],
+      "file": "obj_6D.png",
+      "width": 24,
+      "height": 48
+    },
+    "110": {
+      "sprite_id": 110,
+      "frames": [
+        135,
+        136
+      ],
+      "file": "obj_6E.png",
+      "width": 24,
+      "height": 48
+    },
+    "111": {
+      "sprite_id": 111,
+      "frames": [
+        137,
+        138
+      ],
+      "file": "obj_6F.png",
+      "width": 24,
+      "height": 48
+    },
+    "112": {
+      "sprite_id": 112,
+      "frames": [
+        139,
+        140
+      ],
+      "file": "obj_70.png",
+      "width": 24,
+      "height": 48
+    },
+    "113": {
+      "sprite_id": 113,
+      "frames": [
+        141,
+        142
+      ],
+      "file": "obj_71.png",
+      "width": 24,
+      "height": 48
+    },
+    "114": {
+      "sprite_id": 114,
+      "frames": [
+        143,
+        144
+      ],
+      "file": "obj_72.png",
+      "width": 48,
+      "height": 24
+    },
+    "115": {
+      "sprite_id": 115,
+      "frames": [
+        145,
+        146,
+        147,
+        148
+      ],
+      "file": "obj_73.png",
+      "width": 48,
+      "height": 48
+    },
+    "116": {
+      "sprite_id": 116,
+      "frames": [
+        149,
+        150,
+        151,
+        152
+      ],
+      "file": "obj_74.png",
+      "width": 48,
+      "height": 48
+    },
+    "117": {
+      "sprite_id": 117,
+      "frames": [
+        153,
+        154,
+        155,
+        156
+      ],
+      "file": "obj_75.png",
+      "width": 48,
+      "height": 48
+    },
+    "118": {
+      "sprite_id": 118,
+      "frames": [
+        157,
+        158,
+        159,
+        160
+      ],
+      "file": "obj_76.png",
+      "width": 48,
+      "height": 48
+    },
+    "119": {
+      "sprite_id": 119,
+      "frames": [
+        161,
+        162,
+        163,
+        164
+      ],
+      "file": "obj_77.png",
+      "width": 48,
+      "height": 48
+    },
+    "120": {
+      "sprite_id": 120,
+      "frames": [
+        165,
+        166,
+        167,
+        168
+      ],
+      "file": "obj_78.png",
+      "width": 48,
+      "height": 48
+    },
+    "121": {
+      "sprite_id": 121,
+      "frames": [
+        169,
+        170,
+        171,
+        172
+      ],
+      "file": "obj_79.png",
+      "width": 48,
+      "height": 48
+    },
+    "122": {
+      "sprite_id": 122,
+      "frames": [
+        173,
+        174,
+        175,
+        176
+      ],
+      "file": "obj_7A.png",
+      "width": 48,
+      "height": 48
+    },
+    "123": {
+      "sprite_id": 123,
+      "frames": [
+        177,
+        178,
+        179,
+        180
+      ],
+      "file": "obj_7B.png",
+      "width": 48,
+      "height": 48
+    },
+    "124": {
+      "sprite_id": 124,
+      "frames": [
+        181,
+        182,
+        183,
+        184
+      ],
+      "file": "obj_7C.png",
+      "width": 48,
+      "height": 48
+    },
+    "125": {
+      "sprite_id": 125,
+      "frames": [
+        185,
+        186,
+        187,
+        188
+      ],
+      "file": "obj_7D.png",
+      "width": 48,
+      "height": 48
+    },
+    "126": {
+      "sprite_id": 126,
+      "frames": [
+        189,
+        190,
+        191,
+        192
+      ],
+      "file": "obj_7E.png",
+      "width": 48,
+      "height": 48
+    }
+  }
+}

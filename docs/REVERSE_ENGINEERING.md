@@ -125,3 +125,67 @@ The raw CD image (`RPG Maker (USA).bin`) uses `2352`-byte Mode 2 sectors (`24`-b
    - Decode the packed monster/background graphics (`card2_BASLUS-00640M_L_Dean.bin`, `LLHord.bin`, `M_Cut.bin`, `S_P-3.bin`, and `card2_BASLUS-00640B_Title.bin`).
 3. **Godot Project Generator (`output/godot_project/`)**:
    - Build a converter script that exports decoded maps, tilesets, built-in + custom Anime Maker sprites, database tables, and event scripts into a playable Godot project.
+
+---
+
+## 6. Custom **Anime Maker** Save Formats (`Memory Card 2`)
+
+Memory Card 2 (`input/mednafen_psx_libretro_shared.2.mcr`) contains 14 active and 1 deleted **Anime Maker** save slots (`BASLUS-00640C_*`, `M_*`, `B_*`, `P_*`), extracted by `tools/extract_anime_maker.py`:
+
+1. **Custom Character Sprite Sheets (`BASLUS-00640C_*`, 1 Block = `8,192` B)**:
+   - `0x0E0..0x0FF` (`32` B): 16-color BGR555 CLUT (color 0 = transparent).
+   - `0x100..0xE7F` (`3,456` B): Raw 4bpp pixel bitmap (`72×96` pixels = `3` columns × `3` rows of `24×32` frames: Row 0 = Down, Row 1 = Left, Row 2 = Up).
+   - Referenced in `RMSYSA.dec` at `0x0028..0x0093` as Sprite IDs `0x45..0x4D` (`b2 = 0xC5..0xCD` in Event Pages):
+     `0x45: Tim`, `0x46: James`, `0x47: Vend`, `0x48: 740`, `0x49: Jim`, `0x4A: Colby`, `0x4B: Craig`, `0x4C: Cart`, `0x4D: 840`.
+2. **Custom Monster Sprites (`BASLUS-00640M_*`, 1–3 Blocks)**:
+   - `0x080..0x0FF` (`128` B): 64-color BGR555 CLUT (`4` sub-palettes of 16 colors).
+   - When the Shift-JIS title in `0x004..0x043` ends with `／Ｐ` (`81 5E 82 6F`), `0x100..0x103` holds `<I` `uncompressed_size` (`width * height` bytes) and `0x104..EOF` is an **Okumura LZSS** bitstream (`N=4096, F=18, r=0xFEE, init=0x00`) decompressing to an 8bpp pixel buffer (`M_Cut` `72×120`, `S_P-3` `48×120`, `L_Dean` `144×120`, `LLHord` `240×120`).
+   - Referenced in `RMSYSA.dec` at `0x0094..0x00C3` as Monster Graphic IDs `0x64..0x67`.
+3. **Custom Full-Screen Background (`BASLUS-00640B_Title`, 3 Blocks = `24,576` B)**:
+   - `0x080..0x27F` (`512` B): 256-color BGR555 CLUT.
+   - `0x284..EOF`: Okumura LZSS bitstream (`uncompressed_size = 59,904` B at `0x280`) decompressing to a `288×208` 8bpp bitmap (the blood-dripping red `"NSK"` title screen).
+
+---
+
+## 7. Built-In Graphics & Audio Tables (`RPG3.EXE`, `COMDATA.BIN`, `SOUND0.BIN`)
+
+- **COMDATA Directory Table (`RPG3.EXE` at file offset `0x089C`)**:
+  `899` entries of `8` bytes (`<II`: `byte_offset, byte_size` into `RPG3/COMDATA.BIN`).
+- **Primary Dungeon & Template Map Tileset Table (`RPG3.EXE` at file offset `0x37F8`)**:
+  `249` entries (`Rec[0..248]`) of `20` bytes (`<10H`):
+  `(dims, c1, c2, tim_p0, tim_p1, tim_p2, pal_meta_idx, l1_comdata_idx, l2_comdata_idx, pass_meta_idx)`.
+  - `c1` is the count of Layer 1 tiles (`0 .. c1 - 1`). Layer 2 tiles are stored starting at `p_i = c1` (`c1 .. num_tiles - 1`) and are always referenced in map Layer 2 (`L2`) as tile IDs `tid >= 200` (`p_i = c1 + (tid - 200)`).
+- **Built-In Monster Graphics (`COMDATA[688..787]`)**:
+  Each entry contains four 64-color BGR555 palettes at `pal_idx * 0x220 + 20` (`pal_idx = (monster_rec[32] >> 1) & 3`) and an 8bpp TIM bitmap at `0x880`.
+- **Built-In Character Sprite Sheets (`COMDATA[789..795]` + `COMDATA[796]`)**:
+  `68` characters (`Sprite IDs 0x01..0x44`, `b2 = 0x81..0xC4`), stored as `68 × 9 = 612` sequential `23×32` 4bpp frames (`11` columns × `8` rows per `256×256` TIM sheet) and `68` 16-color palettes (`17` palettes × `4` rows in `COMDATA[796]`).
+- **Built-In Map Object Sprites (`COMDATA[683..684]` + `COMDATA[788]` + `COMDATA[687]`)**:
+  Decoded from MIPS function `0x8001C740..0x8001C7C4` (`RPG3.EXE` `0x0CF40..0x0CFC4`) for Event Page `gfx_byte < 0x80` (`0x00..0x7E`):
+  - `0x00 <= b2 < 0x56`: `1×1` (`24×24`) frame `b2 + 1`
+  - `0x56 <= b2 < 0x72`: `1×2` tall (`24×48`) frames `[(b2 - 0x56)*2 + 87, (b2 - 0x56)*2 + 88]`
+  - `b2 == 0x72`: `2×1` wide (`48×24`) frames `[143, 144]`
+  - `0x73 <= b2 <= 0x7E`: `2×2` large (`48×48`) frames `[f0, f0+1, f0+2, f0+3]` where `f0 = (b2 - 0x73)*4 + 145`.
+- **Audio Archive (`RPG3/SOUND0.BIN` + `RPG3.EXE` BGM Table at `0x846A4`)**:
+  `SOUND0.BIN` starts with a 2048-byte sector offset table (`u32_le * 1168`, ending at `0x1240`) and an entry-pair table at `0x2538`. The 35 BGM tracks (`0x01..0x23`) use standard PlayStation `pQES` (`SEQp`) MIDI streams paired with `.vh`/`.vb` SPU soundbanks; `SND[3..4]` holds the master SFX bank (`121` SPU ADPCM sound effects).
+
+---
+
+## 8. Complete `RMSYSA.dec` (`90,463` B) & `RMSCEA.dec` (`122,211` B) Schemas
+
+### A. Logical-to-Physical Database Remap Tables (`RMSYSA.dec`)
+- **Magics (`Jukes`, 62 entries)**: `magic_remap = sys[0x022A : 0x022A + 63]` -> `0x15B4 + phys * 40` (`40` B/record)
+- **Items (`Stuff`, 142 entries)**: `item_remap = sys[0x031E : 0x031E + 144]` -> `0x1F8C + phys * 24` (`24` B/record)
+- **Heroes (`Chara`, 7 entries)**: `hero_remap = sys[0x0426 : 0x0426 + 8]` -> `0x2D88 + phys * 260` (`260` B/record)
+- **Classes (`Skill`, 11 entries)**: `class_remap = sys[0x0442 : 0x0442 + 14]` -> `0x35A8 + phys * 52` (`52` B/record)
+- **Monsters (`45` entries)**: `monster_remap = sys[0x045E : 0x045E + 46]` -> `0x3880 + phys * 52` (`52` B/record)
+
+### B. Scenario Event Blocks (`RMSCEA.dec` at `0x082C..0x1DD63`)
+- `map_to_sce = struct.unpack_from("<100H", sce, 0x0034)` maps `MapID (0..99)` to `SCE[0..31]`.
+- Starting at `0x082C`, each `SCE[b]` (`b = 0..31`) has:
+  - `+0..1` (`u16_le`): `block_total_size` (`next_block = pos + block_total_size`)
+  - `+2..6` (`5` B): block metadata
+  - `+7..10` (`u32_le`): `placement_table_size`
+  - `pos + 7 + placement_table_size .. pos + block_total_size`: Sequential **Event Records**:
+    - `7`-byte Event Header: `<H` `event_len`, `u8` `event_id`, `u8` `x`, `u8` `y`, `u8` `num_pages_or_ref_id`, `u8` `flags`.
+    - If `event_len == 7`: Cloned event placement at `(x, y)` referencing `num_pages_or_ref_id`.
+    - If `event_len > 7`: Followed by `num_pages` sequential **Event Pages** (`<H` `page_len`, `u8` `gfx_byte`, `u8` `move_byte`, `u8` `trigger_byte`, `u8` `extra_byte`, `u8` `cond_header`, `(cond_header >> 4) & 0xFE` bytes of 2-byte conditions, and `page_len - 7 - cond_bytes` bytes of event script bytecode).
