@@ -14,21 +14,37 @@ const VIEW_W := 576
 const VIEW_H := 408
 const VIEW_COLS := 24
 const VIEW_ROWS := 17
+const PLAY_W := 312
+const PLAY_H := 216
+const PLAY_COLS := 13
+const PLAY_ROWS := 9
 
 # --- GAME DATA & ASSETS ---
 var system_data: Dictionary = {}
 var maps_cache: Dictionary = {}
 var map_file_by_id: Dictionary = {}
 var tex_cache: Dictionary = {}
+var audio_pitch_table: Array = []
+
+# --- AUDIO ---
+var bgm_player: AudioStreamPlayer
+var sfx_players: Array[AudioStreamPlayer] = []
+var audio_enabled: bool = true
+var current_bgm_id: int = 0
+var bgm_volume_db: float = -4.0
 
 # --- RUNTIME STATE ---
 var editor_mode: bool = false
-var screen_mode: String = "title" # title | map | battle | shop | save | credits | gameover
+var screen_mode: String = "title" # title | map | battle | menu | shop | save | credits | gameover
 var current_map: Dictionary = {}
 var current_map_id: int = 1
 var player_pos: Vector2i = Vector2i(18, 2)
+var walk_from: Vector2 = Vector2(18, 2)
+var walk_progress: float = 1.0
 var player_facing: int = 2
 var hero_visible: bool = true
+var hero_ghost: bool = false
+var hero_flash_timer: float = 0.0
 var hero_gfx_override: Dictionary = {}
 var anim_frame: int = 0
 var party: Array = []
@@ -36,16 +52,28 @@ var gold: int = 0
 var switches: Dictionary = {}
 var inventory: Dictionary = {}
 var ev_runtime: Dictionary = {}
+var disabled_events: Dictionary = {}
 var script_stack: Array = []
 var dialogue_queue: Array = []
 var choice_cursor: int = 0
 var wait_timer: float = 0.0
 var screen_tint: Color = Color(0.5, 0.5, 0.5, 1.0)
+var cam_offset: Vector2 = Vector2.ZERO
 var flash_timer: float = 0.0
+var flash_color: Color = Color(1.0, 1.0, 1.0, 0.65)
+var shake_timer: float = 0.0
+var weather_sub: int = 0
+var active_effects: Array = []
+var last_battle_won: bool = true
 var battle_state: Dictionary = {}
 var shop_state: Dictionary = {}
+var menu_state: Dictionary = {"tab": "main", "main_cursor": 0, "sub_cursor": 0, "hero_idx": 0, "msg": ""}
+var credits_scroll_y: float = 216.0
 var step_count: int = 0
+var last_step_ms: int = 0
+var encounters_enabled: bool = true
 var noclip: bool = false
+var fx_clock: float = 0.0
 
 # --- EDITOR STATE ---
 var edit_cam: Vector2i = Vector2i(0, 0)
@@ -101,11 +129,82 @@ var spin_arg2: SpinBox
 var spin_arg3: SpinBox
 
 func _ready() -> void:
+    _setup_audio()
     _load_system()
     _build_ui()
     _reset_to_title()
     _sync_editor_ui_visibility()
     queue_redraw()
+
+func _setup_audio() -> void:
+    bgm_player = AudioStreamPlayer.new()
+    bgm_player.volume_db = bgm_volume_db
+    add_child(bgm_player)
+    bgm_player.finished.connect(func():
+        if audio_enabled and current_bgm_id > 0 and screen_mode != "title":
+            bgm_player.play()
+    )
+    for _i in range(4):
+        var sp := AudioStreamPlayer.new()
+        sp.volume_db = -6.0
+        add_child(sp)
+        sfx_players.append(sp)
+    var af := FileAccess.open("res://audio/manifest.json", FileAccess.READ)
+    if af:
+        var parsed: Variant = JSON.parse_string(af.get_as_text())
+        if typeof(parsed) == TYPE_DICTIONARY:
+            audio_pitch_table = parsed.get("pitch_table_semitones", [])
+
+func _load_audio_stream(res_path: String) -> AudioStream:
+    if ResourceLoader.exists(res_path):
+        var s := ResourceLoader.load(res_path)
+        if s is AudioStream:
+            return s
+    if res_path.ends_with(".ogg") and FileAccess.file_exists(res_path):
+        var abs_p := ProjectSettings.globalize_path(res_path)
+        var ogg := AudioStreamOggVorbis.load_from_file(abs_p)
+        if ogg:
+            return ogg
+    return null
+
+func _play_bgm(bgm_id: int) -> void:
+    if bgm_id <= 0:
+        bgm_player.stop()
+        current_bgm_id = 0
+        return
+    if current_bgm_id == bgm_id and bgm_player.playing:
+        return
+    current_bgm_id = bgm_id
+    if not audio_enabled:
+        return
+    var path := "res://audio/bgm/bgm_%02d.ogg" % bgm_id
+    var stream := _load_audio_stream(path)
+    if stream:
+        bgm_player.stream = stream
+        bgm_player.pitch_scale = 1.0
+        bgm_player.volume_db = bgm_volume_db
+        bgm_player.play()
+
+func _play_sfx(sfx_id: int, param: int = 10) -> void:
+    if not audio_enabled or sfx_id <= 0:
+        return
+    var path := "res://audio/sfx/sfx_%03d.wav" % sfx_id
+    var stream := _load_audio_stream(path)
+    if stream == null:
+        return
+    var semitones := 0.0
+    if param >= 0 and param < audio_pitch_table.size():
+        semitones = float(audio_pitch_table[param])
+    elif param != 10 and param > 0:
+        semitones = float(param - 10)
+    var player := sfx_players[0]
+    for sp in sfx_players:
+        if not sp.playing:
+            player = sp
+            break
+    player.stream = stream
+    player.pitch_scale = clampf(pow(2.0, semitones / 12.0), 0.35, 3.0)
+    player.play()
 
 func _load_system() -> void:
     var f := FileAccess.open("res://data/system.json", FileAccess.READ)
@@ -123,6 +222,9 @@ func _get_tex(rel_path: String) -> Texture2D:
         var full := "res://assets/" + rel_path
         if ResourceLoader.exists(full):
             tex_cache[rel_path] = load(full)
+        elif FileAccess.file_exists(full):
+            var img := Image.load_from_file(ProjectSettings.globalize_path(full))
+            tex_cache[rel_path] = ImageTexture.create_from_image(img) if img else null
         else:
             tex_cache[rel_path] = null
     return tex_cache[rel_path]
@@ -141,24 +243,74 @@ func _get_map_dict(map_id: int) -> Dictionary:
         return parsed
     return {}
 
+func _get_item_dict(iid: int) -> Dictionary:
+    for it in system_data.get("items", []):
+        if int(it["id"]) == iid:
+            return it
+    return {}
+
+func _get_item_slot_kind(it: Dictionary) -> String:
+    if it.is_empty(): return "key"
+    var lo := int(it.get("type", 0)) & 0x0F
+    if lo == 1: return "weapon"
+    if lo == 2: return "armor"
+    if lo == 3: return "shield"
+    if lo == 4: return "head"
+    if lo == 5: return "acc"
+    if lo == 6 or lo == 7: return "use"
+    return "use" if int(it.get("power", 0)) > 0 else "key"
+
+func _get_hero_atk(h: Dictionary) -> int:
+    var bonus := 0
+    var eq: Dictionary = h.get("equip", {})
+    for iid in eq.values():
+        if int(iid) > 0:
+            var it := _get_item_dict(int(iid))
+            if not it.is_empty() and (int(it.get("type", 0)) & 0x0F) == 1:
+                bonus += maxi(0, int(it.get("power", 0)))
+    return int(h.get("str", 10)) + bonus
+
+func _get_hero_def(h: Dictionary) -> int:
+    var bonus := 0
+    var eq: Dictionary = h.get("equip", {})
+    for iid in eq.values():
+        if int(iid) > 0:
+            var it := _get_item_dict(int(iid))
+            if not it.is_empty() and (int(it.get("type", 0)) & 0x0F) in [2, 3, 4, 5]:
+                bonus += maxi(0, int(it.get("power", 0)))
+    return int(h.get("def", 10)) + bonus
+
 func _create_hero(hero_id: int) -> Dictionary:
     for h in system_data.get("heroes", []):
         if int(h["id"]) == hero_id:
             var bs: Dictionary = h["base_stats"]
+            var eq := {"weapon": 0, "armor": 0, "shield": 0, "head": 0, "acc": 0}
+            var init_eq: Array = h.get("initial_equip_ids", [])
+            var slot_names := ["weapon", "armor", "shield", "head", "acc"]
+            for i in range(mini(init_eq.size(), 5)):
+                if int(init_eq[i]) > 0:
+                    eq[slot_names[i]] = int(init_eq[i])
             return {
                 "id": int(h["id"]), "name": String(h["name"]), "class_name": String(h["class_name"]),
                 "level": int(h.get("initial_level", 1)), "sprite_file": String(h["sprite_file"]),
                 "hp": int(bs["hp"]), "maxHp": int(bs["hp"]), "mp": int(bs["mp"]), "maxMp": int(bs["mp"]),
-                "str": int(bs["str"]), "def": int(bs["def"]), "agi": int(bs["agi"]), "exp": 0, "magics": []
+                "str": int(bs["str"]), "def": int(bs["def"]), "sta": int(bs.get("sta", 10)),
+                "int": int(bs.get("int", 10)), "agi": int(bs["agi"]), "mojo": int(bs.get("mojo", 10)),
+                "exp": 0, "equip": eq, "magics": []
             }
-    return {"id": 1, "name": "Tim", "class_name": "Hero", "level": 1, "sprite_file": "char_custom_45_Tim.png", "hp": 30, "maxHp": 30, "mp": 10, "maxMp": 10, "str": 10, "def": 10, "agi": 10, "exp": 0, "magics": []}
+    return {"id": 1, "name": "Tim", "class_name": "Hero", "level": 1, "sprite_file": "char_custom_45_Tim.png", "hp": 30, "maxHp": 30, "mp": 10, "maxMp": 10, "str": 10, "def": 10, "sta": 10, "int": 10, "agi": 10, "mojo": 10, "exp": 0, "equip": {"weapon": 0, "armor": 0, "shield": 0, "head": 0, "acc": 0}, "magics": []}
 
 func _reset_to_title() -> void:
     screen_mode = "title"
     dialogue_queue.clear()
     script_stack.clear()
+    active_effects.clear()
+    weather_sub = 0
     wait_timer = 0.0
     screen_tint = Color(0.5, 0.5, 0.5, 1.0)
+    if bgm_player:
+        bgm_player.stop()
+    current_bgm_id = 0
     queue_redraw()
 
 func start_new_game() -> void:
@@ -166,11 +318,17 @@ func start_new_game() -> void:
     switches.clear()
     inventory.clear()
     hero_visible = true
+    hero_ghost = false
+    hero_flash_timer = 0.0
     hero_gfx_override.clear()
     gold = int(su.get("initial_gold", 0))
     step_count = 0
+    last_battle_won = true
     screen_tint = Color(0.5, 0.5, 0.5, 1.0)
     flash_timer = 0.0
+    shake_timer = 0.0
+    weather_sub = 0
+    active_effects.clear()
     dialogue_queue.clear()
     script_stack.clear()
     party.clear()
@@ -187,18 +345,31 @@ func load_map(map_id: int, spawn: Vector2i, facing: int = -1, run_intro: bool = 
     screen_mode = "map"
     script_stack.clear()
     dialogue_queue.clear()
+    disabled_events.clear()
+    active_effects.clear()
+    cam_offset = Vector2.ZERO
+    weather_sub = 0
     wait_timer = 0.0
     ev_runtime.clear()
     var map_evs: Array = current_map.get("events", [])
     for idx in range(map_evs.size()):
         var ev: Dictionary = map_evs[idx]
+        var pg := _get_active_page(ev)
+        var mt := int(pg.get("move_type", 0)) if not pg.is_empty() else 0
+        var ifc := int(pg.get("initial_facing", 2)) & 3 if not pg.is_empty() else 2
         ev_runtime[idx] = {
-            "x": int(ev["x"]), "y": int(ev["y"]), "facing": 2,
-            "gfx_file": "", "sprite_type": "", "hidden": false
+            "x": int(ev["x"]), "y": int(ev["y"]), "facing": ifc,
+            "gfx_file": "", "sprite_type": "", "hidden": false,
+            "anim_frame": 1, "flash_timer": 0.0,
+            "move_dir": (1 if mt == 2 else 2),
+            "move_timer": 0.45 + float(idx % 7) * 0.14,
+            "last_page_idx": int(pg.get("page_index", -1)) if not pg.is_empty() else -1,
         }
     var w := int(current_map.get("width", 24))
     var h := int(current_map.get("height", 20))
     player_pos = Vector2i(clampi(spawn.x, 0, w - 1), clampi(spawn.y, 0, h - 1))
+    walk_from = Vector2(player_pos)
+    walk_progress = 1.0
     if facing >= 0 and facing <= 3:
         player_facing = facing
     if opt_map_select:
@@ -207,6 +378,9 @@ func load_map(map_id: int, spawn: Vector2i, facing: int = -1, run_intro: bool = 
                 opt_map_select.select(i)
                 break
     _refresh_editor_for_map()
+    var mbgm := int(current_map.get("bgm_id", 0))
+    if mbgm > 0 and not editor_mode:
+        _play_bgm(mbgm)
     if run_intro and not editor_mode:
         var intro_pg := _get_first_intro_page(current_map)
         if not intro_pg.is_empty():
@@ -240,6 +414,8 @@ func _eval_page_conditions(pg: Dictionary) -> bool:
             if gold < int(c.get("amount", 0)): return false
         elif ct == "gold_lt":
             if gold >= int(c.get("amount", 0)): return false
+        elif ct == "party_size_eq":
+            if party.size() != int(c.get("amount", 1)): return false
     return true
 
 func _get_active_page(ev: Dictionary) -> Dictionary:
@@ -263,6 +439,28 @@ func _get_ev_pos(ev: Dictionary, idx: int = -1) -> Vector2i:
         return Vector2i(int(ev_runtime[ev_idx]["x"]), int(ev_runtime[ev_idx]["y"]))
     return Vector2i(int(ev["x"]), int(ev["y"]))
 
+func _sync_ev_runtime_page(ev: Dictionary, idx: int) -> void:
+    if not ev_runtime.has(idx): return
+    var rt: Dictionary = ev_runtime[idx]
+    var pg := _get_active_page(ev)
+    var pidx := int(pg.get("page_index", -1)) if not pg.is_empty() else -1
+    if int(rt.get("last_page_idx", -1)) != pidx:
+        rt["last_page_idx"] = pidx
+        rt["gfx_file"] = ""
+        rt["sprite_type"] = ""
+        rt["hidden"] = false
+        if not pg.is_empty() and pg.has("initial_facing"):
+            rt["facing"] = int(pg["initial_facing"]) & 3
+
+func _trigger_dir_allows(pg: Dictionary, move_dir: int) -> bool:
+    if pg.is_empty() or move_dir < 0 or move_dir > 3:
+        return true
+    var mask := int(pg.get("trigger_dir_mask", 0))
+    if mask == 0:
+        return true
+    var req_bit := 0x08 << ((move_dir + 2) & 3)
+    return (mask & req_bit) != 0
+
 func _is_ev_blocking(ev: Dictionary, idx: int = -1) -> bool:
     var ev_idx := idx if idx >= 0 else _get_ev_idx(ev)
     if ev_runtime.has(ev_idx) and bool(ev_runtime[ev_idx]["hidden"]):
@@ -274,19 +472,23 @@ func _is_ev_blocking(ev: Dictionary, idx: int = -1) -> bool:
     if st == "": st = String(pg.get("sprite_type", "none"))
     return st == "builtin_char" or st == "custom_char" or st == "map_object"
 
-func _find_ev_at(pos: Vector2i) -> Dictionary:
+func _find_events_at(pos: Vector2i) -> Array:
+    var hits: Array = []
     var evs: Array = current_map.get("events", [])
-    var fallback: Dictionary = {}
     for idx in range(evs.size()):
         var ev: Dictionary = evs[idx]
+        _sync_ev_runtime_page(ev, idx)
         if _get_ev_pos(ev, idx) == pos:
-            var pg := _get_active_page(ev)
-            if not pg.is_empty():
-                if (int(pg.get("trigger_byte", 0)) & 7) > 0 or not pg.get("commands", []).is_empty():
-                    return ev
-                if fallback.is_empty():
-                    fallback = ev
-    return fallback
+            hits.append({"ev": ev, "idx": idx, "pg": _get_active_page(ev)})
+    return hits
+
+func _find_ev_at(pos: Vector2i) -> Dictionary:
+    var hits := _find_events_at(pos)
+    for h in hits:
+        var pg: Dictionary = h["pg"]
+        if not pg.is_empty() and ((int(pg.get("trigger_byte", 0)) & 7) > 0 or not pg.get("commands", []).is_empty()):
+            return h["ev"]
+    return hits[0]["ev"] if not hits.is_empty() else {}
 
 func _is_tile_passable(pos: Vector2i) -> bool:
     var w := int(current_map.get("width", 24))
@@ -306,16 +508,151 @@ func _is_tile_passable(pos: Vector2i) -> bool:
             return false
     return true
 
+func _is_npc_tile_passable(pos: Vector2i, self_idx: int) -> bool:
+    var w := int(current_map.get("width", 24))
+    var h := int(current_map.get("height", 20))
+    if pos.x < 0 or pos.y < 0 or pos.x >= w or pos.y >= h:
+        return false
+    if pos == player_pos:
+        return false
+    var pass_grid: Array = current_map.get("passable", [])
+    if pos.y < pass_grid.size() and pos.x < pass_grid[pos.y].size():
+        if int(pass_grid[pos.y][pos.x]) == 0:
+            return false
+    var evs: Array = current_map.get("events", [])
+    for idx in range(evs.size()):
+        if idx == self_idx: continue
+        var ev: Dictionary = evs[idx]
+        if _get_ev_pos(ev, idx) == pos and _is_ev_blocking(ev, idx):
+            return false
+    return true
+
+func _tick_npcs(delta: float) -> void:
+    if screen_mode != "map" or not script_stack.is_empty() or not dialogue_queue.is_empty():
+        return
+    var evs: Array = current_map.get("events", [])
+    for idx in range(evs.size()):
+        if not ev_runtime.has(idx): continue
+        var rt: Dictionary = ev_runtime[idx]
+        if float(rt.get("flash_timer", 0.0)) > 0.0:
+            rt["flash_timer"] = maxf(0.0, float(rt["flash_timer"]) - delta)
+        if bool(rt.get("hidden", false)): continue
+        var ev: Dictionary = evs[idx]
+        _sync_ev_runtime_page(ev, idx)
+        var pg := _get_active_page(ev)
+        if pg.is_empty(): continue
+        var mt := int(pg.get("move_type", 0))
+        if mt == 0: continue
+        rt["move_timer"] = float(rt.get("move_timer", 0.5)) - delta
+        if float(rt["move_timer"]) > 0.0: continue
+        rt["move_timer"] = 0.26 if mt == 6 else (0.30 if mt == 7 else 0.65 + randf() * 0.55)
+        if mt == 6:
+            rt["anim_frame"] = (int(rt.get("anim_frame", 1)) + 1) % 3
+            continue
+        if mt == 7:
+            rt["flash_timer"] = 0.18 if float(rt.get("flash_timer", 0.0)) <= 0.0 else 0.0
+            continue
+        var dir := int(rt.get("facing", 2))
+        if mt == 1:
+            dir = randi() % 4
+        elif mt == 2:
+            var md2 := int(rt.get("move_dir", 1))
+            dir = md2 if (md2 == 1 or md2 == 3) else 1
+        elif mt == 3:
+            var md3 := int(rt.get("move_dir", 2))
+            dir = md3 if (md3 == 0 or md3 == 2) else 2
+        elif mt == 4 or mt == 5:
+            var dx := player_pos.x - int(rt["x"])
+            var dy := player_pos.y - int(rt["y"])
+            var sgn := 1 if mt == 4 else -1
+            if absi(dx) > absi(dy):
+                dir = 1 if (dx * sgn) > 0 else 3
+            elif dy != 0:
+                dir = 2 if (dy * sgn) > 0 else 0
+            else:
+                continue
+        var np := Vector2i(int(rt["x"]), int(rt["y"])) + PS1_DIRS[dir]
+        rt["facing"] = dir
+        if _is_npc_tile_passable(np, idx):
+            rt["x"] = np.x
+            rt["y"] = np.y
+            rt["anim_frame"] = (int(rt.get("anim_frame", 1)) + 1) % 3
+        elif mt == 2:
+            rt["move_dir"] = 3 if dir == 1 else 1
+            rt["facing"] = rt["move_dir"]
+        elif mt == 3:
+            rt["move_dir"] = 0 if dir == 2 else 2
+            rt["facing"] = rt["move_dir"]
+
+func _use_inventory_item(item_id: int) -> bool:
+    var it := _get_item_dict(item_id)
+    var iname := String(it.get("name", "Item#%d" % item_id))
+    var check_coords := [player_pos, player_pos + PS1_DIRS[player_facing]]
+    for cp in check_coords:
+        for h in _find_events_at(cp):
+            var pg: Dictionary = h["pg"]
+            if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 4 and int(pg.get("required_item_id", -1)) == item_id:
+                screen_mode = "map"
+                menu_state["msg"] = ""
+                _execute_event(h["ev"])
+                return true
+    if _get_item_slot_kind(it) == "use" and int(inventory.get(item_id, 0)) > 0:
+        inventory[item_id] = int(inventory[item_id]) - 1
+        var heal := maxi(15, absi(int(it.get("power", 25))))
+        for p in party:
+            p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + heal)
+        menu_state["msg"] = "Used %s: +%d HP!" % [iname, heal]
+        _play_sfx(10, 10)
+        queue_redraw()
+        return true
+    menu_state["msg"] = "Used %s, nothing happened." % iname
+    queue_redraw()
+    return false
+
 func _process(delta: float) -> void:
+    fx_clock += delta
+    if walk_progress < 1.0:
+        walk_progress = minf(1.0, walk_progress + delta * 8.0)
+        queue_redraw()
+    if hero_flash_timer > 0.0:
+        hero_flash_timer = maxf(0.0, hero_flash_timer - delta)
+        queue_redraw()
     if flash_timer > 0.0:
         flash_timer = maxf(0.0, flash_timer - delta)
         queue_redraw()
-    if not editor_mode and screen_mode == "map" and wait_timer > 0.0:
-        wait_timer -= delta
-        if wait_timer <= 0.0:
-            wait_timer = 0.0
-            _pump_script()
+    if shake_timer > 0.0:
+        shake_timer = maxf(0.0, shake_timer - delta)
+        queue_redraw()
+    if not editor_mode:
+        if screen_mode == "credits":
+            credits_scroll_y = maxf(-90.0, credits_scroll_y - delta * 22.0)
             queue_redraw()
+        elif screen_mode == "battle" and not battle_state.get("fx", []).is_empty():
+            queue_redraw()
+        elif screen_mode == "map":
+            _tick_npcs(delta)
+            if not active_effects.is_empty() or weather_sub == 10:
+                queue_redraw()
+            if not dialogue_queue.is_empty() and int(dialogue_queue[0].get("style", 0)) == 3:
+                queue_redraw()
+            if wait_timer > 0.0:
+                wait_timer -= delta
+                if wait_timer <= 0.0:
+                    wait_timer = 0.0
+                    _pump_script()
+                    queue_redraw()
+            elif script_stack.is_empty() and dialogue_queue.is_empty() and walk_progress >= 1.0:
+                var now_ms := Time.get_ticks_msec()
+                if now_ms - last_step_ms >= 125:
+                    var hdir := -1
+                    if Input.is_action_pressed("ui_up"): hdir = 0
+                    elif Input.is_action_pressed("ui_right"): hdir = 1
+                    elif Input.is_action_pressed("ui_down"): hdir = 2
+                    elif Input.is_action_pressed("ui_left"): hdir = 3
+                    if hdir >= 0:
+                        last_step_ms = now_ms
+                        _attempt_move_dir(hdir, true)
+                        queue_redraw()
 
 # --- INPUT HANDLING (PLAY & EDIT MODES) ---
 func _unhandled_input(event: InputEvent) -> void:
@@ -335,8 +672,29 @@ func _unhandled_input(event: InputEvent) -> void:
         return
 
     if screen_mode == "credits" or screen_mode == "gameover":
-        if event.is_action_pressed("ui_accept"):
+        if event.is_action_pressed("ui_accept") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
             _reset_to_title()
+        return
+
+    if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
+        _toggle_game_menu()
+        get_viewport().set_input_as_handled()
+        return
+
+    if screen_mode == "menu":
+        if event.is_action_pressed("ui_cancel"):
+            _handle_menu_cancel()
+        elif event.is_action_pressed("ui_up"):
+            _navigate_menu(0, -1)
+        elif event.is_action_pressed("ui_down"):
+            _navigate_menu(0, 1)
+        elif event.is_action_pressed("ui_left"):
+            _navigate_menu(-1, 0)
+        elif event.is_action_pressed("ui_right"):
+            _navigate_menu(1, 0)
+        elif event.is_action_pressed("ui_accept"):
+            _confirm_menu_action()
+        queue_redraw()
         return
 
     if screen_mode == "save":
@@ -355,10 +713,13 @@ func _unhandled_input(event: InputEvent) -> void:
             queue_redraw()
         elif event.is_action_pressed("ui_up"):
             shop_state["cursor"] = maxi(0, int(shop_state.get("cursor", 0)) - 1)
+            _play_sfx(1, 10)
             queue_redraw()
         elif event.is_action_pressed("ui_down"):
             var sz: int = shop_state.get("item_ids", []).size()
-            if sz > 0: shop_state["cursor"] = mini(sz - 1, int(shop_state.get("cursor", 0)) + 1)
+            if sz > 0:
+                shop_state["cursor"] = mini(sz - 1, int(shop_state.get("cursor", 0)) + 1)
+                _play_sfx(1, 10)
             queue_redraw()
         elif event.is_action_pressed("ui_accept"):
             _buy_selected_shop_item()
@@ -369,11 +730,34 @@ func _unhandled_input(event: InputEvent) -> void:
             if bool(battle_state.get("victory", false)):
                 if event.keycode in [KEY_ENTER, KEY_SPACE, KEY_Z, KEY_1]:
                     _battle_action("done")
-            elif event.keycode == KEY_1 or event.keycode == KEY_ENTER or event.keycode == KEY_SPACE:
+            elif event.keycode == KEY_1:
                 _battle_action("attack")
-            elif event.keycode == KEY_2: _battle_action("juke")
-            elif event.keycode == KEY_3: _battle_action("heal")
-            elif event.keycode == KEY_4 or event.keycode == KEY_ESCAPE: _battle_action("flee")
+            elif event.keycode == KEY_2:
+                _battle_action("juke")
+            elif event.keycode == KEY_3:
+                _battle_action("heal")
+            elif event.keycode == KEY_4 or event.keycode == KEY_ESCAPE:
+                _battle_action("flee")
+            elif event.is_action_pressed("ui_left"):
+                battle_state["cmd_cursor"] = (int(battle_state.get("cmd_cursor", 0)) + 3) % 4
+                _play_sfx(1, 10)
+                queue_redraw()
+            elif event.is_action_pressed("ui_right"):
+                battle_state["cmd_cursor"] = (int(battle_state.get("cmd_cursor", 0)) + 1) % 4
+                _play_sfx(1, 10)
+                queue_redraw()
+            elif event.is_action_pressed("ui_accept"):
+                var acts := ["attack", "juke", "heal", "flee"]
+                _battle_action(acts[int(battle_state.get("cmd_cursor", 0)) % 4])
+        elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+            var mp := (event.position - Vector2(16, 56)) * 0.5
+            if Rect2(0, 0, PLAY_W, PLAY_H).has_point(mp) and mp.y >= 180:
+                if bool(battle_state.get("victory", false)):
+                    _battle_action("done")
+                else:
+                    var idx := clampi(int((mp.x - 12.0) / 72.0), 0, 3)
+                    var acts := ["attack", "juke", "heal", "flee"]
+                    _battle_action(acts[idx])
         return
 
     if not dialogue_queue.is_empty():
@@ -382,13 +766,15 @@ func _unhandled_input(event: InputEvent) -> void:
             var chs: Array = cur["choices"]
             if event.is_action_pressed("ui_up"):
                 choice_cursor = (choice_cursor - 1 + chs.size()) % chs.size()
+                _play_sfx(1, 10)
                 queue_redraw()
                 return
             elif event.is_action_pressed("ui_down"):
                 choice_cursor = (choice_cursor + 1) % chs.size()
+                _play_sfx(1, 10)
                 queue_redraw()
                 return
-        if event.is_action_pressed("ui_accept"):
+        if event.is_action_pressed("ui_accept") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and event.position.y > 44):
             _advance_dialogue(choice_cursor)
             get_viewport().set_input_as_handled()
         return
@@ -406,58 +792,197 @@ func _unhandled_input(event: InputEvent) -> void:
     if not script_stack.is_empty():
         return
 
-    var move_dir := Vector2i.ZERO
-    var next_facing := -1
-    if event.is_action_pressed("ui_up"): move_dir = Vector2i(0, -1); next_facing = 0
-    elif event.is_action_pressed("ui_right"): move_dir = Vector2i(1, 0); next_facing = 1
-    elif event.is_action_pressed("ui_down"): move_dir = Vector2i(0, 1); next_facing = 2
-    elif event.is_action_pressed("ui_left"): move_dir = Vector2i(-1, 0); next_facing = 3
-
-    if move_dir != Vector2i.ZERO:
-        player_facing = next_facing
-        anim_frame = (anim_frame + 1) % 3
-        var np := player_pos + move_dir
-        var touch_ev := _find_ev_at(np)
-        if not touch_ev.is_empty() and not noclip:
-            var tpg := _get_active_page(touch_ev)
-            if (int(tpg.get("trigger_byte", 0)) & 7) == 2 and (not _is_tile_passable(np) or _is_ev_blocking(touch_ev)):
-                _execute_event(touch_ev)
-                queue_redraw()
-                return
-        if _is_tile_passable(np):
-            player_pos = np
-            step_count += 1
-            var step_ev := _find_ev_at(np)
-            if not step_ev.is_empty():
-                var spg := _get_active_page(step_ev)
-                var st := int(spg.get("trigger_byte", 0)) & 7
-                if st == 2 or st == 4:
-                    _execute_event(step_ev)
-                    queue_redraw()
-                    return
-            if current_map_id >= 3 and step_count % 18 == 0:
-                var ez: Variant = current_map.get("encounter_zone", null)
-                if typeof(ez) == TYPE_DICTIONARY and not ez.get("monster_ids", []).is_empty():
-                    var mids: Array = ez["monster_ids"]
-                    var mid := int(mids[randi() % mids.size()])
-                    _start_battle([mid], int(ez.get("battle_bg_id", 2)), false)
+    var hdir := -1
+    if event.is_action_pressed("ui_up"): hdir = 0
+    elif event.is_action_pressed("ui_right"): hdir = 1
+    elif event.is_action_pressed("ui_down"): hdir = 2
+    elif event.is_action_pressed("ui_left"): hdir = 3
+    if hdir >= 0:
+        last_step_ms = Time.get_ticks_msec()
+        _attempt_move_dir(hdir, true)
         queue_redraw()
+
+func _attempt_move_dir(move_dir: int, animate_walk: bool) -> void:
+    if screen_mode != "map" or not script_stack.is_empty() or not dialogue_queue.is_empty():
+        return
+    player_facing = move_dir
+    anim_frame = (anim_frame + 1) % 3
+    var np := player_pos + PS1_DIRS[move_dir]
+    if not noclip:
+        for h in _find_events_at(np):
+            var pg: Dictionary = h["pg"]
+            if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 2 and _trigger_dir_allows(pg, move_dir):
+                if not _is_tile_passable(np) or _is_ev_blocking(h["ev"], int(h["idx"])):
+                    _execute_event(h["ev"])
+                    return
+    if _is_tile_passable(np):
+        walk_from = Vector2(player_pos)
+        walk_progress = 0.0 if animate_walk else 1.0
+        player_pos = np
+        step_count += 1
+        for h in _find_events_at(np):
+            var pg2: Dictionary = h["pg"]
+            if not pg2.is_empty():
+                var st := int(pg2.get("trigger_byte", 0)) & 7
+                if st == 2 and _trigger_dir_allows(pg2, move_dir):
+                    _execute_event(h["ev"])
+                    return
+        if encounters_enabled and current_map_id >= 3 and step_count % 18 == 0:
+            var ez: Variant = current_map.get("encounter_zone", null)
+            if typeof(ez) == TYPE_DICTIONARY and not ez.get("monster_ids", []).is_empty():
+                var mids: Array = ez["monster_ids"]
+                var mid := int(mids[randi() % mids.size()])
+                _start_battle([mid], int(ez.get("battle_bg_id", 2)), false)
 
 func _interact() -> void:
     var target := player_pos + PS1_DIRS[player_facing]
-    var ev := _find_ev_at(target)
-    if not ev.is_empty():
-        var t := int(_get_active_page(ev).get("trigger_byte", 0)) & 7
-        if t == 1 or t == 2:
-            _execute_event(ev)
-            return
-    var stand_ev := _find_ev_at(player_pos)
-    if not stand_ev.is_empty():
-        var t2 := int(_get_active_page(stand_ev).get("trigger_byte", 0)) & 7
-        if t2 == 1 or t2 == 2:
-            _execute_event(stand_ev)
+    var picked: Dictionary = {}
+    for h in _find_events_at(target):
+        var pg: Dictionary = h["pg"]
+        if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 1 and _trigger_dir_allows(pg, player_facing):
+            picked = h
+            break
+    if picked.is_empty():
+        for h in _find_events_at(player_pos):
+            var pg2: Dictionary = h["pg"]
+            if not pg2.is_empty() and (int(pg2.get("trigger_byte", 0)) & 7) == 1:
+                picked = h
+                break
+    if not picked.is_empty():
+        var eidx := int(picked["idx"])
+        var pgp: Dictionary = picked["pg"]
+        if ev_runtime.has(eidx):
+            var st := String(ev_runtime[eidx].get("sprite_type", ""))
+            if st == "": st = String(pgp.get("sprite_type", "none"))
+            if st == "builtin_char" or st == "custom_char":
+                ev_runtime[eidx]["facing"] = (player_facing + 2) & 3
+        _execute_event(picked["ev"])
+
+func _toggle_game_menu() -> void:
+    if screen_mode == "menu":
+        screen_mode = "map"
+        _play_sfx(2, 10)
+    elif screen_mode == "map" and script_stack.is_empty() and dialogue_queue.is_empty():
+        screen_mode = "menu"
+        menu_state = {"tab": "main", "main_cursor": 0, "sub_cursor": 0, "hero_idx": 0, "msg": ""}
+        _play_sfx(1, 10)
+    queue_redraw()
+
+func _handle_menu_cancel() -> void:
+    if String(menu_state.get("tab", "main")) != "main":
+        menu_state["tab"] = "main"
+        menu_state["msg"] = ""
+    else:
+        screen_mode = "map"
+    _play_sfx(2, 10)
+    queue_redraw()
+
+func _get_positive_inventory() -> Array:
+    var res: Array = []
+    for k in inventory.keys():
+        if int(inventory[k]) > 0:
+            res.append(int(k))
+    res.sort()
+    return res
+
+func _get_equip_gear_ids() -> Array:
+    var res: Array = []
+    for iid in _get_positive_inventory():
+        var it := _get_item_dict(iid)
+        if _get_item_slot_kind(it) in ["weapon", "armor", "shield", "head", "acc"]:
+            res.append(iid)
+    return res
+
+func _navigate_menu(dx: int, dy: int) -> void:
+    var tab := String(menu_state.get("tab", "main"))
+    if dx != 0 and party.size() > 1 and tab in ["equip", "status", "jukes"]:
+        menu_state["hero_idx"] = (int(menu_state.get("hero_idx", 0)) + (1 if dx > 0 else -1) + party.size()) % party.size()
+        _play_sfx(1, 10)
+        return
+    if dy == 0: return
+    var max_len := 5
+    if tab == "stuff":
+        max_len = maxi(1, _get_positive_inventory().size())
+    elif tab == "jukes":
+        var hi := clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))
+        var mgs: Array = party[hi].get("magics", []) if not party.is_empty() else []
+        max_len = maxi(1, mgs.size())
+    elif tab == "equip":
+        max_len = maxi(1, _get_equip_gear_ids().size())
+    elif tab == "system":
+        max_len = 4
+    if tab == "main":
+        menu_state["main_cursor"] = (int(menu_state.get("main_cursor", 0)) + dy + max_len) % max_len
+    else:
+        menu_state["sub_cursor"] = (int(menu_state.get("sub_cursor", 0)) + dy + max_len) % max_len
+    _play_sfx(1, 10)
+
+func _confirm_menu_action() -> void:
+    var tab := String(menu_state.get("tab", "main"))
+    if tab == "main":
+        var tabs := ["stuff", "jukes", "equip", "status", "system"]
+        menu_state["tab"] = tabs[int(menu_state.get("main_cursor", 0)) % 5]
+        menu_state["sub_cursor"] = 0
+        menu_state["msg"] = ""
+        _play_sfx(1, 10)
+        return
+    if tab == "stuff":
+        var ids := _get_positive_inventory()
+        if ids.is_empty(): return
+        var iid := int(ids[mini(int(menu_state.get("sub_cursor", 0)), ids.size() - 1)])
+        _use_inventory_item(iid)
+        return
+    if tab == "jukes":
+        if party.is_empty(): return
+        var h: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, party.size() - 1)]
+        var mgs: Array = h.get("magics", [])
+        if mgs.is_empty(): return
+        var mid := int(mgs[mini(int(menu_state.get("sub_cursor", 0)), mgs.size() - 1)])
+        for mg in system_data.get("magics", []):
+            if int(mg["id"]) == mid:
+                if int(h["mp"]) >= int(mg["mp_cost"]) and int(mg["power"]) > 0:
+                    h["mp"] = int(h["mp"]) - int(mg["mp_cost"])
+                    for p in party:
+                        p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + int(mg["power"]))
+                    menu_state["msg"] = "Cast %s: +%d HP!" % [String(mg["name"]), int(mg["power"])]
+                    _play_sfx(10, 10)
+                else:
+                    menu_state["msg"] = "Not enough MP or battle-only Juke."
+                    _play_sfx(3, 10)
+                break
+        return
+    if tab == "equip":
+        var gids := _get_equip_gear_ids()
+        if party.is_empty() or gids.is_empty(): return
+        var h2: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, party.size() - 1)]
+        var giid := int(gids[mini(int(menu_state.get("sub_cursor", 0)), gids.size() - 1)])
+        var it := _get_item_dict(giid)
+        var slot := _get_item_slot_kind(it)
+        h2["equip"][slot] = giid
+        menu_state["msg"] = "%s equipped %s!" % [String(h2["name"]), String(it.get("name", ""))]
+        _play_sfx(1, 12)
+        return
+    if tab == "system":
+        var sc := int(menu_state.get("sub_cursor", 0))
+        if sc == 0:
+            _perform_save()
+            screen_mode = "menu"
+            menu_state["msg"] = "Saved to user://save_slot_0.json!"
+        elif sc == 1:
+            menu_state["msg"] = "Loaded Save!" if _load_save() else "No Save found."
+        elif sc == 2:
+            audio_enabled = not audio_enabled
+            if not audio_enabled and bgm_player: bgm_player.stop()
+            elif audio_enabled and current_bgm_id > 0:
+                var bid := current_bgm_id
+                current_bgm_id = 0
+                _play_bgm(bid)
+        elif sc == 3:
+            encounters_enabled = not encounters_enabled
 
 func _execute_event(ev: Dictionary) -> void:
+    var eidx := _get_ev_idx(ev)
+    if eidx >= 0 and bool(disabled_events.get(eidx, false)): return
     var pg := _get_active_page(ev)
     if pg.is_empty(): return
     var cmds: Array = pg.get("commands", [])
@@ -465,12 +990,40 @@ func _execute_event(ev: Dictionary) -> void:
     script_stack.append({"cmds": cmds, "pc": 0, "event": ev, "page": pg, "is_intro": false})
     _pump_script()
 
+func _enqueue_message_chunks(cmd: Dictionary, frame: Dictionary) -> void:
+    var style := int(cmd.get("style", 0))
+    var all_lines: Array = []
+    if cmd.has("lines") and not cmd["lines"].is_empty():
+        for ln in cmd["lines"]:
+            all_lines.append(String(ln))
+    else:
+        for ln2 in String(cmd.get("text", "")).split("\n"):
+            all_lines.append(String(ln2))
+    var ev_obj: Dictionary = frame.get("event", {})
+    if style == 3:
+        dialogue_queue.append({
+            "lines": all_lines,
+            "text": "\n".join(all_lines),
+            "style": 3,
+            "scroll_offset": float(PLAY_H),
+            "event": ev_obj,
+        })
+        return
+    for i in range(0, maxi(1, all_lines.size()), 4):
+        var chunk: Array = all_lines.slice(i, i + 4)
+        dialogue_queue.append({
+            "lines": chunk,
+            "text": "\n".join(chunk),
+            "style": style,
+            "event": ev_obj,
+        })
+
 # --- ASYNC BYTECODE SCRIPT VM ---
 func _pump_script() -> void:
     var guard := 0
     while not script_stack.is_empty() and dialogue_queue.is_empty() and screen_mode == "map" and wait_timer <= 0.0:
         guard += 1
-        if guard > 2000:
+        if guard > 2500:
             break
         var frame: Dictionary = script_stack[script_stack.size() - 1]
         var cmds: Array = frame["cmds"]
@@ -482,18 +1035,30 @@ func _pump_script() -> void:
         var cmd: Dictionary = cmds[pc]
         var op := String(cmd.get("op", ""))
 
-        if op == "END_BRANCH" or op == "ELSE_BRANCH" or op == "OP_0x00":
+        if op == "END_BRANCH" or op == "ELSE_BRANCH" or op == "END" or op == "EXIT_EVENT" or op == "OP_0x00":
+            if op == "EXIT_EVENT":
+                var ev_ex: Dictionary = frame.get("event", {})
+                if not ev_ex.is_empty():
+                    var ex_idx := _get_ev_idx(ev_ex)
+                    if ex_idx >= 0: disabled_events[ex_idx] = true
             script_stack.pop_back()
             continue
         elif op == "MESSAGE":
-            dialogue_queue.append({"text": String(cmd.get("text", "")), "style": int(cmd.get("style", 0))})
+            _enqueue_message_chunks(cmd, frame)
             choice_cursor = 0
+            break
+        elif op == "DISPLAY_TITLE":
+            dialogue_queue.append({"is_title_card": true, "text": "- W A R R I O R -", "style": 4})
             break
         elif op == "CHOICE_YES_NO":
             choice_cursor = 0
             dialogue_queue.append({"choices": ["Yes", "No"], "branch_indices": cmd.get("branch_indices", []), "frame": frame})
             break
-        elif op == "CHOICE" or op == "CHOICE_CONT" or op == "CHOICE_KEY":
+        elif op == "CHOICE_KEY":
+            var bi_k: Array = cmd.get("branch_indices", [])
+            var tgt_k: int = int(bi_k[0]) if (last_battle_won and bi_k.size() >= 1) else (int(bi_k[1]) if bi_k.size() >= 2 else -1)
+            if tgt_k >= 0: frame["pc"] = tgt_k
+        elif op == "CHOICE" or op == "CHOICE_CONT":
             choice_cursor = 0
             var chs: Array = cmd.get("choices", ["Option 1", "Option 2"])
             dialogue_queue.append({"choices": chs, "branch_indices": cmd.get("branch_indices", []), "frame": frame})
@@ -536,6 +1101,9 @@ func _pump_script() -> void:
             switches[int(cmd["switch_id"])] = int(cmd.get("value", 1)) > 0
         elif op == "CLEAR_SWITCH":
             switches[int(cmd["switch_id"])] = false
+        elif op == "SET_SWITCH_RANGE":
+            for sid in range(int(cmd["start_id"]), int(cmd["end_id"]) + 1):
+                switches[sid] = true
         elif op == "CLEAR_SWITCH_RANGE":
             for sid in range(int(cmd["start_id"]), int(cmd["end_id"]) + 1):
                 switches[sid] = false
@@ -610,6 +1178,11 @@ func _pump_script() -> void:
             hero_visible = false
         elif op == "SHOW_HERO":
             hero_visible = true
+            hero_ghost = false
+        elif op == "SHOW_PORTRAIT":
+            var pa := int(cmd.get("arg", 0))
+            if pa == 5 or pa == 7: hero_flash_timer = 0.9
+            elif pa == 10: hero_ghost = not hero_ghost
         elif op == "TOGGLE_HERO":
             hero_visible = not hero_visible
         elif op == "SET_HERO_FACING":
@@ -621,8 +1194,27 @@ func _pump_script() -> void:
             if sd >= 0 and sd <= 3:
                 player_facing = sd
                 player_pos += PS1_DIRS[sd] * steps
+                walk_from = Vector2(player_pos)
+                walk_progress = 1.0
         elif op == "MOVE_PARTY_TO":
             player_pos = Vector2i(int(cmd["x"]), int(cmd["y"]))
+            walk_from = Vector2(player_pos)
+            walk_progress = 1.0
+        elif op == "RESET_CAMERA":
+            cam_offset = Vector2.ZERO
+        elif op == "SET_EVENT_DIR":
+            var ev_d: Dictionary = frame.get("event", {})
+            if not ev_d.is_empty():
+                var didx := _get_ev_idx(ev_d)
+                var dval := int(cmd.get("dir", 2))
+                if ev_runtime.has(didx) and dval >= 0 and dval <= 3:
+                    ev_runtime[didx]["facing"] = dval
+        elif op == "TURN_RIGHT" or op == "TURN_LEFT":
+            var ev_t: Dictionary = frame.get("event", {})
+            if not ev_t.is_empty():
+                var tidx := _get_ev_idx(ev_t)
+                if ev_runtime.has(tidx):
+                    ev_runtime[tidx]["facing"] = (int(ev_runtime[tidx]["facing"]) + (1 if op == "TURN_RIGHT" else 3)) & 3
         elif op == "MOVE_SELF":
             var ev_obj: Dictionary = frame.get("event", {})
             if not ev_obj.is_empty():
@@ -640,6 +1232,18 @@ func _pump_script() -> void:
                 if ev_runtime.has(eidx2):
                     ev_runtime[eidx2]["x"] = int(cmd["x"])
                     ev_runtime[eidx2]["y"] = int(cmd["y"])
+        elif op == "FLASH_EVENT":
+            var ev_f: Dictionary = frame.get("event", {})
+            if not ev_f.is_empty():
+                var fidx := _get_ev_idx(ev_f)
+                if ev_runtime.has(fidx):
+                    ev_runtime[fidx]["flash_timer"] = float(int(cmd.get("frames", 10))) * 0.055
+        elif op == "HIDE_EVENT" or op == "SHOW_EVENT":
+            var ev_h: Dictionary = frame.get("event", {})
+            if not ev_h.is_empty():
+                var hidx := _get_ev_idx(ev_h)
+                if ev_runtime.has(hidx):
+                    ev_runtime[hidx]["hidden"] = (op == "HIDE_EVENT")
         elif op == "SET_EVENT_GFX":
             var ev_obj3: Dictionary = frame.get("event", {})
             if not ev_obj3.is_empty():
@@ -647,26 +1251,55 @@ func _pump_script() -> void:
                 if ev_runtime.has(eidx3):
                     ev_runtime[eidx3]["gfx_file"] = String(cmd.get("sprite_file", ""))
                     ev_runtime[eidx3]["sprite_type"] = String(cmd.get("sprite_type", "none"))
-                    ev_runtime[eidx3]["facing"] = int(cmd.get("facing", 2))
+                    var efc := int(cmd.get("facing", 255))
+                    if efc <= 3: ev_runtime[eidx3]["facing"] = efc
         elif op == "SET_SCREEN_TINT" or op == "FADE_SCREEN_TINT":
             screen_tint = Color(float(cmd.get("r", 128)) / 255.0, float(cmd.get("g", 128)) / 255.0, float(cmd.get("b", 128)) / 255.0, 1.0)
         elif op == "FADE_OUT":
             screen_tint = Color(0, 0, 0, 1)
         elif op == "RESTORE_SCREEN":
             screen_tint = Color(0.5, 0.5, 0.5, 1)
+        elif op == "SCREEN_SHAKE":
+            shake_timer = 0.65
         elif op == "SCREEN_FLASH" or op == "FLASH_BRIEF":
+            flash_color = Color(1, 1, 1, 0.65) if (int(cmd.get("color", 2)) == 2 or op == "FLASH_BRIEF") else Color(1.0, 0.4, 0.25, 0.55)
             flash_timer = 0.18
+        elif op == "SCREEN_EFFECT":
+            if int(cmd.get("sfx_id", 0)) > 0:
+                _play_sfx(int(cmd["sfx_id"]), 10)
+            var sub := int(cmd.get("sub", 0))
+            if sub == 10:
+                weather_sub = 10
+            else:
+                active_effects.append({"sub": sub, "target": int(cmd.get("target", 0)), "t": 0.0, "dur": 0.8})
+        elif op == "PLAY_BGM":
+            _play_bgm(int(cmd.get("bgm_id", 0)))
+        elif op == "SET_BGM_FADE":
+            if bgm_player:
+                var vol := clampf(float(cmd.get("arg", 10)) / 10.0, 0.01, 1.0)
+                bgm_player.volume_db = linear_to_db(vol)
+        elif op == "SET_BGM_TEMPO_REVERB":
+            if bgm_player:
+                bgm_player.pitch_scale = clampf(1.0 + float(int(cmd.get("tempo", 4)) - 4) * 0.08, 0.5, 2.0)
+        elif op == "SPEED_UP" or op == "SLOW_DOWN":
+            if bgm_player:
+                bgm_player.pitch_scale = clampf(1.0 - float(cmd.get("delta", 0)) * 0.02, 0.6, 1.6)
+        elif op == "PLAY_SFX":
+            _play_sfx(int(cmd.get("sfx_id", 1)), int(cmd.get("param", 10)))
+        elif op == "SFX_TRIGGER" or op == "PLAY_ME":
+            _play_sfx(int(cmd.get("sfx_id", cmd.get("track_id", 1))), 10)
         elif op == "BATTLE" or op == "BOSS_BATTLE":
             _start_battle(cmd.get("monster_ids", [1]), int(cmd.get("bg_id", 1)), bool(cmd.get("no_flee", false)))
             break
         elif op == "SHOP" or op == "EQUIP_SHOP":
-            shop_state = {"item_ids": cmd.get("item_ids", []), "cursor": 0}
+            shop_state = {"item_ids": cmd.get("item_ids", []), "is_equip": (op == "EQUIP_SHOP"), "cursor": 0}
             screen_mode = "shop"
             break
         elif op == "OPEN_SAVE_MENU":
             screen_mode = "save"
             break
         elif op == "PLAY_CREDITS":
+            credits_scroll_y = float(PLAY_H)
             screen_mode = "credits"
             break
         elif op == "GAME_OVER":
@@ -677,6 +1310,7 @@ func _pump_script() -> void:
 func _advance_dialogue(idx: int) -> void:
     if dialogue_queue.is_empty(): return
     var cur: Dictionary = dialogue_queue.pop_front()
+    _play_sfx(1, 10)
     if cur.has("choices") and cur.has("frame"):
         var bi: Array = cur.get("branch_indices", [])
         if idx >= 0 and idx < bi.size():
@@ -687,21 +1321,39 @@ func _advance_dialogue(idx: int) -> void:
 func _perform_save() -> void:
     var sf := FileAccess.open("user://save_slot_0.json", FileAccess.WRITE)
     if sf:
-        sf.store_string(JSON.stringify({"map_id": current_map_id, "x": player_pos.x, "y": player_pos.y, "facing": player_facing, "gold": gold, "switches": switches, "inventory": inventory}))
+        sf.store_string(JSON.stringify({"map_id": current_map_id, "x": player_pos.x, "y": player_pos.y, "facing": player_facing, "hero_visible": hero_visible, "gold": gold, "switches": switches, "inventory": inventory, "party": party}))
     screen_mode = "map"
     _pump_script()
     queue_redraw()
+
+func _load_save() -> bool:
+    if not FileAccess.file_exists("user://save_slot_0.json"):
+        return false
+    var sf := FileAccess.open("user://save_slot_0.json", FileAccess.READ)
+    if not sf: return false
+    var parsed: Variant = JSON.parse_string(sf.get_as_text())
+    if typeof(parsed) != TYPE_DICTIONARY: return false
+    switches = parsed.get("switches", {})
+    inventory = parsed.get("inventory", {})
+    if parsed.has("party") and not parsed["party"].is_empty():
+        party = parsed["party"]
+    gold = int(parsed.get("gold", 0))
+    hero_visible = bool(parsed.get("hero_visible", true))
+    load_map(int(parsed.get("map_id", 1)), Vector2i(int(parsed.get("x", 18)), int(parsed.get("y", 21))), int(parsed.get("facing", 2)), false)
+    return true
 
 func _buy_selected_shop_item() -> void:
     var ids: Array = shop_state.get("item_ids", [])
     var cur := int(shop_state.get("cursor", 0))
     if cur >= 0 and cur < ids.size():
         var iid := int(ids[cur])
-        for it in system_data.get("items", []):
-            if int(it["id"]) == iid and gold >= int(it["price"]):
-                gold -= int(it["price"])
-                inventory[iid] = int(inventory.get(iid, 0)) + 1
-                break
+        var it := _get_item_dict(iid)
+        if not it.is_empty() and gold >= int(it["price"]):
+            gold -= int(it["price"])
+            inventory[iid] = int(inventory.get(iid, 0)) + 1
+            _play_sfx(11, 10)
+        else:
+            _play_sfx(3, 8)
     queue_redraw()
 
 func _start_battle(mids: Array, bg_id: int, no_flee: bool) -> void:
@@ -709,92 +1361,128 @@ func _start_battle(mids: Array, bg_id: int, no_flee: bool) -> void:
     for mid in mids:
         for m in system_data.get("monsters", []):
             if int(m["id"]) == int(mid):
-                enemies.append({"mon": m, "hp": int(m["hp"]), "maxHp": int(m["hp"])})
+                enemies.append({"mon": m, "hp": int(m["hp"]), "maxHp": int(m["hp"]), "hit_until": 0.0})
                 break
     if enemies.is_empty(): return
-    battle_state = {"enemies": enemies, "bg_id": bg_id, "no_flee": no_flee, "victory": false, "log": ["Enemy blocks your path!"]}
+    var mnames: Array[String] = []
+    for en in enemies:
+        mnames.append(String(en["mon"]["name"]))
+    battle_state = {
+        "enemies": enemies, "bg_id": bg_id, "no_flee": no_flee,
+        "cmd_cursor": 0, "turn": 0, "fx": [],
+        "victory": false, "log": ["%s block the way!" % ", ".join(mnames)]
+    }
     screen_mode = "battle"
+    _play_sfx(21, 10)
     queue_redraw()
 
 func _battle_action(kind: String) -> void:
     if bool(battle_state.get("victory", false)) or kind == "done":
+        last_battle_won = true
         screen_mode = "map"
         _pump_script()
         queue_redraw()
         return
-    if kind == "flee" and not bool(battle_state.get("no_flee", false)):
+    if kind == "flee":
+        if bool(battle_state.get("no_flee", false)):
+            battle_state["log"] = ["Can't flee from this boss!"]
+            _play_sfx(3, 10)
+            queue_redraw()
+            return
+        last_battle_won = false
+        _play_sfx(18, 10)
         screen_mode = "map"
         _pump_script()
         queue_redraw()
         return
     var enemies: Array = battle_state.get("enemies", [])
-    var target: Dictionary = {}
+    var tgt_idx := -1
+    for i in range(enemies.size()):
+        if int(enemies[i]["hp"]) > 0:
+            tgt_idx = i
+            break
+    if tgt_idx < 0: return
+    var target: Dictionary = enemies[tgt_idx]
+    var turn := int(battle_state.get("turn", 0)) + 1
+    battle_state["turn"] = turn
+    var fx_list: Array = battle_state.get("fx", [])
+    var leader: Dictionary = party[0] if not party.is_empty() else _create_hero(1)
+
+    if kind == "attack":
+        var total_dmg := 0
+        for p in party:
+            total_dmg += maxi(4, int(float(_get_hero_atk(p)) * 1.5 - float(target["mon"]["def"]) * 0.35 + randf() * 7.0))
+        target["hp"] = maxi(0, int(target["hp"]) - total_dmg)
+        target["hit_until"] = fx_clock + 0.28
+        fx_list.append({"kind": "slash", "cell": 8 + (turn % 3), "tgt_idx": tgt_idx, "start": fx_clock, "dur": 0.42, "dmg": total_dmg})
+        battle_state["log"] = ["Party hits %s for %d!" % [target["mon"]["name"], total_dmg]]
+        _play_sfx(25, 10)
+    elif kind == "juke":
+        var dmg_j := maxi(18, int(float(_get_hero_atk(leader)) * 2.3 + 18.0))
+        target["hp"] = maxi(0, int(target["hp"]) - dmg_j)
+        target["hit_until"] = fx_clock + 0.32
+        var cells := [0, 3, 19, 29, 10]
+        fx_list.append({"kind": "magic", "cell": cells[turn % 5], "tgt_idx": tgt_idx, "start": fx_clock, "dur": 0.46, "dmg": dmg_j})
+        battle_state["log"] = ["%s uses Juke! %d dmg!" % [String(leader["name"]), dmg_j]]
+        _play_sfx(33, 10)
+    elif kind == "heal":
+        for p in party: p["hp"] = p["maxHp"]
+        fx_list.append({"kind": "magic", "cell": 8, "tgt_idx": -1, "start": fx_clock, "dur": 0.42, "dmg": 0})
+        battle_state["log"] = ["Party HP restored!"]
+        _play_sfx(10, 11)
+
+    var alive: Array = []
     for e in enemies:
-        if int(e["hp"]) > 0:
-            target = e; break
-    if not target.is_empty():
-        if kind == "attack" or kind == "juke":
-            var dmg := 24 if kind == "juke" else 16
-            target["hp"] = maxi(0, int(target["hp"]) - dmg)
-            battle_state["log"] = ["Dealt %d damage to %s!" % [dmg, target["mon"]["name"]]]
-        elif kind == "heal":
-            for p in party: p["hp"] = p["maxHp"]
-            battle_state["log"] = ["Party HP restored!"]
-    var any_alive := false
-    for e in enemies:
-        if int(e["hp"]) > 0: any_alive = true
-    if not any_alive:
+        if int(e["hp"]) > 0: alive.append(e)
+    if alive.is_empty():
         battle_state["victory"] = true
-        for e in enemies: gold += int(e["mon"]["gold"])
-        battle_state["log"] = ["Victory! Press Enter/Space to continue."]
+        last_battle_won = true
+        var tot_exp := 0
+        var tot_gold := 0
+        for e in enemies:
+            tot_exp += int(e["mon"]["exp"])
+            tot_gold += int(e["mon"]["gold"])
+            var did := int(e["mon"].get("drop_item_id", 0))
+            if did > 0:
+                inventory[did] = int(inventory.get(did, 0)) + 1
+        gold += tot_gold
+        for p in party: p["exp"] = int(p["exp"]) + tot_exp
+        battle_state["log"] = ["Victory! +%d EXP, +%d Change!" % [tot_exp, tot_gold]]
+        _play_sfx(66, 10)
+        queue_redraw()
+        return
+
+    var atk_e: Dictionary = alive[randi() % alive.size()]
+    if not party.is_empty():
+        var pt: Dictionary = party[randi() % party.size()]
+        var mdmg := maxi(1, int(float(atk_e["mon"]["atk"]) * 0.6 - float(_get_hero_def(pt)) * 0.3 + randf() * 5.0))
+        pt["hp"] = maxi(1, int(pt["hp"]) - mdmg)
+        battle_state["log"].append("%s strikes %s for %d!" % [String(atk_e["mon"]["name"]), String(pt["name"]), mdmg])
+        while battle_state["log"].size() > 2:
+            battle_state["log"].pop_front()
     queue_redraw()
 
 # --- RENDERING ---
-func _draw() -> void:
-    var view_off := Vector2(16, 52) if editor_mode else Vector2(20, 56)
-    draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color(0.05, 0.06, 0.08, 1.0))
+func _draw_ps1_box(rx: float, ry: float, rw: float, rh: float, gold_border: bool = false, dark: bool = false) -> void:
+    var fill := Color(0.03, 0.04, 0.09, 0.94) if dark else Color(0.08, 0.14, 0.34, 0.94)
+    draw_rect(Rect2(rx, ry, rw, rh), fill)
+    var wtex := _get_tex("ui/ui_window_blue.png")
+    if wtex != null and not dark:
+        draw_texture_rect(wtex, Rect2(rx + 2, ry + 2, rw - 4, rh - 4), false, Color(1, 1, 1, 0.55))
+    draw_rect(Rect2(rx + 0.5, ry + 0.5, rw - 1.0, rh - 1.0), Color(0.94, 0.78, 0.33) if gold_border else Color(0.82, 0.86, 0.95), false, 1.5)
+    draw_rect(Rect2(rx + 2.5, ry + 2.5, rw - 5.0, rh - 5.0), Color(0.29, 0.35, 0.54), false, 1.0)
 
-    if not editor_mode and screen_mode == "title":
-        var tt := _get_tex("backgrounds/background_00_custom_title.png")
-        if tt: draw_texture_rect(tt, Rect2(view_off, Vector2(VIEW_W, VIEW_H)), false)
-        draw_rect(Rect2(view_off + Vector2(96, 260), Vector2(384, 120)), Color(0, 0, 0, 0.78))
-        var font := ThemeDB.fallback_font
-        draw_string(font, view_off + Vector2(180, 295), "- W A R R I O R -", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.GOLD)
-        draw_string(font, view_off + Vector2(120, 330), "Press ENTER / Click to Start  |  F5 = Map & Event Editor", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.CYAN)
-        return
-
-    if not editor_mode and screen_mode == "credits":
-        draw_rect(Rect2(view_off, Vector2(VIEW_W, VIEW_H)), Color(0.02, 0.02, 0.04, 1))
+func _draw_more_arrow(cx: float, cy: float) -> void:
+    if int(fx_clock * 3.0) % 2 == 0:
         var f := ThemeDB.fallback_font
-        draw_string(f, view_off + Vector2(160, 140), "- W A R R I O R -  CREDITS", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.GOLD)
-        draw_string(f, view_off + Vector2(110, 190), "molasses prod. • Colby Shenkle • James Coburn • Matt Olsen", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
-        draw_string(f, view_off + Vector2(170, 250), "[Press ENTER to Return to Title]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.CYAN)
-        return
+        draw_string(f, Vector2(cx - 4.0, cy + 3.0), "▼", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
 
-    if not editor_mode and screen_mode == "battle":
-        var bg_id := int(battle_state.get("bg_id", 1))
-        var bgt := _get_tex("backgrounds/background_%02d.png" % clampi(bg_id, 1, 10))
-        if bgt: draw_texture_rect(bgt, Rect2(view_off, Vector2(VIEW_W, 280)), false)
-        for e in battle_state.get("enemies", []):
-            if int(e["hp"]) > 0:
-                var mt := _get_tex("monsters/" + String(e["mon"]["sprite_file"]))
-                if mt: draw_texture_rect(mt, Rect2(view_off + Vector2(220, 80), mt.get_size() * 1.4), false)
-                break
-        draw_rect(Rect2(view_off + Vector2(0, 280), Vector2(VIEW_W, 128)), Color(0.06, 0.08, 0.14, 1))
-        var f := ThemeDB.fallback_font
-        var logs: Array = battle_state.get("log", [])
-        if not logs.is_empty():
-            draw_string(f, view_off + Vector2(20, 320), String(logs[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
-        draw_string(f, view_off + Vector2(20, 370), "[1] Attack   [2] Juke   [3] Heal   [4] Flee", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.GOLD)
-        return
-
-    if current_map.is_empty():
-        return
-
+func _draw_map_viewport(cols: int, rows: int, view_w: int, view_h: int, is_edit: bool) -> Vector2:
     var w := int(current_map["width"])
     var h := int(current_map["height"])
     var l1: Array = current_map["layer1"]
     var l2: Array = current_map["layer2"]
+    var l2_above: Array = current_map.get("layer2_above", [])
     var pass_grid: Array = current_map.get("passable", [])
     var atlas := _get_tex("tilesets/" + String(current_map["tileset_atlas"]))
     var gl2_atlas := _get_tex("tilesets/" + String(system_data.get("global_l2_atlas", "tileset_global_l2.png")))
@@ -803,18 +1491,22 @@ func _draw() -> void:
         sub_atlas = _get_tex("tilesets/" + String(current_map["sub_tileset_file"]))
     var sub_map: Variant = current_map.get("sub_tile_map", null)
 
-    var cam := edit_cam if editor_mode else Vector2i(
-        clampi(player_pos.x - VIEW_COLS / 2, 0, maxi(0, w - VIEW_COLS)),
-        clampi(player_pos.y - VIEW_ROWS / 2, 0, maxi(0, h - VIEW_ROWS))
-    )
+    var hx := float(player_pos.x) if walk_progress >= 1.0 else lerpf(walk_from.x, float(player_pos.x), walk_progress)
+    var hy := float(player_pos.y) if walk_progress >= 1.0 else lerpf(walk_from.y, float(player_pos.y), walk_progress)
 
-    for ry in range(VIEW_ROWS):
-        var my := cam.y + ry
-        if my >= h: continue
-        for rx in range(VIEW_COLS):
-            var mx := cam.x + rx
-            if mx >= w: continue
-            var dp := view_off + Vector2(rx * 24, ry * 24)
+    var cam_x := float(edit_cam.x) if is_edit else clampf(hx - float(cols) * 0.5 + 0.5, 0.0, float(maxi(0, w - cols))) + cam_offset.x
+    var cam_y := float(edit_cam.y) if is_edit else clampf(hy - float(rows) * 0.5 + 0.5, 0.0, float(maxi(0, h - rows))) + cam_offset.y
+
+    var sx0 := clampi(int(floor(cam_x)), 0, maxi(0, w - 1))
+    var sy0 := clampi(int(floor(cam_y)), 0, maxi(0, h - 1))
+    var sx1 := mini(w - 1, sx0 + cols + 1)
+    var sy1 := mini(h - 1, sy0 + rows + 1)
+
+    # 1) Ground L1 + Non-overhead L2
+    for my in range(sy0, sy1 + 1):
+        var dy := (float(my) - cam_y) * 24.0
+        for mx in range(sx0, sx1 + 1):
+            var dp := Vector2((float(mx) - cam_x) * 24.0, dy)
             if sub_atlas != null and typeof(sub_map) == TYPE_ARRAY:
                 var stid := int(sub_map[(mx % 13) + (my % 10) * 13])
                 _draw_atlas_tile(sub_atlas, stid, dp)
@@ -822,113 +1514,421 @@ func _draw() -> void:
             if int(current_map.get("sub_mode", 0)) != 1 or t1 != 0:
                 _draw_atlas_tile(atlas, t1, dp)
             var t2 := int(l2[my][mx])
-            if t2 >= 0:
+            var above := (my < l2_above.size() and mx < l2_above[my].size() and int(l2_above[my][mx]) == 1)
+            if t2 >= 0 and not above:
                 _draw_atlas_tile(gl2_atlas if t2 < 200 else atlas, t2, dp)
-            if editor_mode and edit_show_collision and my < pass_grid.size() and int(pass_grid[my][mx]) == 0:
+            if is_edit and edit_show_collision and my < pass_grid.size() and int(pass_grid[my][mx]) == 0:
                 draw_rect(Rect2(dp, Vector2(24, 24)), Color(0.9, 0.2, 0.2, 0.35))
 
-    # Draw Events
+    # 2) Collect Y-sorted events & player (and ghost actors)
+    var actors: Array = []
+    var ghosts: Array = []
     var events: Array = current_map.get("events", [])
     for idx in range(events.size()):
         var ev: Dictionary = events[idx]
-        var epos := Vector2i(int(ev["x"]), int(ev["y"])) if editor_mode else _get_ev_pos(ev, idx)
-        if epos.x < cam.x or epos.x >= cam.x + VIEW_COLS or epos.y < cam.y or epos.y >= cam.y + VIEW_ROWS:
+        var epos := Vector2i(int(ev["x"]), int(ev["y"])) if is_edit else _get_ev_pos(ev, idx)
+        if float(epos.x) < cam_x - 2.0 or float(epos.x) > cam_x + float(cols) + 2.0 or float(epos.y) < cam_y - 2.0 or float(epos.y) > cam_y + float(rows) + 2.0:
             continue
-        var dp := view_off + Vector2((epos.x - cam.x) * 24, (epos.y - cam.y) * 24)
-        if not editor_mode and ev_runtime.has(idx) and bool(ev_runtime[idx]["hidden"]):
-            continue
-        var pg := _get_active_page(ev)
-        if pg.is_empty() and editor_mode and not ev.get("pages", []).is_empty():
-            pg = ev["pages"][ev["pages"].size() - 1]
-        if not pg.is_empty():
-            var stype := String(pg.get("sprite_type", "none"))
-            var sfile := String(pg.get("sprite_file", "")) if pg.get("sprite_file") != null else ""
-            if not editor_mode and ev_runtime.has(idx) and String(ev_runtime[idx]["sprite_type"]) != "":
-                stype = String(ev_runtime[idx]["sprite_type"])
-                sfile = String(ev_runtime[idx]["gfx_file"])
-            if stype != "none" and sfile != "":
-                var stex := _get_tex("sprites/" + sfile)
-                if stex:
-                    if stype == "builtin_char" or stype == "custom_char":
-                        _draw_char(stex, 1, int(ev_runtime.get(idx, {}).get("facing", 2)), dp + Vector2(0, -8))
-                    else:
-                        draw_texture(stex, dp + Vector2(0, -(stex.get_height() - 24)))
-        if editor_mode:
+        if is_edit:
+            var edp := Vector2((float(epos.x) - cam_x) * 24.0, (float(epos.y) - cam_y) * 24.0)
             var sel := (edit_target_mode == "event" and idx == edit_event_idx)
-            draw_rect(Rect2(dp + Vector2(1, 1), Vector2(22, 22)), Color.CYAN if sel else Color(1, 0.82, 0.25, 0.9), false, 2.0 if sel else 1.0)
+            draw_rect(Rect2(edp + Vector2(1, 1), Vector2(22, 22)), Color.CYAN if sel else Color(1, 0.82, 0.25, 0.9), false, 2.0 if sel else 1.0)
+        if not is_edit and ev_runtime.has(idx):
+            var rt: Dictionary = ev_runtime[idx]
+            if bool(rt.get("hidden", false)): continue
+            if float(rt.get("flash_timer", 0.0)) > 0.0 and int(fx_clock * 14.0) % 2 == 0: continue
+        if not is_edit:
+            _sync_ev_runtime_page(ev, idx)
+        var pg := _get_active_page(ev)
+        if pg.is_empty() and is_edit and not ev.get("pages", []).is_empty():
+            pg = ev["pages"][ev["pages"].size() - 1]
+        if pg.is_empty(): continue
+        var stype := String(pg.get("sprite_type", "none"))
+        var sfile := String(pg.get("sprite_file", "")) if pg.get("sprite_file") != null else ""
+        if not is_edit and ev_runtime.has(idx) and String(ev_runtime[idx]["sprite_type"]) != "":
+            stype = String(ev_runtime[idx]["sprite_type"])
+            sfile = String(ev_runtime[idx]["gfx_file"])
+        if stype != "none" and sfile != "":
+            var item := {
+                "y": float(epos.y), "x": float(epos.x), "kind": "ev",
+                "stype": stype, "sfile": sfile,
+                "facing": int(ev_runtime.get(idx, {}).get("facing", pg.get("initial_facing", 2))),
+                "frame": int(ev_runtime.get(idx, {}).get("anim_frame", 1)),
+            }
+            if bool(pg.get("is_ghost", false)): ghosts.append(item)
+            else: actors.append(item)
 
-    # Draw Player
-    if not editor_mode and hero_visible and not party.is_empty():
-        var lead_id := int(party[0]["id"])
-        var pfile := String(hero_gfx_override.get(lead_id, party[0]["sprite_file"]))
-        var ptex := _get_tex("sprites/" + pfile)
-        var pp := view_off + Vector2((player_pos.x - cam.x) * 24, (player_pos.y - cam.y) * 24 - 8)
-        if ptex:
-            _draw_char(ptex, anim_frame % 3, player_facing, pp)
+    if not is_edit and hero_visible and screen_mode != "battle" and not party.is_empty():
+        if hero_flash_timer <= 0.0 or int(fx_clock * 15.0) % 2 == 1:
+            var lead_id := int(party[0]["id"])
+            var pfile := String(hero_gfx_override.get(lead_id, party[0]["sprite_file"]))
+            var hitem := {
+                "y": hy, "x": hx, "kind": "hero", "stype": "hero", "sfile": pfile,
+                "facing": player_facing, "frame": anim_frame % 3,
+            }
+            if hero_ghost: ghosts.append(hitem)
+            else: actors.append(hitem)
 
-    # Tint & flash
-    if not editor_mode:
+    actors.sort_custom(func(a, b):
+        if a["y"] != b["y"]: return a["y"] < b["y"]
+        return a["kind"] == "ev" and b["kind"] != "ev"
+    )
+    for it in actors:
+        _draw_actor_item(it, cam_x, cam_y, 1.0)
+
+    # 3) Overhead L2 tiles (layer2_above == 1) drawn OVER characters
+    for my2 in range(sy0, sy1 + 1):
+        var dy2 := (float(my2) - cam_y) * 24.0
+        for mx2 in range(sx0, sx1 + 1):
+            var above2 := (my2 < l2_above.size() and mx2 < l2_above[my2].size() and int(l2_above[my2][mx2]) == 1)
+            if above2:
+                var t2b := int(l2[my2][mx2])
+                if t2b >= 0:
+                    _draw_atlas_tile(gl2_atlas if t2b < 200 else atlas, t2b, Vector2((float(mx2) - cam_x) * 24.0, dy2))
+
+    # 4) Ghost actors drawn over overhead layer
+    for g in ghosts:
+        _draw_actor_item(g, cam_x, cam_y, 0.55)
+
+    # 5) Effects, rain weather, tint, flash
+    if not is_edit:
+        var next_fx: Array = []
+        for fx in active_effects:
+            fx["t"] = float(fx.get("t", 0.0)) + get_process_delta_time()
+            var prog := float(fx["t"]) / maxf(0.1, float(fx.get("dur", 0.8)))
+            if prog <= 1.0:
+                next_fx.append(fx)
+                var epath := "effects/event_fx_%02d.png" % clampi(int(fx.get("sub", 0)), 0, 17)
+                var etex := _get_tex(epath)
+                if etex:
+                    draw_texture_rect(etex, Rect2((hx - cam_x) * 24.0 - 12.0, (hy - cam_y) * 24.0 - 18.0, 48, 48), false, Color(1, 1, 1, 1.0 - prog * 0.5))
+                else:
+                    draw_arc(Vector2((hx - cam_x) * 24.0 + 12.0, (hy - cam_y) * 24.0 + 8.0), 8.0 + prog * 26.0, 0.0, TAU, 16, Color(0.55, 0.85, 1.0, 1.0 - prog), 1.5)
+        active_effects = next_fx
+
+        if weather_sub == 10:
+            var tick := int(fx_clock * 35.0)
+            for i in range(26):
+                var rx := float(((i * 47 + tick * 7) % (view_w + 8)) - 4)
+                var ry := float(((i * 31 + tick * 11) % (view_h + 8)) - 4)
+                draw_line(Vector2(rx, ry), Vector2(rx - 4.0, ry + 9.0), Color(0.7, 0.84, 1.0, 0.45), 1.0)
+
         if screen_tint.r == 0.0 and screen_tint.g == 0.0 and screen_tint.b == 0.0:
-            draw_rect(Rect2(view_off, Vector2(VIEW_W, VIEW_H)), Color.BLACK)
+            draw_rect(Rect2(0, 0, view_w, view_h), Color.BLACK)
         elif not is_equal_approx(screen_tint.r, 0.5) or not is_equal_approx(screen_tint.g, 0.5) or not is_equal_approx(screen_tint.b, 0.5):
-            draw_rect(Rect2(view_off, Vector2(VIEW_W, VIEW_H)), Color(screen_tint.r, screen_tint.g, screen_tint.b, 0.45))
+            draw_rect(Rect2(0, 0, view_w, view_h), Color(screen_tint.r, screen_tint.g, screen_tint.b, 0.45))
         if flash_timer > 0.0:
-            draw_rect(Rect2(view_off, Vector2(VIEW_W, VIEW_H)), Color(1, 1, 1, 0.65))
+            draw_rect(Rect2(0, 0, view_w, view_h), flash_color)
 
-    # Play mode dialogue / shop / save HUD & Right Status Panel
+    return Vector2(cam_x, cam_y)
+
+func _draw_actor_item(it: Dictionary, cam_x: float, cam_y: float, alpha: float) -> void:
+    var stex := _get_tex("sprites/" + String(it["sfile"]))
+    if stex == null: return
+    var sx := (float(it["x"]) - cam_x) * 24.0
+    var sy := (float(it["y"]) - cam_y) * 24.0
+    var st := String(it["stype"])
+    if st == "hero" or st == "builtin_char" or st == "custom_char":
+        _draw_char(stex, int(it["frame"]), int(it["facing"]), Vector2(sx, sy - 8.0), Color(1, 1, 1, alpha))
+    else:
+        draw_texture(stex, Vector2(sx, sy - float(stex.get_height() - 24)), Color(1, 1, 1, alpha))
+
+var _cur_draw_off: Vector2 = Vector2.ZERO
+var _cur_draw_scale: Vector2 = Vector2.ONE
+
+func _draw() -> void:
+    draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color(0.05, 0.06, 0.08, 1.0))
+
+    if editor_mode:
+        var view_off_ed := Vector2(16, 52)
+        _cur_draw_off = view_off_ed
+        _cur_draw_scale = Vector2.ONE
+        draw_set_transform(_cur_draw_off, 0.0, _cur_draw_scale)
+        if not current_map.is_empty():
+            var ecam := _draw_map_viewport(VIEW_COLS, VIEW_ROWS, VIEW_W, VIEW_H, true)
+            var f_ed := ThemeDB.fallback_font
+            draw_string(f_ed, Vector2(8, VIEW_H + 22), "Map #%d %s (%dx%d) • Camera (%d,%d) • Arrows/WASD = Pan • Click = Tool" % [current_map_id, String(current_map.get("name", "")), int(current_map["width"]), int(current_map["height"]), int(ecam.x), int(ecam.y)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.7, 0.85, 1.0))
+        draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+        return
+
+    # --- PLAY MODE (312x216 PS1 VIEWPORT SCALED 2X AT (16, 56)) ---
+    var shake_off := Vector2(randf_range(-3.0, 3.0), randf_range(-2.0, 2.0)) if shake_timer > 0.0 else Vector2.ZERO
+    var view_off := Vector2(16, 56) + shake_off
+    _cur_draw_off = view_off
+    _cur_draw_scale = Vector2(2.0, 2.0)
+    draw_set_transform(_cur_draw_off, 0.0, _cur_draw_scale)
+    draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color.BLACK)
     var f := ThemeDB.fallback_font
-    if not editor_mode:
-        # Right-side status HUD (x=612..1260)
-        var hud_pos := Vector2(612, 56)
-        draw_rect(Rect2(hud_pos, Vector2(648, 408)), Color(0.08, 0.10, 0.15, 0.94))
-        draw_rect(Rect2(hud_pos, Vector2(648, 408)), Color(0.24, 0.29, 0.40, 1.0), false, 1.5)
-        draw_string(f, hud_pos + Vector2(14, 24), "MAP #%02d: %s   Pos (%d, %d)   Change: %d" % [current_map_id, String(current_map.get("name", "")), player_pos.x, player_pos.y, gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.GOLD)
-        var py := 54
-        for p in party:
-            draw_string(f, hud_pos + Vector2(14, py), "%s (%s) Lv.%d   HP %d/%d   MP %d/%d   EXP %d" % [String(p["name"]), String(p["class_name"]), int(p["level"]), int(p["hp"]), int(p["maxHp"]), int(p["mp"]), int(p["maxMp"]), int(p["exp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
-            py += 20
-        var inv_items: Array[String] = []
-        for k in inventory.keys():
-            if int(inventory[k]) > 0:
-                inv_items.append("#%d x%d" % [int(k), int(inventory[k])])
-        draw_string(f, hud_pos + Vector2(14, 160), "Stuff: %s" % (", ".join(inv_items.slice(0, 8)) if not inv_items.is_empty() else "Empty"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.75, 0.85, 0.98))
-        var active_sw: Array[String] = []
-        for sk in switches.keys():
-            if bool(switches[sk]): active_sw.append(str(sk))
-        draw_string(f, hud_pos + Vector2(14, 186), "Active Switches: %s" % (", ".join(active_sw.slice(0, 16)) if not active_sw.is_empty() else "None"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.55, 0.88, 0.72))
-        draw_string(f, hud_pos + Vector2(14, 224), "Controls: Arrows/WASD = Move  |  Enter/Space = Action  |  F5 = Map & Event Editor", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.65, 0.72, 0.84))
 
-        if screen_mode == "shop":
-            draw_rect(Rect2(view_off + Vector2(36, 36), Vector2(VIEW_W - 72, 330)), Color(0.05, 0.07, 0.14, 0.95))
-            draw_string(f, view_off + Vector2(54, 64), "SHOP (Change: %d) — Up/Down + Enter, Esc Exit:" % gold, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.GOLD)
-            var ids: Array = shop_state.get("item_ids", [])
+    if screen_mode == "title":
+        var tt := _get_tex("backgrounds/background_00_custom_title.png")
+        if tt: draw_texture_rect(tt, Rect2(12, 4, 288, 208), false)
+        _draw_ps1_box(28, 146, 256, 58, true, false)
+        draw_string(f, Vector2(90, 163), "- W A R R I O R -", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.78, 0.33))
+        draw_string(f, Vector2(54, 178), "KEEN FINE Edition • molasses prod.", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.91, 0.93, 0.96))
+        draw_string(f, Vector2(48, 194), "[ Press ENTER / Tap Start • F5 = Editor ]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+        return
+
+    if screen_mode == "credits":
+        draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color(0.02, 0.02, 0.04, 1))
+        var clines := ["- W A R R I O R -", "KEEN FINE EDITION", "", "A molasses prod. Game", "", "Concept: Colby Shenkle", "Events: James Coburn", "Special Thanks: Matt Olsen", "", "[Enter / Tap -> Title]"]
+        for i in range(clines.size()):
+            var ly := credits_scroll_y + float(i) * 18.0
+            if ly > -10.0 and ly < 224.0:
+                var col := Color.GOLD if i == 0 else (Color.CYAN if i == clines.size() - 1 else Color.WHITE)
+                draw_string(f, Vector2(64, ly), clines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)
+        draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+        return
+
+    if screen_mode == "gameover":
+        draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color(0.09, 0.02, 0.03, 1))
+        draw_string(f, Vector2(102, 98), "GAME OVER", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.88, 0.32, 0.32))
+        draw_string(f, Vector2(72, 130), "[ Press ENTER for Title ]", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
+        draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+        return
+
+    var cam_info := Vector2.ZERO
+    if not current_map.is_empty():
+        cam_info = _draw_map_viewport(PLAY_COLS, PLAY_ROWS, PLAY_W, PLAY_H, false)
+
+    if screen_mode == "battle" and not battle_state.is_empty():
+        draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color(0, 0, 0, 0.62))
+        var enemies: Array = battle_state.get("enemies", [])
+        var alive: Array = []
+        for e in enemies:
+            if int(e["hp"]) > 0: alive.append(e)
+        var draw_list := alive if not alive.is_empty() else [enemies[0]]
+        var slot_w := float(PLAY_W) / float(maxi(1, draw_list.size()))
+        var centers: Dictionary = {}
+        for i in range(draw_list.size()):
+            var en: Dictionary = draw_list[i]
+            var cx := slot_w * float(i) + slot_w * 0.5
+            var cy := 66.0
+            centers[enemies.find(en)] = Vector2(cx, cy)
+            var mt := _get_tex("monsters/" + String(en["mon"]["sprite_file"]))
+            if mt:
+                var sc := minf(1.0, minf((slot_w - 14.0) / maxf(1.0, mt.get_width()), 104.0 / maxf(1.0, mt.get_height())))
+                var mw := mt.get_width() * sc
+                var mh := mt.get_height() * sc
+                var hitting := float(en.get("hit_until", 0.0)) > fx_clock
+                var jitter := (-4.0 if int(fx_clock * 22.0) % 2 == 0 else 4.0) if hitting else 0.0
+                if not (hitting and int(fx_clock * 25.0) % 2 == 1):
+                    draw_texture_rect(mt, Rect2(cx - mw * 0.5 + jitter, cy - mh * 0.5, mw, mh), false)
+
+        var next_bfx: Array = []
+        for fx in battle_state.get("fx", []):
+            var bt := (fx_clock - float(fx["start"])) / maxf(0.1, float(fx["dur"]))
+            if bt >= 0.0 and bt <= 1.0:
+                next_bfx.append(fx)
+                var pos: Vector2 = centers.get(int(fx["tgt_idx"]), Vector2(156, 70))
+                var sname := "effects/battle_slashes.png" if String(fx["kind"]) == "slash" else "effects/magic_patterns.png"
+                var stex := _get_tex(sname)
+                if stex:
+                    var cols_s := maxi(1, int(stex.get_width()) / 32)
+                    var cell_s := int(fx["cell"]) % maxi(1, cols_s * (int(stex.get_height()) / 32))
+                    draw_texture_rect_region(stex, Rect2(pos.x - 20.0, pos.y - 20.0, 40, 40), Rect2((cell_s % cols_s) * 32, (cell_s / cols_s) * 32, 32, 32))
+                if int(fx["dmg"]) > 0:
+                    draw_string(f, Vector2(pos.x - 9.0, pos.y - 16.0 - bt * 14.0), str(int(fx["dmg"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.78, 0.33))
+        battle_state["fx"] = next_bfx
+
+        _draw_ps1_box(4, 130, 304, 82)
+        var lead_en: Dictionary = draw_list[0]
+        draw_string(f, Vector2(12, 144), "%s (%d/%d)" % [String(lead_en["mon"]["name"]), int(lead_en["hp"]), int(lead_en["maxHp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+        if not party.is_empty():
+            draw_string(f, Vector2(198, 144), "%s HP:%d/%d" % [String(party[0]["name"]), int(party[0]["hp"]), int(party[0]["maxHp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.62, 0.91, 0.78))
+        var logs: Array = battle_state.get("log", [])
+        for li in range(mini(2, logs.size())):
+            draw_string(f, Vector2(12, 159 + li * 12), String(logs[li]).substr(0, 44), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+        var bbtns := [["Continue (Space)", "done"]] if bool(battle_state.get("victory", false)) else [["1.Fight", "attack"], ["2.Juke", "juke"], ["3.Heal", "heal"], ["4.Flee", "flee"]]
+        var bwidth := 286.0 if bool(battle_state.get("victory", false)) else 70.0
+        for bi in range(bbtns.size()):
+            var bx := 12.0 + float(bi) * 72.0
+            var sel := not bool(battle_state.get("victory", false)) and int(battle_state.get("cmd_cursor", 0)) == bi
+            draw_rect(Rect2(bx, 186, bwidth, 18), Color(0.20, 0.33, 0.55) if sel else Color(0.11, 0.16, 0.26))
+            draw_rect(Rect2(bx, 186, bwidth, 18), Color(0.94, 0.78, 0.33) if sel else Color(0.50, 0.58, 0.77), false, 1.0)
+            draw_string(f, Vector2(bx + 6, 198), String(bbtns[bi][0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+    elif screen_mode == "menu":
+        _draw_menu_overlay(f)
+    elif screen_mode == "shop":
+        _draw_ps1_box(14, 14, 284, 188, true)
+        draw_string(f, Vector2(24, 30), "SHOP (Change: %d)  Up/Down + Enter, Esc" % gold, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+        var ids: Array = shop_state.get("item_ids", [])
+        for i in range(mini(7, ids.size())):
+            var iid := int(ids[i])
+            var it := _get_item_dict(iid)
+            var ry := 44.0 + float(i) * 20.0
+            var sel := i == int(shop_state.get("cursor", 0))
+            draw_rect(Rect2(24, ry, 264, 17), Color(0.20, 0.33, 0.55) if sel else Color(0.11, 0.16, 0.26))
+            draw_string(f, Vector2(28, ry + 12), "%s%s — %d" % [("▶ " if sel else "  "), String(it.get("name", "#%d" % iid)).substr(0, 22), int(it.get("price", 0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.GOLD if sel else Color.WHITE)
+    elif screen_mode == "save":
+        _draw_ps1_box(26, 48, 260, 114, true)
+        draw_string(f, Vector2(44, 74), "SAVE PROGRESS?", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.94, 0.78, 0.33))
+        draw_string(f, Vector2(44, 98), "Map %d (%d,%d) • Change: %d" % [current_map_id, player_pos.x, player_pos.y, gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+        draw_string(f, Vector2(44, 128), "[Enter = Save, Esc = Cancel]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.CYAN)
+    elif not dialogue_queue.is_empty():
+        _draw_dialogue_overlay(f, cam_info)
+
+    # Reset transform & draw Right Status HUD (x=656..1260)
+    draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+    var hud_pos := Vector2(656, 56)
+    draw_rect(Rect2(hud_pos, Vector2(604, 432)), Color(0.08, 0.10, 0.15, 0.94))
+    draw_rect(Rect2(hud_pos, Vector2(604, 432)), Color(0.24, 0.29, 0.40, 1.0), false, 1.5)
+    if not current_map.is_empty():
+        draw_string(f, hud_pos + Vector2(14, 24), "MAP #%02d: %s   Pos (%d, %d)   Change: %d" % [current_map_id, String(current_map.get("name", "")), player_pos.x, player_pos.y, gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.GOLD)
+    var py := 54
+    for p in party:
+        draw_string(f, hud_pos + Vector2(14, py), "%s (%s) Lv.%d   HP %d/%d   MP %d/%d   ATK %d DEF %d" % [String(p["name"]), String(p["class_name"]), int(p["level"]), int(p["hp"]), int(p["maxHp"]), int(p["mp"]), int(p["maxMp"]), _get_hero_atk(p), _get_hero_def(p)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+        py += 20
+    var inv_items: Array[String] = []
+    for k in _get_positive_inventory():
+        var it2 := _get_item_dict(int(k))
+        inv_items.append("%s x%d" % [String(it2.get("name", "#%d" % int(k))), int(inventory[k])])
+    draw_string(f, hud_pos + Vector2(14, 160), "Stuff: %s" % (", ".join(inv_items.slice(0, 6)) if not inv_items.is_empty() else "Empty"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.75, 0.85, 0.98))
+    var active_sw: Array[String] = []
+    for sk in switches.keys():
+        if bool(switches[sk]): active_sw.append(str(sk))
+    draw_string(f, hud_pos + Vector2(14, 186), "Switches: %s" % (", ".join(active_sw.slice(0, 14)) if not active_sw.is_empty() else "None"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.55, 0.88, 0.72))
+    draw_string(f, hud_pos + Vector2(14, 224), "Arrows/WASD = Move | Enter/Space = Action | M = Menu | Esc = Back | F5 = Editor", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.65, 0.72, 0.84))
+
+func _draw_menu_overlay(f: Font) -> void:
+    draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color(0, 0, 0, 0.52))
+    _draw_ps1_box(6, 6, 300, 204)
+    draw_line(Vector2(78, 10), Vector2(78, 206), Color(0.38, 0.43, 0.54), 1.0)
+    var tab := String(menu_state.get("tab", "main"))
+    var tabs := [["stuff", "Stuff"], ["jukes", "Jukes"], ["equip", "Equip"], ["status", "Status"], ["system", "System"]]
+    for i in range(tabs.size()):
+        var ty := 14.0 + float(i) * 24.0
+        var active := (tab == tabs[i][0]) or (tab == "main" and int(menu_state.get("main_cursor", 0)) == i)
+        if active:
+            draw_rect(Rect2(10, ty, 64, 19), Color(0.33, 0.78, 0.94, 0.22))
+        var col := Color(0.94, 0.78, 0.33) if tab == tabs[i][0] else (Color(0.33, 0.78, 0.94) if active else Color.WHITE)
+        draw_string(f, Vector2(12, ty + 13), "%s %s" % [("▶" if active else " "), tabs[i][1]], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col)
+    draw_string(f, Vector2(12, 182), "Change:", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+    draw_string(f, Vector2(12, 194), str(gold), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+    var rx := 84.0
+    if tab == "main":
+        draw_string(f, Vector2(rx, 20), "NSK PARTY (Esc/M Close)", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        for i in range(mini(4, party.size())):
+            var p: Dictionary = party[i]
+            var py := 30.0 + float(i) * 42.0
+            var ptex := _get_tex("sprites/" + String(hero_gfx_override.get(int(p["id"]), p["sprite_file"])))
+            if ptex: _draw_char(ptex, 1, 2, Vector2(rx, py))
+            draw_string(f, Vector2(rx + 28, py + 11), "%s Lv.%d  %s" % [String(p["name"]), int(p["level"]), String(p["class_name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+            draw_string(f, Vector2(rx + 28, py + 25), "HP %d/%d  MP %d/%d" % [int(p["hp"]), int(p["maxHp"]), int(p["mp"]), int(p["maxMp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+    elif tab == "stuff":
+        draw_string(f, Vector2(rx, 20), "STUFF (Enter Use)", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        var ids := _get_positive_inventory()
+        if ids.is_empty():
+            draw_string(f, Vector2(rx, 40), "(Empty)", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.64, 0.72))
+        else:
+            var sc := int(menu_state.get("sub_cursor", 0))
             for i in range(mini(8, ids.size())):
                 var iid := int(ids[i])
-                var iname := "Item #%d" % iid
-                var iprice := 0
-                for it in system_data.get("items", []):
-                    if int(it["id"]) == iid: iname = String(it["name"]); iprice = int(it["price"]); break
-                var ccol := Color.CYAN if i == int(shop_state.get("cursor", 0)) else Color.WHITE
-                draw_string(f, view_off + Vector2(64, 94 + i * 28), "%s%s (%d)" % [("▶ " if i == int(shop_state.get("cursor", 0)) else "  "), iname, iprice], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ccol)
-        elif screen_mode == "save":
-            draw_rect(Rect2(view_off + Vector2(96, 120), Vector2(384, 140)), Color(0.05, 0.08, 0.16, 0.95))
-            draw_string(f, view_off + Vector2(130, 175), "Save Progress? [Enter = Save, Esc = Cancel]", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.GOLD)
-        elif not dialogue_queue.is_empty():
-            var cur: Dictionary = dialogue_queue[0]
-            var by := 140 if (int(cur.get("style", 0)) == 4 and screen_tint.r == 0.0) else 252
-            draw_rect(Rect2(view_off + Vector2(18, by), Vector2(VIEW_W - 36, 146)), Color(0.04, 0.06, 0.12, 0.94))
-            draw_rect(Rect2(view_off + Vector2(18, by), Vector2(VIEW_W - 36, 146)), Color(0.82, 0.85, 0.92), false, 2.0)
-            if cur.has("text"):
-                var lines := String(cur["text"]).split("\n")
-                for i in range(mini(6, lines.size())):
-                    draw_string(f, view_off + Vector2(32, by + 26 + i * 19), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
-            elif cur.has("choices"):
-                var chs: Array = cur["choices"]
-                for i in range(chs.size()):
-                    var col := Color.GOLD if i == choice_cursor else Color.WHITE
-                    draw_string(f, view_off + Vector2(40, by + 34 + i * 24), "%s%d. %s" % [("▶ " if i == choice_cursor else "  "), i + 1, String(chs[i])], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
-    else:
-        draw_string(f, view_off + Vector2(8, VIEW_H + 22), "Map #%d %s (%dx%d) • Camera (%d,%d) • Arrows/WASD = Pan Viewport • Left-Click = Apply Tool" % [current_map_id, String(current_map.get("name", "")), w, h, cam.x, cam.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.7, 0.85, 1.0))
+                var it := _get_item_dict(iid)
+                var ry := 34.0 + float(i) * 18.0
+                draw_string(f, Vector2(rx, ry), "%s %s x%d" % [("▶" if i == sc else " "), String(it.get("name", "#%d" % iid)).substr(0, 18), int(inventory[iid])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if i == sc else Color.WHITE)
+    elif tab == "jukes":
+        var h: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))] if not party.is_empty() else {}
+        draw_string(f, Vector2(rx, 20), "JUKES: < %s >" % String(h.get("name", "Hero")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        var mgs: Array = h.get("magics", [])
+        if mgs.is_empty():
+            draw_string(f, Vector2(rx, 40), "(None learned)", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.64, 0.72))
+        else:
+            var sc2 := int(menu_state.get("sub_cursor", 0))
+            for i in range(mini(8, mgs.size())):
+                draw_string(f, Vector2(rx, 36.0 + float(i) * 18.0), "%s Juke #%d" % [("▶" if i == sc2 else " "), int(mgs[i])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if i == sc2 else Color.WHITE)
+    elif tab == "equip":
+        var h2: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))] if not party.is_empty() else {}
+        draw_string(f, Vector2(rx, 20), "EQUIP: < %s >" % String(h2.get("name", "Hero")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        var slots := ["weapon", "armor", "shield", "head", "acc"]
+        for i in range(slots.size()):
+            var eq_id := int(h2.get("equip", {}).get(slots[i], 0))
+            var eq_it := _get_item_dict(eq_id) if eq_id > 0 else {}
+            draw_string(f, Vector2(rx, 34.0 + float(i) * 13.0), "%s: %s" % [slots[i].substr(0, 3).to_upper(), String(eq_it.get("name", "None"))], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.65, 0.70, 0.78))
+        var gids := _get_equip_gear_ids()
+        var sc3 := int(menu_state.get("sub_cursor", 0))
+        for j in range(mini(4, gids.size())):
+            var git := _get_item_dict(int(gids[j]))
+            draw_string(f, Vector2(rx, 114.0 + float(j) * 16.0), "%s Equip %s" % [("▶" if j == sc3 else " "), String(git.get("name", ""))], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if j == sc3 else Color.WHITE)
+    elif tab == "status":
+        var h3: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))] if not party.is_empty() else {}
+        draw_string(f, Vector2(rx, 20), "STATUS: < %s >" % String(h3.get("name", "Hero")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        if not h3.is_empty():
+            var slines := [
+                "%s Lv.%d  EXP:%d" % [String(h3["class_name"]), int(h3["level"]), int(h3["exp"])],
+                "HP: %d/%d  MP: %d/%d" % [int(h3["hp"]), int(h3["maxHp"]), int(h3["mp"]), int(h3["maxMp"])],
+                "ATK: %d  DEF: %d" % [_get_hero_atk(h3), _get_hero_def(h3)],
+                "STR:%d DEF:%d STA:%d" % [int(h3["str"]), int(h3["def"]), int(h3.get("sta", 10))],
+                "INT:%d AGI:%d MOJO:%d" % [int(h3.get("int", 10)), int(h3["agi"]), int(h3.get("mojo", 10))],
+            ]
+            for i in range(slines.size()):
+                draw_string(f, Vector2(rx, 40.0 + float(i) * 18.0), slines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+    elif tab == "system":
+        draw_string(f, Vector2(rx, 20), "SYSTEM", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        var sopts := ["Save Progress", "Load Save", "Audio: %s" % ("ON" if audio_enabled else "OFF"), "Encounters: %s" % ("ON" if encounters_enabled else "OFF")]
+        var sc4 := int(menu_state.get("sub_cursor", 0))
+        for i in range(sopts.size()):
+            draw_string(f, Vector2(rx, 42.0 + float(i) * 22.0), "%s %s" % [("▶" if i == sc4 else " "), sopts[i]], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if i == sc4 else Color.WHITE)
+    var msg := String(menu_state.get("msg", ""))
+    if msg != "":
+        draw_string(f, Vector2(rx, 198), msg.substr(0, 34), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.62, 0.91, 0.78))
+
+func _draw_dialogue_overlay(f: Font, cam_info: Vector2) -> void:
+    var cur: Dictionary = dialogue_queue[0]
+    if bool(cur.get("is_title_card", false)):
+        draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color.BLACK)
+        var tt2 := _get_tex("backgrounds/background_00_custom_title.png")
+        if tt2: draw_texture_rect(tt2, Rect2(12, 4, 288, 208), false)
+        _draw_more_arrow(294, 202)
+        return
+    if cur.has("choices"):
+        var chs: Array = cur["choices"]
+        var bh := 24.0 + float(chs.size()) * 16.0
+        var by := maxf(8.0, 210.0 - bh)
+        _draw_ps1_box(18, by, 276, bh)
+        for i in range(chs.size()):
+            var col := Color(0.94, 0.78, 0.33) if i == choice_cursor else Color.WHITE
+            draw_string(f, Vector2(28, by + 18.0 + float(i) * 16.0), "%s %d. %s" % [("▶" if i == choice_cursor else " "), i + 1, String(chs[i]).substr(0, 34)], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col)
+        return
+    var style := int(cur.get("style", 0))
+    var lines: Array = cur.get("lines", String(cur.get("text", "")).split("\n"))
+    if style == 3:
+        cur["scroll_offset"] = float(cur.get("scroll_offset", float(PLAY_H))) - get_process_delta_time() * 24.0
+        var so := float(cur["scroll_offset"])
+        for i in range(lines.size()):
+            var ly := so + float(i) * 16.0
+            if ly > -10.0 and ly < 226.0:
+                draw_string(f, Vector2(28, ly), String(lines[i]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+        if so + float(lines.size()) * 16.0 < 10.0:
+            _advance_dialogue(0)
+        return
+    var visible_lines := lines.slice(0, 4)
+    if style == 1 or style == 2:
+        var ev_ref: Dictionary = cur.get("event", {})
+        var sx := float(ev_ref.get("x", player_pos.x)) if (style == 2 and not ev_ref.is_empty()) else float(player_pos.x)
+        var sy := float(ev_ref.get("y", player_pos.y)) if (style == 2 and not ev_ref.is_empty()) else float(player_pos.y)
+        var px := (sx - cam_info.x) * 24.0 + 12.0
+        var py := (sy - cam_info.y) * 24.0
+        var bw := clampf(200.0, 120.0, 284.0)
+        var bbh := 16.0 + float(visible_lines.size()) * 13.0
+        var bbx := clampf(px - bw * 0.5, 6.0, float(PLAY_W) - bw - 6.0)
+        var bby := minf(float(PLAY_H) - bbh - 6.0, py + 26.0) if (py - bbh - 14.0 < 6.0) else maxf(6.0, py - bbh - 14.0)
+        _draw_ps1_box(bbx, bby, bw, bbh)
+        for i in range(visible_lines.size()):
+            draw_string(f, Vector2(bbx + 10.0, bby + 16.0 + float(i) * 13.0), String(visible_lines[i]).substr(0, 42), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+        _draw_more_arrow(bbx + bw - 10.0, bby + bbh - 8.0)
+        return
+    if style == 4:
+        _draw_ps1_box(16, 68, 280, 76, false, true)
+        for i in range(visible_lines.size()):
+            draw_string(f, Vector2(26, 88.0 + float(i) * 14.0), String(visible_lines[i]).substr(0, 42), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+        _draw_more_arrow(284, 134)
+        return
+    _draw_ps1_box(6, 136, 300, 74)
+    for i in range(visible_lines.size()):
+        draw_string(f, Vector2(16, 154.0 + float(i) * 14.0), String(visible_lines[i]).substr(0, 46), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+    _draw_more_arrow(156, 203)
 
 func _draw_atlas_tile(tex: Texture2D, tid: int, pos: Vector2) -> void:
     if tex == null or tid < 0: return
@@ -937,19 +1937,22 @@ func _draw_atlas_tile(tex: Texture2D, tid: int, pos: Vector2) -> void:
     if sy + 24 <= int(tex.get_height()):
         draw_texture_rect_region(tex, Rect2(pos, Vector2(24, 24)), Rect2(sx, sy, 24, 24))
 
-func _draw_char(tex: Texture2D, fcol: int, facing: int, pos: Vector2) -> void:
+func _draw_char(tex: Texture2D, fcol: int, facing: int, pos: Vector2, mod: Color = Color.WHITE) -> void:
     var sx := (fcol % 3) * 24
     if facing == 1:
-        draw_set_transform(pos + Vector2(24, 0), 0.0, Vector2(-1.0, 1.0))
-        draw_texture_rect_region(tex, Rect2(Vector2.ZERO, Vector2(24, 32)), Rect2(sx, 32, 24, 32))
-        draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+        draw_set_transform(_cur_draw_off + (pos + Vector2(24, 0)) * _cur_draw_scale, 0.0, Vector2(-_cur_draw_scale.x, _cur_draw_scale.y))
+        draw_texture_rect_region(tex, Rect2(Vector2.ZERO, Vector2(24, 32)), Rect2(sx, 32, 24, 32), mod)
+        draw_set_transform(_cur_draw_off, 0.0, _cur_draw_scale)
     else:
         var sy := 64 if facing == 0 else (32 if facing == 3 else 0)
-        draw_texture_rect_region(tex, Rect2(pos, Vector2(24, 32)), Rect2(sx, sy, 24, 32))
+        draw_texture_rect_region(tex, Rect2(pos, Vector2(24, 32)), Rect2(sx, sy, 24, 32), mod)
 
 # ==============================================================================
 # VISUAL EDITOR UI & HANDLERS (TILE PICKER, MAP PAINTER, EVENT & INTRO EDITOR)
 # ==============================================================================
+var btn_menu_open: Button
+var btn_audio_toggle: Button
+
 func _build_ui() -> void:
     ui_layer = CanvasLayer.new()
     add_child(ui_layer)
@@ -966,6 +1969,24 @@ func _build_ui() -> void:
     btn_mode_toggle.text = "Edit Mode (F5)"
     btn_mode_toggle.pressed.connect(_toggle_editor_mode)
     hbox.add_child(btn_mode_toggle)
+
+    btn_menu_open = Button.new()
+    btn_menu_open.text = "Menu (M)"
+    btn_menu_open.pressed.connect(_toggle_game_menu)
+    hbox.add_child(btn_menu_open)
+
+    btn_audio_toggle = Button.new()
+    btn_audio_toggle.text = "Audio: ON"
+    btn_audio_toggle.pressed.connect(func():
+        audio_enabled = not audio_enabled
+        btn_audio_toggle.text = "Audio: ON" if audio_enabled else "Audio: OFF"
+        if not audio_enabled and bgm_player: bgm_player.stop()
+        elif audio_enabled and current_bgm_id > 0:
+            var bid := current_bgm_id
+            current_bgm_id = 0
+            _play_bgm(bid)
+    )
+    hbox.add_child(btn_audio_toggle)
 
     opt_map_select = OptionButton.new()
     for m in system_data.get("map_directory", []):
@@ -1090,7 +2111,7 @@ func _build_ui() -> void:
     cond_list = ItemList.new(); cond_list.custom_minimum_size = Vector2(0, 68); ev_box.add_child(cond_list)
     var row_cbtn := HBoxContainer.new(); ev_box.add_child(row_cbtn)
     opt_cond_type = OptionButton.new()
-    for ct in ["switch_on", "switch_off", "has_item", "not_has_item", "hero_in_party", "hero_not_in_party", "gold_gte", "gold_lt"]:
+    for ct in ["switch_on", "switch_off", "has_item", "not_has_item", "hero_in_party", "hero_not_in_party", "gold_gte", "gold_lt", "party_size_eq"]:
         opt_cond_type.add_item(ct)
     row_cbtn.add_child(opt_cond_type)
     spin_cond_val = SpinBox.new(); spin_cond_val.max_value = 65535; row_cbtn.add_child(spin_cond_val)
@@ -1111,7 +2132,19 @@ func _build_ui() -> void:
 
     var row_ce := HBoxContainer.new(); ev_box.add_child(row_ce)
     opt_cmd_op = OptionButton.new()
-    for opname in ["MESSAGE", "CHOICE_YES_NO", "SET_SWITCH", "CLEAR_SWITCH", "TELEPORT", "CALL_EVENT", "GIVE_ITEM", "TAKE_ITEM", "CHANGE_GOLD", "SHOW_HERO", "HIDE_HERO", "SET_HERO_FACING", "STEP_HERO", "MOVE_PARTY_TO", "SET_SCREEN_TINT", "FADE_SCREEN_TINT", "WAIT", "BATTLE", "PLAY_BGM", "PLAY_SFX", "PLAY_CREDITS", "OPEN_SAVE_MENU", "END_BRANCH", "ELSE_BRANCH"]:
+    for opname in [
+        "MESSAGE", "DISPLAY_TITLE", "CHOICE_YES_NO", "CHOICE", "CHOICE_KEY",
+        "RAND_BRANCH_2", "RAND_BRANCH_3", "SET_SWITCH", "CLEAR_SWITCH", "TELEPORT",
+        "CALL_EVENT", "EXIT_EVENT", "GIVE_ITEM", "TAKE_ITEM", "CHANGE_GOLD",
+        "SHOW_HERO", "HIDE_HERO", "TOGGLE_HERO", "SHOW_PORTRAIT", "SET_HERO_FACING",
+        "STEP_HERO", "MOVE_PARTY_TO", "RESET_CAMERA", "SET_EVENT_DIR", "TURN_LEFT", "TURN_RIGHT",
+        "HIDE_EVENT", "SHOW_EVENT", "FLASH_EVENT", "MOVE_SELF", "MOVE_EVENT_TO",
+        "SET_SCREEN_TINT", "FADE_SCREEN_TINT", "FADE_OUT", "RESTORE_SCREEN",
+        "SCREEN_EFFECT", "SCREEN_SHAKE", "SCREEN_FLASH", "WAIT",
+        "BATTLE", "BOSS_BATTLE", "SHOP", "EQUIP_SHOP",
+        "PLAY_BGM", "PLAY_SFX", "PLAY_CREDITS", "OPEN_SAVE_MENU", "GAME_OVER",
+        "END_BRANCH", "ELSE_BRANCH"
+    ]:
         opt_cmd_op.add_item(opname)
     row_ce.add_child(opt_cmd_op)
     spin_arg1 = SpinBox.new(); spin_arg1.max_value = 9999; spin_arg1.prefix = "A1:"; row_ce.add_child(spin_arg1)
@@ -1122,6 +2155,8 @@ func _build_ui() -> void:
 
 func _sync_editor_ui_visibility() -> void:
     btn_mode_toggle.text = "Play Mode (F5)" if editor_mode else "Edit Mode (F5)"
+    btn_menu_open.visible = not editor_mode
+    btn_audio_toggle.visible = not editor_mode
     opt_tool_select.visible = editor_mode
     chk_collision.visible = editor_mode
     btn_save_map.visible = editor_mode
@@ -1513,20 +2548,34 @@ func _apply_cmd_edit() -> void:
     var nc: Dictionary = {"op": op}
     if op == "MESSAGE":
         nc["text"] = txt_cmd_msg.text; nc["lines"] = txt_cmd_msg.text.split("\n")
+    elif op == "CHOICE":
+        nc["choices"] = txt_cmd_msg.text.split("\n") if txt_cmd_msg.text.strip_edges() != "" else ["Option 1", "Option 2"]
+        nc["branch_indices"] = [a1, a2, a3]
+    elif op == "CHOICE_YES_NO" or op == "CHOICE_KEY":
+        nc["branch_indices"] = [a1, a2]
+    elif op == "RAND_BRANCH_2":
+        nc["chance"] = clampi(a1, 1, 99); nc["branch_indices"] = [a2, a3]
+    elif op == "RAND_BRANCH_3":
+        nc["chance1"] = clampi(a1, 1, 98); nc["chance2"] = clampi(a2, 1, 98); nc["branch_indices"] = [edit_cmd_idx + 1, a3, a3 + 1]
     elif op == "SET_SWITCH": nc["switch_id"] = a1; nc["value"] = 1
     elif op == "CLEAR_SWITCH": nc["switch_id"] = a1; nc["value"] = 0
     elif op == "TELEPORT": nc["map_id"] = a1; nc["x"] = a2; nc["y"] = a3; nc["dir"] = 2
     elif op == "CALL_EVENT": nc["event_id"] = a1; nc["page_num"] = maxi(1, a2)
     elif op == "GIVE_ITEM" or op == "TAKE_ITEM": nc["item_id"] = a1
     elif op == "CHANGE_GOLD": nc["amount"] = a1
-    elif op == "STEP_HERO": nc["dir"] = a2 % 4; nc["steps"] = maxi(1, a3)
+    elif op == "SHOW_PORTRAIT": nc["arg"] = a1
+    elif op == "STEP_HERO" or op == "MOVE_SELF": nc["dir"] = a2 % 4; nc["steps"] = maxi(1, a3)
     elif op == "SET_HERO_FACING": nc["facing"] = a1 % 4
-    elif op == "MOVE_PARTY_TO": nc["x"] = a2; nc["y"] = a3
+    elif op == "SET_EVENT_DIR": nc["dir"] = a1 % 4
+    elif op == "MOVE_PARTY_TO" or op == "MOVE_EVENT_TO": nc["x"] = a2; nc["y"] = a3
     elif op == "SET_SCREEN_TINT" or op == "FADE_SCREEN_TINT": nc["r"] = a1; nc["g"] = a2; nc["b"] = a3
-    elif op == "WAIT": nc["frames"] = a1
+    elif op == "SCREEN_EFFECT": nc["sub"] = a1; nc["sfx_id"] = a2; nc["target"] = a3
+    elif op == "SCREEN_FLASH": nc["color"] = a1
+    elif op == "WAIT" or op == "FLASH_EVENT": nc["frames"] = a1
     elif op == "PLAY_BGM": nc["bgm_id"] = a1
-    elif op == "PLAY_SFX": nc["sfx_id"] = a1
-    elif op == "BATTLE": nc["monster_ids"] = [maxi(1, a1)]; nc["bg_id"] = maxi(1, a2)
+    elif op == "PLAY_SFX": nc["sfx_id"] = a1; nc["param"] = maxi(0, a2)
+    elif op == "BATTLE" or op == "BOSS_BATTLE": nc["monster_ids"] = [maxi(1, a1)]; nc["bg_id"] = maxi(1, a2); nc["no_flee"] = (op == "BOSS_BATTLE")
+    elif op == "SHOP" or op == "EQUIP_SHOP": nc["item_ids"] = [maxi(1, a1), maxi(1, a2), maxi(1, a3)]
     cmds[edit_cmd_idx] = nc
     _populate_page_fields()
 

@@ -54,9 +54,14 @@ def get_comdata_entry(exe: bytes, com: bytes, idx: int) -> bytes:
 
 
 def parse_tim(data: bytes) -> dict:
-    magic, flag = struct.unpack_from("<II", data, 0)
-    assert magic == 0x10, f"Invalid TIM magic: 0x{magic:X}"
-    pos = 8
+    tim, _ = parse_tim_at(data, 0)
+    return tim
+
+
+def parse_tim_at(data: bytes, offset: int = 0) -> tuple[dict, int]:
+    magic, flag = struct.unpack_from("<II", data, offset)
+    assert magic == 0x10, f"Invalid TIM magic at 0x{offset:X}: 0x{magic:X}"
+    pos = offset + 8
     clut = None
     if flag & 8:
         clen, cx, cy, cw, ch = struct.unpack_from("<IHHHH", data, pos)
@@ -68,7 +73,20 @@ def parse_tim(data: bytes) -> dict:
         plen, px, py, pw, ph = struct.unpack_from("<IHHHH", data, pos)
         pix_raw = data[pos + 12 : pos + plen]
         pix = {"px": px, "py": py, "pw": pw, "ph": ph, "raw": pix_raw}
-    return {"flag": flag, "bpp": flag & 3, "clut": clut, "pix": pix}
+        pos += plen
+    return {"flag": flag, "bpp": flag & 3, "clut": clut, "pix": pix}, pos
+
+
+def parse_tim_stream(data: bytes) -> list[dict]:
+    tims = []
+    pos = 0
+    while pos + 8 <= len(data):
+        magic = struct.unpack_from("<I", data, pos)[0]
+        if magic != 0x10:
+            break
+        tim, pos = parse_tim_at(data, pos)
+        tims.append(tim)
+    return tims
 
 
 def clean_ascii(raw: bytes) -> str:
@@ -92,6 +110,29 @@ def render_4bpp_tile(pix_raw: bytes, stride_bytes: int, tx: int, ty: int, tw: in
             sx = tx + x
             b = pix_raw[row_off + (sx // 2)]
             cidx = (b & 0x0F) if (sx % 2 == 0) else (b >> 4)
+            if cidx == 0 and transparent_zero:
+                px[x, y] = (0, 0, 0, 0)
+            else:
+                c = pal[cidx]
+                px[x, y] = (c[0], c[1], c[2], 255)
+    return img
+
+
+def render_8bpp_tim(pix: dict, clut_raw: bytes, pal_offset: int = 0, transparent_zero: bool = True) -> Image.Image:
+    pw, ph = pix["pw"], pix["ph"]
+    w, h = pw * 2, ph
+    pal = decode_palette(clut_raw[pal_offset : pal_offset + 512], min(256, (len(clut_raw) - pal_offset) // 2), transparent_zero=transparent_zero)
+    while len(pal) < 256:
+        pal.append((0, 0, 0, 0))
+    raw = pix["raw"]
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = img.load()
+    for y in range(h):
+        row_off = y * w
+        for x in range(w):
+            if row_off + x >= len(raw):
+                break
+            cidx = raw[row_off + x]
             if cidx == 0 and transparent_zero:
                 px[x, y] = (0, 0, 0, 0)
             else:
@@ -309,13 +350,21 @@ def extract_tilesets(exe: bytes, com: bytes) -> dict:
     return manifest
 
 
-def decode_builtin_monster(exe: bytes, com: bytes, gfx_id: int, pal_idx: int = 0) -> Image.Image:
+def decode_builtin_monster(exe: bytes, com: bytes, gfx_id: int, pal_idx: int = 0) -> tuple[Image.Image, bool]:
     """
-    Decode built-in monster graphic `gfx_id` (0..99 -> COMDATA[688 + gfx_id])
-    using 64-color palette `pal_idx` (0..3) at offset `pal_idx * 0x220 + 20`,
+    Decode built-in monster graphic `gfx_id` (0..99) via RPG3.EXE table at `0x89788`
+    (`<HH flags_size, comdata_idx`). `gfx_id == 0` maps to `com_idx == 0` (None/invisible).
+    Uses 64-color palette `pal_idx` (0..3) at offset `pal_idx * 0x220 + 20`,
     and 8bpp pixel TIM at offset `0x880`.
     """
-    data = get_comdata_entry(exe, com, 688 + gfx_id)
+    if gfx_id <= 0 or gfx_id >= 100:
+        return Image.new("RGBA", (48, 48), (0, 0, 0, 0)), True
+    flags_size, com_idx = struct.unpack_from("<HH", exe, 0x89788 + gfx_id * 4)
+    if com_idx == 0:
+        return Image.new("RGBA", (48, 48), (0, 0, 0, 0)), True
+    data = get_comdata_entry(exe, com, com_idx)
+    if len(data) < 0x880 + 20:
+        return Image.new("RGBA", (48, 48), (0, 0, 0, 0)), True
     pal_off = (pal_idx & 3) * 0x220 + 20
     pal = decode_palette(data[pal_off : pal_off + 128], 64, transparent_zero=True)
     plen, px, py, pw, ph = struct.unpack_from("<IHHHH", data, 0x880 + 8)
@@ -332,13 +381,14 @@ def decode_builtin_monster(exe: bytes, com: bytes, gfx_id: int, pal_idx: int = 0
                 px_access[x, y] = (0, 0, 0, 0)
             else:
                 px_access[x, y] = pal[cidx]
-    return img
+    return img, False
 
 
 def extract_monsters(exe: bytes, com: bytes, sys_data: bytes) -> list[dict]:
     """
     Extract all 46 monsters defined in Project Shinbun (RMSYSA.dec at 0x3880)
-    with their exact palette variant, plus build a labeled contact sheet.
+    with their exact RPG3.EXE 0x89788 COMDATA graphic & palette variant,
+    plus build a labeled contact sheet.
     """
     out_mon_dir = OUT_DIR / "monsters"
     out_mon_dir.mkdir(parents=True, exist_ok=True)
@@ -363,6 +413,7 @@ def extract_monsters(exe: bytes, com: bytes, sys_data: bytes) -> list[dict]:
         pal_idx = (rec[32] >> 1) & 3
         hp, mp, atk, df, agi, mdef, exp, gold = struct.unpack_from("<8H", rec, 14)
 
+        is_empty = False
         if gfx_id in custom_monster_files and custom_monster_files[gfx_id].exists():
             img = Image.open(custom_monster_files[gfx_id]).convert("RGBA")
             # Make black background (palette index 0 in custom monsters) transparent
@@ -374,7 +425,7 @@ def extract_monsters(exe: bytes, com: bytes, sys_data: bytes) -> list[dict]:
                         px[x, y] = (0, 0, 0, 0)
             is_custom = True
         else:
-            img = decode_builtin_monster(exe, com, gfx_id, pal_idx)
+            img, is_empty = decode_builtin_monster(exe, com, gfx_id, pal_idx)
             is_custom = False
 
         safe_name = "".join(c if c.isalnum() else "_" for c in name).strip("_")
@@ -383,10 +434,12 @@ def extract_monsters(exe: bytes, com: bytes, sys_data: bytes) -> list[dict]:
 
         monsters_meta.append({
             "id": m_id + 1,
+            "physical_index": m_id,
             "name": name,
             "gfx_id": gfx_id,
             "palette_idx": pal_idx,
             "is_custom": is_custom,
+            "is_empty": is_empty,
             "width": img.width,
             "height": img.height,
             "sprite_file": fname,
@@ -399,7 +452,7 @@ def extract_monsters(exe: bytes, com: bytes, sys_data: bytes) -> list[dict]:
             "exp": exp,
             "gold": gold,
         })
-        rendered_cards.append((m_id + 1, name, img, is_custom, pal_idx))
+        rendered_cards.append((m_id + 1, name, img, is_custom, is_empty, pal_idx))
 
     # Build a contact sheet of all 46 monsters in Project Shinbun (6 columns x 8 rows)
     cols = 6
@@ -408,19 +461,21 @@ def extract_monsters(exe: bytes, com: bytes, sys_data: bytes) -> list[dict]:
     sheet = Image.new("RGBA", (cols * cell_w, rows * cell_h), (20, 22, 28, 255))
     draw = ImageDraw.Draw(sheet)
 
-    for idx, (m_num, name, img, is_custom, pal_idx) in enumerate(rendered_cards):
+    for idx, (m_num, name, img, is_custom, is_empty, pal_idx) in enumerate(rendered_cards):
         cx = (idx % cols) * cell_w
         cy = (idx // cols) * cell_h
         draw.rectangle([cx + 2, cy + 2, cx + cell_w - 3, cy + cell_h - 3], outline=(55, 60, 75, 255))
-        # Fit monster inside (cell_w - 8) x 120 if wider than 152 (like LLHord 240x120)
-        disp = img
-        if disp.width > cell_w - 8:
-            scale = (cell_w - 8) / disp.width
-            disp = disp.resize((int(disp.width * scale), int(disp.height * scale)), Image.Resampling.NEAREST)
-        ox = cx + (cell_w - disp.width) // 2
-        oy = cy + 6 + (120 - disp.height) // 2
-        sheet.paste(disp, (ox, oy), disp)
-        tag = "[C]" if is_custom else f"[P{pal_idx}]"
+        if is_empty:
+            draw.text((cx + 48, cy + 56), "(invisible)", fill=(130, 140, 160, 255))
+        else:
+            disp = img
+            if disp.width > cell_w - 8:
+                scale = (cell_w - 8) / disp.width
+                disp = disp.resize((int(disp.width * scale), int(disp.height * scale)), Image.Resampling.NEAREST)
+            ox = cx + (cell_w - disp.width) // 2
+            oy = cy + 6 + (120 - disp.height) // 2
+            sheet.paste(disp, (ox, oy), disp)
+        tag = "[C]" if is_custom else ("[NONE]" if is_empty else f"[P{pal_idx}]")
         label = f"#{m_num:02d} {name} {tag}"
         draw.text((cx + 6, cy + cell_h - 20), label, fill=(240, 240, 240, 255))
 
@@ -479,72 +534,75 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
                 "height": 96,
             }
 
-    # 2. Decode all 69 Built-in Character Sprites (0..68)
-    # 7 pixel sheets COM[789..795] (256x256 4bpp each)
+    # 2. Decode all 68 Built-in Character Sprites (0..67 -> 0x01..0x44) across all 4 palette variants COM[796..799]
     sheets_pix = [parse_tim(get_comdata_entry(exe, com, 789 + i))["pix"]["raw"] for i in range(7)]
-    # 4 CLUT sheets COM[796..799] (272x4 colors each = 68 palettes of 16 colors per sheet)
-    clut_796 = parse_tim(get_comdata_entry(exe, com, 796))["clut"]["raw"]
-    clut_797 = parse_tim(get_comdata_entry(exe, com, 797))["clut"]["raw"]
+    clut_vars = [parse_tim(get_comdata_entry(exe, com, 796 + v))["clut"]["raw"] for v in range(4)]
 
     def get_char_pal(c_idx: int, pal_var: int = 0) -> list[tuple[int, int, int, int]]:
         row = c_idx // 17
         col = c_idx % 17
         off = (row * 272 + col * 16) * 2
-        return decode_palette(clut_796[off : off + 32], 16, transparent_zero=True)
+        craw = clut_vars[pal_var & 3]
+        return decode_palette(craw[off : off + 32], 16, transparent_zero=True)
 
     builtin_overview = Image.new("RGBA", (12 * 76, 6 * 108), (20, 22, 28, 255))
     b_draw = ImageDraw.Draw(builtin_overview)
 
     for c_idx in range(68):
         spr_id = c_idx + 1  # 0x01..0x44 (0x00 is None)
-        pal = get_char_pal(c_idx)
-        # Reassemble into a 72x96 sheet (3 cols of 24px x 3 rows of 32px: Down, Left, Up)
-        char_sheet = Image.new("RGBA", (72, 96), (0, 0, 0, 0))
-        for f in range(9):
-            k = c_idx * 9 + f
-            global_row = k // 11
-            col = k % 11
-            sheet_idx = global_row // 8
-            row_in_sheet = global_row % 8
-            frame_img = render_4bpp_tile(
-                sheets_pix[sheet_idx], 128, col * 23, row_in_sheet * 32, 23, 32, pal, transparent_zero=True
-            )
-            # Paste inside 24x32 cell
-            char_sheet.paste(frame_img, ((f % 3) * 24, (f // 3) * 32))
+        variant_files = []
+        primary_sheet = None
+        for pvar in range(4):
+            pal = get_char_pal(c_idx, pvar)
+            # Reassemble into a 72x96 sheet (3 cols of 24px x 3 rows of 32px: Down, Left, Up)
+            char_sheet = Image.new("RGBA", (72, 96), (0, 0, 0, 0))
+            for f in range(9):
+                k = c_idx * 9 + f
+                global_row = k // 11
+                col = k % 11
+                sheet_idx = global_row // 8
+                row_in_sheet = global_row % 8
+                frame_img = render_4bpp_tile(
+                    sheets_pix[sheet_idx], 128, col * 23, row_in_sheet * 32, 23, 32, pal, transparent_zero=True
+                )
+                char_sheet.paste(frame_img, ((f % 3) * 24, (f // 3) * 32))
+            vname = f"char_builtin_{spr_id:02X}.png" if pvar == 0 else f"char_builtin_{spr_id:02X}_p{pvar}.png"
+            char_sheet.save(out_spr_dir / vname)
+            variant_files.append(vname)
+            if pvar == 0:
+                primary_sheet = char_sheet
 
-        fname = f"char_builtin_{spr_id:02X}.png"
-        char_sheet.save(out_spr_dir / fname)
         manifest["builtin_characters"][str(spr_id)] = {
             "sprite_id": spr_id,
-            "file": fname,
+            "file": variant_files[0],
+            "variant_files": variant_files,
             "width": 72,
             "height": 96,
         }
 
         gx = (c_idx % 12) * 76
         gy = (c_idx // 12) * 108
-        if gy + 108 <= builtin_overview.height:
-            builtin_overview.paste(char_sheet, (gx + 2, gy + 10), char_sheet)
+        if gy + 108 <= builtin_overview.height and primary_sheet is not None:
+            builtin_overview.paste(primary_sheet, (gx + 2, gy + 10), primary_sheet)
             b_draw.text((gx + 4, gy), f"0x{spr_id:02X}", fill=(220, 220, 220, 255))
 
     builtin_overview.save(DOCS_ASSETS / "builtin_sprites.png")
 
-    # 3. Decode Built-in Map Object Sprites (86..136 = 0x56..0x88)
-    # Stored as 202 frames of 24x24 in COM[683] (frames 0..99) and COM[684] (frames 100..199)
+    # 3. Decode Built-in Map Object Sprites (0x00..0x7E)
+    # Stored as 200 frames of 24x24 in COM[683] (frames 0..99) and COM[684] (frames 100..199),
+    # sharing the exact GL2 palette index table COM[682] and CLUT COM[687].
     pix_683 = parse_tim(get_comdata_entry(exe, com, 683))["pix"]["raw"]
     pix_684 = parse_tim(get_comdata_entry(exe, com, 684))["pix"]["raw"]
-    pal_map_788 = list(get_comdata_entry(exe, com, 788))  # 202 bytes
+    pal_map_682 = list(get_comdata_entry(exe, com, 682))  # 194 bytes matching tileset_global_l2.png
     clut_687 = parse_tim(get_comdata_entry(exe, com, 687))["clut"]["raw"]  # 448x4 colors = 112 pals of 16 colors
 
     def render_obj_frame(obj_frame_idx: int) -> Image.Image:
-        # Note: in RPG3.EXE 0x0CF44..0x0CFC4, global frame idx is 87..232, and 0x8001C85C subtracts 86?
-        # Wait: let's check whether COM[683..684] has 200 frames (0..199) corresponding to 0..199!
         idx = max(0, min(199, obj_frame_idx))
         raw = pix_683 if idx < 100 else pix_684
         local = idx if idx < 100 else (idx - 100)
         row = local // 10
         col = local % 10
-        pal_id = pal_map_788[idx] if idx < len(pal_map_788) else 9
+        pal_id = pal_map_682[idx] if idx < len(pal_map_682) else 0
         # In COM[687], width is 448 colors = 28 palettes per row
         prow = pal_id // 28
         pcol = pal_id % 28
@@ -589,7 +647,6 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
                 if frames[cx] < 200:
                     obj_img.paste(render_obj_frame(frames[cx]), (cx * 24, 0))
         else:
-            # 2x2: frames[0]=(0,0), frames[1]=(1,0), frames[2]=(0,1), frames[3]=(1,1)
             coords = [(0, 0), (24, 0), (0, 24), (24, 24)]
             for idx_f, (cx, ry) in zip(frames, coords):
                 if idx_f < 200:
@@ -613,13 +670,19 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
 
 def extract_backgrounds_and_ui(exe: bytes, com: bytes) -> list[dict]:
     """
-    Extract all 10 Built-in Battle / Full-Screen Backgrounds (COMDATA[867..896], 288x208 8bpp)
-    plus the Custom Title Screen Background from Memory Card 2, and System Fonts (COMDATA[802..803]).
+    Extract:
+      - Custom Title Screen & 10 Built-in Battle/Full-Screen Backgrounds (COMDATA[867..896])
+      - Authentic PS1 System UI Fonts (COMDATA[802, 803], all 4 palettes each)
+      - Authentic PS1 Window Borders, Digits, Cursors, Badges, Backdrops, PS1 Buttons (COMDATA[866])
+      - Battle Magic Animations & Weapon Slashes (COMDATA[853])
+      - Event Visual Effects (COMDATA[852], 18 TIM sprites)
     """
     out_bg_dir = OUT_DIR / "backgrounds"
     out_bg_dir.mkdir(parents=True, exist_ok=True)
     out_ui_dir = OUT_DIR / "ui"
     out_ui_dir.mkdir(parents=True, exist_ok=True)
+    out_fx_dir = OUT_DIR / "effects"
+    out_fx_dir.mkdir(parents=True, exist_ok=True)
 
     bgs_meta = []
     # Copy Custom Title Screen (B_Title) as background_00_custom_title.png
@@ -671,13 +734,132 @@ def extract_backgrounds_and_ui(exe: bytes, com: bytes) -> list[dict]:
 
     sheet.save(DOCS_ASSETS / "battle_backgrounds.png")
 
-    # System UI Fonts & Window Graphics (COMDATA[802, 803, 853])
-    for idx, name in [(802, "font_large"), (803, "font_small"), (853, "ui_windows")]:
+    # 2. System UI Fonts (COMDATA[802, 803], 4 palettes of 16 colors each)
+    for idx, name in [(802, "font_large"), (803, "font_small")]:
         tim = parse_tim(get_comdata_entry(exe, com, idx))
-        pal = decode_palette(tim["clut"]["raw"][:32], 16, transparent_zero=True)
         pinfo = tim["pix"]
+        craw = tim["clut"]["raw"]
+        num_pals = max(1, len(craw) // 32)
+        for p_idx in range(num_pals):
+            pal = decode_palette(craw[p_idx * 32 : (p_idx + 1) * 32], 16, transparent_zero=True)
+            img = render_4bpp_tile(pinfo["raw"], pinfo["pw"] * 2, 0, 0, pinfo["pw"] * 4, pinfo["ph"], pal, transparent_zero=True)
+            if p_idx == 0:
+                img.save(out_ui_dir / f"{name}.png")
+            img.save(out_ui_dir / f"{name}_p{p_idx}.png")
+
+    # 3. Authentic PS1 Window Borders, Digits, Cursors & Buttons (COMDATA[866], 9 TIMs)
+    ui_tims = parse_tim_stream(get_comdata_entry(exe, com, 866))
+    ui_names = [
+        "ui_digits",
+        "ui_badges",
+        "ui_cursors",
+        "ui_window_blue",
+        "ui_window_green",
+        "ui_window_grey",
+        "ui_bg_tex0",
+        "ui_bg_tex1",
+        "ui_buttons",
+    ]
+    ui_imgs = []
+    for tidx, tim in enumerate(ui_tims):
+        pinfo = tim["pix"]
+        craw = tim["clut"]["raw"]
+        pal = decode_palette(craw[:32], 16, transparent_zero=True)
         img = render_4bpp_tile(pinfo["raw"], pinfo["pw"] * 2, 0, 0, pinfo["pw"] * 4, pinfo["ph"], pal, transparent_zero=True)
-        img.save(out_ui_dir / f"{name}.png")
+        uname = ui_names[tidx] if tidx < len(ui_names) else f"ui_extra_{tidx}"
+        img.save(out_ui_dir / f"{uname}.png")
+        ui_imgs.append((uname, img))
+
+    # Build true ui_windows.png showing all COM[866] UI frames/icons
+    ui_sheet = Image.new("RGBA", (320, 200), (16, 20, 32, 255))
+    ui_draw = ImageDraw.Draw(ui_sheet)
+    ux, uy, row_h = 8, 8, 0
+    for uname, uimg in ui_imgs:
+        if ux + uimg.width + 8 > ui_sheet.width:
+            ux = 8
+            uy += row_h + 18
+            row_h = 0
+        if uy + uimg.height + 16 <= ui_sheet.height:
+            ui_draw.text((ux, uy), uname.replace("ui_", ""), fill=(200, 215, 255, 255))
+            ui_sheet.paste(uimg, (ux, uy + 12), uimg)
+            ux += max(uimg.width + 10, 48)
+            row_h = max(row_h, uimg.height)
+    ui_sheet.save(out_ui_dir / "ui_windows.png")
+
+    # 4. Battle Magic Patterns & Weapon Slashes (COMDATA[853], 2 TIMs with per-sprite palettes)
+    fx853_tims = parse_tim_stream(get_comdata_entry(exe, com, 853))
+    fx_manifest = {"magic_patterns": [], "battle_slashes": None, "event_effects": []}
+
+    if len(fx853_tims) >= 1:
+        t0 = fx853_tims[0]
+        p0 = t0["pix"]
+        c0 = t0["clut"]["raw"]
+        w0, h0 = p0["pw"] * 4, p0["ph"]  # 256 x 128 -> 8 cols x 4 rows of 32x32
+        magic_sheet = Image.new("RGBA", (w0, h0), (0, 0, 0, 0))
+        num_pals = len(c0) // 32
+        for cell_idx in range(min(num_pals, (w0 // 32) * (h0 // 32))):
+            cx = (cell_idx % (w0 // 32)) * 32
+            cy = (cell_idx // (w0 // 32)) * 32
+            pal = decode_palette(c0[cell_idx * 32 : (cell_idx + 1) * 32], 16, transparent_zero=True)
+            cell_img = render_4bpp_tile(p0["raw"], p0["pw"] * 2, cx, cy, 32, 32, pal, transparent_zero=True)
+            magic_sheet.paste(cell_img, (cx, cy))
+            fx_manifest["magic_patterns"].append({"id": cell_idx, "x": cx, "y": cy, "w": 32, "h": 32})
+        magic_sheet.save(out_fx_dir / "magic_patterns.png")
+
+    if len(fx853_tims) >= 2:
+        t1 = fx853_tims[1]
+        p1 = t1["pix"]
+        c1 = t1["clut"]["raw"]  # (64, 3): 4 sub-palettes of 16 colors per row? Combine rows cleanly!
+        # Inspect TIM[1] (256x96 = 8x3 cells of 32x32, 3 palette rows x 4 palettes of 16 colors)
+        w1, h1 = p1["pw"] * 4, p1["ph"]
+        slash_sheet = Image.new("RGBA", (w1, h1), (0, 0, 0, 0))
+        # Each 64-color CLUT row holds 4x 16-color palettes; default palette 0 for general slashes, row palettes for hits
+        stride_c = t1["clut"]["cw"]
+        for cy_row in range(h1 // 32):
+            pal_off = (cy_row % max(1, t1["clut"]["ch"])) * stride_c * 2
+            pal = decode_palette(c1[pal_off : pal_off + 32], 16, transparent_zero=True)
+            strip = render_4bpp_tile(p1["raw"], p1["pw"] * 2, 0, cy_row * 32, w1, 32, pal, transparent_zero=True)
+            slash_sheet.paste(strip, (0, cy_row * 32))
+        slash_sheet.save(out_fx_dir / "battle_slashes.png")
+        fx_manifest["battle_slashes"] = {"file": "battle_slashes.png", "width": w1, "height": h1, "cell_w": 32, "cell_h": 32}
+
+    # 5. Event Visual Effects (COMDATA[852], 18 x 8bpp TIMs; reuse preceding CLUT when omitted)
+    fx852_tims = parse_tim_stream(get_comdata_entry(exe, com, 852))
+    last_clut_raw = b""
+    fx_cards = []
+    for fidx, tim in enumerate(fx852_tims):
+        if tim["clut"] is not None:
+            last_clut_raw = tim["clut"]["raw"]
+        pix = tim["pix"]
+        img = render_8bpp_tim(pix, last_clut_raw, 0, transparent_zero=True)
+        fname = f"event_fx_{fidx:02d}.png"
+        img.save(out_fx_dir / fname)
+        fx_manifest["event_effects"].append({
+            "index": fidx,
+            "file": fname,
+            "width": img.width,
+            "height": img.height,
+        })
+        fx_cards.append((fidx, img))
+
+    if fx_cards:
+        cols = 6
+        rows = (len(fx_cards) + cols - 1) // cols
+        cw, ch = 152, 92
+        ev_sheet = Image.new("RGBA", (cols * cw, rows * ch), (18, 20, 26, 255))
+        edraw = ImageDraw.Draw(ev_sheet)
+        for idx_f, (fidx, fimg) in enumerate(fx_cards):
+            gx = (idx_f % cols) * cw
+            gy = (idx_f // cols) * ch
+            edraw.rectangle([gx + 2, gy + 2, gx + cw - 3, gy + ch - 3], outline=(55, 65, 85, 255))
+            disp = fimg.copy()
+            disp.thumbnail((cw - 12, ch - 22), Image.Resampling.NEAREST)
+            ev_sheet.paste(disp, (gx + (cw - disp.width) // 2, gy + 16), disp)
+            edraw.text((gx + 6, gy + 3), f"FX#{fidx:02d} ({fimg.width}x{fimg.height})", fill=(220, 230, 255, 255))
+        ev_sheet.save(out_fx_dir / "event_effects_sheet.png")
+
+    with open(out_fx_dir / "manifest.json", "w") as f:
+        json.dump(fx_manifest, f, indent=2)
 
     with open(out_bg_dir / "manifest.json", "w") as f:
         json.dump(bgs_meta, f, indent=2)

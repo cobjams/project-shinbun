@@ -94,14 +94,18 @@ def decode_page_conditions(cond_bytes: bytes, items_by_id: dict, heroes_by_id: d
     return conds
 
 
-def resolve_sprite_byte(b2: int, spr_manifest: dict) -> tuple[str, int, str | None]:
+def resolve_sprite_byte(b2: int, spr_manifest: dict, pal_var: int = 0) -> tuple[str, int, str | None]:
     if b2 == 0x80:
         return "none", 0, None
     if b2 > 0x80:
         cid = b2 - 0x80
         if cid >= 0x45 and str(cid) in spr_manifest["custom_characters"]:
             return "custom_char", cid, spr_manifest["custom_characters"][str(cid)]["file"]
-        return "builtin_char", cid, spr_manifest["builtin_characters"].get(str(cid), {}).get("file")
+        binfo = spr_manifest["builtin_characters"].get(str(cid), {})
+        vfiles = binfo.get("variant_files")
+        if vfiles and 0 <= (pal_var & 3) < len(vfiles):
+            return "builtin_char", cid, vfiles[pal_var & 3]
+        return "builtin_char", cid, binfo.get("file")
     return "map_object", b2, spr_manifest["map_objects"].get(str(b2), {}).get("file")
 
 
@@ -192,12 +196,16 @@ def disassemble_bytecode(
                 nxt = min(n, i + 3)
             else:
                 nxt = min(n, i + 4)
+            fx_args = list(code[i + 2 : nxt])
             cmds.append({
                 "offset": start,
                 "op": "SCREEN_EFFECT",
                 "opcode": 0x32,
                 "sub": sub,
-                "args": list(code[i + 2 : nxt]),
+                "sfx_id": fx_args[0] if len(fx_args) >= 1 else 0,
+                "target": fx_args[1] if len(fx_args) >= 2 else 0,
+                "target2": fx_args[2] if len(fx_args) >= 3 else 0,
+                "args": fx_args,
             })
             i = nxt
             continue
@@ -217,6 +225,7 @@ def disassemble_bytecode(
                 "op": "TELEPORT",
                 "opcode": 0x01,
                 "dir": tdir,
+                "transition": tdir,
                 "map_id": mid,
                 "map_name": map_names.get(mid, f"Map#{mid}"),
                 "x": tx,
@@ -272,8 +281,8 @@ def disassemble_bytecode(
                 "g": args[2],
                 "b": args[3],
             })
-        elif op == 0x0D:
-            cmds.append({"offset": start, "op": "RESTORE_SCREEN", "opcode": 0x0D})
+        elif op in (0x0D, 0x0E):
+            cmds.append({"offset": start, "op": "RESTORE_SCREEN", "opcode": op})
         elif op == 0x0F and len(args) >= 2:
             cmds.append({
                 "offset": start,
@@ -290,8 +299,18 @@ def disassemble_bytecode(
             cmds.append({"offset": start, "op": "PLAY_ME", "opcode": 0x13, "track_id": args[0]})
         elif op == 0x14 and len(args) >= 1:
             cmds.append({"offset": start, "op": "SET_BGM_FADE", "opcode": 0x14, "arg": args[0]})
+        elif op == 0x15 and len(args) >= 2:
+            cmds.append({"offset": start, "op": "SET_BGM_TEMPO_REVERB", "opcode": 0x15, "tempo": args[0], "reverb": args[1]})
         elif op == 0x16 and len(args) >= 2:
             cmds.append({"offset": start, "op": "PLAY_SFX", "opcode": 0x16, "sfx_id": args[0], "param": args[1]})
+        elif op in (0x18, 0x19) and len(args) >= 1:
+            cmds.append({
+                "offset": start,
+                "op": "SPEED_UP" if op == 0x18 else "SLOW_DOWN",
+                "opcode": op,
+                "value": args[0],
+                "delta": -args[0] if op == 0x18 else args[0],
+            })
         elif op in (0x1A, 0x1B) and len(args) >= 1:
             iid = args[0]
             cmds.append({
@@ -366,10 +385,8 @@ def disassemble_bytecode(
             cmds.append({"offset": start, "op": "END_BRANCH", "opcode": 0x39})
         elif op == 0x3A:
             cmds.append({"offset": start, "op": "ELSE_BRANCH", "opcode": 0x3A})
-        elif op == 0x3C:
-            cmds.append({"offset": start, "op": "OPEN_SAVE_MENU", "opcode": 0x3C})
-        elif op == 0x3F:
-            cmds.append({"offset": start, "op": "OPEN_SAVE_MENU", "opcode": 0x3F})
+        elif op in (0x3C, 0x3F):
+            cmds.append({"offset": start, "op": "OPEN_SAVE_MENU", "opcode": op})
         elif op == 0x40:
             cmds.append({"offset": start, "op": "HIDE_HERO", "opcode": 0x40})
         elif op == 0x41:
@@ -402,10 +419,18 @@ def disassemble_bytecode(
             cmds.append({"offset": start, "op": "MOVE_PARTY_TO", "opcode": 0x4B, "x": args[0], "y": args[1]})
         elif op == 0x4C:
             cmds.append({"offset": start, "op": "RESET_CAMERA", "opcode": 0x4C})
+        elif op == 0x4E and len(args) >= 1:
+            cmds.append({"offset": start, "op": "SET_EVENT_DIR", "opcode": 0x4E, "dir": args[0]})
         elif op == 0x4F and len(args) >= 3:
             cmds.append({"offset": start, "op": "MOVE_SELF", "opcode": 0x4F, "dir": args[0], "steps": args[1], "speed": args[2]})
         elif op == 0x50 and len(args) >= 3:
             cmds.append({"offset": start, "op": "MOVE_EVENT_TO", "opcode": 0x50, "x": args[0], "y": args[1], "speed": args[2]})
+        elif op == 0x51 and len(args) >= 1:
+            cmds.append({"offset": start, "op": "FLASH_EVENT", "opcode": 0x51, "frames": args[0]})
+        elif op == 0x52:
+            cmds.append({"offset": start, "op": "TURN_RIGHT", "opcode": 0x52})
+        elif op == 0x53:
+            cmds.append({"offset": start, "op": "TURN_LEFT", "opcode": 0x53})
         elif op == 0x54 and len(args) >= 2:
             stype, sid, sfile = resolve_sprite_byte(args[0], spr_manifest)
             cmds.append({
@@ -423,7 +448,9 @@ def disassemble_bytecode(
         elif op == 0x56:
             cmds.append({"offset": start, "op": "SHOW_EVENT", "opcode": 0x56})
         elif op == 0x57:
-            cmds.append({"offset": start, "op": "WAIT_EFFECT", "opcode": 0x57})
+            cmds.append({"offset": start, "op": "DISPLAY_TITLE", "opcode": 0x57})
+        elif op == 0x58:
+            cmds.append({"offset": start, "op": "EXIT_EVENT", "opcode": 0x58})
         elif op == 0x5A and len(args) >= 1:
             cmds.append({"offset": start, "op": "PLAY_CREDITS", "opcode": 0x5A, "credits_id": args[0]})
         elif op == 0x5B:
@@ -513,6 +540,24 @@ def main():
                     else:
                         prow.append(0)
             out.append(prow)
+        return out
+
+    def compute_overhead(g_l2, g_l2_meta, p_meta):
+        out = []
+        for yy in range(len(g_l2)):
+            orow = []
+            for xx in range(len(g_l2[yy])):
+                v2 = g_l2[yy][xx]
+                if v2 < 0:
+                    orow.append(0)
+                elif v2 < 200:
+                    p2 = global_l2_pass[v2] if v2 < len(global_l2_pass) else 0
+                    orow.append(1 if ((p2 & 0x80) == 0 and (p2 & 0x10) != 0) else 0)
+                else:
+                    m2 = g_l2_meta[yy][xx]
+                    p2 = p_meta[m2] if 0 <= m2 < len(p_meta) else 0
+                    orow.append(1 if ((p2 & 0x80) == 0 and (p2 & 0x20) != 0) else 0)
+            out.append(orow)
         return out
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -660,7 +705,7 @@ def main():
     # 7. Monsters (46 records of 52B at 0x3880)
     monsters = []
     monsters_by_id = {}
-    mon_manifest_by_phys = {m["id"]: m for m in mon_manifest}
+    mon_manifest_by_phys = {m.get("physical_index", m["id"] - 1): m for m in mon_manifest}
     for log_id in range(1, 46):
         phys_id = monster_remap[log_id]
         off = 0x3880 + phys_id * 52
@@ -672,7 +717,7 @@ def main():
         pal_idx = (rec[32] >> 1) & 3
         hp, mp, atk, df, agi, mdef, exp, gold = struct.unpack_from("<8H", rec, 14)
         drop_item_id = rec[31]
-        m_art = mon_manifest_by_phys.get(phys_id + 1, {})
+        m_art = mon_manifest_by_phys.get(phys_id, {})
         m_obj = {
             "id": log_id,
             "physical_index": phys_id,
@@ -680,6 +725,7 @@ def main():
             "gfx_id": gfx_id,
             "palette_idx": pal_idx,
             "is_custom": gfx_id >= 0x64,
+            "is_empty": m_art.get("is_empty", False),
             "sprite_file": m_art.get("sprite_file", ""),
             "width": m_art.get("width", 72),
             "height": m_art.get("height", 120),
@@ -731,6 +777,7 @@ def main():
                         grid_l2[y][x] = (c2 + (raw2 - 200)) if raw2 >= 200 else raw2
                         grid_l2_meta[y][x] = (c1 + (raw2 - 200)) if raw2 >= 200 else raw2
             passable = compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta)
+            layer2_above = compute_overhead(grid_l2, grid_l2_meta, pass_meta)
             sys_blocks[idx] = {
                 "sys_index": idx,
                 "name": name,
@@ -746,6 +793,7 @@ def main():
                 "border_tile": 0,
                 "layer1": grid_l1,
                 "layer2": grid_l2,
+                "layer2_above": layer2_above,
                 "passable": passable,
             }
             pos += 19
@@ -801,6 +849,7 @@ def main():
                             grid_l2_meta[v0 + ry][u0 + rx] = (c1 + (raw2 - 200)) if raw2 >= 200 else raw2
 
             passable = compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta)
+            layer2_above = compute_overhead(grid_l2, grid_l2_meta, pass_meta)
 
             sys_blocks[idx] = {
                 "sys_index": idx,
@@ -817,6 +866,7 @@ def main():
                 "border_tile": border_tile,
                 "layer1": grid_l1,
                 "layer2": grid_l2,
+                "layer2_above": layer2_above,
                 "passable": passable,
             }
             pos += 32 + l1_len + l2_len
@@ -857,12 +907,23 @@ def main():
     len_tbl_off = (0x80094278 - t_addr) + 0x800
     len_tbl = list(exe_data[len_tbl_off : len_tbl_off + 0x5C])
 
+    move_type_names = [
+        "still", "random", "left_right", "up_down", "close_up", "away", "step_only", "flashing"
+    ]
+    trigger_kind_names = {0: "none", 1: "check", 2: "touch", 4: "use_item"}
+
     def parse_page_record(rec_bytes: bytes, pg_idx: int) -> dict:
         b2, b3, b4, b5, cb = rec_bytes[2:7]
         cond_len = cb & 0x1F
         cond_raw = rec_bytes[7 : 7 + cond_len]
         code_raw = rec_bytes[7 + cond_len :]
-        spr_type, spr_id, spr_file = resolve_sprite_byte(b2, spr_manifest)
+        char_pal = b3 & 3
+        initial_facing = (b3 >> 2) & 3
+        move_type = (b3 >> 4) & 7
+        trigger_kind = trigger_kind_names.get(b4 & 7, "none")
+        trigger_dir_mask = b4 & 0x78
+        is_ghost = bool(b4 & 0x80)
+        spr_type, spr_id, spr_file = resolve_sprite_byte(b2, spr_manifest, char_pal)
         conds = decode_page_conditions(cond_raw, items_by_id, heroes_by_id)
         cmds, dlg = disassemble_bytecode(
             code_raw, len_tbl, items_by_id, magics_by_id, heroes_by_id, monsters_by_id, map_names, spr_manifest
@@ -873,6 +934,14 @@ def main():
             "sprite_type": spr_type,
             "sprite_id": spr_id,
             "sprite_file": spr_file,
+            "char_pal": char_pal,
+            "initial_facing": initial_facing,
+            "move_type": move_type,
+            "move_name": move_type_names[move_type],
+            "trigger_kind": trigger_kind,
+            "trigger_dir_mask": trigger_dir_mask,
+            "is_ghost": is_ghost,
+            "required_item_id": b5 if (b4 & 7) == 4 else 0,
             "move_byte": b3,
             "trigger_byte": b4,
             "extra_byte": b5,
@@ -1070,6 +1139,7 @@ def main():
             "height": h,
             "bgm_id": sblk["bgm_id"],
             "bgm_file": f"bgm_{sblk['bgm_id']:02d}.mid" if sblk["bgm_id"] > 0 else None,
+            "bgm_ogg": f"bgm_{sblk['bgm_id']:02d}.ogg" if sblk["bgm_id"] > 0 else None,
             "tileset_rec_id": rec_id,
             "c1": sblk["c1"],
             "c2": sblk["c2"],
@@ -1081,6 +1151,7 @@ def main():
             "border_tile": sblk["border_tile"],
             "pass_meta": pass_meta,
             "passable": sblk["passable"],
+            "layer2_above": sblk["layer2_above"],
             "encounter_zone": enc_zone,
             "layer1": sblk["layer1"],
             "layer2": sblk["layer2"],
@@ -1091,7 +1162,7 @@ def main():
         with open(MAPS_DATA_DIR / json_fname, "w") as f:
             json.dump(map_json, f, indent=2)
 
-        # Render full-resolution composite PNG (Sub Backdrop + Layer 1 + Layer 2 + Initial Event Sprites)
+        # Render full-resolution composite PNG (Sub + Layer 1 + Lower Layer 2 -> Events -> Overhead Layer 2)
         atlas_img = get_atlas_img(atlas_fname)
         global_l2_img = get_atlas_img(global_l2_atlas_fname)
         sub_atlas_img = get_atlas_img(sub_tileset_file) if sub_tileset_file else None
@@ -1134,6 +1205,7 @@ def main():
         for ry in range(h):
             row1 = sblk["layer1"][ry]
             row2 = sblk["layer2"][ry]
+            row2_above = sblk["layer2_above"][ry]
             for rx in range(w):
                 if sub_atlas_img is not None and sub_tile_map:
                     sub_tid = sub_tile_map[(rx % 13) + (ry % 10) * 13]
@@ -1146,13 +1218,15 @@ def main():
                     if t1 is not None:
                         map_img.paste(t1, (rx * 24, ry * 24), t1)
                 tid2 = row2[rx]
-                if tid2 >= 0:
+                if tid2 >= 0 and row2_above[rx] == 0:
                     t2 = get_gl2_slice(tid2) if tid2 < 200 else get_tile_slice(tid2)
                     if t2 is not None:
                         map_img.paste(t2, (rx * 24, ry * 24), t2)
 
-        # Draw Event Sprites (strict P0..P(N-1) first page whose initial conditions pass)
-        for ev in eblk["events"]:
+        # Draw Event Sprites (strict P0..P(N-1) first page whose initial conditions pass, Y-sorted)
+        dir_to_row = {0: 2, 1: 1, 2: 0, 3: 1}
+        sorted_events = sorted(eblk["events"], key=lambda e: (e["y"], e["x"]))
+        for ev in sorted_events:
             pages = ev.get("pages", [])
             if not pages:
                 continue
@@ -1172,7 +1246,11 @@ def main():
                 continue
             ex, ey = ev["x"], ev["y"]
             if stype in ("builtin_char", "custom_char"):
-                frame = simg.crop((24, 0, 48, 32))
+                fdir = default_pg.get("initial_facing", 2)
+                frow = dir_to_row.get(fdir, 0)
+                frame = simg.crop((24, frow * 32, 48, (frow + 1) * 32))
+                if fdir == 1:
+                    frame = frame.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
                 px = ex * 24
                 py = ey * 24 - 8
                 if 0 <= px < map_img.width and 0 <= py < map_img.height:
@@ -1182,6 +1260,17 @@ def main():
                 py = ey * 24 - (simg.height - 24)
                 if 0 <= px < map_img.width and 0 <= py < map_img.height:
                     map_img.paste(simg, (px, py), simg)
+
+        # Draw Overhead L2 tiles (GL2 0x10 / Local 0x20/0x60) above sprites
+        for ry in range(h):
+            row2 = sblk["layer2"][ry]
+            row2_above = sblk["layer2_above"][ry]
+            for rx in range(w):
+                if row2_above[rx] == 1 and row2[rx] >= 0:
+                    tid2 = row2[rx]
+                    t2 = get_gl2_slice(tid2) if tid2 < 200 else get_tile_slice(tid2)
+                    if t2 is not None:
+                        map_img.paste(t2, (rx * 24, ry * 24), t2)
 
         map_img.save(MAPS_IMG_DIR / png_fname)
         if map_id in showcase_maps:
