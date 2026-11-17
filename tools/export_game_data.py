@@ -583,7 +583,34 @@ def main():
     class_remap = list(sys_data[0x0442 : 0x0442 + 14])
     monster_remap = list(sys_data[0x045E : 0x045E + 46])
 
-    # 3. Magics / Jukes (63 records of 40B at 0x15B4)
+    # 3. Classes / Skills (14 records of 52B at 0x35A8) - parse first so heroes/magics can cross-reference S ATKs & stat mods
+    classes = []
+    classes_by_id = {}
+    satk_magic_ids = set()
+    for log_id in range(1, 14):
+        phys_id = class_remap[log_id]
+        off = 0x35A8 + phys_id * 52
+        rec = sys_data[off : off + 52]
+        if rec[0] == 0xDB:
+            continue
+        name = clean_ascii(rec[:12])
+        stat_mods = [struct.unpack_from("<b", rec, 12 + i)[0] for i in range(7)]
+        ability_id = rec[19]
+        s_atk_learns = [b for b in rec[20:28] if b > 0]
+        satk_magic_ids.update(s_atk_learns)
+        c_obj = {
+            "id": log_id,
+            "physical_index": phys_id,
+            "name": name,
+            "stat_mods": stat_mods,
+            "ability_id": ability_id,
+            "s_atk_learns": s_atk_learns,
+            "raw_params": list(rec[12:52]),
+        }
+        classes.append(c_obj)
+        classes_by_id[log_id] = c_obj
+
+    # 4. Magics / Jukes / Moves (63 records of 40B at 0x15B4)
     magics = []
     magics_by_id = {}
     for log_id in range(1, 63):
@@ -593,8 +620,10 @@ def main():
         if rec[0] == 0xDB:
             continue
         name = clean_ascii(rec[:12])
-        mp_cost = struct.unpack_from("<H", rec, 12)[0]
-        power = struct.unpack_from("<H", rec, 16)[0]
+        power = struct.unpack_from("<H", rec, 12)[0]
+        mp_cost = rec[14]
+        effect_byte = rec[15]
+        magic_mode = "heal" if effect_byte == 8 else ("attack" if (effect_byte & 3) in (0, 1) and power > 0 else "status")
         m_obj = {
             "id": log_id,
             "physical_index": phys_id,
@@ -602,16 +631,19 @@ def main():
             "mp_cost": mp_cost,
             "power": power,
             "target_flags": rec[14],
-            "effect_type": rec[15],
+            "effect_type": effect_byte,
+            "magic_mode": magic_mode,
             "element": rec[18],
+            "is_satk": log_id in satk_magic_ids,
             "raw_params": list(rec[12:40]),
         }
         magics.append(m_obj)
         magics_by_id[log_id] = m_obj
 
-    # 4. Items / Stuff (144 records of 24B at 0x1F8C)
+    # 5. Items / Stuff (144 records of 24B at 0x1F8C)
     items = []
     items_by_id = {}
+    slot_lo_map = {1: "rhand", 2: "body", 3: "lhand", 4: "head", 5: "acc", 6: "tool", 10: "consumable", 11: "key_item"}
     for log_id in range(1, 144):
         phys_id = item_remap[log_id]
         off = 0x1F8C + phys_id * 24
@@ -623,6 +655,7 @@ def main():
         power = struct.unpack_from("<h", rec, 16)[0]
         item_type = rec[18]
         equip_mask = rec[19]
+        slot_kind = slot_lo_map.get(item_type & 0x0F, "misc")
         it_obj = {
             "id": log_id,
             "physical_index": phys_id,
@@ -630,30 +663,12 @@ def main():
             "price": price,
             "power": power,
             "type": item_type,
+            "slot_kind": slot_kind,
             "equip_mask": equip_mask,
             "raw_params": list(rec[12:24]),
         }
         items.append(it_obj)
         items_by_id[log_id] = it_obj
-
-    # 5. Classes / Skills (14 records of 52B at 0x35A8)
-    classes = []
-    classes_by_id = {}
-    for log_id in range(1, 14):
-        phys_id = class_remap[log_id]
-        off = 0x35A8 + phys_id * 52
-        rec = sys_data[off : off + 52]
-        if rec[0] == 0xDB:
-            continue
-        name = clean_ascii(rec[:12])
-        c_obj = {
-            "id": log_id,
-            "physical_index": phys_id,
-            "name": name,
-            "raw_params": list(rec[12:52]),
-        }
-        classes.append(c_obj)
-        classes_by_id[log_id] = c_obj
 
     # 6. Heroes / Party Characters (8 records of 260B at 0x2D88)
     heroes = []
@@ -666,37 +681,66 @@ def main():
             continue
         name = clean_ascii(rec[:12])
         spr_id = rec[12]
-        init_level = rec[13]
-        class_id = rec[14]
-        init_equip = [rec[15], rec[16], rec[17], rec[18], rec[19]]
+        growth = list(rec[13:20])  # [str, def, sta, int, agi, mojo, mdef]
+        init_level = max(1, rec[251])
+        init_equip = list(rec[252:258])  # [head, body, rhand, lhand, acc1, acc2]
+        pal_var = rec[258] & 3
+        class_id = (rec[258] >> 2) & 0x0F
         if str(spr_id) in spr_manifest["custom_characters"]:
             spr_file = spr_manifest["custom_characters"][str(spr_id)]["file"]
         else:
             spr_file = spr_manifest["builtin_characters"].get(str(spr_id), {}).get("file", "char_builtin_01.png")
 
-        # Base stats from growth curve header
-        base_hp, base_mp = struct.unpack_from("<HH", rec, 28)
-        base_str, base_def, base_sta, base_int, base_agi, base_mojo = struct.unpack_from("<6H", rec, 32)
+        learn_table = []
+        for mid in range(1, 63):
+            lv_req = rec[20 + mid]
+            if lv_req > 0 and mid in magics_by_id:
+                learn_table.append({
+                    "magic_id": mid,
+                    "magic_name": magics_by_id[mid]["name"],
+                    "level": lv_req,
+                })
+
+        smods = classes_by_id.get(class_id, {}).get("stat_mods", [0] * 7)
+        calc_stats = []
+        for k in range(7):
+            g_val = max(0, min(99, growth[k] + smods[k]))
+            flat = 10 if k in (0, 1) else (30 if k == 2 else 0)
+            calc_stats.append(min(9999, max(1, g_val * init_level + flat)))
+
         h_obj = {
             "id": log_id,
             "physical_index": phys_id,
             "name": name,
             "sprite_id": spr_id,
             "sprite_file": spr_file,
+            "palette_var": pal_var,
             "initial_level": init_level,
             "class_id": class_id,
             "class_name": classes_by_id.get(class_id, {}).get("name", "NSK Warrior"),
             "initial_equip_ids": init_equip,
+            "initial_equip_slots": {
+                "head": init_equip[0],
+                "body": init_equip[1],
+                "rhand": init_equip[2],
+                "lhand": init_equip[3],
+                "acc1": init_equip[4],
+                "acc2": init_equip[5],
+            },
             "initial_equip_names": [items_by_id.get(eid, {}).get("name", "None") for eid in init_equip if eid > 0],
+            "growth": growth,
+            "learn_table": learn_table,
+            "initial_magic_ids": [entry["magic_id"] for entry in learn_table if entry["level"] <= init_level],
             "base_stats": {
-                "hp": max(30, base_hp if base_hp < 1000 else 65 + log_id * 12),
-                "mp": max(10, base_mp if base_mp < 500 else 25 + log_id * 5),
-                "str": max(8, base_str if base_str < 255 else 14 + log_id * 2),
-                "def": max(6, base_def if base_def < 255 else 12 + log_id * 2),
-                "sta": max(7, base_sta if base_sta < 255 else 13 + log_id * 2),
-                "int": max(6, base_int if base_int < 255 else 11 + log_id * 2),
-                "agi": max(7, base_agi if base_agi < 255 else 12 + log_id * 2),
-                "mojo": max(5, base_mojo if base_mojo < 255 else 10 + log_id * 2),
+                "str": calc_stats[0],
+                "def": calc_stats[1],
+                "sta": calc_stats[2],
+                "hp": calc_stats[2],
+                "int": calc_stats[3],
+                "mp": calc_stats[3],
+                "agi": calc_stats[4],
+                "mojo": calc_stats[5],
+                "mdef": calc_stats[6],
             },
         }
         heroes.append(h_obj)
@@ -910,7 +954,7 @@ def main():
     move_type_names = [
         "still", "random", "left_right", "up_down", "close_up", "away", "step_only", "flashing"
     ]
-    trigger_kind_names = {0: "none", 1: "check", 2: "touch", 4: "use_item"}
+    trigger_kind_names = {0: "none", 1: "touch", 2: "check", 3: "use_item", 4: "use_item"}
 
     def parse_page_record(rec_bytes: bytes, pg_idx: int) -> dict:
         b2, b3, b4, b5, cb = rec_bytes[2:7]
@@ -920,6 +964,7 @@ def main():
         char_pal = b3 & 3
         initial_facing = (b3 >> 2) & 3
         move_type = (b3 >> 4) & 7
+        fixed_facing = bool(b3 & 0x80)
         trigger_kind = trigger_kind_names.get(b4 & 7, "none")
         trigger_dir_mask = b4 & 0x78
         is_ghost = bool(b4 & 0x80)
@@ -938,10 +983,11 @@ def main():
             "initial_facing": initial_facing,
             "move_type": move_type,
             "move_name": move_type_names[move_type],
+            "fixed_facing": fixed_facing,
             "trigger_kind": trigger_kind,
             "trigger_dir_mask": trigger_dir_mask,
             "is_ghost": is_ghost,
-            "required_item_id": b5 if (b4 & 7) == 4 else 0,
+            "required_item_id": b5 if (b4 & 7) in (3, 4) else 0,
             "move_byte": b3,
             "trigger_byte": b4,
             "extra_byte": b5,
@@ -988,6 +1034,8 @@ def main():
                     "y": ey,
                     "ref_id": npages,
                     "flags": eflags,
+                    "is_treasure": (eflags & 3) == 2,
+                    "is_overlay": bool(eflags & 0x20),
                 })
             else:
                 pages = []
@@ -1004,10 +1052,12 @@ def main():
                     "x": ex,
                     "y": ey,
                     "flags": eflags,
+                    "is_treasure": (eflags & 3) == 2,
+                    "is_overlay": bool(eflags & 0x20),
                     "pages": pages,
                 }
                 raw_events.append(ev_obj)
-                if eid not in full_events_by_id:
+                if eid not in full_events_by_id or ((full_events_by_id[eid]["flags"] & 3) != 1 and (eflags & 3) == 1):
                     full_events_by_id[eid] = ev_obj
                 full_events_list.append(ev_obj)
             ep += elen
@@ -1031,6 +1081,8 @@ def main():
                     "y": ev["y"],
                     "ref_id": ref_id,
                     "flags": ev["flags"],
+                    "is_treasure": ev["is_treasure"],
+                    "is_overlay": ev["is_overlay"],
                     "pages": target["pages"] if target else [],
                 })
 
@@ -1312,9 +1364,49 @@ def main():
             odraw.text((gx + 4, gy + 2), label, fill=(240, 220, 140, 255))
         overview.save(DOCS_ASSETS / "maps_overview.png")
 
-    # 13. Save output/data/system.json and output/data/scenario.json
+    # 13. Parse Title Edit, Config, Gameplay Edit & Startup Point, then save system.json / scenario.json
+    title_raw = sys_data[0x1514:0x1524]
+    title_edit = {
+        "bg_id": title_raw[0],
+        "bgm_id": title_raw[1],
+        "text_enabled": bool(title_raw[2] & 1),
+        "font": (title_raw[2] >> 1) & 3,
+        "place": (title_raw[2] >> 3) & 3,
+        "effect": title_raw[3] & 0x0F,
+        "color": (title_raw[3] >> 4) & 0x0F,
+        "title_text": "- W A R R I O R -",
+        "combined_title": "NSK WARRIOR",
+    }
+    cfg_raw = sys_data[0x1524:0x152C]
+    config_data = {
+        "edit_bgm": cfg_raw[0],
+        "sound_mode": "stereo" if (cfg_raw[1] & 3) == 2 else "mono",
+        "cursor_speed": (cfg_raw[1] >> 4) & 7,
+        "collision_sfx": cfg_raw[2],
+        "message_sfx": cfg_raw[3],
+        "level_up_sfx": cfg_raw[4],
+    }
+    gp_raw = sys_data[0x152C]
+    gameplay_edit = {
+        "special_attacks": bool(gp_raw & 1),
+        "use_of_class": bool(gp_raw & 2),
+        "m_def": bool(gp_raw & 4),
+        "abilities": bool(gp_raw & 8),
+        "monster_appearance_mode": bool(gp_raw & 16),
+        "raw_flags": gp_raw,
+    }
+
+    start_map_id = struct.unpack_from("<H", sce_data, 0x07F8)[0] or 1
+    start_x = sce_data[0x07FB]
+    start_y = sce_data[0x07FC]
+    start_facing = sce_data[0x07FD] & 3
+    init_party = [b for b in sce_data[0x0807:0x080B] if 1 <= b <= 7]
+    if not init_party:
+        init_party = [1]
+
     system_json = {
         "game_title": "- W A R R I O R -",
+        "combined_title": "NSK WARRIOR",
         "edition": "KEEN FINE Edition",
         "engine": "PS1 RPG Maker (USA) [SLUS-00640]",
         "credits": {
@@ -1324,14 +1416,17 @@ def main():
             "thanks": "Matt Olsen",
         },
         "startup": {
-            "map_id": 1,
-            "map_name": "NSK Entrance",
-            "x": 18,
-            "y": 2,
-            "facing": 2,
-            "initial_party_hero_ids": [1],
+            "map_id": start_map_id,
+            "map_name": map_names.get(start_map_id, "NSK Entrance"),
+            "x": start_x,
+            "y": start_y,
+            "facing": start_facing,
+            "initial_party_hero_ids": init_party,
             "initial_gold": 0,
         },
+        "title_edit": title_edit,
+        "config": config_data,
+        "gameplay_edit": gameplay_edit,
         "global_l2_atlas": global_l2_atlas_fname,
         "global_l2_pass_meta": global_l2_pass,
         "terminology": terminology,

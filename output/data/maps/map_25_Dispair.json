@@ -2629,6 +2629,7 @@
       "initial_facing": 0,
       "move_type": 0,
       "move_name": "still",
+      "fixed_facing": false,
       "trigger_kind": "none",
       "trigger_dir_mask": 0,
       "is_ghost": false,
@@ -2658,6 +2659,8 @@
       "x": 19,
       "y": 4,
       "flags": 1,
+      "is_treasure": false,
+      "is_overlay": false,
       "pages": [
         {
           "page_index": 0,
@@ -2669,6 +2672,7 @@
           "initial_facing": 3,
           "move_type": 0,
           "move_name": "still",
+          "fixed_facing": false,
           "trigger_kind": "none",
           "trigger_dir_mask": 120,
           "is_ghost": false,
@@ -3053,6 +3057,7 @@
           "initial_facing": 3,
           "move_type": 0,
           "move_name": "still",
+          "fixed_facing": false,
           "trigger_kind": "none",
           "trigger_dir_mask": 120,
           "is_ghost": false,

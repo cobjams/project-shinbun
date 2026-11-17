@@ -1,5 +1,6 @@
 {
   "game_title": "- W A R R I O R -",
+  "combined_title": "NSK WARRIOR",
   "edition": "KEEN FINE Edition",
   "engine": "PS1 RPG Maker (USA) [SLUS-00640]",
   "credits": {
@@ -18,6 +19,33 @@
       1
     ],
     "initial_gold": 0
+  },
+  "title_edit": {
+    "bg_id": 10,
+    "bgm_id": 1,
+    "text_enabled": true,
+    "font": 1,
+    "place": 0,
+    "effect": 5,
+    "color": 2,
+    "title_text": "- W A R R I O R -",
+    "combined_title": "NSK WARRIOR"
+  },
+  "config": {
+    "edit_bgm": 25,
+    "sound_mode": "stereo",
+    "cursor_speed": 3,
+    "collision_sfx": 0,
+    "message_sfx": 0,
+    "level_up_sfx": 75
+  },
+  "gameplay_edit": {
+    "special_attacks": true,
+    "use_of_class": true,
+    "m_def": true,
+    "abilities": true,
+    "monster_appearance_mode": true,
+    "raw_flags": 63
   },
   "global_l2_atlas": "tileset_global_l2.png",
   "global_l2_pass_meta": [
@@ -247,32 +275,66 @@
       "name": "Tim",
       "sprite_id": 69,
       "sprite_file": "char_custom_45_Tim.png",
-      "initial_level": 4,
-      "class_id": 2,
-      "class_name": "Box Crusher",
+      "palette_var": 0,
+      "initial_level": 1,
+      "class_id": 13,
+      "class_name": "Janitor",
       "initial_equip_ids": [
+        0,
+        19,
+        0,
+        0,
+        0,
+        0
+      ],
+      "initial_equip_slots": {
+        "head": 0,
+        "body": 19,
+        "rhand": 0,
+        "lhand": 0,
+        "acc1": 0,
+        "acc2": 0
+      },
+      "initial_equip_names": [
+        "T-Shirt"
+      ],
+      "growth": [
+        4,
+        2,
         6,
         2,
         2,
         1,
         3
       ],
-      "initial_equip_names": [
-        "Funyuns",
-        "Keen Hook",
-        "Keen Hook",
-        "Rusty Hook",
-        "Flame Hook"
+      "learn_table": [
+        {
+          "magic_id": 11,
+          "magic_name": "Keen Wit",
+          "level": 8
+        },
+        {
+          "magic_id": 12,
+          "magic_name": "PiercingWit",
+          "level": 15
+        },
+        {
+          "magic_id": 31,
+          "magic_name": "Reveal",
+          "level": 10
+        }
       ],
+      "initial_magic_ids": [],
       "base_stats": {
-        "hp": 30,
-        "mp": 30,
-        "str": 15,
-        "def": 6,
-        "sta": 7,
-        "int": 6,
-        "agi": 7,
-        "mojo": 5
+        "str": 14,
+        "def": 12,
+        "sta": 36,
+        "hp": 36,
+        "int": 2,
+        "mp": 2,
+        "agi": 2,
+        "mojo": 1,
+        "mdef": 3
       }
     },
     {
@@ -281,32 +343,83 @@
       "name": "James",
       "sprite_id": 70,
       "sprite_file": "char_custom_46_James.png",
-      "initial_level": 2,
-      "class_id": 1,
-      "class_name": "NSK Warrior",
+      "palette_var": 0,
+      "initial_level": 3,
+      "class_id": 13,
+      "class_name": "Janitor",
       "initial_equip_ids": [
+        0,
+        19,
+        0,
+        0,
+        0,
+        0
+      ],
+      "initial_equip_slots": {
+        "head": 0,
+        "body": 19,
+        "rhand": 0,
+        "lhand": 0,
+        "acc1": 0,
+        "acc2": 0
+      },
+      "initial_equip_names": [
+        "T-Shirt"
+      ],
+      "growth": [
+        2,
+        1,
         4,
         6,
         2,
         2,
         3
       ],
-      "initial_equip_names": [
-        "Frost-B Hook",
-        "Funyuns",
-        "Keen Hook",
-        "Keen Hook",
-        "Flame Hook"
+      "learn_table": [
+        {
+          "magic_id": 13,
+          "magic_name": "Reasoning",
+          "level": 1
+        },
+        {
+          "magic_id": 14,
+          "magic_name": "More Reason",
+          "level": 10
+        },
+        {
+          "magic_id": 15,
+          "magic_name": "Plain Logic",
+          "level": 17
+        },
+        {
+          "magic_id": 19,
+          "magic_name": "Jacob",
+          "level": 12
+        },
+        {
+          "magic_id": 20,
+          "magic_name": "Jacob+1",
+          "level": 14
+        },
+        {
+          "magic_id": 21,
+          "magic_name": "Jacob+2",
+          "level": 16
+        }
+      ],
+      "initial_magic_ids": [
+        13
       ],
       "base_stats": {
-        "hp": 30,
-        "mp": 10,
-        "str": 18,
-        "def": 16,
-        "sta": 7,
-        "int": 15,
-        "agi": 16,
-        "mojo": 5
+        "str": 16,
+        "def": 13,
+        "sta": 42,
+        "hp": 42,
+        "int": 18,
+        "mp": 18,
+        "agi": 6,
+        "mojo": 6,
+        "mdef": 9
       }
     },
     {
@@ -315,32 +428,85 @@
       "name": "Colby",
       "sprite_id": 74,
       "sprite_file": "char_custom_4A_Colby.png",
-      "initial_level": 3,
-      "class_id": 4,
-      "class_name": "FloorSweeper",
+      "palette_var": 0,
+      "initial_level": 4,
+      "class_id": 13,
+      "class_name": "Janitor",
       "initial_equip_ids": [
+        12,
+        19,
+        71,
+        0,
+        0,
+        0
+      ],
+      "initial_equip_slots": {
+        "head": 12,
+        "body": 19,
+        "rhand": 71,
+        "lhand": 0,
+        "acc1": 0,
+        "acc2": 0
+      },
+      "initial_equip_names": [
+        "Keen Glasses",
+        "T-Shirt",
+        "Colby's Hook"
+      ],
+      "growth": [
+        3,
+        4,
         3,
         2,
         3,
         1,
         4
       ],
-      "initial_equip_names": [
-        "Flame Hook",
-        "Keen Hook",
-        "Flame Hook",
-        "Rusty Hook",
-        "Frost-B Hook"
+      "learn_table": [
+        {
+          "magic_id": 8,
+          "magic_name": "Feces!",
+          "level": 12
+        },
+        {
+          "magic_id": 9,
+          "magic_name": "Grizzle",
+          "level": 7
+        },
+        {
+          "magic_id": 22,
+          "magic_name": "Sarcasm",
+          "level": 1
+        },
+        {
+          "magic_id": 23,
+          "magic_name": "HarshSarcasm",
+          "level": 10
+        },
+        {
+          "magic_id": 24,
+          "magic_name": "BitterSpeech",
+          "level": 16
+        },
+        {
+          "magic_id": 31,
+          "magic_name": "Reveal",
+          "level": 13
+        }
+      ],
+      "initial_magic_ids": [
+        22
       ],
       "base_stats": {
-        "hp": 101,
-        "mp": 10,
-        "str": 8,
-        "def": 6,
-        "sta": 7,
-        "int": 6,
-        "agi": 7,
-        "mojo": 16
+        "str": 22,
+        "def": 26,
+        "sta": 42,
+        "hp": 42,
+        "int": 8,
+        "mp": 8,
+        "agi": 12,
+        "mojo": 4,
+        "mdef": 16
       }
     },
     {
@@ -349,32 +515,84 @@
       "name": "half-a-Craig",
       "sprite_id": 75,
       "sprite_file": "char_custom_4B_Craig.png",
-      "initial_level": 6,
-      "class_id": 2,
-      "class_name": "Box Crusher",
+      "palette_var": 0,
+      "initial_level": 7,
+      "class_id": 13,
+      "class_name": "Janitor",
       "initial_equip_ids": [
+        12,
+        18,
+        0,
+        0,
+        0,
+        0
+      ],
+      "initial_equip_slots": {
+        "head": 12,
+        "body": 18,
+        "rhand": 0,
+        "lhand": 0,
+        "acc1": 0,
+        "acc2": 0
+      },
+      "initial_equip_names": [
+        "Keen Glasses",
+        "Flannel Shrt"
+      ],
+      "growth": [
+        6,
+        2,
         6,
         2,
         2,
         1,
         1
       ],
-      "initial_equip_names": [
-        "Funyuns",
-        "Keen Hook",
-        "Keen Hook",
-        "Rusty Hook",
-        "Rusty Hook"
+      "learn_table": [
+        {
+          "magic_id": 16,
+          "magic_name": "Binaca",
+          "level": 1
+        },
+        {
+          "magic_id": 17,
+          "magic_name": "Altoids",
+          "level": 12
+        },
+        {
+          "magic_id": 18,
+          "magic_name": "Listerine",
+          "level": 16
+        },
+        {
+          "magic_id": 26,
+          "magic_name": "Nausea",
+          "level": 14
+        },
+        {
+          "magic_id": 29,
+          "magic_name": "Paper-cut",
+          "level": 10
+        },
+        {
+          "magic_id": 48,
+          "magic_name": "Binaca Blast",
+          "level": 18
+        }
+      ],
+      "initial_magic_ids": [
+        16
       ],
       "base_stats": {
-        "hp": 30,
-        "mp": 10,
-        "str": 8,
-        "def": 6,
-        "sta": 21,
-        "int": 16,
-        "agi": 7,
-        "mojo": 5
+        "str": 52,
+        "def": 24,
+        "sta": 72,
+        "hp": 72,
+        "int": 14,
+        "mp": 14,
+        "agi": 14,
+        "mojo": 7,
+        "mdef": 7
       }
     },
     {
@@ -383,31 +601,68 @@
       "name": "Cart",
       "sprite_id": 76,
       "sprite_file": "char_custom_4C_Cart.png",
-      "initial_level": 4,
-      "class_id": 4,
-      "class_name": "FloorSweeper",
+      "palette_var": 0,
+      "initial_level": 30,
+      "class_id": 10,
+      "class_name": "Dumpster",
       "initial_equip_ids": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "initial_equip_slots": {
+        "head": 0,
+        "body": 0,
+        "rhand": 0,
+        "lhand": 0,
+        "acc1": 0,
+        "acc2": 0
+      },
+      "initial_equip_names": [],
+      "growth": [
+        4,
+        4,
         2,
         0,
         1,
         2,
         1
       ],
-      "initial_equip_names": [
-        "Keen Hook",
-        "Rusty Hook",
-        "Keen Hook",
-        "Rusty Hook"
+      "learn_table": [
+        {
+          "magic_id": 30,
+          "magic_name": "Rubber Band",
+          "level": 1
+        },
+        {
+          "magic_id": 44,
+          "magic_name": "HEAL",
+          "level": 1
+        },
+        {
+          "magic_id": 45,
+          "magic_name": "RubberBandx2",
+          "level": 1
+        }
+      ],
+      "initial_magic_ids": [
+        30,
+        44,
+        45
       ],
       "base_stats": {
-        "hp": 30,
-        "mp": 10,
-        "str": 8,
-        "def": 6,
-        "sta": 7,
-        "int": 6,
-        "agi": 7,
-        "mojo": 5
+        "str": 130,
+        "def": 130,
+        "sta": 90,
+        "hp": 90,
+        "int": 1,
+        "mp": 1,
+        "agi": 30,
+        "mojo": 60,
+        "mdef": 30
       }
     },
     {
@@ -416,32 +671,144 @@
       "name": "Jim",
       "sprite_id": 73,
       "sprite_file": "char_custom_49_Jim.png",
-      "initial_level": 3,
-      "class_id": 2,
-      "class_name": "Box Crusher",
+      "palette_var": 0,
+      "initial_level": 45,
+      "class_id": 1,
+      "class_name": "NSK Warrior",
       "initial_equip_ids": [
+        12,
+        20,
+        0,
+        0,
+        21,
+        0
+      ],
+      "initial_equip_slots": {
+        "head": 12,
+        "body": 20,
+        "rhand": 0,
+        "lhand": 0,
+        "acc1": 21,
+        "acc2": 0
+      },
+      "initial_equip_names": [
+        "Keen Glasses",
+        "Over-Alls",
+        "SteelToeBoot"
+      ],
+      "growth": [
+        3,
+        2,
         2,
         1,
         1,
         2,
         1
       ],
-      "initial_equip_names": [
-        "Keen Hook",
-        "Rusty Hook",
-        "Rusty Hook",
-        "Keen Hook",
-        "Rusty Hook"
+      "learn_table": [
+        {
+          "magic_id": 1,
+          "magic_name": "Simple Green",
+          "level": 1
+        },
+        {
+          "magic_id": 2,
+          "magic_name": "Smurf Urine",
+          "level": 1
+        },
+        {
+          "magic_id": 3,
+          "magic_name": "Lime-Away",
+          "level": 1
+        },
+        {
+          "magic_id": 4,
+          "magic_name": "Pure-Energy!",
+          "level": 1
+        },
+        {
+          "magic_id": 5,
+          "magic_name": "Lava Soap",
+          "level": 1
+        },
+        {
+          "magic_id": 19,
+          "magic_name": "Jacob",
+          "level": 1
+        },
+        {
+          "magic_id": 20,
+          "magic_name": "Jacob+1",
+          "level": 1
+        },
+        {
+          "magic_id": 21,
+          "magic_name": "Jacob+2",
+          "level": 1
+        },
+        {
+          "magic_id": 25,
+          "magic_name": "Heat-Treat",
+          "level": 1
+        },
+        {
+          "magic_id": 26,
+          "magic_name": "Nausea",
+          "level": 1
+        },
+        {
+          "magic_id": 27,
+          "magic_name": "Migraine",
+          "level": 1
+        },
+        {
+          "magic_id": 28,
+          "magic_name": "Fatigue",
+          "level": 1
+        },
+        {
+          "magic_id": 29,
+          "magic_name": "Paper-cut",
+          "level": 1
+        },
+        {
+          "magic_id": 30,
+          "magic_name": "Rubber Band",
+          "level": 1
+        },
+        {
+          "magic_id": 46,
+          "magic_name": "Mentos",
+          "level": 1
+        }
+      ],
+      "initial_magic_ids": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        19,
+        20,
+        21,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        46
       ],
       "base_stats": {
-        "hp": 30,
-        "mp": 10,
-        "str": 8,
-        "def": 6,
-        "sta": 7,
-        "int": 23,
-        "agi": 24,
-        "mojo": 5
+        "str": 145,
+        "def": 100,
+        "sta": 120,
+        "hp": 120,
+        "int": 45,
+        "mp": 45,
+        "agi": 45,
+        "mojo": 90,
+        "mdef": 45
       }
     },
     {
@@ -450,7 +817,8 @@
       "name": "Scurvy",
       "sprite_id": 2,
       "sprite_file": "char_builtin_02.png",
-      "initial_level": 0,
+      "palette_var": 0,
+      "initial_level": 1,
       "class_id": 0,
       "class_name": "NSK Warrior",
       "initial_equip_ids": [
@@ -458,18 +826,39 @@
         0,
         0,
         0,
+        0,
         0
       ],
+      "initial_equip_slots": {
+        "head": 0,
+        "body": 0,
+        "rhand": 0,
+        "lhand": 0,
+        "acc1": 0,
+        "acc2": 0
+      },
       "initial_equip_names": [],
+      "growth": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "learn_table": [],
+      "initial_magic_ids": [],
       "base_stats": {
+        "str": 10,
+        "def": 10,
+        "sta": 30,
         "hp": 30,
-        "mp": 10,
-        "str": 8,
-        "def": 6,
-        "sta": 7,
-        "int": 6,
-        "agi": 7,
-        "mojo": 5
+        "int": 1,
+        "mp": 1,
+        "agi": 1,
+        "mojo": 1,
+        "mdef": 1
       }
     }
   ],
@@ -478,6 +867,17 @@
       "id": 1,
       "physical_index": 1,
       "name": "NSK Warrior",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 13,
+      "s_atk_learns": [],
       "raw_params": [
         0,
         0,
@@ -525,6 +925,17 @@
       "id": 2,
       "physical_index": 2,
       "name": "Box Crusher",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 3,
+      "s_atk_learns": [],
       "raw_params": [
         0,
         0,
@@ -572,6 +983,17 @@
       "id": 3,
       "physical_index": 3,
       "name": "Trash Hauler",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 2,
+      "s_atk_learns": [],
       "raw_params": [
         0,
         0,
@@ -619,6 +1041,21 @@
       "id": 4,
       "physical_index": 4,
       "name": "FloorSweeper",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 7,
+      "s_atk_learns": [
+        34,
+        54,
+        55
+      ],
       "raw_params": [
         0,
         0,
@@ -666,6 +1103,17 @@
       "id": 5,
       "physical_index": 5,
       "name": "GreaseScoopr",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 10,
+      "s_atk_learns": [],
       "raw_params": [
         0,
         0,
@@ -713,6 +1161,17 @@
       "id": 6,
       "physical_index": 6,
       "name": "Recycler",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 9,
+      "s_atk_learns": [],
       "raw_params": [
         0,
         0,
@@ -760,6 +1219,21 @@
       "id": 7,
       "physical_index": 7,
       "name": "Degreaser",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 4,
+      "s_atk_learns": [
+        33,
+        52,
+        53
+      ],
       "raw_params": [
         0,
         0,
@@ -807,6 +1281,21 @@
       "id": 8,
       "physical_index": 8,
       "name": "Floor Duster",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 1,
+      "s_atk_learns": [
+        36,
+        56,
+        57
+      ],
       "raw_params": [
         0,
         0,
@@ -854,6 +1343,21 @@
       "id": 9,
       "physical_index": 9,
       "name": "Custodian",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 6,
+      "s_atk_learns": [
+        35,
+        58,
+        59
+      ],
       "raw_params": [
         0,
         0,
@@ -901,6 +1405,17 @@
       "id": 10,
       "physical_index": 10,
       "name": "Dumpster",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 8,
+      "s_atk_learns": [],
       "raw_params": [
         0,
         0,
@@ -948,6 +1463,17 @@
       "id": 13,
       "physical_index": 13,
       "name": "Janitor",
+      "stat_mods": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ability_id": 0,
+      "s_atk_learns": [],
       "raw_params": [
         0,
         0,
@@ -1000,6 +1526,7 @@
       "price": 50,
       "power": 4,
       "type": 65,
+      "slot_kind": "rhand",
       "equip_mask": 95,
       "raw_params": [
         50,
@@ -1023,6 +1550,7 @@
       "price": 100,
       "power": 8,
       "type": 65,
+      "slot_kind": "rhand",
       "equip_mask": 95,
       "raw_params": [
         100,
@@ -1046,6 +1574,7 @@
       "price": 350,
       "power": 30,
       "type": 49,
+      "slot_kind": "rhand",
       "equip_mask": 95,
       "raw_params": [
         94,
@@ -1069,6 +1598,7 @@
       "price": 6000,
       "power": 50,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 95,
       "raw_params": [
         112,
@@ -1092,6 +1622,7 @@
       "price": 50000,
       "power": 150,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 95,
       "raw_params": [
         80,
@@ -1115,6 +1646,7 @@
       "price": 15,
       "power": 8,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         15,
@@ -1138,6 +1670,7 @@
       "price": 30,
       "power": 16,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         30,
@@ -1161,6 +1694,7 @@
       "price": 45,
       "power": 24,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         45,
@@ -1184,6 +1718,7 @@
       "price": 85,
       "power": 0,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         85,
@@ -1207,6 +1742,7 @@
       "price": 60,
       "power": 0,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 11,
       "raw_params": [
         60,
@@ -1230,6 +1766,7 @@
       "price": 100,
       "power": 2,
       "type": 84,
+      "slot_kind": "head",
       "equip_mask": 95,
       "raw_params": [
         100,
@@ -1253,6 +1790,7 @@
       "price": 200,
       "power": 4,
       "type": 68,
+      "slot_kind": "head",
       "equip_mask": 95,
       "raw_params": [
         200,
@@ -1276,6 +1814,7 @@
       "price": 400,
       "power": 6,
       "type": 36,
+      "slot_kind": "head",
       "equip_mask": 95,
       "raw_params": [
         144,
@@ -1299,6 +1838,7 @@
       "price": 100,
       "power": 2,
       "type": 101,
+      "slot_kind": "acc",
       "equip_mask": 95,
       "raw_params": [
         100,
@@ -1322,6 +1862,7 @@
       "price": 200,
       "power": 5,
       "type": 69,
+      "slot_kind": "acc",
       "equip_mask": 95,
       "raw_params": [
         200,
@@ -1345,6 +1886,7 @@
       "price": 400,
       "power": 10,
       "type": 37,
+      "slot_kind": "acc",
       "equip_mask": 95,
       "raw_params": [
         144,
@@ -1368,6 +1910,7 @@
       "price": 1400,
       "power": 100,
       "type": 5,
+      "slot_kind": "acc",
       "equip_mask": 95,
       "raw_params": [
         120,
@@ -1391,6 +1934,7 @@
       "price": 200,
       "power": 4,
       "type": 66,
+      "slot_kind": "body",
       "equip_mask": 95,
       "raw_params": [
         200,
@@ -1414,6 +1958,7 @@
       "price": 100,
       "power": 2,
       "type": 82,
+      "slot_kind": "body",
       "equip_mask": 95,
       "raw_params": [
         100,
@@ -1437,6 +1982,7 @@
       "price": 500,
       "power": 8,
       "type": 34,
+      "slot_kind": "body",
       "equip_mask": 95,
       "raw_params": [
         244,
@@ -1460,6 +2006,7 @@
       "price": 400,
       "power": 10,
       "type": 53,
+      "slot_kind": "acc",
       "equip_mask": 95,
       "raw_params": [
         144,
@@ -1483,6 +2030,7 @@
       "price": 100,
       "power": 4,
       "type": 85,
+      "slot_kind": "acc",
       "equip_mask": 95,
       "raw_params": [
         100,
@@ -1506,6 +2054,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 31,
       "raw_params": [
         0,
@@ -1529,6 +2078,7 @@
       "price": 1000,
       "power": 75,
       "type": 5,
+      "slot_kind": "acc",
       "equip_mask": 255,
       "raw_params": [
         232,
@@ -1552,6 +2102,7 @@
       "price": 0,
       "power": 15,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 195,
       "raw_params": [
         0,
@@ -1575,6 +2126,7 @@
       "price": 0,
       "power": 16,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 73,
       "raw_params": [
         0,
@@ -1598,6 +2150,7 @@
       "price": 0,
       "power": 25,
       "type": 3,
+      "slot_kind": "lhand",
       "equip_mask": 81,
       "raw_params": [
         0,
@@ -1621,6 +2174,7 @@
       "price": 0,
       "power": 10,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 69,
       "raw_params": [
         0,
@@ -1644,6 +2198,7 @@
       "price": 1250,
       "power": 70,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         226,
@@ -1667,6 +2222,7 @@
       "price": 2600,
       "power": 75,
       "type": 5,
+      "slot_kind": "acc",
       "equip_mask": 223,
       "raw_params": [
         40,
@@ -1690,6 +2246,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1713,6 +2270,7 @@
       "price": 0,
       "power": 5,
       "type": 5,
+      "slot_kind": "acc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1736,6 +2294,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1759,6 +2318,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1782,6 +2342,7 @@
       "price": 15,
       "power": 8,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         15,
@@ -1805,6 +2366,7 @@
       "price": 30,
       "power": 16,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         30,
@@ -1828,6 +2390,7 @@
       "price": 75,
       "power": 1,
       "type": 122,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         75,
@@ -1851,6 +2414,7 @@
       "price": 75,
       "power": 40,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         75,
@@ -1874,6 +2438,7 @@
       "price": 850,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         82,
@@ -1897,6 +2462,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1920,6 +2486,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1943,6 +2510,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1966,6 +2534,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -1989,6 +2558,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2012,6 +2582,7 @@
       "price": 50,
       "power": 1,
       "type": 101,
+      "slot_kind": "acc",
       "equip_mask": 255,
       "raw_params": [
         50,
@@ -2035,6 +2606,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2058,6 +2630,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2081,6 +2654,7 @@
       "price": 500,
       "power": 100,
       "type": 122,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         244,
@@ -2104,6 +2678,7 @@
       "price": 500,
       "power": 10,
       "type": 122,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         244,
@@ -2127,6 +2702,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2150,6 +2726,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2173,6 +2750,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2196,6 +2774,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2219,6 +2798,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2242,6 +2822,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 7,
       "raw_params": [
         0,
@@ -2265,6 +2846,7 @@
       "price": 738197754,
       "power": 0,
       "type": 70,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         250,
@@ -2288,6 +2870,7 @@
       "price": 50,
       "power": 10,
       "type": 101,
+      "slot_kind": "acc",
       "equip_mask": 95,
       "raw_params": [
         50,
@@ -2311,6 +2894,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2334,6 +2918,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2357,6 +2942,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2380,6 +2966,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2403,6 +2990,7 @@
       "price": 75,
       "power": 40,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         75,
@@ -2426,6 +3014,7 @@
       "price": 67108924,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         60,
@@ -2449,6 +3038,7 @@
       "price": 1000,
       "power": 15,
       "type": 2,
+      "slot_kind": "body",
       "equip_mask": 95,
       "raw_params": [
         232,
@@ -2472,6 +3062,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2495,6 +3086,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2518,6 +3110,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2541,6 +3134,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2564,6 +3158,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2587,6 +3182,7 @@
       "price": 0,
       "power": 0,
       "type": 9,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2610,6 +3206,7 @@
       "price": 0,
       "power": 5,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 9,
       "raw_params": [
         0,
@@ -2633,6 +3230,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2656,6 +3254,7 @@
       "price": 50,
       "power": 1,
       "type": 122,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         50,
@@ -2679,6 +3278,7 @@
       "price": 50,
       "power": 0,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         50,
@@ -2702,6 +3302,7 @@
       "price": 50,
       "power": 0,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         50,
@@ -2725,6 +3326,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2748,6 +3350,7 @@
       "price": 20,
       "power": 0,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         20,
@@ -2771,6 +3374,7 @@
       "price": 850,
       "power": 30,
       "type": 17,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         82,
@@ -2794,6 +3398,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2817,6 +3422,7 @@
       "price": 1023411376,
       "power": 0,
       "type": 38,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         176,
@@ -2840,6 +3446,7 @@
       "price": 2150,
       "power": 120,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         102,
@@ -2863,6 +3470,7 @@
       "price": 1500,
       "power": 70,
       "type": 49,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         220,
@@ -2886,6 +3494,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2909,6 +3518,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -2932,6 +3542,7 @@
       "price": 375,
       "power": 0,
       "type": 112,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         119,
@@ -2955,6 +3566,7 @@
       "price": 503316490,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         10,
@@ -2978,6 +3590,7 @@
       "price": 754974745,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         25,
@@ -3001,6 +3614,7 @@
       "price": 771752136,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         200,
@@ -3024,6 +3638,7 @@
       "price": 838865800,
       "power": 50,
       "type": 2,
+      "slot_kind": "body",
       "equip_mask": 255,
       "raw_params": [
         136,
@@ -3047,6 +3662,7 @@
       "price": 822083834,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         250,
@@ -3070,6 +3686,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -3093,6 +3710,7 @@
       "price": 23,
       "power": 24,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         23,
@@ -3116,6 +3734,7 @@
       "price": 37,
       "power": 40,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         37,
@@ -3139,6 +3758,7 @@
       "price": 250,
       "power": 100,
       "type": 122,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         250,
@@ -3162,6 +3782,7 @@
       "price": 67108894,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         30,
@@ -3185,6 +3806,7 @@
       "price": 771752036,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         100,
@@ -3208,6 +3830,7 @@
       "price": 822084034,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         194,
@@ -3231,6 +3854,7 @@
       "price": 37,
       "power": 40,
       "type": 119,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         37,
@@ -3254,6 +3878,7 @@
       "price": 250,
       "power": 10,
       "type": 122,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         250,
@@ -3277,6 +3902,7 @@
       "price": 350,
       "power": 8,
       "type": 5,
+      "slot_kind": "acc",
       "equip_mask": 255,
       "raw_params": [
         94,
@@ -3300,6 +3926,7 @@
       "price": 150,
       "power": 10,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         150,
@@ -3323,6 +3950,7 @@
       "price": 175,
       "power": 12,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         175,
@@ -3346,6 +3974,7 @@
       "price": 200,
       "power": 15,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         200,
@@ -3369,6 +3998,7 @@
       "price": 300,
       "power": 25,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         44,
@@ -3392,6 +4022,7 @@
       "price": 200,
       "power": 6,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         200,
@@ -3415,6 +4046,7 @@
       "price": 250,
       "power": 8,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         250,
@@ -3438,6 +4070,7 @@
       "price": 300,
       "power": 15,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         44,
@@ -3461,6 +4094,7 @@
       "price": 500,
       "power": 15,
       "type": 33,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         244,
@@ -3484,6 +4118,7 @@
       "price": 200,
       "power": 14,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         200,
@@ -3507,6 +4142,7 @@
       "price": 300,
       "power": 16,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         44,
@@ -3530,6 +4166,7 @@
       "price": 800,
       "power": 20,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         32,
@@ -3553,6 +4190,7 @@
       "price": 1200,
       "power": 25,
       "type": 1,
+      "slot_kind": "rhand",
       "equip_mask": 255,
       "raw_params": [
         176,
@@ -3576,6 +4214,7 @@
       "price": 400,
       "power": 10,
       "type": 19,
+      "slot_kind": "lhand",
       "equip_mask": 255,
       "raw_params": [
         144,
@@ -3599,6 +4238,7 @@
       "price": 600,
       "power": 15,
       "type": 19,
+      "slot_kind": "lhand",
       "equip_mask": 255,
       "raw_params": [
         88,
@@ -3622,6 +4262,7 @@
       "price": 1000,
       "power": 25,
       "type": 19,
+      "slot_kind": "lhand",
       "equip_mask": 255,
       "raw_params": [
         232,
@@ -3645,6 +4286,7 @@
       "price": 2000,
       "power": 50,
       "type": 19,
+      "slot_kind": "lhand",
       "equip_mask": 255,
       "raw_params": [
         208,
@@ -3668,6 +4310,7 @@
       "price": 50,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         50,
@@ -3691,6 +4334,7 @@
       "price": 200,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         200,
@@ -3714,6 +4358,7 @@
       "price": 500,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         244,
@@ -3737,6 +4382,7 @@
       "price": 400,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         144,
@@ -3760,6 +4406,7 @@
       "price": 200,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         200,
@@ -3783,6 +4430,7 @@
       "price": 50,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         50,
@@ -3806,6 +4454,7 @@
       "price": 400,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         144,
@@ -3829,6 +4478,7 @@
       "price": 300,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         44,
@@ -3852,6 +4502,7 @@
       "price": 200,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         200,
@@ -3875,6 +4526,7 @@
       "price": 250,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         250,
@@ -3898,6 +4550,7 @@
       "price": 300,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         44,
@@ -3921,6 +4574,7 @@
       "price": 500,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         244,
@@ -3944,6 +4598,7 @@
       "price": 200,
       "power": 16,
       "type": 65,
+      "slot_kind": "rhand",
       "equip_mask": 95,
       "raw_params": [
         200,
@@ -3967,6 +4622,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -3990,6 +4646,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4013,6 +4670,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4036,6 +4694,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4059,6 +4718,7 @@
       "price": 0,
       "power": -100,
       "type": 122,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4082,6 +4742,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4105,6 +4766,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4128,6 +4790,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4151,6 +4814,7 @@
       "price": 20,
       "power": -300,
       "type": 10,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         20,
@@ -4174,6 +4838,7 @@
       "price": 1006633010,
       "power": 0,
       "type": 86,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         50,
@@ -4197,6 +4862,7 @@
       "price": 10,
       "power": -100,
       "type": 10,
+      "slot_kind": "consumable",
       "equip_mask": 255,
       "raw_params": [
         10,
@@ -4220,6 +4886,7 @@
       "price": 1040187392,
       "power": 0,
       "type": 118,
+      "slot_kind": "tool",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4243,6 +4910,7 @@
       "price": 0,
       "power": 0,
       "type": 0,
+      "slot_kind": "misc",
       "equip_mask": 255,
       "raw_params": [
         0,
@@ -4265,11 +4933,13 @@
       "id": 1,
       "physical_index": 1,
       "name": "Simple Green",
-      "mp_cost": 32,
-      "power": 9784,
+      "mp_cost": 4,
+      "power": 32,
       "target_flags": 4,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 34,
+      "is_satk": false,
       "raw_params": [
         32,
         0,
@@ -4305,11 +4975,13 @@
       "id": 2,
       "physical_index": 2,
       "name": "Smurf Urine",
-      "mp_cost": 52,
-      "power": 10544,
+      "mp_cost": 5,
+      "power": 52,
       "target_flags": 5,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 14,
+      "is_satk": false,
       "raw_params": [
         52,
         0,
@@ -4345,11 +5017,13 @@
       "id": 3,
       "physical_index": 3,
       "name": "Lime-Away",
-      "mp_cost": 50,
-      "power": 9528,
+      "mp_cost": 7,
+      "power": 50,
       "target_flags": 7,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 41,
+      "is_satk": false,
       "raw_params": [
         50,
         0,
@@ -4385,11 +5059,13 @@
       "id": 4,
       "physical_index": 4,
       "name": "Pure-Energy!",
-      "mp_cost": 0,
-      "power": 12092,
+      "mp_cost": 7,
+      "power": 0,
       "target_flags": 7,
       "effect_type": 40,
+      "magic_mode": "status",
       "element": 76,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4425,11 +5101,13 @@
       "id": 5,
       "physical_index": 5,
       "name": "Lava Soap",
-      "mp_cost": 0,
-      "power": 12348,
+      "mp_cost": 6,
+      "power": 0,
       "target_flags": 6,
       "effect_type": 12,
+      "magic_mode": "status",
       "element": 9,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4465,11 +5143,13 @@
       "id": 6,
       "physical_index": 6,
       "name": "Wit",
-      "mp_cost": 0,
-      "power": 8252,
+      "mp_cost": 2,
+      "power": 0,
       "target_flags": 2,
       "effect_type": 68,
+      "magic_mode": "status",
       "element": 36,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4505,11 +5185,13 @@
       "id": 7,
       "physical_index": 7,
       "name": "Whack!!",
-      "mp_cost": 10,
-      "power": 8252,
+      "mp_cost": 2,
+      "power": 10,
       "target_flags": 2,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 33,
+      "is_satk": false,
       "raw_params": [
         10,
         0,
@@ -4545,11 +5227,13 @@
       "id": 8,
       "physical_index": 8,
       "name": "Feces!",
-      "mp_cost": 0,
-      "power": 9532,
+      "mp_cost": 4,
+      "power": 0,
       "target_flags": 4,
       "effect_type": 68,
+      "magic_mode": "status",
       "element": 42,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4585,11 +5269,13 @@
       "id": 9,
       "physical_index": 9,
       "name": "Grizzle",
-      "mp_cost": 28,
-      "power": 10032,
+      "mp_cost": 5,
+      "power": 28,
       "target_flags": 5,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 6,
+      "is_satk": false,
       "raw_params": [
         28,
         0,
@@ -4625,11 +5311,13 @@
       "id": 10,
       "physical_index": 10,
       "name": "KeenGrizzle",
-      "mp_cost": 0,
-      "power": 10044,
+      "mp_cost": 18,
+      "power": 0,
       "target_flags": 18,
       "effect_type": 80,
+      "magic_mode": "status",
       "element": 78,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4665,11 +5353,13 @@
       "id": 11,
       "physical_index": 11,
       "name": "Keen Wit",
-      "mp_cost": 0,
-      "power": 12092,
+      "mp_cost": 4,
+      "power": 0,
       "target_flags": 4,
       "effect_type": 76,
+      "magic_mode": "status",
       "element": 31,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4705,11 +5395,13 @@
       "id": 12,
       "physical_index": 12,
       "name": "PiercingWit",
-      "mp_cost": 0,
-      "power": 9277,
+      "mp_cost": 8,
+      "power": 0,
       "target_flags": 8,
       "effect_type": 80,
+      "magic_mode": "status",
       "element": 14,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4745,11 +5437,13 @@
       "id": 13,
       "physical_index": 13,
       "name": "Reasoning",
-      "mp_cost": 6,
-      "power": 9278,
+      "mp_cost": 2,
+      "power": 6,
       "target_flags": 2,
       "effect_type": 92,
+      "magic_mode": "attack",
       "element": 46,
+      "is_satk": false,
       "raw_params": [
         6,
         0,
@@ -4785,11 +5479,13 @@
       "id": 14,
       "physical_index": 14,
       "name": "More Reason",
-      "mp_cost": 0,
-      "power": 9790,
+      "mp_cost": 6,
+      "power": 0,
       "target_flags": 6,
       "effect_type": 112,
+      "magic_mode": "status",
       "element": 46,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4825,11 +5521,13 @@
       "id": 15,
       "physical_index": 15,
       "name": "Plain Logic",
-      "mp_cost": 0,
-      "power": 10301,
+      "mp_cost": 10,
+      "power": 0,
       "target_flags": 10,
       "effect_type": 104,
+      "magic_mode": "status",
       "element": 30,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4865,11 +5563,13 @@
       "id": 16,
       "physical_index": 16,
       "name": "Binaca",
-      "mp_cost": 30,
-      "power": 11324,
+      "mp_cost": 4,
+      "power": 30,
       "target_flags": 4,
       "effect_type": 8,
+      "magic_mode": "heal",
       "element": 0,
+      "is_satk": false,
       "raw_params": [
         30,
         0,
@@ -4905,11 +5605,13 @@
       "id": 17,
       "physical_index": 17,
       "name": "Altoids",
-      "mp_cost": 0,
-      "power": 10812,
+      "mp_cost": 8,
+      "power": 0,
       "target_flags": 8,
       "effect_type": 32,
+      "magic_mode": "status",
       "element": 43,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4945,11 +5647,13 @@
       "id": 18,
       "physical_index": 21,
       "name": "Listerine",
-      "mp_cost": 0,
-      "power": 8254,
+      "mp_cost": 12,
+      "power": 0,
       "target_flags": 12,
       "effect_type": 44,
+      "magic_mode": "status",
       "element": 43,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -4985,11 +5689,13 @@
       "id": 19,
       "physical_index": 18,
       "name": "Jacob",
-      "mp_cost": 10,
-      "power": 8254,
+      "mp_cost": 7,
+      "power": 10,
       "target_flags": 7,
       "effect_type": 48,
+      "magic_mode": "attack",
       "element": 72,
+      "is_satk": false,
       "raw_params": [
         10,
         0,
@@ -5025,11 +5731,13 @@
       "id": 20,
       "physical_index": 19,
       "name": "Jacob+1",
-      "mp_cost": 20,
-      "power": 8252,
+      "mp_cost": 10,
+      "power": 20,
       "target_flags": 10,
       "effect_type": 52,
+      "magic_mode": "attack",
       "element": 36,
+      "is_satk": false,
       "raw_params": [
         20,
         0,
@@ -5065,11 +5773,13 @@
       "id": 21,
       "physical_index": 20,
       "name": "Jacob+2",
-      "mp_cost": 0,
-      "power": 8252,
+      "mp_cost": 10,
+      "power": 0,
       "target_flags": 10,
       "effect_type": 100,
+      "magic_mode": "status",
       "element": 65,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -5105,11 +5815,13 @@
       "id": 22,
       "physical_index": 22,
       "name": "Sarcasm",
-      "mp_cost": 20,
-      "power": 11572,
+      "mp_cost": 4,
+      "power": 20,
       "target_flags": 4,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 32,
+      "is_satk": false,
       "raw_params": [
         20,
         0,
@@ -5145,11 +5857,13 @@
       "id": 23,
       "physical_index": 23,
       "name": "HarshSarcasm",
-      "mp_cost": 35,
-      "power": 10292,
+      "mp_cost": 6,
+      "power": 35,
       "target_flags": 6,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 19,
+      "is_satk": false,
       "raw_params": [
         35,
         0,
@@ -5185,11 +5899,13 @@
       "id": 24,
       "physical_index": 24,
       "name": "BitterSpeech",
-      "mp_cost": 50,
-      "power": 9525,
+      "mp_cost": 10,
+      "power": 50,
       "target_flags": 10,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 74,
+      "is_satk": false,
       "raw_params": [
         50,
         0,
@@ -5225,11 +5941,13 @@
       "id": 25,
       "physical_index": 25,
       "name": "Heat-Treat",
-      "mp_cost": 50,
-      "power": 12852,
+      "mp_cost": 7,
+      "power": 50,
       "target_flags": 7,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 38,
+      "is_satk": false,
       "raw_params": [
         50,
         0,
@@ -5265,11 +5983,13 @@
       "id": 26,
       "physical_index": 26,
       "name": "Nausea",
-      "mp_cost": 10,
-      "power": 10300,
+      "mp_cost": 3,
+      "power": 10,
       "target_flags": 3,
       "effect_type": 56,
+      "magic_mode": "attack",
       "element": 6,
+      "is_satk": false,
       "raw_params": [
         10,
         0,
@@ -5305,11 +6025,13 @@
       "id": 27,
       "physical_index": 27,
       "name": "Migraine",
-      "mp_cost": 10,
-      "power": 8764,
+      "mp_cost": 3,
+      "power": 10,
       "target_flags": 3,
       "effect_type": 48,
+      "magic_mode": "attack",
       "element": 57,
+      "is_satk": false,
       "raw_params": [
         10,
         0,
@@ -5345,11 +6067,13 @@
       "id": 28,
       "physical_index": 28,
       "name": "Fatigue",
-      "mp_cost": 0,
-      "power": 13116,
+      "mp_cost": 7,
+      "power": 0,
       "target_flags": 7,
       "effect_type": 72,
+      "magic_mode": "status",
       "element": 73,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -5385,11 +6109,13 @@
       "id": 29,
       "physical_index": 29,
       "name": "Paper-cut",
-      "mp_cost": 28,
-      "power": 8764,
+      "mp_cost": 5,
+      "power": 28,
       "target_flags": 5,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": false,
       "raw_params": [
         28,
         0,
@@ -5425,11 +6151,13 @@
       "id": 30,
       "physical_index": 30,
       "name": "Rubber Band",
-      "mp_cost": 25,
-      "power": 11580,
+      "mp_cost": 0,
+      "power": 25,
       "target_flags": 0,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 17,
+      "is_satk": false,
       "raw_params": [
         25,
         0,
@@ -5465,11 +6193,13 @@
       "id": 31,
       "physical_index": 31,
       "name": "Reveal",
-      "mp_cost": 0,
-      "power": 11068,
+      "mp_cost": 2,
+      "power": 0,
       "target_flags": 2,
       "effect_type": 120,
+      "magic_mode": "status",
       "element": 8,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -5505,11 +6235,13 @@
       "id": 32,
       "physical_index": 32,
       "name": "Netherness!",
-      "mp_cost": 0,
-      "power": 11836,
+      "mp_cost": 10,
+      "power": 0,
       "target_flags": 10,
       "effect_type": 84,
+      "magic_mode": "status",
       "element": 56,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -5545,11 +6277,13 @@
       "id": 33,
       "physical_index": 33,
       "name": "MOP UP",
-      "mp_cost": 15,
-      "power": 13114,
+      "mp_cost": 4,
+      "power": 15,
       "target_flags": 4,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 47,
+      "is_satk": true,
       "raw_params": [
         15,
         0,
@@ -5585,11 +6319,13 @@
       "id": 34,
       "physical_index": 34,
       "name": "SWEEP",
-      "mp_cost": 30,
-      "power": 13112,
+      "mp_cost": 6,
+      "power": 30,
       "target_flags": 6,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": true,
       "raw_params": [
         30,
         0,
@@ -5625,11 +6361,13 @@
       "id": 35,
       "physical_index": 36,
       "name": "DUSTPAN",
-      "mp_cost": 0,
-      "power": 11836,
+      "mp_cost": 10,
+      "power": 0,
       "target_flags": 10,
       "effect_type": 113,
+      "magic_mode": "status",
       "element": 0,
+      "is_satk": true,
       "raw_params": [
         0,
         0,
@@ -5665,11 +6403,13 @@
       "id": 36,
       "physical_index": 35,
       "name": "DUST",
-      "mp_cost": 30,
-      "power": 13112,
+      "mp_cost": 8,
+      "power": 30,
       "target_flags": 8,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": true,
       "raw_params": [
         30,
         0,
@@ -5705,11 +6445,13 @@
       "id": 37,
       "physical_index": 37,
       "name": "Eagle Powers",
-      "mp_cost": 60,
-      "power": 8252,
+      "mp_cost": 8,
+      "power": 60,
       "target_flags": 8,
       "effect_type": 8,
+      "magic_mode": "heal",
       "element": 46,
+      "is_satk": false,
       "raw_params": [
         60,
         0,
@@ -5745,11 +6487,13 @@
       "id": 38,
       "physical_index": 38,
       "name": "MOP UP",
-      "mp_cost": 15,
-      "power": 13114,
+      "mp_cost": 6,
+      "power": 15,
       "target_flags": 6,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 47,
+      "is_satk": false,
       "raw_params": [
         15,
         0,
@@ -5785,11 +6529,13 @@
       "id": 39,
       "physical_index": 39,
       "name": "SWEEP",
-      "mp_cost": 20,
-      "power": 13112,
+      "mp_cost": 8,
+      "power": 20,
       "target_flags": 8,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": false,
       "raw_params": [
         20,
         0,
@@ -5825,11 +6571,13 @@
       "id": 40,
       "physical_index": 40,
       "name": "DUST",
-      "mp_cost": 30,
-      "power": 13112,
+      "mp_cost": 10,
+      "power": 30,
       "target_flags": 10,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": false,
       "raw_params": [
         30,
         0,
@@ -5865,11 +6613,13 @@
       "id": 41,
       "physical_index": 41,
       "name": "DUSTPAN",
-      "mp_cost": 0,
-      "power": 11836,
+      "mp_cost": 12,
+      "power": 0,
       "target_flags": 12,
       "effect_type": 112,
+      "magic_mode": "status",
       "element": 0,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -5905,11 +6655,13 @@
       "id": 42,
       "physical_index": 42,
       "name": "Denunciation",
-      "mp_cost": 60,
-      "power": 9532,
+      "mp_cost": 10,
+      "power": 60,
       "target_flags": 10,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 32,
+      "is_satk": false,
       "raw_params": [
         60,
         0,
@@ -5945,11 +6697,13 @@
       "id": 43,
       "physical_index": 43,
       "name": "SPIT",
-      "mp_cost": 0,
-      "power": 10300,
+      "mp_cost": 8,
+      "power": 0,
       "target_flags": 8,
       "effect_type": 60,
+      "magic_mode": "status",
       "element": 56,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -5985,11 +6739,13 @@
       "id": 44,
       "physical_index": 44,
       "name": "HEAL",
-      "mp_cost": 75,
-      "power": 12348,
+      "mp_cost": 10,
+      "power": 75,
       "target_flags": 10,
       "effect_type": 8,
+      "magic_mode": "heal",
       "element": 76,
+      "is_satk": false,
       "raw_params": [
         75,
         0,
@@ -6025,11 +6781,13 @@
       "id": 45,
       "physical_index": 45,
       "name": "RubberBandx2",
-      "mp_cost": 50,
-      "power": 11580,
+      "mp_cost": 0,
+      "power": 50,
       "target_flags": 0,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 17,
+      "is_satk": false,
       "raw_params": [
         50,
         0,
@@ -6065,11 +6823,13 @@
       "id": 46,
       "physical_index": 46,
       "name": "Mentos",
-      "mp_cost": 20,
-      "power": 12350,
+      "mp_cost": 10,
+      "power": 20,
       "target_flags": 10,
       "effect_type": 8,
+      "magic_mode": "heal",
       "element": 76,
+      "is_satk": false,
       "raw_params": [
         20,
         0,
@@ -6105,11 +6865,13 @@
       "id": 47,
       "physical_index": 47,
       "name": "Make you sad",
-      "mp_cost": 0,
-      "power": 13116,
+      "mp_cost": 10,
+      "power": 0,
       "target_flags": 10,
       "effect_type": 76,
+      "magic_mode": "status",
       "element": 65,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -6145,11 +6907,13 @@
       "id": 48,
       "physical_index": 48,
       "name": "Binaca Blast",
-      "mp_cost": 30,
-      "power": 11326,
+      "mp_cost": 12,
+      "power": 30,
       "target_flags": 12,
       "effect_type": 8,
+      "magic_mode": "heal",
       "element": 43,
+      "is_satk": false,
       "raw_params": [
         30,
         0,
@@ -6185,11 +6949,13 @@
       "id": 49,
       "physical_index": 49,
       "name": "Snickers Bar",
-      "mp_cost": 100,
-      "power": 13118,
+      "mp_cost": 0,
+      "power": 100,
       "target_flags": 0,
       "effect_type": 88,
+      "magic_mode": "attack",
       "element": 9,
+      "is_satk": false,
       "raw_params": [
         100,
         0,
@@ -6226,10 +6992,12 @@
       "physical_index": 50,
       "name": "Safeguard",
       "mp_cost": 0,
-      "power": 13116,
+      "power": 0,
       "target_flags": 0,
       "effect_type": 108,
+      "magic_mode": "status",
       "element": 0,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -6265,11 +7033,13 @@
       "id": 51,
       "physical_index": 51,
       "name": "Sidestep",
-      "mp_cost": 0,
-      "power": 13116,
+      "mp_cost": 12,
+      "power": 0,
       "target_flags": 12,
       "effect_type": 136,
+      "magic_mode": "status",
       "element": 0,
+      "is_satk": false,
       "raw_params": [
         0,
         0,
@@ -6305,11 +7075,13 @@
       "id": 52,
       "physical_index": 52,
       "name": "CLEANSE",
-      "mp_cost": 20,
-      "power": 13114,
+      "mp_cost": 6,
+      "power": 20,
       "target_flags": 6,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 47,
+      "is_satk": true,
       "raw_params": [
         20,
         0,
@@ -6345,11 +7117,13 @@
       "id": 53,
       "physical_index": 53,
       "name": "SANITIZE",
-      "mp_cost": 25,
-      "power": 13114,
+      "mp_cost": 8,
+      "power": 25,
       "target_flags": 8,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 47,
+      "is_satk": true,
       "raw_params": [
         25,
         0,
@@ -6385,11 +7159,13 @@
       "id": 54,
       "physical_index": 54,
       "name": "CLEAN SWEEP",
-      "mp_cost": 30,
-      "power": 13113,
+      "mp_cost": 8,
+      "power": 30,
       "target_flags": 8,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": true,
       "raw_params": [
         30,
         0,
@@ -6425,11 +7201,13 @@
       "id": 55,
       "physical_index": 55,
       "name": "SWEEP AWAY",
-      "mp_cost": 30,
-      "power": 13114,
+      "mp_cost": 10,
+      "power": 30,
       "target_flags": 10,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": true,
       "raw_params": [
         30,
         0,
@@ -6465,11 +7243,13 @@
       "id": 56,
       "physical_index": 56,
       "name": "SHAKE OFF",
-      "mp_cost": 35,
-      "power": 13114,
+      "mp_cost": 10,
+      "power": 35,
       "target_flags": 10,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": true,
       "raw_params": [
         35,
         0,
@@ -6505,11 +7285,13 @@
       "id": 57,
       "physical_index": 57,
       "name": "SCATTER",
-      "mp_cost": 40,
-      "power": 13114,
+      "mp_cost": 12,
+      "power": 40,
       "target_flags": 12,
       "effect_type": 5,
+      "magic_mode": "attack",
       "element": 55,
+      "is_satk": true,
       "raw_params": [
         40,
         0,
@@ -6545,11 +7327,13 @@
       "id": 58,
       "physical_index": 58,
       "name": "DUSTPAN +",
-      "mp_cost": 0,
-      "power": 11837,
+      "mp_cost": 12,
+      "power": 0,
       "target_flags": 12,
       "effect_type": 109,
+      "magic_mode": "status",
       "element": 0,
+      "is_satk": true,
       "raw_params": [
         0,
         0,
@@ -6585,11 +7369,13 @@
       "id": 59,
       "physical_index": 59,
       "name": "DUSTPAN ++",
-      "mp_cost": 0,
-      "power": 11838,
+      "mp_cost": 14,
+      "power": 0,
       "target_flags": 14,
       "effect_type": 105,
+      "magic_mode": "status",
       "element": 0,
+      "is_satk": true,
       "raw_params": [
         0,
         0,
@@ -6625,11 +7411,13 @@
       "id": 60,
       "physical_index": 60,
       "name": "Wipe Up",
-      "mp_cost": 20,
-      "power": 13112,
+      "mp_cost": 0,
+      "power": 20,
       "target_flags": 0,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 34,
+      "is_satk": false,
       "raw_params": [
         20,
         0,
@@ -6665,11 +7453,13 @@
       "id": 61,
       "physical_index": 61,
       "name": "SWAB",
-      "mp_cost": 150,
-      "power": 13112,
+      "mp_cost": 0,
+      "power": 150,
       "target_flags": 0,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 34,
+      "is_satk": false,
       "raw_params": [
         150,
         0,
@@ -6705,11 +7495,13 @@
       "id": 62,
       "physical_index": 62,
       "name": "Shatter",
-      "mp_cost": 1000,
-      "power": 13116,
+      "mp_cost": 0,
+      "power": 1000,
       "target_flags": 0,
       "effect_type": 4,
+      "magic_mode": "attack",
       "element": 37,
+      "is_satk": false,
       "raw_params": [
         232,
         3,

@@ -66,28 +66,32 @@
   #gameCanvas {
     width: 624px; max-width: 100%; height: auto; aspect-ratio: 312 / 216;
     display: block; image-rendering: pixelated; image-rendering: crisp-edges;
-    touch-action: manipulation;
+    touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
   }
   canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; max-width: 100%; height: auto; }
   .controls-bar {
     margin-top: 10px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
-    user-select: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
   .dpad-grid {
     display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 34px); gap: 3px;
-    touch-action: none;
+    touch-action: none; -webkit-touch-callout: none;
   }
   .dpad-btn {
     background: #232a3c; color: #e8ecf4; border: 1px solid #455170; border-radius: 5px;
-    font-size: 14px; font-weight: 700; cursor: pointer; touch-action: none; user-select: none;
+    font-size: 14px; font-weight: 700; cursor: pointer; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
     display: flex; align-items: center; justify-content: center;
   }
   .dpad-btn:active, .dpad-btn.held { background: #3b5998; border-color: var(--accent-cyan); }
-  .action-pad { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  .action-pad { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   .btn {
     background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
     padding: 7px 12px; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: 600;
-    touch-action: manipulation; user-select: none;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
   }
   .btn:hover { border-color: var(--accent-cyan); }
   .btn.primary { background: #2b4c7e; border-color: #4a78bd; }
@@ -291,7 +295,7 @@
         <div class="list-item active" id="dbNav-monsters" onclick="showDbSection('monsters')"><span>Monsters</span><span class="badge">45</span></div>
         <div class="list-item" id="dbNav-heroes" onclick="showDbSection('heroes')"><span>Heroes (Party)</span><span class="badge">7</span></div>
         <div class="list-item" id="dbNav-items" onclick="showDbSection('items')"><span>Stuff (Items)</span><span class="badge">142</span></div>
-        <div class="list-item" id="dbNav-magics" onclick="showDbSection('magics')"><span>Jukes (Skills/Magic)</span><span class="badge">62</span></div>
+        <div class="list-item" id="dbNav-magics" onclick="showDbSection('magics')"><span>Moves (Skills/Magic)</span><span class="badge">62</span></div>
         <div class="list-item" id="dbNav-classes" onclick="showDbSection('classes')"><span>Ranks / Classes</span><span class="badge">11</span></div>
       </div>
       <div class="center-stage" id="dbContentArea"></div>
@@ -347,6 +351,7 @@ const EFFECT_NAMES = [
 
 const state = {
   screen: "title", // "title" | "map" | "battle" | "shop" | "menu" | "save" | "credits" | "gameover"
+  titleAnimStart: Date.now(),
   mapId: 1,
   x: 18,
   y: 2,
@@ -515,30 +520,41 @@ function toggleAudio() {
 
 // --- HEROES, EQUIP & STATS ---
 function getItemSlotKind(it) {
-  if (!it) return "key";
+  if (!it) return "key_item";
+  if (it.slot_kind) return it.slot_kind;
   const lo = it.type & 0x0F;
-  if (lo === 1 || lo === 9 && it.power > 0 && it.equip_mask !== 255) {
-    if (lo === 1) return "weapon";
-  }
-  if (lo === 1) return "weapon";
-  if (lo === 2) return "armor";
-  if (lo === 3) return "shield";
+  if (lo === 1) return "rhand";
+  if (lo === 2) return "body";
+  if (lo === 3) return "lhand";
   if (lo === 4) return "head";
   if (lo === 5) return "acc";
-  if (lo === 6 || lo === 7) return "use";
-  return it.power > 0 ? "use" : "key";
+  if (lo === 6 || lo === 7 || lo === 10) return "consumable";
+  return it.power > 0 ? "consumable" : "key_item";
+}
+
+function isEquippableSlot(kind) {
+  return kind === "rhand" || kind === "body" || kind === "lhand" || kind === "head" || kind === "acc";
+}
+
+function canHeroEquip(h, it) {
+  if (!h || !it) return false;
+  if (!isEquippableSlot(getItemSlotKind(it))) return false;
+  if (!it.equip_mask) return true;
+  return (it.equip_mask & (1 << (h.id - 1))) !== 0;
 }
 
 function createHeroInstance(heroId) {
   const h = SYS.heroes.find(x => x.id === heroId) || SYS.heroes[0];
-  const eq = { weapon: 0, armor: 0, shield: 0, head: 0, acc: 0 };
-  (h.initial_equip_ids || []).forEach((iid, idx) => {
-    if (iid > 0) {
-      const it = SYS.items.find(x => x.id === iid);
-      const slot = idx === 0 ? "weapon" : (idx === 1 ? "armor" : (idx === 2 ? "shield" : (idx === 3 ? "head" : "acc")));
-      if (it) eq[slot] = iid;
-    }
-  });
+  const slots = h.initial_equip_slots || {};
+  const initIds = h.initial_equip_ids || [];
+  const eq = {
+    head: slots.head ?? initIds[0] ?? 0,
+    body: slots.body ?? initIds[1] ?? 0,
+    rhand: slots.rhand ?? initIds[2] ?? 0,
+    lhand: slots.lhand ?? initIds[3] ?? 0,
+    acc1: slots.acc1 ?? initIds[4] ?? 0,
+    acc2: slots.acc2 ?? initIds[5] ?? 0,
+  };
   return {
     id: h.id,
     name: h.name,
@@ -552,21 +568,58 @@ function createHeroInstance(heroId) {
     maxMp: h.base_stats.mp,
     str: h.base_stats.str,
     def: h.base_stats.def,
-    sta: h.base_stats.sta || 10,
-    int: h.base_stats.int || 10,
+    sta: h.base_stats.sta || h.base_stats.hp || 10,
+    int: h.base_stats.int || h.base_stats.mp || 10,
     agi: h.base_stats.agi,
     mojo: h.base_stats.mojo || 10,
+    mdef: h.base_stats.mdef || 0,
+    growth: h.growth || [2, 2, 4, 1, 1, 1, 1],
+    learn_table: h.learn_table || [],
     exp: 0,
     equip: eq,
-    magics: [],
+    magics: [...(h.initial_magic_ids || [])],
   };
+}
+
+function applyHeroLevelUps(h) {
+  let leveled = false;
+  const cls = (SYS.classes || []).find(c => c.id === h.class_id);
+  const smods = (cls && cls.stat_mods) || [0, 0, 0, 0, 0, 0, 0];
+  const gr = h.growth || [2, 2, 4, 1, 1, 1, 1];
+  while (h.level < 99 && h.exp >= h.level * h.level * 20) {
+    h.level++;
+    leveled = true;
+    const dStr = Math.max(0, (gr[0] || 0) + (smods[0] || 0));
+    const dDef = Math.max(0, (gr[1] || 0) + (smods[1] || 0));
+    const dHp = Math.max(1, (gr[2] || 0) + (smods[2] || 0));
+    const dMp = Math.max(0, (gr[3] || 0) + (smods[3] || 0));
+    const dAgi = Math.max(0, (gr[4] || 0) + (smods[4] || 0));
+    const dMojo = Math.max(0, (gr[5] || 0) + (smods[5] || 0));
+    const dMdef = Math.max(0, (gr[6] || 0) + (smods[6] || 0));
+    h.str += dStr;
+    h.def += dDef;
+    h.maxHp += dHp; h.hp = Math.min(h.maxHp, h.hp + dHp);
+    h.maxMp += dMp; h.mp = Math.min(h.maxMp, h.mp + dMp);
+    h.sta += dHp;
+    h.int += dMp;
+    h.agi += dAgi;
+    h.mojo += dMojo;
+    h.mdef = (h.mdef || 0) + dMdef;
+    (h.learn_table || []).forEach(entry => {
+      if (entry.level <= h.level && !h.magics.includes(entry.magic_id)) {
+        h.magics.push(entry.magic_id);
+        logMsg(`${h.name} learned ${(SYS.terminology && SYS.terminology.moves) || "Move"}: ${entry.magic_name}!`);
+      }
+    });
+  }
+  return leveled;
 }
 
 function getHeroAtk(h) {
   let bonus = 0;
   Object.values(h.equip || {}).forEach(iid => {
     const it = iid ? SYS.items.find(x => x.id === iid) : null;
-    if (it && (it.type & 0x0F) === 1) bonus += Math.max(0, it.power || 0);
+    if (it && getItemSlotKind(it) === "rhand") bonus += Math.max(0, it.power || 0);
   });
   return h.str + bonus;
 }
@@ -575,7 +628,7 @@ function getHeroDef(h) {
   let bonus = 0;
   Object.values(h.equip || {}).forEach(iid => {
     const it = iid ? SYS.items.find(x => x.id === iid) : null;
-    if (it && [2, 3, 4, 5].includes(it.type & 0x0F)) bonus += Math.max(0, it.power || 0);
+    if (it && ["body", "lhand", "head", "acc"].includes(getItemSlotKind(it))) bonus += Math.max(0, it.power || 0);
   });
   return h.def + bonus;
 }
@@ -664,7 +717,8 @@ function isBlockingEvent(ev, idx) {
   if (rt && rt.hidden) return false;
   const pg = getActivePage(ev);
   if (!pg) return false;
-  if ((pg.trigger_byte & 7) === 4) return false; // Use Item / underfoot always walkable
+  const tr = pg.trigger_byte & 7;
+  if (tr === 3 || tr === 4) return false; // Use Item / underfoot always walkable
   const st = (rt && rt.spriteType) ? rt.spriteType : pg.sprite_type;
   if (!st || st === "none") return false;
   return st === "builtin_char" || st === "custom_char" || st === "map_object";
@@ -791,6 +845,7 @@ function warpToMap(mapId, tx, ty, tdir, runIntro = true, skipPump = false) {
 
 function resetToTitle() {
   state.screen = "title";
+  state.titleAnimStart = Date.now();
   state.dialogueQueue = [];
   state.scriptStack = [];
   state.battle = null;
@@ -901,6 +956,22 @@ function moveStep(dx, dy, animateWalk = false) {
     navigateMenu(dx, dy);
     return;
   }
+  if (state.screen === "battle" && state.battle) {
+    const b = state.battle;
+    if (b.subMenu === "moves" || b.subMenu === "stuff") {
+      const list = b.subMenu === "moves"
+        ? ((state.party[0] && state.party[0].magics) || [])
+        : getConsumableInventoryEntries();
+      if (dy < 0) b.subCursor = (b.subCursor - 1 + Math.max(1, list.length)) % Math.max(1, list.length);
+      else if (dy > 0) b.subCursor = (b.subCursor + 1) % Math.max(1, list.length);
+      playSfxWav(1, 10);
+    } else if (!b.victory) {
+      if (dx < 0 || dy < 0) b.cmdCursor = ((b.cmdCursor || 0) + 4) % 5;
+      else if (dx > 0 || dy > 0) b.cmdCursor = ((b.cmdCursor || 0) + 1) % 5;
+      playSfxWav(1, 10);
+    }
+    return;
+  }
   if (state.dialogueQueue.length > 0) {
     const cur = state.dialogueQueue[0];
     if (cur.choices) {
@@ -935,11 +1006,11 @@ function moveStep(dx, dy, animateWalk = false) {
   const nx = state.x + dx;
   const ny = state.y + dy;
 
-  // Touch trigger (trigger_byte & 7 === 2) checks entry direction mask even on wall/solid doorway tiles!
+  // Touch trigger (trigger_byte & 7 === 1) checks entry direction mask even on wall/solid doorway/blocking tiles!
   if (!state.noclip) {
     const targetHits = findEventsAt(m, nx, ny);
     for (const h of targetHits) {
-      if (h.pg && (h.pg.trigger_byte & 7) === 2 && triggerDirAllows(h.pg, moveDir)) {
+      if (h.pg && (h.pg.trigger_byte & 7) === 1 && triggerDirAllows(h.pg, moveDir)) {
         if (!isTilePassable(m, nx, ny) || isBlockingEvent(h.ev, h.idx)) {
           updateSidebarUI();
           executeEvent(h.ev, "touch");
@@ -960,7 +1031,7 @@ function moveStep(dx, dy, animateWalk = false) {
 
     const stepHits = findEventsAt(m, nx, ny);
     for (const h of stepHits) {
-      if (h.pg && (h.pg.trigger_byte & 7) === 2 && triggerDirAllows(h.pg, moveDir)) {
+      if (h.pg && (h.pg.trigger_byte & 7) === 1 && triggerDirAllows(h.pg, moveDir)) {
         executeEvent(h.ev, "touch");
         return;
       }
@@ -976,6 +1047,14 @@ function moveStep(dx, dy, animateWalk = false) {
   }
 }
 
+function getConsumableInventoryEntries() {
+  return Object.entries(state.inventory).filter(([id, q]) => {
+    if (q <= 0) return false;
+    const it = SYS.items.find(x => x.id === parseInt(id));
+    return it && (getItemSlotKind(it) === "consumable" || getItemSlotKind(it) === "tool");
+  });
+}
+
 function gameAction() {
   unlockAudio();
   if (state.screen === "title") { startNewGame(); return; }
@@ -988,8 +1067,26 @@ function gameAction() {
   }
   if (state.screen === "menu") { confirmMenuAction(); return; }
   if (state.screen === "battle") {
-    if (state.battle && state.battle.victory) battleAction("done");
-    else if (state.battle) battleAction(["attack", "juke", "heal", "flee"][state.battle.cmdCursor || 0]);
+    const b = state.battle;
+    if (!b) return;
+    if (b.victory) { battleAction("done"); return; }
+    if (b.subMenu === "moves") {
+      const mgs = (state.party[0] && state.party[0].magics) || [];
+      if (mgs.length) {
+        const mid = mgs[Math.min(b.subCursor || 0, mgs.length - 1)];
+        battleAction("cast_magic", mid);
+      }
+      return;
+    }
+    if (b.subMenu === "stuff") {
+      const entries = getConsumableInventoryEntries();
+      if (entries.length) {
+        const iid = parseInt(entries[Math.min(b.subCursor || 0, entries.length - 1)][0]);
+        battleAction("use_item", iid);
+      }
+      return;
+    }
+    battleAction(["attack", "moves_menu", "juke", "stuff_menu", "flee"][b.cmdCursor || 0]);
     return;
   }
 
@@ -998,11 +1095,8 @@ function gameAction() {
     advanceDialogue(cur.choices ? state.uiChoiceCursor : 0);
     return;
   }
+  // WAIT command blocks controller input until timer expires
   if (state.scriptStack.length > 0) {
-    if (state.waitUntil > 0) {
-      state.waitUntil = 0;
-      pumpScript();
-    }
     return;
   }
 
@@ -1011,10 +1105,10 @@ function gameAction() {
   const tx = state.x + dx;
   const ty = state.y + dy;
 
+  // Check trigger (trigger_byte & 7 === 2)
   const isCheckTrig = (pg) => {
     if (!pg) return false;
-    const t = pg.trigger_byte & 7;
-    return t === 1;
+    return (pg.trigger_byte & 7) === 2;
   };
 
   let picked = null;
@@ -1027,10 +1121,11 @@ function gameAction() {
     }
   }
   if (picked) {
-    // Turn NPC to face hero when checked
+    // Turn NPC to face hero when checked unless fixed_facing (move_byte & 0x80) is set
     const rt = state.evRuntime[picked.idx];
     const st = (rt && rt.spriteType) ? rt.spriteType : picked.pg.sprite_type;
-    if (rt && (st === "builtin_char" || st === "custom_char")) {
+    const isFixed = !!(picked.pg.fixed_facing || ((picked.pg.move_byte || 0) & 0x80));
+    if (rt && !isFixed && (st === "builtin_char" || st === "custom_char")) {
       rt.facing = (state.facing + 2) & 3;
     }
     executeEvent(picked.ev, "check");
@@ -1055,6 +1150,11 @@ function handleBackCancel() {
   if (state.screen === "shop") { closeShop(); return; }
   if (state.screen === "save") { state.screen = "map"; pumpScript(); return; }
   if (state.screen === "battle" && state.battle && !state.battle.victory) {
+    if (state.battle.subMenu) {
+      state.battle.subMenu = null;
+      playSfxWav(2, 10);
+      return;
+    }
     battleAction("flee");
   }
 }
@@ -1075,7 +1175,7 @@ function toggleGameMenu() {
 
 function navigateMenu(dx, dy) {
   const m = state.menu;
-  if (dx !== 0 && state.party.length > 1 && (m.tab === "equip" || m.tab === "status" || m.tab === "jukes")) {
+  if (dx !== 0 && state.party.length > 1 && (m.tab === "equip" || m.tab === "status" || m.tab === "moves")) {
     m.heroIdx = (m.heroIdx + (dx > 0 ? 1 : -1) + state.party.length) % state.party.length;
     playSfxWav(1, 10);
     return;
@@ -1084,8 +1184,8 @@ function navigateMenu(dx, dy) {
   let maxLen = 5;
   if (m.tab === "main") maxLen = 5;
   else if (m.tab === "stuff") maxLen = Math.max(1, Object.entries(state.inventory).filter(([, q]) => q > 0).length);
-  else if (m.tab === "jukes") maxLen = Math.max(1, ((state.party[m.heroIdx] || {}).magics || []).length);
-  else if (m.tab === "equip") maxLen = Math.max(1, Object.entries(state.inventory).filter(([id, q]) => q > 0 && ["weapon","armor","shield","head","acc"].includes(getItemSlotKind(SYS.items.find(x => x.id === parseInt(id))))).length);
+  else if (m.tab === "moves") maxLen = Math.max(1, ((state.party[m.heroIdx] || {}).magics || []).length);
+  else if (m.tab === "equip") maxLen = Math.max(1, Object.entries(state.inventory).filter(([id, q]) => q > 0 && isEquippableSlot(getItemSlotKind(SYS.items.find(x => x.id === parseInt(id))))).length);
   else if (m.tab === "system") maxLen = 4;
 
   if (m.tab === "main") m.mainCursor = (m.mainCursor + dy + maxLen) % maxLen;
@@ -1095,8 +1195,9 @@ function navigateMenu(dx, dy) {
 
 function confirmMenuAction() {
   const m = state.menu;
+  const movesLabel = (SYS.terminology && SYS.terminology.moves) || "Moves";
   if (m.tab === "main") {
-    const tabs = ["stuff", "jukes", "equip", "status", "system"];
+    const tabs = ["stuff", "moves", "equip", "status", "system"];
     m.tab = tabs[m.mainCursor] || "stuff";
     m.subCursor = 0;
     m.msg = "";
@@ -1110,19 +1211,20 @@ function confirmMenuAction() {
     useInventoryItem(parseInt(iidStr));
     return;
   }
-  if (m.tab === "jukes") {
+  if (m.tab === "moves") {
     const h = state.party[m.heroIdx] || state.party[0];
     if (!h || !h.magics.length) return;
     const mid = h.magics[Math.min(m.subCursor, h.magics.length - 1)];
     const mg = SYS.magics.find(x => x.id === mid);
-    if (mg && h.mp >= mg.mp_cost && mg.power > 0) {
+    const isHeal = mg && (mg.magic_mode === "heal" || mg.effect_type === 8);
+    if (mg && h.mp >= mg.mp_cost && isHeal && mg.power > 0) {
       h.mp -= mg.mp_cost;
       state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + mg.power); });
       m.msg = `Cast ${mg.name}: +${mg.power} HP!`;
       playSfxWav(10, 10);
       updateSidebarUI();
     } else {
-      m.msg = "Not enough MP or battle-only Juke.";
+      m.msg = mg && h.mp < mg.mp_cost ? "Not enough MP." : `Battle-only ${movesLabel}.`;
       playSfxWav(3, 10);
     }
     return;
@@ -1132,14 +1234,20 @@ function confirmMenuAction() {
     const gear = Object.entries(state.inventory).filter(([id, q]) => {
       if (q <= 0) return false;
       const it = SYS.items.find(x => x.id === parseInt(id));
-      return it && ["weapon","armor","shield","head","acc"].includes(getItemSlotKind(it));
+      return it && isEquippableSlot(getItemSlotKind(it));
     });
     if (!h || !gear.length) return;
     const [iidStr] = gear[Math.min(m.subCursor, gear.length - 1)];
     const iid = parseInt(iidStr);
     const it = SYS.items.find(x => x.id === iid);
-    const slot = getItemSlotKind(it);
-    h.equip[slot] = iid;
+    if (!canHeroEquip(h, it)) {
+      m.msg = `${h.name} can't equip ${it.name}!`;
+      playSfxWav(3, 10);
+      return;
+    }
+    const kind = getItemSlotKind(it);
+    const slotKey = kind === "acc" ? (h.equip.acc1 && !h.equip.acc2 ? "acc2" : "acc1") : kind;
+    h.equip[slotKey] = iid;
     m.msg = `${h.name} equipped ${it.name}!`;
     playSfxWav(1, 12);
     updateSidebarUI();
@@ -1163,7 +1271,8 @@ function useInventoryItem(itemId) {
     const checkCoords = [[state.x, state.y], [state.x + dx, state.y + dy]];
     for (const [cx, cy] of checkCoords) {
       for (const h of findEventsAt(m, cx, cy)) {
-        if (h.pg && (h.pg.trigger_byte & 7) === 4 && h.pg.required_item_id === itemId) {
+        const tr = h.pg ? (h.pg.trigger_byte & 7) : 0;
+        if (h.pg && (tr === 3 || tr === 4) && h.pg.required_item_id === itemId) {
           state.screen = "map";
           state.menu.msg = "";
           logMsg(`Used ${name} on Event #${h.ev.event_id}!`);
@@ -1174,8 +1283,8 @@ function useInventoryItem(itemId) {
     }
   }
   const kind = getItemSlotKind(it);
-  if (kind === "use" && state.inventory[itemId] > 0) {
-    state.inventory[itemId]--;
+  if ((kind === "consumable" || kind === "tool") && state.inventory[itemId] > 0) {
+    if (kind === "consumable") state.inventory[itemId]--;
     const heal = Math.max(15, it ? Math.abs(it.power || 25) : 25);
     state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + heal); });
     state.menu.msg = `Used ${name}: +${heal} HP!`;
@@ -1202,7 +1311,7 @@ function executeEvent(ev, mode) {
 
 function enqueueMessageChunks(cmd, frame) {
   const style = cmd.style || 0;
-  const allLines = (cmd.lines && cmd.lines.length) ? cmd.lines : String(cmd.text || "").split("\n");
+  let allLines = (cmd.lines && cmd.lines.length) ? [...cmd.lines] : String(cmd.text || "").split("\n");
   if (style === 3) {
     state.dialogueQueue.push({
       lines: allLines,
@@ -1213,6 +1322,11 @@ function enqueueMessageChunks(cmd, frame) {
     });
     return;
   }
+  if (style === 4) {
+    while (allLines.length > 1 && !allLines[0].trim()) allLines.shift();
+    while (allLines.length > 1 && !allLines[allLines.length - 1].trim()) allLines.pop();
+    allLines = allLines.map(ln => ln.trim());
+  }
   const perPage = 4;
   for (let i = 0; i < allLines.length; i += perPage) {
     const chunk = allLines.slice(i, i + perPage);
@@ -1220,9 +1334,30 @@ function enqueueMessageChunks(cmd, frame) {
       lines: chunk,
       text: chunk.join("\n"),
       style,
+      shownAt: style === 4 ? Date.now() : 0,
+      closingAt: 0,
       event: frame.event || null,
     });
   }
+}
+
+function resolveCallEventTarget(m, evId, pageNum) {
+  if (!m) return null;
+  const pnum = pageNum || 1;
+  const findCandidate = (allowTreasure) => {
+    for (let i = 0; i < m.events.length; i++) {
+      const e = m.events[i];
+      if (e.event_id !== evId) continue;
+      if (!allowTreasure && (e.is_treasure || state.disabledEvents[i])) continue;
+      const pages = e.pages || [];
+      if (pages.length === 0) continue;
+      const idx = pages.length >= pnum ? (pages.length - pnum) : 0;
+      const pg = pages[idx];
+      if (pg && pg.commands && pg.commands.length > 0) return { ev: e, pg };
+    }
+    return null;
+  };
+  return findCandidate(false) || findCandidate(true);
 }
 
 // --- ASYNC STACK-BASED SCRIPT VM ---
@@ -1265,7 +1400,12 @@ function pumpScript(opts) {
       state.uiChoiceCursor = 0;
       break;
     } else if (op === "DISPLAY_TITLE") {
-      state.dialogueQueue.push({ isTitleCard: true, text: "- W A R R I O R -", style: 4 });
+      state.dialogueQueue.push({
+        isTitleCard: true,
+        startedAt: Date.now(),
+        text: (SYS.title_edit && SYS.title_edit.title_text) || SYS.game_title || "- W A R R I O R -",
+        style: 4,
+      });
       if (instantWait) state.dialogueQueue.shift();
       else break;
     } else if (op === "CHOICE_YES_NO") {
@@ -1303,15 +1443,9 @@ function pumpScript(opts) {
       const tgt = roll < c1 ? b[0] : (roll < c1 + c2 ? b[1] : b[2]);
       if (typeof tgt === "number") frame.pc = tgt;
     } else if (op === "CALL_EVENT") {
-      const targetEv = m ? m.events.find(e => e.event_id === cmd.event_id) : null;
-      if (targetEv && targetEv.pages && targetEv.pages.length > 0) {
-        const pnum = cmd.page_num || 1;
-        let idx = targetEv.pages.length - pnum;
-        if (idx < 0 || idx >= targetEv.pages.length) idx = 0;
-        const targetPg = targetEv.pages[idx];
-        if (targetPg && targetPg.commands && targetPg.commands.length) {
-          state.scriptStack.push({ cmds: targetPg.commands, pc: 0, event: targetEv, page: targetPg, isIntro: false });
-        }
+      const resolved = resolveCallEventTarget(m, cmd.event_id, cmd.page_num || 1);
+      if (resolved) {
+        state.scriptStack.push({ cmds: resolved.pg.commands, pc: 0, event: resolved.ev, page: resolved.pg, isIntro: false });
       }
     } else if (op === "TELEPORT") {
       if (cmd.map_id > 0 && MAPS[String(cmd.map_id)]) {
@@ -1320,7 +1454,7 @@ function pumpScript(opts) {
       }
     } else if (op === "WAIT") {
       if (!instantWait && (cmd.frames || 0) > 0) {
-        state.waitUntil = Date.now() + Math.min(1800, cmd.frames * 32);
+        state.waitUntil = Date.now() + cmd.frames * 100; // PS1 0.1s per unit
         break;
       }
     } else if (op === "SET_SWITCH") {
@@ -1346,7 +1480,25 @@ function pumpScript(opts) {
     } else if (op === "CHANGE_MP") {
       state.party.forEach(p => { p.mp = Math.max(0, Math.min(p.maxMp, p.mp + (cmd.amount || 0))); });
     } else if (op === "GIVE_EXP") {
-      state.party.forEach(p => { p.exp += (cmd.amount || 0); });
+      state.party.forEach(p => { p.exp += (cmd.amount || 0); applyHeroLevelUps(p); });
+    } else if (op === "CHANGE_STAT") {
+      const h = state.party.find(p => p.id === cmd.hero_id) || state.party[0];
+      if (h) {
+        const d = cmd.amount || 0;
+        if (cmd.stat === "str") h.str = Math.max(1, h.str + d);
+        else if (cmd.stat === "def") h.def = Math.max(1, h.def + d);
+        else if (cmd.stat === "maxHp" || cmd.stat === "sta") { h.maxHp = Math.max(1, h.maxHp + d); h.hp = Math.min(h.maxHp, h.hp + d); h.sta = h.maxHp; }
+        else if (cmd.stat === "maxMp" || cmd.stat === "int") { h.maxMp = Math.max(0, h.maxMp + d); h.mp = Math.min(h.maxMp, h.mp + d); h.int = h.maxMp; }
+        else if (cmd.stat === "agi") h.agi = Math.max(1, h.agi + d);
+        else if (cmd.stat === "mojo") h.mojo = Math.max(0, h.mojo + d);
+      }
+    } else if (op === "CHANGE_CLASS") {
+      const h = state.party.find(p => p.id === cmd.hero_id) || state.party[0];
+      const cls = (SYS.classes || []).find(c => c.id === cmd.class_id);
+      if (h && cls) { h.class_id = cls.id; h.class_name = cls.name; }
+    } else if (op === "REMOVE_EQUIP") {
+      const h = state.party.find(p => p.id === cmd.hero_id) || state.party[0];
+      if (h) h.equip = { head: 0, body: 0, rhand: 0, lhand: 0, acc1: 0, acc2: 0 };
     } else if (op === "REVIVE_ALL" || op === "INN_RESTORE" || op === "CURE_STATUS") {
       state.party.forEach(p => { p.hp = p.maxHp; p.mp = p.maxMp; });
     } else if (op === "LEARN_MAGIC") {
@@ -1401,6 +1553,8 @@ function pumpScript(opts) {
         state.y = Math.max(0, Math.min(m.height - 1, cmd.y));
         state.walkFromX = state.x; state.walkFromY = state.y; state.walkProgress = 1.0;
       }
+    } else if (op === "SHIFT_CAMERA") {
+      state.camOffset = { x: (cmd.dx || 0), y: (cmd.dy || 0) };
     } else if (op === "RESET_CAMERA") {
       state.camOffset = { x: 0, y: 0 };
     } else if (op === "SET_EVENT_DIR") {
@@ -1518,6 +1672,16 @@ function pumpScript(opts) {
 
 function advanceDialogue(choiceIdx, opts) {
   if (state.dialogueQueue.length === 0) return;
+  const front = state.dialogueQueue[0];
+  const instantWait = opts && opts.instantWait;
+  // Message 2 (style === 4) fades out gracefully unless instantWait is requested
+  if (front.style === 4 && !front.isTitleCard && !front.choices && !instantWait) {
+    if (!front.closingAt) {
+      front.closingAt = Date.now();
+      playSfxWav(1, 10);
+    }
+    return;
+  }
   const cur = state.dialogueQueue.shift();
   playSfxWav(1, 10);
 
@@ -1597,6 +1761,9 @@ function startBattleByIds(monsterIds, bgId, noFlee, turnLimit = 0) {
     enemies: mons,
     targetIdx: 0,
     cmdCursor: 0,
+    subMenu: null, // null | "moves" | "stuff"
+    subCursor: 0,
+    guarding: false,
     bgId: bgId || 1,
     noFlee: !!noFlee,
     turnLimit,
@@ -1609,14 +1776,26 @@ function startBattleByIds(monsterIds, bgId, noFlee, turnLimit = 0) {
   logMsg(`Battle started vs ${mons.map(e => e.mon.name).join(", ")}`);
 }
 
-function battleAction(kind) {
+function battleAction(kind, paramId) {
   const b = state.battle;
   if (!b) return;
-  if (b.victory) {
+  if (b.victory || kind === "done") {
     state.lastBattleWon = true;
     state.screen = "map";
     state.battle = null;
     pumpScript();
+    return;
+  }
+  if (kind === "moves_menu") {
+    b.subMenu = "moves";
+    b.subCursor = 0;
+    playSfxWav(1, 10);
+    return;
+  }
+  if (kind === "stuff_menu") {
+    b.subMenu = "stuff";
+    b.subCursor = 0;
+    playSfxWav(1, 10);
     return;
   }
   if (kind === "flee") {
@@ -1640,9 +1819,50 @@ function battleAction(kind) {
   const tgtIdx = b.enemies.indexOf(tgt);
   const leader = state.party[0] || createHeroInstance(1);
   const now = Date.now();
-  b.turn++;
+  b.guarding = false;
+  b.subMenu = null;
 
-  if (kind === "attack") {
+  if (kind === "cast_magic") {
+    const mid = paramId || (leader.magics && leader.magics[0]);
+    const mg = SYS.magics.find(x => x.id === mid);
+    if (!mg) { b.log = ["No Move selected!"]; playSfxWav(3, 10); return; }
+    if (leader.mp < mg.mp_cost) { b.log = [`Need ${mg.mp_cost} MP for ${mg.name}!`]; playSfxWav(3, 10); return; }
+    leader.mp -= mg.mp_cost;
+    b.turn++;
+    if (mg.magic_mode === "heal" || mg.effect_type === 8) {
+      const heal = Math.max(20, mg.power || 30);
+      state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + heal); });
+      b.fx.push({ kind: "magic", cell: 8, tgtIdx: -1, startAt: now, dur: 440, dmg: 0 });
+      b.log = [`${leader.name} casts ${mg.name}! +${heal} HP!`];
+      playSfxWav(10, 11);
+    } else {
+      const basePwr = mg.power > 0 ? mg.power : 22;
+      const dmg = Math.max(8, Math.floor(basePwr * 1.15 + (leader.int || 6) * 1.1 - (tgt.mon.mdef || 0) * 0.25));
+      tgt.hp = Math.max(0, tgt.hp - dmg);
+      tgt.hitUntil = now + 320;
+      b.fx.push({ kind: "magic", cell: [0, 3, 19, 29, 10][b.turn % 5], tgtIdx, startAt: now, dur: 450, dmg });
+      b.log = [`${leader.name} casts ${mg.name}! ${dmg} dmg to ${tgt.mon.name}!`];
+      playSfxWav(33, 10);
+    }
+  } else if (kind === "use_item") {
+    const it = SYS.items.find(x => x.id === paramId);
+    if (!it || (state.inventory[paramId] || 0) <= 0) { b.log = ["No item available!"]; playSfxWav(3, 10); return; }
+    if (getItemSlotKind(it) === "consumable") state.inventory[paramId]--;
+    b.turn++;
+    const heal = Math.max(20, Math.abs(it.power || 25));
+    state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + heal); });
+    b.fx.push({ kind: "magic", cell: 8, tgtIdx: -1, startAt: now, dur: 420, dmg: 0 });
+    b.log = [`Used ${it.name}! Party +${heal} HP!`];
+    playSfxWav(10, 11);
+  } else if (kind === "juke") {
+    // Juke = Guard (halves incoming monster damage this turn)
+    b.turn++;
+    b.guarding = true;
+    const jukeTerm = (SYS.terminology && SYS.terminology.juke) || "Juke";
+    b.log = [`Party ${jukeTerm}s (Guard)! Damage halved.`];
+    playSfxWav(1, 8);
+  } else if (kind === "attack") {
+    b.turn++;
     let totalDmg = 0;
     state.party.forEach(p => {
       totalDmg += Math.max(4, Math.floor(getHeroAtk(p) * 1.5 - tgt.mon.def * 0.35 + Math.random() * 7));
@@ -1652,18 +1872,8 @@ function battleAction(kind) {
     b.fx.push({ kind: "slash", cell: 8 + (b.turn % 3), tgtIdx, startAt: now, dur: 380, dmg: totalDmg });
     b.log = [`Party hits ${tgt.mon.name} for ${totalDmg}!`];
     playSfxWav(25, 10);
-  } else if (kind === "juke") {
-    const dmg = Math.max(18, Math.floor(getHeroAtk(leader) * 2.3 + 18));
-    tgt.hp = Math.max(0, tgt.hp - dmg);
-    tgt.hitUntil = now + 320;
-    b.fx.push({ kind: "magic", cell: [0, 3, 19, 29, 10][b.turn % 5], tgtIdx, startAt: now, dur: 450, dmg });
-    b.log = [`${leader.name} uses Juke! ${dmg} dmg to ${tgt.mon.name}!`];
-    playSfxWav(33, 10);
-  } else if (kind === "heal") {
-    state.party.forEach(p => { p.hp = p.maxHp; });
-    b.fx.push({ kind: "magic", cell: 8, tgtIdx: -1, startAt: now, dur: 420, dmg: 0 });
-    b.log = ["Party recovers full HP!"];
-    playSfxWav(10, 11);
+  } else {
+    b.turn++;
   }
 
   alive = b.enemies.filter(e => e.hp > 0);
@@ -1679,8 +1889,8 @@ function battleAction(kind) {
       }
     });
     state.gold += totalGold;
-    state.party.forEach(p => { p.exp += totalExp; });
-    b.log.push(`Victory! +${totalExp} EXP, +${totalGold} Change!`);
+    state.party.forEach(p => { p.exp += totalExp; applyHeroLevelUps(p); });
+    b.log.push(`Victory! +${totalExp} EXP, +${totalGold} ${(SYS.terminology && SYS.terminology.currency) || "Change"}!`);
     playSfxWav(66, 10);
     updateSidebarUI();
     return;
@@ -1688,7 +1898,8 @@ function battleAction(kind) {
 
   const attacker = alive[Math.floor(Math.random() * alive.length)];
   const pTarget = state.party[Math.floor(Math.random() * state.party.length)];
-  const mdmg = Math.max(1, Math.floor(attacker.mon.atk * 0.6 - getHeroDef(pTarget) * 0.3 + Math.random() * 5));
+  let mdmg = Math.max(1, Math.floor(attacker.mon.atk * 0.6 - getHeroDef(pTarget) * 0.3 + Math.random() * 5));
+  if (b.guarding) mdmg = Math.max(1, Math.floor(mdmg * 0.5));
   pTarget.hp = Math.max(1, pTarget.hp - mdmg);
   b.log.push(`${attacker.mon.name} strikes ${pTarget.name} for ${mdmg}!`);
   while (b.log.length > 2) b.log.shift();
@@ -1999,6 +2210,7 @@ function renderBattleScene(now) {
   ctx.fillStyle = "rgba(0, 0, 0, 0.62)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  const term = SYS.terminology || {};
   const b = state.battle;
   const alive = b.enemies.filter(e => e.hp > 0);
   const drawList = alive.length ? alive : [b.enemies[0]];
@@ -2007,11 +2219,11 @@ function renderBattleScene(now) {
 
   drawList.forEach((en, idx) => {
     const cx = slotW * idx + slotW / 2;
-    const cy = 66;
+    const cy = 62;
     enemyCenters[b.enemies.indexOf(en)] = { x: cx, y: cy };
     const mImg = getImg(IMGS.monsters[en.mon.sprite_file]);
     if (mImg && mImg.complete) {
-      const scale = Math.min(1.0, (slotW - 14) / Math.max(1, mImg.width), 104 / Math.max(1, mImg.height));
+      const scale = Math.min(1.0, (slotW - 14) / Math.max(1, mImg.width), 98 / Math.max(1, mImg.height));
       const mw = Math.round(mImg.width * scale);
       const mh = Math.round(mImg.height * scale);
       const hitJitter = en.hitUntil > now ? (Math.floor(now / 45) % 2 === 0 ? -4 : 4) : 0;
@@ -2025,7 +2237,7 @@ function renderBattleScene(now) {
   b.fx = (b.fx || []).filter(fx => {
     const t = (now - fx.startAt) / fx.dur;
     if (t < 0 || t > 1) return false;
-    const pos = fx.tgtIdx >= 0 && enemyCenters[fx.tgtIdx] ? enemyCenters[fx.tgtIdx] : { x: 156, y: 70 };
+    const pos = fx.tgtIdx >= 0 && enemyCenters[fx.tgtIdx] ? enemyCenters[fx.tgtIdx] : { x: 156, y: 66 };
     const sheetName = fx.kind === "slash" ? "battle_slashes.png" : "magic_patterns.png";
     const sImg = IMGS.effects && getImg(IMGS.effects[sheetName]);
     if (sImg && sImg.complete) {
@@ -2050,23 +2262,100 @@ function renderBattleScene(now) {
   ctx.fillStyle = "#f0c654";
   ctx.font = "bold 9.5px monospace";
   const hero = state.party[0];
-  const pInfo = hero ? `${hero.name} HP:${hero.hp}/${hero.maxHp}` : "";
-  ctx.fillText(`${leadEn.mon.name} (${leadEn.hp}/${leadEn.maxHp})`, 12, 144);
+  const pInfo = hero ? `${hero.name} HP:${hero.hp}/${hero.maxHp} MP:${hero.mp}` : "";
+  ctx.fillText(`${leadEn.mon.name} (${leadEn.hp}/${leadEn.maxHp})`, 10, 144);
   ctx.fillStyle = "#9fe8c8";
   ctx.textAlign = "right";
-  ctx.fillText(pInfo, 300, 144);
+  ctx.fillText(pInfo, 302, 144);
   ctx.textAlign = "left";
 
   ctx.fillStyle = "#eef2ff";
   ctx.font = "9px monospace";
-  (b.log || []).slice(0, 2).forEach((ln, idx) => ctx.fillText(String(ln).slice(0, 46), 12, 159 + idx * 12));
+  (b.log || []).slice(0, 2).forEach((ln, idx) => ctx.fillText(String(ln).slice(0, 48), 10, 159 + idx * 12));
+
+  if (b.subMenu === "moves" && !b.victory) {
+    drawPs1Box(ctx, 16, 106, 280, 102, { goldBorder: true });
+    ctx.fillStyle = "#54c6f0";
+    ctx.font = "bold 9.5px monospace";
+    ctx.fillText(`${(term.moves || "Moves").toUpperCase()} (MP:${hero ? hero.mp : 0})`, 24, 121);
+    ctx.fillStyle = "#f0c654";
+    ctx.textAlign = "right";
+    ctx.fillText("[Back (Esc)]", 288, 121);
+    ctx.textAlign = "left";
+    const mgs = (hero && hero.magics) || [];
+    if (!mgs.length) {
+      ctx.fillStyle = "#9aa4b8";
+      ctx.font = "9px monospace";
+      ctx.fillText(`(No ${term.moves || "Moves"} learned yet)`, 26, 146);
+    } else {
+      const start = Math.max(0, Math.min(mgs.length - 5, (b.subCursor || 0) - 2));
+      ctx.font = "9px monospace";
+      mgs.slice(start, start + 5).forEach((mid, vi) => {
+        const idx = start + vi;
+        const mg = SYS.magics.find(x => x.id === mid);
+        const ry = 136 + vi * 14;
+        const canCast = mg && hero && hero.mp >= mg.mp_cost;
+        if (idx === (b.subCursor || 0)) {
+          ctx.fillStyle = "rgba(84, 198, 240, 0.25)";
+          ctx.fillRect(24, ry - 10, 264, 13);
+        }
+        ctx.fillStyle = idx === (b.subCursor || 0) ? "#f0c654" : (canCast ? "#fff" : "#77829a");
+        ctx.fillText(`${idx === (b.subCursor || 0) ? "▶" : " "} ${(mg ? mg.name : "#" + mid).slice(0, 22)}`, 26, ry);
+        ctx.textAlign = "right";
+        ctx.fillText(`MP ${mg ? mg.mp_cost : 0}`, 286, ry);
+        ctx.textAlign = "left";
+      });
+    }
+    return;
+  }
+
+  if (b.subMenu === "stuff" && !b.victory) {
+    drawPs1Box(ctx, 16, 106, 280, 102, { goldBorder: true });
+    ctx.fillStyle = "#54c6f0";
+    ctx.font = "bold 9.5px monospace";
+    ctx.fillText(`${(term.stuff || "Stuff").toUpperCase()} (Use Item)`, 24, 121);
+    ctx.fillStyle = "#f0c654";
+    ctx.textAlign = "right";
+    ctx.fillText("[Back (Esc)]", 288, 121);
+    ctx.textAlign = "left";
+    const entries = getConsumableInventoryEntries();
+    if (!entries.length) {
+      ctx.fillStyle = "#9aa4b8";
+      ctx.font = "9px monospace";
+      ctx.fillText("(No usable Stuff in inventory)", 26, 146);
+    } else {
+      const start = Math.max(0, Math.min(entries.length - 5, (b.subCursor || 0) - 2));
+      ctx.font = "9px monospace";
+      entries.slice(start, start + 5).forEach(([idStr, qty], vi) => {
+        const idx = start + vi;
+        const it = SYS.items.find(x => x.id === parseInt(idStr));
+        const ry = 136 + vi * 14;
+        if (idx === (b.subCursor || 0)) {
+          ctx.fillStyle = "rgba(84, 198, 240, 0.25)";
+          ctx.fillRect(24, ry - 10, 264, 13);
+        }
+        ctx.fillStyle = idx === (b.subCursor || 0) ? "#f0c654" : "#fff";
+        ctx.fillText(`${idx === (b.subCursor || 0) ? "▶" : " "} ${(it ? it.name : "#" + idStr).slice(0, 22)}`, 26, ry);
+        ctx.textAlign = "right";
+        ctx.fillText(`x${qty}`, 286, ry);
+        ctx.textAlign = "left";
+      });
+    }
+    return;
+  }
 
   const btns = b.victory
     ? [["Continue (Space/Tap)", "done"]]
-    : [["1.Fight", "attack"], ["2.Juke", "juke"], ["3.Heal", "heal"], ["4.Flee", "flee"]];
-  const bw = b.victory ? 286 : 70;
-  btns.forEach(([label, act], idx) => {
-    const bx = 12 + idx * 72;
+    : [
+        [`1.${(term.attack || "Attack").slice(0, 6)}`, "attack"],
+        [`2.${(term.moves || "Moves").slice(0, 6)}`, "moves_menu"],
+        [`3.${(term.juke || "Juke").slice(0, 6)}`, "juke"],
+        [`4.${(term.stuff || "Stuff").slice(0, 6)}`, "stuff_menu"],
+        ["5.Flee", "flee"],
+      ];
+  const bw = b.victory ? 286 : 57;
+  btns.forEach(([label], idx) => {
+    const bx = b.victory ? 12 : (8 + idx * 59);
     const by = 186;
     const sel = !b.victory && (b.cmdCursor || 0) === idx;
     ctx.fillStyle = sel ? "#34548c" : "#1d2842";
@@ -2075,8 +2364,8 @@ function renderBattleScene(now) {
     ctx.lineWidth = 1;
     ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 17);
     ctx.fillStyle = "#fff";
-    ctx.font = "bold 9px monospace";
-    ctx.fillText(label, bx + 6, by + 12);
+    ctx.font = "bold 8.5px monospace";
+    ctx.fillText(label, bx + 4, by + 12);
   });
 }
 
@@ -2086,8 +2375,15 @@ function renderMenuOverlay(now) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawPs1Box(ctx, 6, 6, 300, 204);
 
+  const term = SYS.terminology || {};
   const mState = state.menu;
-  const tabs = [["stuff", "Stuff"], ["jukes", "Jukes"], ["equip", "Equip"], ["status", "Status"], ["system", "System"]];
+  const tabs = [
+    ["stuff", term.stuff || "Stuff"],
+    ["moves", term.moves || "Moves"],
+    ["equip", term.equip || "Equip"],
+    ["status", "Status"],
+    ["system", "System"],
+  ];
   ctx.strokeStyle = "#626d8a";
   ctx.beginPath();
   ctx.moveTo(78, 10);
@@ -2103,12 +2399,12 @@ function renderMenuOverlay(now) {
     }
     ctx.fillStyle = mState.tab === key ? "#f0c654" : (active ? "#54c6f0" : "#e8ecf4");
     ctx.font = "bold 9.5px monospace";
-    ctx.fillText(`${active ? "▶" : " "} ${label}`, 12, ty + 13);
+    ctx.fillText(`${active ? "▶" : " "} ${label.slice(0, 7)}`, 12, ty + 13);
   });
 
   ctx.fillStyle = "#f0c654";
   ctx.font = "9px monospace";
-  ctx.fillText("Change:", 12, 182);
+  ctx.fillText(`${term.currency || "Change"}:`, 12, 182);
   ctx.fillStyle = "#fff";
   ctx.fillText(String(state.gold), 12, 194);
 
@@ -2122,14 +2418,14 @@ function renderMenuOverlay(now) {
       const pimg = getImg(IMGS.sprites[state.heroGfxOverride[p.id] || p.sprite_file]);
       if (pimg && pimg.complete) drawCharSprite(ctx, pimg, 1, 2, rx, py);
       ctx.fillStyle = "#f0c654";
-      ctx.fillText(`${p.name} Lv.${p.level}`, rx + 28, py + 11);
+      ctx.fillText(`${p.name} ${term.level ? term.level.slice(0, 2) : "Lv"}.${p.level}`, rx + 28, py + 11);
       ctx.fillStyle = "#e8ecf4";
       ctx.fillText(`${p.class_name}`, rx + 130, py + 11);
-      ctx.fillText(`HP ${p.hp}/${p.maxHp}  MP ${p.mp}/${p.maxMp}`, rx + 28, py + 25);
+      ctx.fillText(`${term.hp || "HP"} ${p.hp}/${p.maxHp}  ${term.mp || "MP"} ${p.mp}/${p.maxMp}`, rx + 28, py + 25);
     });
   } else if (mState.tab === "stuff") {
     ctx.fillStyle = "#54c6f0";
-    ctx.fillText("STUFF (Enter/Tap Use Item)", rx, 20);
+    ctx.fillText(`${(term.stuff || "Stuff").toUpperCase()} (Enter/Tap Use)`, rx, 20);
     const entries = Object.entries(state.inventory).filter(([, q]) => q > 0);
     if (!entries.length) {
       ctx.fillStyle = "#9aa4b8";
@@ -2151,47 +2447,71 @@ function renderMenuOverlay(now) {
         ctx.textAlign = "left";
       });
     }
-  } else if (mState.tab === "jukes") {
+  } else if (mState.tab === "moves") {
     const h = state.party[mState.heroIdx] || state.party[0];
     ctx.fillStyle = "#54c6f0";
-    ctx.fillText(`JUKES: < ${h ? h.name : "Hero"} >`, rx, 20);
+    ctx.fillText(`${(term.moves || "Moves").toUpperCase()}: < ${h ? h.name : "Hero"} >`, rx, 20);
     const mgs = (h && h.magics) || [];
     if (!mgs.length) {
       ctx.fillStyle = "#9aa4b8";
-      ctx.fillText("(No Jukes learned yet)", rx, 40);
+      ctx.fillText(`(No ${term.moves || "Moves"} learned yet)`, rx, 40);
     } else {
-      mgs.slice(0, 8).forEach((mid, idx) => {
+      const start = Math.max(0, Math.min(mgs.length - 8, mState.subCursor - 4));
+      mgs.slice(start, start + 8).forEach((mid, vi) => {
+        const idx = start + vi;
         const mg = SYS.magics.find(x => x.id === mid);
-        const ry = 34 + idx * 18;
+        const ry = 34 + vi * 18;
+        if (idx === mState.subCursor) {
+          ctx.fillStyle = "rgba(240, 198, 84, 0.2)";
+          ctx.fillRect(rx, ry - 10, 214, 15);
+        }
         ctx.fillStyle = idx === mState.subCursor ? "#f0c654" : "#fff";
-        ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} ${mg ? mg.name : "#" + mid}`, rx + 2, ry);
+        ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} ${(mg ? mg.name : "#" + mid).slice(0, 18)}`, rx + 2, ry);
         ctx.textAlign = "right";
-        ctx.fillText(`MP ${mg ? mg.mp_cost : 0}`, 296, ry);
+        ctx.fillText(`${term.mp || "MP"} ${mg ? mg.mp_cost : 0}`, 296, ry);
         ctx.textAlign = "left";
       });
     }
   } else if (mState.tab === "equip") {
     const h = state.party[mState.heroIdx] || state.party[0];
     ctx.fillStyle = "#54c6f0";
-    ctx.fillText(`EQUIP: < ${h ? h.name : "Hero"} >`, rx, 20);
+    ctx.fillText(`${(term.equip || "Equip").toUpperCase()}: < ${h ? h.name : "Hero"} >`, rx, 20);
     if (h) {
-      const slots = ["weapon", "armor", "shield", "head", "acc"];
-      slots.forEach((s, i) => {
-        const it = h.equip[s] ? SYS.items.find(x => x.id === h.equip[s]) : null;
+      const slots = [
+        ["head", "HD"], ["body", "BD"],
+        ["rhand", "RH"], ["lhand", "LH"],
+        ["acc1", "A1"], ["acc2", "A2"],
+      ];
+      slots.forEach(([s, lbl], i) => {
+        const it = h.equip && h.equip[s] ? SYS.items.find(x => x.id === h.equip[s]) : null;
+        const sx = i % 2 === 0 ? rx : rx + 108;
+        const sy = 34 + Math.floor(i / 2) * 13;
         ctx.fillStyle = "#9aa4b8";
-        ctx.fillText(`${s.slice(0, 3).toUpperCase()}: ${it ? it.name : "None"}`, rx, 34 + i * 13);
+        ctx.fillText(`${lbl}:${it ? it.name.slice(0, 10) : (term.none || "None")}`, sx, sy);
       });
       const gear = Object.entries(state.inventory).filter(([id, q]) => {
         if (q <= 0) return false;
         const it = SYS.items.find(x => x.id === parseInt(id));
-        return it && ["weapon", "armor", "shield", "head", "acc"].includes(getItemSlotKind(it));
+        return it && isEquippableSlot(getItemSlotKind(it));
       });
-      gear.slice(0, 4).forEach(([idStr], idx) => {
-        const it = SYS.items.find(x => x.id === parseInt(idStr));
-        const ry = 112 + idx * 16;
-        ctx.fillStyle = idx === mState.subCursor ? "#f0c654" : "#fff";
-        ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} Equip ${it ? it.name : idStr}`, rx, ry);
-      });
+      if (!gear.length) {
+        ctx.fillStyle = "#9aa4b8";
+        ctx.fillText("(No gear in Stuff)", rx, 92);
+      } else {
+        const start = Math.max(0, Math.min(gear.length - 5, mState.subCursor - 2));
+        gear.slice(start, start + 5).forEach(([idStr], vi) => {
+          const idx = start + vi;
+          const it = SYS.items.find(x => x.id === parseInt(idStr));
+          const allowed = it && canHeroEquip(h, it);
+          const ry = 88 + vi * 17;
+          if (idx === mState.subCursor) {
+            ctx.fillStyle = "rgba(240, 198, 84, 0.2)";
+            ctx.fillRect(rx, ry - 10, 214, 14);
+          }
+          ctx.fillStyle = idx === mState.subCursor ? "#f0c654" : (allowed ? "#fff" : "#727b91");
+          ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} ${(it ? it.name : idStr).slice(0, 19)}${allowed ? "" : " (X)"}`, rx, ry);
+        });
+      }
     }
   } else if (mState.tab === "status") {
     const h = state.party[mState.heroIdx] || state.party[0];
@@ -2199,11 +2519,11 @@ function renderMenuOverlay(now) {
     ctx.fillText(`STATUS: < ${h ? h.name : "Hero"} >`, rx, 20);
     if (h) {
       const lines = [
-        `${h.class_name}  Lv.${h.level}  EXP:${h.exp}`,
-        `HP: ${h.hp}/${h.maxHp}   MP: ${h.mp}/${h.maxMp}`,
-        `ATK: ${getHeroAtk(h)}  DEF: ${getHeroDef(h)}`,
-        `STR:${h.str} DEF:${h.def} STA:${h.sta}`,
-        `INT:${h.int} AGI:${h.agi} MOJO:${h.mojo}`,
+        `${h.class_name}  ${term.level ? term.level.slice(0, 2) : "Lv"}.${h.level}  EXP:${h.exp}`,
+        `${term.hp || "HP"}: ${h.hp}/${h.maxHp}   ${term.mp || "MP"}: ${h.mp}/${h.maxMp}`,
+        `${term.attack || "ATK"}: ${getHeroAtk(h)}  ${term.def || "DEF"}: ${getHeroDef(h)}`,
+        `${term.str || "STR"}:${h.str} ${term.def || "DEF"}:${h.def} ${term.sta || "STA"}:${h.sta}`,
+        `${term.int || "INT"}:${h.int} ${term.agi || "AGI"}:${h.agi} ${term.mojo || "Mojo"}:${h.mojo}`,
       ];
       ctx.fillStyle = "#fff";
       lines.forEach((ln, i) => ctx.fillText(ln, rx, 38 + i * 18));
@@ -2229,15 +2549,84 @@ function renderMenuOverlay(now) {
   }
 }
 
+function renderNskWarriorTitle(targetCtx, elapsedMs, showStartHint) {
+  const te = SYS.title_edit || {};
+  const titleStr = te.title_text || "- W A R R I O R -";
+  targetCtx.fillStyle = "#000";
+  targetCtx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Fade in NSK title artwork (0..600ms)
+  const bgAlpha = Math.min(1, Math.max(0, elapsedMs / 600));
+  const timg = getImg(IMGS.title);
+  if (timg && timg.complete) {
+    targetCtx.save();
+    targetCtx.globalAlpha = bgAlpha;
+    targetCtx.drawImage(timg, 12, 4, 288, 208);
+    targetCtx.restore();
+  }
+
+  // Slide "- W A R R I O R -" horizontally from Left & Right across NSK (place=0 Center, effect=5 L/R)
+  if (te.text_enabled !== false) {
+    const rawSlide = Math.min(1, Math.max(0, (elapsedMs - 550) / 900));
+    const ease = 1 - Math.pow(1 - rawSlide, 3);
+    targetCtx.save();
+    targetCtx.font = "bold 15px monospace";
+    targetCtx.textAlign = "left";
+    const mid = Math.ceil(titleStr.length / 2);
+    const leftStr = titleStr.slice(0, mid);
+    const rightStr = titleStr.slice(mid);
+    const fullW = targetCtx.measureText(titleStr).width;
+    const leftW = targetCtx.measureText(leftStr).width;
+    const finalLeftX = Math.round(canvas.width / 2 - fullW / 2);
+    const finalRightX = Math.round(finalLeftX + leftW);
+    const leftX = Math.round(finalLeftX * ease + (-leftW - 24) * (1 - ease));
+    const rightX = Math.round(finalRightX * ease + (canvas.width + 24) * (1 - ease));
+    const ty = 112; // Center vertically across giant red NSK artwork
+
+    const grad = targetCtx.createLinearGradient(0, ty - 14, 0, ty + 2);
+    grad.addColorStop(0, "#fff8d6");
+    grad.addColorStop(0.55, "#f8d048");
+    grad.addColorStop(1, "#e89224");
+
+    const drawHalf = (txt, x) => {
+      targetCtx.fillStyle = "#000";
+      [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 2]].forEach(([ox, oy]) => {
+        targetCtx.fillText(txt, x + ox, ty + oy);
+      });
+      targetCtx.fillStyle = grad;
+      targetCtx.fillText(txt, x, ty);
+    };
+    targetCtx.globalAlpha = Math.min(1, Math.max(0, (elapsedMs - 450) / 250));
+    drawHalf(leftStr, leftX);
+    drawHalf(rightStr, rightX);
+    targetCtx.restore();
+  }
+
+  if (showStartHint) {
+    const hintAlpha = Math.min(1, Math.max(0, (elapsedMs - 950) / 400));
+    targetCtx.save();
+    targetCtx.globalAlpha = hintAlpha;
+    targetCtx.fillStyle = "rgba(0, 0, 0, 0.72)";
+    targetCtx.fillRect(0, 184, canvas.width, 32);
+    targetCtx.textAlign = "center";
+    targetCtx.fillStyle = "#e8ecf4";
+    targetCtx.font = "8.5px monospace";
+    targetCtx.fillText("KEEN FINE Edition • molasses prod.", 156, 195);
+    targetCtx.fillStyle = "#54c6f0";
+    targetCtx.font = "bold 9px monospace";
+    targetCtx.fillText("[ Press SPACE / ENTER or Tap to Start ]", 156, 209);
+    targetCtx.textAlign = "left";
+    targetCtx.restore();
+  }
+}
+
 function renderDialogueOverlay(camInfo) {
   const cur = state.dialogueQueue[0];
   if (!cur) return;
 
   if (cur.isTitleCard) {
-    const timg = getImg(IMGS.title);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (timg && timg.complete) ctx.drawImage(timg, 12, 4, 288, 208);
+    const nowMs = Date.now();
+    renderNskWarriorTitle(ctx, nowMs - (cur.startedAt || nowMs), false);
     drawMoreArrow(ctx, 294, 202);
     return;
   }
@@ -2305,11 +2694,33 @@ function renderDialogueOverlay(camInfo) {
   }
 
   if (cur.style === 4) {
-    drawPs1Box(ctx, 16, 68, 280, 76, { dark: true });
-    ctx.fillStyle = "#f4f6ff";
-    ctx.font = "9.5px monospace";
-    lines.forEach((ln, idx) => ctx.fillText(ln.slice(0, 43), 26, 88 + idx * 14));
-    drawMoreArrow(ctx, 284, 134);
+    // Message 2: Borderless, centered vertically & horizontally, fades in and out
+    const nowMs = Date.now();
+    if (!cur.shownAt) cur.shownAt = nowMs;
+    const fadeIn = Math.min(1, (nowMs - cur.shownAt) / 280);
+    const fadeOut = cur.closingAt ? Math.max(0, 1 - (nowMs - cur.closingAt) / 240) : 1;
+    if (cur.closingAt && fadeOut <= 0) {
+      state.dialogueQueue.shift();
+      pumpScript();
+      return;
+    }
+    const lineH = 15;
+    const startY = Math.round((canvas.height - lines.length * lineH) / 2 + 11);
+    ctx.save();
+    ctx.globalAlpha = fadeIn * fadeOut;
+    ctx.font = "bold 9.5px monospace";
+    ctx.textAlign = "center";
+    lines.forEach((ln, idx) => {
+      const txt = String(ln).trim().slice(0, 44);
+      const ly = startY + idx * lineH;
+      ctx.fillStyle = "#000";
+      ctx.fillText(txt, 157, ly + 1);
+      ctx.fillText(txt, 155, ly + 1);
+      ctx.fillStyle = "#f4f6ff";
+      ctx.fillText(txt, 156, ly);
+    });
+    ctx.textAlign = "left";
+    ctx.restore();
     return;
   }
 
@@ -2345,19 +2756,7 @@ function renderGameFrame() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   if (state.screen === "title") {
-    const timg = getImg(IMGS.title);
-    if (timg && timg.complete) ctx.drawImage(timg, 12, 4, 288, 208);
-    drawPs1Box(ctx, 28, 146, 256, 58, { goldBorder: true });
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#f0c654";
-    ctx.font = "bold 12px monospace";
-    ctx.fillText("- W A R R I O R -", 156, 163);
-    ctx.fillStyle = "#e8ecf4";
-    ctx.font = "9px monospace";
-    ctx.fillText("KEEN FINE Edition • molasses prod.", 156, 177);
-    ctx.fillStyle = "#54c6f0";
-    ctx.fillText("[ Press SPACE / ENTER or Tap to Start ]", 156, 193);
-    ctx.textAlign = "left";
+    renderNskWarriorTitle(ctx, now - (state.titleAnimStart || now), true);
     requestAnimationFrame(renderGameFrame);
     return;
   }
@@ -2425,10 +2824,11 @@ function renderGameFrame() {
   const camInfo = renderMapScene(now);
 
   if (state.screen === "shop" && state.shop) {
+    const curTerm = (SYS.terminology && SYS.terminology.currency) || "Change";
     drawPs1Box(ctx, 14, 14, 284, 188, { goldBorder: true });
     ctx.fillStyle = "#f0c654";
     ctx.font = "bold 9.5px monospace";
-    ctx.fillText(`SHOP (Change: ${state.gold})`, 24, 30);
+    ctx.fillText(`SHOP (${curTerm}: ${state.gold})`, 24, 30);
     state.shop.itemIds.slice(0, 6).forEach((iid, idx) => {
       const it = SYS.items.find(x => x.id === iid);
       const ry = 42 + idx * 21;
@@ -2452,13 +2852,14 @@ function renderGameFrame() {
   }
 
   if (state.screen === "save") {
+    const curTerm = (SYS.terminology && SYS.terminology.currency) || "Change";
     drawPs1Box(ctx, 26, 48, 260, 114);
     ctx.fillStyle = "#f0c654";
     ctx.font = "bold 10px monospace";
     ctx.fillText("SAVE PROGRESS TO BROWSER", 42, 70);
     ctx.fillStyle = "#e8ecf4";
     ctx.font = "9px monospace";
-    ctx.fillText(`Map ${state.mapId} (${state.x},${state.y}) • Change: ${state.gold}`, 42, 92);
+    ctx.fillText(`Map ${state.mapId} (${state.x},${state.y}) • ${curTerm}: ${state.gold}`, 42, 92);
     ctx.fillStyle = "#2b4c7e";
     ctx.fillRect(42, 116, 102, 24);
     ctx.strokeStyle = "#54c6f0";
@@ -2481,6 +2882,7 @@ function renderGameFrame() {
 }
 
 if (canvas) {
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("click", (e) => {
     unlockAudio();
     const rect = canvas.getBoundingClientRect();
@@ -2506,7 +2908,7 @@ if (canvas) {
     if (state.screen === "menu") {
       if (cx >= 10 && cx <= 74 && cy >= 14 && cy <= 134) {
         const idx = Math.floor((cy - 14) / 24);
-        const tabs = ["stuff", "jukes", "equip", "status", "system"];
+        const tabs = ["stuff", "moves", "equip", "status", "system"];
         if (tabs[idx]) {
           state.menu.mainCursor = idx;
           state.menu.tab = tabs[idx];
@@ -2526,6 +2928,31 @@ if (canvas) {
         }
         return;
       }
+      if (cx >= 82 && cx <= 298 && state.menu.tab === "moves") {
+        const h = state.party[state.menu.heroIdx] || state.party[0];
+        const mgs = (h && h.magics) || [];
+        const start = Math.max(0, Math.min(mgs.length - 8, state.menu.subCursor - 4));
+        const vi = Math.floor((cy - 24) / 18);
+        if (vi >= 0 && start + vi < mgs.length) {
+          state.menu.subCursor = start + vi;
+          confirmMenuAction();
+        }
+        return;
+      }
+      if (cx >= 82 && cx <= 298 && state.menu.tab === "equip") {
+        const gear = Object.entries(state.inventory).filter(([id, q]) => {
+          if (q <= 0) return false;
+          const it = SYS.items.find(x => x.id === parseInt(id));
+          return it && isEquippableSlot(getItemSlotKind(it));
+        });
+        const start = Math.max(0, Math.min(gear.length - 5, state.menu.subCursor - 2));
+        const vi = Math.floor((cy - 78) / 17);
+        if (vi >= 0 && start + vi < gear.length) {
+          state.menu.subCursor = start + vi;
+          confirmMenuAction();
+        }
+        return;
+      }
       if (cx >= 82 && cx <= 298 && state.menu.tab === "system") {
         const idx = Math.floor((cy - 30) / 22);
         if (idx >= 0 && idx < 4) {
@@ -2537,10 +2964,35 @@ if (canvas) {
       return;
     }
     if (state.screen === "battle" && state.battle) {
-      if (state.battle.victory) { battleAction("done"); return; }
+      const b = state.battle;
+      if (b.victory) { battleAction("done"); return; }
+      if (b.subMenu === "moves" || b.subMenu === "stuff") {
+        if (cy >= 106 && cy <= 126 && cx >= 210) {
+          b.subMenu = null;
+          playSfxWav(2, 10);
+          return;
+        }
+        const vi = Math.floor((cy - 126) / 14);
+        if (b.subMenu === "moves") {
+          const mgs = (state.party[0] && state.party[0].magics) || [];
+          const start = Math.max(0, Math.min(mgs.length - 5, (b.subCursor || 0) - 2));
+          if (vi >= 0 && vi < 5 && start + vi < mgs.length) {
+            b.subCursor = start + vi;
+            battleAction("cast_magic", mgs[start + vi]);
+          }
+        } else {
+          const entries = getConsumableInventoryEntries();
+          const start = Math.max(0, Math.min(entries.length - 5, (b.subCursor || 0) - 2));
+          if (vi >= 0 && vi < 5 && start + vi < entries.length) {
+            b.subCursor = start + vi;
+            battleAction("use_item", parseInt(entries[start + vi][0]));
+          }
+        }
+        return;
+      }
       if (cy >= 182) {
-        const idx = Math.floor((cx - 12) / 72);
-        const acts = ["attack", "juke", "heal", "flee"];
+        const idx = Math.floor((cx - 8) / 59);
+        const acts = ["attack", "moves_menu", "juke", "stuff_menu", "flee"];
         if (acts[idx]) battleAction(acts[idx]);
       }
       return;
@@ -2577,6 +3029,11 @@ function releaseHeldDir(dir) {
 }
 
 if (typeof document !== "undefined") {
+  // Disable mobile long-press browser context menu / text selection on touch controls
+  document.querySelectorAll(".controls-bar, .dpad-grid, .action-pad, .dpad-btn, .controls-bar .btn").forEach(el => {
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("selectstart", (e) => e.preventDefault());
+  });
   document.querySelectorAll(".dpad-btn[data-dir]").forEach(btn => {
     const dir = parseInt(btn.getAttribute("data-dir"));
     const startHold = (e) => {
@@ -2628,10 +3085,20 @@ if (typeof window !== "undefined") {
       if (e.key === "Enter" || e.key === " ") { performSaveSlot(); e.preventDefault(); return; }
     }
     if (state.screen === "battle" && state.battle) {
-      if (e.key === "1" || e.key === "Enter" || e.key === " ") { battleAction(state.battle.victory ? "done" : "attack"); e.preventDefault(); return; }
-      if (e.key === "2") { battleAction("juke"); e.preventDefault(); return; }
-      if (e.key === "3") { battleAction("heal"); e.preventDefault(); return; }
-      if (e.key === "4") { battleAction("flee"); e.preventDefault(); return; }
+      const b = state.battle;
+      if (e.key === "Enter" || e.key === " ") {
+        if (b.victory) battleAction("done");
+        else gameAction();
+        e.preventDefault();
+        return;
+      }
+      if (!b.victory && !b.subMenu) {
+        if (e.key === "1") { battleAction("attack"); e.preventDefault(); return; }
+        if (e.key === "2") { battleAction("moves_menu"); e.preventDefault(); return; }
+        if (e.key === "3") { battleAction("juke"); e.preventDefault(); return; }
+        if (e.key === "4") { battleAction("stuff_menu"); e.preventDefault(); return; }
+        if (e.key === "5") { battleAction("flee"); e.preventDefault(); return; }
+      }
     }
     if (state.dialogueQueue.length > 0 && state.dialogueQueue[0].choices && /^[1-9]$/.test(e.key)) {
       const idx = parseInt(e.key) - 1;
@@ -2822,7 +3289,7 @@ function formatCmdLine(c) {
   if (c.op === "CHOICE_KEY") return `[CHOICE_KEY] Win/Loss -> ${JSON.stringify(c.branch_indices)}`;
   if (c.op === "RAND_BRANCH_2" || c.op === "RAND_BRANCH_3") return `[${c.op}] -> ${JSON.stringify(c.branch_indices)}`;
   if (c.op === "SCREEN_EFFECT") return `[SCREEN_EFFECT] ${EFFECT_NAMES[c.sub] || ("sub=" + c.sub)} sfx=${c.sfx_id || 0}`;
-  if (c.op === "DISPLAY_TITLE") return `[DISPLAY_TITLE] B_Title Screen`;
+  if (c.op === "DISPLAY_TITLE") return `[DISPLAY_TITLE] B_Title Screen (NSK WARRIOR)`;
   if (c.op === "MOVE_SELF") return `[MOVE_SELF] dir=${c.dir} steps=${c.steps}`;
   if (c.op === "BATTLE" || c.op === "BOSS_BATTLE") return `[${c.op}] ${(c.monster_names || []).join(", ")}`;
   return `[${c.op}]`;
@@ -2836,10 +3303,11 @@ function renderPagesHtml(pages) {
     const ops = (pg.commands || []).slice(0, 40).map(formatCmdLine).join("\n");
     const reqTxt = pg.required_item_id ? ` • reqItem=#${pg.required_item_id}` : "";
     const ghostTxt = pg.is_ghost ? " • Ghost" : "";
+    const fixTxt = pg.fixed_facing ? " • FixedFacing" : "";
     return `
       <div class="panel-box" style="margin-bottom:8px;">
         <div class="panel-title">
-          <span>P${pg.page_index} (${pg.sprite_type} • fac=${facNames[pg.initial_facing ?? 2]} • mv=${pg.move_name || "still"} • ${pg.trigger_kind || ("0x" + pg.trigger_byte.toString(16))} mask=0x${(pg.trigger_dir_mask ?? 0x78).toString(16)}${reqTxt}${ghostTxt})</span>
+          <span>P${pg.page_index} (${pg.sprite_type} • fac=${facNames[pg.initial_facing ?? 2]} • mv=${pg.move_name || "still"} • ${pg.trigger_kind || ("0x" + pg.trigger_byte.toString(16))} mask=0x${(pg.trigger_dir_mask ?? 0x78).toString(16)}${reqTxt}${ghostTxt}${fixTxt})</span>
         </div>
         <div style="margin-bottom:6px; display:flex; flex-wrap:wrap; gap:4px;">${conds}</div>
         ${dlgs}
@@ -2902,6 +3370,7 @@ function showDbSection(sec) {
   document.querySelectorAll("#tab-db .list-item").forEach(el => el.classList.remove("active"));
   document.getElementById(`dbNav-${sec}`).classList.add("active");
   const area = document.getElementById("dbContentArea");
+  const term = SYS.terminology || {};
 
   if (sec === "monsters") {
     area.innerHTML = `<div class="db-grid">` + SYS.monsters.map(m => `
@@ -2915,14 +3384,19 @@ function showDbSection(sec) {
           <span>HP: <strong>${m.hp}</strong></span><span>MP: <strong>${m.mp}</strong></span>
           <span>ATK: <strong>${m.atk}</strong></span><span>DEF: <strong>${m.def}</strong></span>
           <span>AGI: <strong>${m.agi}</strong></span><span>MDEF: <strong>${m.mdef}</strong></span>
-          <span>EXP: <strong>${m.exp}</strong></span><span>Change: <strong>${m.gold}</strong></span>
+          <span>EXP: <strong>${m.exp}</strong></span><span>${term.currency || "Change"}: <strong>${m.gold}</strong></span>
         </div>
         <div style="font-size:11px;">Drop: <span class="badge">${m.drop_item_name}</span></div>
         <button class="btn danger" onclick="switchTab('play'); startBattleByIds([${m.id}], 1, false);">Fight in Battle Engine</button>
       </div>
     `).join("") + `</div>`;
   } else if (sec === "heroes") {
-    area.innerHTML = `<div class="db-grid">` + SYS.heroes.map(h => `
+    area.innerHTML = `<div class="db-grid">` + SYS.heroes.map(h => {
+      const mnames = (h.initial_magic_ids || []).map(mid => {
+        const mg = SYS.magics.find(x => x.id === mid);
+        return mg ? mg.name : `#${mid}`;
+      });
+      return `
       <div class="db-card">
         <div style="display:flex; justify-content:space-between;">
           <strong>Hero #${h.id}: ${h.name}</strong>
@@ -2930,28 +3404,32 @@ function showDbSection(sec) {
         </div>
         <img src="${IMGS.sprites[h.sprite_file] || ''}" style="width:72px; height:96px;">
         <div style="font-size:11px; color:var(--text-dim);">
-          Initial Level: ${h.initial_level} • Equip: ${h.initial_equip_names.join(", ") || "None"}
+          Lv.${h.initial_level} • Equip: ${h.initial_equip_names.join(", ") || "None"}${mnames.length ? ` • ${term.moves || "Moves"}: ${mnames.join(", ")}` : ""}
         </div>
       </div>
-    `).join("") + `</div>`;
+    `;
+    }).join("") + `</div>`;
   } else if (sec === "items") {
     area.innerHTML = `<div class="db-grid">` + SYS.items.map(it => `
       <div class="db-card">
         <div style="display:flex; justify-content:space-between;">
           <strong>#${String(it.id).padStart(3,'0')} ${it.name}</strong>
-          <span class="badge">${it.price} Change</span>
+          <span class="badge">${it.price} ${term.currency || "Change"}</span>
         </div>
-        <div style="font-size:11px; color:var(--text-dim);">Power/Mod: ${it.power} • Type: 0x${it.type.toString(16)}</div>
+        <div style="font-size:11px; color:var(--text-dim);">Power/Mod: ${it.power} • Slot: ${it.slot_kind || getItemSlotKind(it)} • Type: 0x${it.type.toString(16)}</div>
       </div>
     `).join("") + `</div>`;
   } else if (sec === "magics") {
     area.innerHTML = `<div class="db-grid">` + SYS.magics.map(mg => `
       <div class="db-card">
-        <div style="display:flex; justify-content:space-between;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
           <strong>#${String(mg.id).padStart(2,'0')} ${mg.name}</strong>
-          <span class="badge">MP ${mg.mp_cost}</span>
+          <span>
+            ${mg.is_satk ? `<span class="badge custom">${term.s_atk || "S ATK"}</span> ` : ""}
+            <span class="badge">${term.mp || "MP"} ${mg.mp_cost}</span>
+          </span>
         </div>
-        <div style="font-size:11px; color:var(--text-dim);">Power: ${mg.power} • Effect: 0x${mg.effect_type.toString(16)}</div>
+        <div style="font-size:11px; color:var(--text-dim);">Power: ${mg.power} • Mode: ${mg.magic_mode || "status"} • Effect: 0x${mg.effect_type.toString(16)}</div>
       </div>
     `).join("") + `</div>`;
   } else if (sec === "classes") {
@@ -3016,6 +3494,7 @@ function switchTab(tabName) {
 
 function boot() {
   const su = SYS.startup || { map_id: 1, x: 18, y: 2, facing: 2, initial_party_hero_ids: [1], initial_gold: 0 };
+  state.titleAnimStart = Date.now();
   state.party = (su.initial_party_hero_ids || [1]).map(createHeroInstance);
   state.gold = su.initial_gold || 0;
   state.x = su.x;
@@ -3041,10 +3520,11 @@ function boot() {
 
 if (typeof window !== "undefined") {
   window.__SHINBUN__ = {
-    state, SYS, MAPS, startNewGame, warpToMap, moveStep, gameAction,
+    state, SYS, MAPS, startNewGame, resetToTitle, warpToMap, moveStep, gameAction,
     advanceDialogue, pumpScript, getActivePage, evalPageConditions, getFirstMatchingIntroPage,
-    toggleGameMenu, handleBackCancel, useInventoryItem, startBattleByIds, tickNpcs,
-    enqueueMessageChunks, triggerDirAllows, syncEventRuntimePage
+    toggleGameMenu, handleBackCancel, useInventoryItem, startBattleByIds, battleAction,
+    canHeroEquip, applyHeroLevelUps, resolveCallEventTarget, getConsumableInventoryEntries,
+    tickNpcs, enqueueMessageChunks, triggerDirAllows, syncEventRuntimePage
   };
 }
 

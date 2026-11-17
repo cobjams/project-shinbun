@@ -5031,6 +5031,7 @@
       "initial_facing": 0,
       "move_type": 0,
       "move_name": "still",
+      "fixed_facing": false,
       "trigger_kind": "none",
       "trigger_dir_mask": 0,
       "is_ghost": false,
@@ -5052,6 +5053,8 @@
       "x": 13,
       "y": 32,
       "flags": 1,
+      "is_treasure": false,
+      "is_overlay": false,
       "pages": [
         {
           "page_index": 0,
@@ -5063,7 +5066,8 @@
           "initial_facing": 2,
           "move_type": 0,
           "move_name": "still",
-          "trigger_kind": "check",
+          "fixed_facing": false,
+          "trigger_kind": "touch",
           "trigger_dir_mask": 120,
           "is_ghost": false,
           "required_item_id": 0,
@@ -5140,6 +5144,8 @@
       "x": 19,
       "y": 25,
       "flags": 1,
+      "is_treasure": false,
+      "is_overlay": false,
       "pages": [
         {
           "page_index": 0,
@@ -5151,7 +5157,8 @@
           "initial_facing": 2,
           "move_type": 0,
           "move_name": "still",
-          "trigger_kind": "check",
+          "fixed_facing": false,
+          "trigger_kind": "touch",
           "trigger_dir_mask": 120,
           "is_ghost": false,
           "required_item_id": 0,
@@ -5217,6 +5224,8 @@
       "x": 7,
       "y": 16,
       "flags": 1,
+      "is_treasure": false,
+      "is_overlay": false,
       "pages": [
         {
           "page_index": 0,
@@ -5228,7 +5237,8 @@
           "initial_facing": 2,
           "move_type": 0,
           "move_name": "still",
-          "trigger_kind": "check",
+          "fixed_facing": false,
+          "trigger_kind": "touch",
           "trigger_dir_mask": 120,
           "is_ghost": false,
           "required_item_id": 0,
@@ -5294,6 +5304,8 @@
       "x": 13,
       "y": 8,
       "flags": 1,
+      "is_treasure": false,
+      "is_overlay": false,
       "pages": [
         {
           "page_index": 0,
@@ -5305,7 +5317,8 @@
           "initial_facing": 2,
           "move_type": 0,
           "move_name": "still",
-          "trigger_kind": "check",
+          "fixed_facing": false,
+          "trigger_kind": "touch",
           "trigger_dir_mask": 120,
           "is_ghost": false,
           "required_item_id": 0,

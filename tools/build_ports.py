@@ -167,28 +167,32 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   #gameCanvas {
     width: 624px; max-width: 100%; height: auto; aspect-ratio: 312 / 216;
     display: block; image-rendering: pixelated; image-rendering: crisp-edges;
-    touch-action: manipulation;
+    touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
   }
   canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; max-width: 100%; height: auto; }
   .controls-bar {
     margin-top: 10px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
-    user-select: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
   .dpad-grid {
     display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 34px); gap: 3px;
-    touch-action: none;
+    touch-action: none; -webkit-touch-callout: none;
   }
   .dpad-btn {
     background: #232a3c; color: #e8ecf4; border: 1px solid #455170; border-radius: 5px;
-    font-size: 14px; font-weight: 700; cursor: pointer; touch-action: none; user-select: none;
+    font-size: 14px; font-weight: 700; cursor: pointer; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
     display: flex; align-items: center; justify-content: center;
   }
   .dpad-btn:active, .dpad-btn.held { background: #3b5998; border-color: var(--accent-cyan); }
-  .action-pad { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  .action-pad { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   .btn {
     background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
     padding: 7px 12px; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: 600;
-    touch-action: manipulation; user-select: none;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
   }
   .btn:hover { border-color: var(--accent-cyan); }
   .btn.primary { background: #2b4c7e; border-color: #4a78bd; }
@@ -392,7 +396,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div class="list-item active" id="dbNav-monsters" onclick="showDbSection('monsters')"><span>Monsters</span><span class="badge">45</span></div>
         <div class="list-item" id="dbNav-heroes" onclick="showDbSection('heroes')"><span>Heroes (Party)</span><span class="badge">7</span></div>
         <div class="list-item" id="dbNav-items" onclick="showDbSection('items')"><span>Stuff (Items)</span><span class="badge">142</span></div>
-        <div class="list-item" id="dbNav-magics" onclick="showDbSection('magics')"><span>Jukes (Skills/Magic)</span><span class="badge">62</span></div>
+        <div class="list-item" id="dbNav-magics" onclick="showDbSection('magics')"><span>Moves (Skills/Magic)</span><span class="badge">62</span></div>
         <div class="list-item" id="dbNav-classes" onclick="showDbSection('classes')"><span>Ranks / Classes</span><span class="badge">11</span></div>
       </div>
       <div class="center-stage" id="dbContentArea"></div>
@@ -448,6 +452,7 @@ const EFFECT_NAMES = [
 
 const state = {
   screen: "title", // "title" | "map" | "battle" | "shop" | "menu" | "save" | "credits" | "gameover"
+  titleAnimStart: Date.now(),
   mapId: 1,
   x: 18,
   y: 2,
@@ -616,30 +621,41 @@ function toggleAudio() {
 
 // --- HEROES, EQUIP & STATS ---
 function getItemSlotKind(it) {
-  if (!it) return "key";
+  if (!it) return "key_item";
+  if (it.slot_kind) return it.slot_kind;
   const lo = it.type & 0x0F;
-  if (lo === 1 || lo === 9 && it.power > 0 && it.equip_mask !== 255) {
-    if (lo === 1) return "weapon";
-  }
-  if (lo === 1) return "weapon";
-  if (lo === 2) return "armor";
-  if (lo === 3) return "shield";
+  if (lo === 1) return "rhand";
+  if (lo === 2) return "body";
+  if (lo === 3) return "lhand";
   if (lo === 4) return "head";
   if (lo === 5) return "acc";
-  if (lo === 6 || lo === 7) return "use";
-  return it.power > 0 ? "use" : "key";
+  if (lo === 6 || lo === 7 || lo === 10) return "consumable";
+  return it.power > 0 ? "consumable" : "key_item";
+}
+
+function isEquippableSlot(kind) {
+  return kind === "rhand" || kind === "body" || kind === "lhand" || kind === "head" || kind === "acc";
+}
+
+function canHeroEquip(h, it) {
+  if (!h || !it) return false;
+  if (!isEquippableSlot(getItemSlotKind(it))) return false;
+  if (!it.equip_mask) return true;
+  return (it.equip_mask & (1 << (h.id - 1))) !== 0;
 }
 
 function createHeroInstance(heroId) {
   const h = SYS.heroes.find(x => x.id === heroId) || SYS.heroes[0];
-  const eq = { weapon: 0, armor: 0, shield: 0, head: 0, acc: 0 };
-  (h.initial_equip_ids || []).forEach((iid, idx) => {
-    if (iid > 0) {
-      const it = SYS.items.find(x => x.id === iid);
-      const slot = idx === 0 ? "weapon" : (idx === 1 ? "armor" : (idx === 2 ? "shield" : (idx === 3 ? "head" : "acc")));
-      if (it) eq[slot] = iid;
-    }
-  });
+  const slots = h.initial_equip_slots || {};
+  const initIds = h.initial_equip_ids || [];
+  const eq = {
+    head: slots.head ?? initIds[0] ?? 0,
+    body: slots.body ?? initIds[1] ?? 0,
+    rhand: slots.rhand ?? initIds[2] ?? 0,
+    lhand: slots.lhand ?? initIds[3] ?? 0,
+    acc1: slots.acc1 ?? initIds[4] ?? 0,
+    acc2: slots.acc2 ?? initIds[5] ?? 0,
+  };
   return {
     id: h.id,
     name: h.name,
@@ -653,21 +669,58 @@ function createHeroInstance(heroId) {
     maxMp: h.base_stats.mp,
     str: h.base_stats.str,
     def: h.base_stats.def,
-    sta: h.base_stats.sta || 10,
-    int: h.base_stats.int || 10,
+    sta: h.base_stats.sta || h.base_stats.hp || 10,
+    int: h.base_stats.int || h.base_stats.mp || 10,
     agi: h.base_stats.agi,
     mojo: h.base_stats.mojo || 10,
+    mdef: h.base_stats.mdef || 0,
+    growth: h.growth || [2, 2, 4, 1, 1, 1, 1],
+    learn_table: h.learn_table || [],
     exp: 0,
     equip: eq,
-    magics: [],
+    magics: [...(h.initial_magic_ids || [])],
   };
+}
+
+function applyHeroLevelUps(h) {
+  let leveled = false;
+  const cls = (SYS.classes || []).find(c => c.id === h.class_id);
+  const smods = (cls && cls.stat_mods) || [0, 0, 0, 0, 0, 0, 0];
+  const gr = h.growth || [2, 2, 4, 1, 1, 1, 1];
+  while (h.level < 99 && h.exp >= h.level * h.level * 20) {
+    h.level++;
+    leveled = true;
+    const dStr = Math.max(0, (gr[0] || 0) + (smods[0] || 0));
+    const dDef = Math.max(0, (gr[1] || 0) + (smods[1] || 0));
+    const dHp = Math.max(1, (gr[2] || 0) + (smods[2] || 0));
+    const dMp = Math.max(0, (gr[3] || 0) + (smods[3] || 0));
+    const dAgi = Math.max(0, (gr[4] || 0) + (smods[4] || 0));
+    const dMojo = Math.max(0, (gr[5] || 0) + (smods[5] || 0));
+    const dMdef = Math.max(0, (gr[6] || 0) + (smods[6] || 0));
+    h.str += dStr;
+    h.def += dDef;
+    h.maxHp += dHp; h.hp = Math.min(h.maxHp, h.hp + dHp);
+    h.maxMp += dMp; h.mp = Math.min(h.maxMp, h.mp + dMp);
+    h.sta += dHp;
+    h.int += dMp;
+    h.agi += dAgi;
+    h.mojo += dMojo;
+    h.mdef = (h.mdef || 0) + dMdef;
+    (h.learn_table || []).forEach(entry => {
+      if (entry.level <= h.level && !h.magics.includes(entry.magic_id)) {
+        h.magics.push(entry.magic_id);
+        logMsg(`${h.name} learned ${(SYS.terminology && SYS.terminology.moves) || "Move"}: ${entry.magic_name}!`);
+      }
+    });
+  }
+  return leveled;
 }
 
 function getHeroAtk(h) {
   let bonus = 0;
   Object.values(h.equip || {}).forEach(iid => {
     const it = iid ? SYS.items.find(x => x.id === iid) : null;
-    if (it && (it.type & 0x0F) === 1) bonus += Math.max(0, it.power || 0);
+    if (it && getItemSlotKind(it) === "rhand") bonus += Math.max(0, it.power || 0);
   });
   return h.str + bonus;
 }
@@ -676,7 +729,7 @@ function getHeroDef(h) {
   let bonus = 0;
   Object.values(h.equip || {}).forEach(iid => {
     const it = iid ? SYS.items.find(x => x.id === iid) : null;
-    if (it && [2, 3, 4, 5].includes(it.type & 0x0F)) bonus += Math.max(0, it.power || 0);
+    if (it && ["body", "lhand", "head", "acc"].includes(getItemSlotKind(it))) bonus += Math.max(0, it.power || 0);
   });
   return h.def + bonus;
 }
@@ -765,7 +818,8 @@ function isBlockingEvent(ev, idx) {
   if (rt && rt.hidden) return false;
   const pg = getActivePage(ev);
   if (!pg) return false;
-  if ((pg.trigger_byte & 7) === 4) return false; // Use Item / underfoot always walkable
+  const tr = pg.trigger_byte & 7;
+  if (tr === 3 || tr === 4) return false; // Use Item / underfoot always walkable
   const st = (rt && rt.spriteType) ? rt.spriteType : pg.sprite_type;
   if (!st || st === "none") return false;
   return st === "builtin_char" || st === "custom_char" || st === "map_object";
@@ -892,6 +946,7 @@ function warpToMap(mapId, tx, ty, tdir, runIntro = true, skipPump = false) {
 
 function resetToTitle() {
   state.screen = "title";
+  state.titleAnimStart = Date.now();
   state.dialogueQueue = [];
   state.scriptStack = [];
   state.battle = null;
@@ -1002,6 +1057,22 @@ function moveStep(dx, dy, animateWalk = false) {
     navigateMenu(dx, dy);
     return;
   }
+  if (state.screen === "battle" && state.battle) {
+    const b = state.battle;
+    if (b.subMenu === "moves" || b.subMenu === "stuff") {
+      const list = b.subMenu === "moves"
+        ? ((state.party[0] && state.party[0].magics) || [])
+        : getConsumableInventoryEntries();
+      if (dy < 0) b.subCursor = (b.subCursor - 1 + Math.max(1, list.length)) % Math.max(1, list.length);
+      else if (dy > 0) b.subCursor = (b.subCursor + 1) % Math.max(1, list.length);
+      playSfxWav(1, 10);
+    } else if (!b.victory) {
+      if (dx < 0 || dy < 0) b.cmdCursor = ((b.cmdCursor || 0) + 4) % 5;
+      else if (dx > 0 || dy > 0) b.cmdCursor = ((b.cmdCursor || 0) + 1) % 5;
+      playSfxWav(1, 10);
+    }
+    return;
+  }
   if (state.dialogueQueue.length > 0) {
     const cur = state.dialogueQueue[0];
     if (cur.choices) {
@@ -1036,11 +1107,11 @@ function moveStep(dx, dy, animateWalk = false) {
   const nx = state.x + dx;
   const ny = state.y + dy;
 
-  // Touch trigger (trigger_byte & 7 === 2) checks entry direction mask even on wall/solid doorway tiles!
+  // Touch trigger (trigger_byte & 7 === 1) checks entry direction mask even on wall/solid doorway/blocking tiles!
   if (!state.noclip) {
     const targetHits = findEventsAt(m, nx, ny);
     for (const h of targetHits) {
-      if (h.pg && (h.pg.trigger_byte & 7) === 2 && triggerDirAllows(h.pg, moveDir)) {
+      if (h.pg && (h.pg.trigger_byte & 7) === 1 && triggerDirAllows(h.pg, moveDir)) {
         if (!isTilePassable(m, nx, ny) || isBlockingEvent(h.ev, h.idx)) {
           updateSidebarUI();
           executeEvent(h.ev, "touch");
@@ -1061,7 +1132,7 @@ function moveStep(dx, dy, animateWalk = false) {
 
     const stepHits = findEventsAt(m, nx, ny);
     for (const h of stepHits) {
-      if (h.pg && (h.pg.trigger_byte & 7) === 2 && triggerDirAllows(h.pg, moveDir)) {
+      if (h.pg && (h.pg.trigger_byte & 7) === 1 && triggerDirAllows(h.pg, moveDir)) {
         executeEvent(h.ev, "touch");
         return;
       }
@@ -1077,6 +1148,14 @@ function moveStep(dx, dy, animateWalk = false) {
   }
 }
 
+function getConsumableInventoryEntries() {
+  return Object.entries(state.inventory).filter(([id, q]) => {
+    if (q <= 0) return false;
+    const it = SYS.items.find(x => x.id === parseInt(id));
+    return it && (getItemSlotKind(it) === "consumable" || getItemSlotKind(it) === "tool");
+  });
+}
+
 function gameAction() {
   unlockAudio();
   if (state.screen === "title") { startNewGame(); return; }
@@ -1089,8 +1168,26 @@ function gameAction() {
   }
   if (state.screen === "menu") { confirmMenuAction(); return; }
   if (state.screen === "battle") {
-    if (state.battle && state.battle.victory) battleAction("done");
-    else if (state.battle) battleAction(["attack", "juke", "heal", "flee"][state.battle.cmdCursor || 0]);
+    const b = state.battle;
+    if (!b) return;
+    if (b.victory) { battleAction("done"); return; }
+    if (b.subMenu === "moves") {
+      const mgs = (state.party[0] && state.party[0].magics) || [];
+      if (mgs.length) {
+        const mid = mgs[Math.min(b.subCursor || 0, mgs.length - 1)];
+        battleAction("cast_magic", mid);
+      }
+      return;
+    }
+    if (b.subMenu === "stuff") {
+      const entries = getConsumableInventoryEntries();
+      if (entries.length) {
+        const iid = parseInt(entries[Math.min(b.subCursor || 0, entries.length - 1)][0]);
+        battleAction("use_item", iid);
+      }
+      return;
+    }
+    battleAction(["attack", "moves_menu", "juke", "stuff_menu", "flee"][b.cmdCursor || 0]);
     return;
   }
 
@@ -1099,11 +1196,8 @@ function gameAction() {
     advanceDialogue(cur.choices ? state.uiChoiceCursor : 0);
     return;
   }
+  // WAIT command blocks controller input until timer expires
   if (state.scriptStack.length > 0) {
-    if (state.waitUntil > 0) {
-      state.waitUntil = 0;
-      pumpScript();
-    }
     return;
   }
 
@@ -1112,10 +1206,10 @@ function gameAction() {
   const tx = state.x + dx;
   const ty = state.y + dy;
 
+  // Check trigger (trigger_byte & 7 === 2)
   const isCheckTrig = (pg) => {
     if (!pg) return false;
-    const t = pg.trigger_byte & 7;
-    return t === 1;
+    return (pg.trigger_byte & 7) === 2;
   };
 
   let picked = null;
@@ -1128,10 +1222,11 @@ function gameAction() {
     }
   }
   if (picked) {
-    // Turn NPC to face hero when checked
+    // Turn NPC to face hero when checked unless fixed_facing (move_byte & 0x80) is set
     const rt = state.evRuntime[picked.idx];
     const st = (rt && rt.spriteType) ? rt.spriteType : picked.pg.sprite_type;
-    if (rt && (st === "builtin_char" || st === "custom_char")) {
+    const isFixed = !!(picked.pg.fixed_facing || ((picked.pg.move_byte || 0) & 0x80));
+    if (rt && !isFixed && (st === "builtin_char" || st === "custom_char")) {
       rt.facing = (state.facing + 2) & 3;
     }
     executeEvent(picked.ev, "check");
@@ -1156,6 +1251,11 @@ function handleBackCancel() {
   if (state.screen === "shop") { closeShop(); return; }
   if (state.screen === "save") { state.screen = "map"; pumpScript(); return; }
   if (state.screen === "battle" && state.battle && !state.battle.victory) {
+    if (state.battle.subMenu) {
+      state.battle.subMenu = null;
+      playSfxWav(2, 10);
+      return;
+    }
     battleAction("flee");
   }
 }
@@ -1176,7 +1276,7 @@ function toggleGameMenu() {
 
 function navigateMenu(dx, dy) {
   const m = state.menu;
-  if (dx !== 0 && state.party.length > 1 && (m.tab === "equip" || m.tab === "status" || m.tab === "jukes")) {
+  if (dx !== 0 && state.party.length > 1 && (m.tab === "equip" || m.tab === "status" || m.tab === "moves")) {
     m.heroIdx = (m.heroIdx + (dx > 0 ? 1 : -1) + state.party.length) % state.party.length;
     playSfxWav(1, 10);
     return;
@@ -1185,8 +1285,8 @@ function navigateMenu(dx, dy) {
   let maxLen = 5;
   if (m.tab === "main") maxLen = 5;
   else if (m.tab === "stuff") maxLen = Math.max(1, Object.entries(state.inventory).filter(([, q]) => q > 0).length);
-  else if (m.tab === "jukes") maxLen = Math.max(1, ((state.party[m.heroIdx] || {}).magics || []).length);
-  else if (m.tab === "equip") maxLen = Math.max(1, Object.entries(state.inventory).filter(([id, q]) => q > 0 && ["weapon","armor","shield","head","acc"].includes(getItemSlotKind(SYS.items.find(x => x.id === parseInt(id))))).length);
+  else if (m.tab === "moves") maxLen = Math.max(1, ((state.party[m.heroIdx] || {}).magics || []).length);
+  else if (m.tab === "equip") maxLen = Math.max(1, Object.entries(state.inventory).filter(([id, q]) => q > 0 && isEquippableSlot(getItemSlotKind(SYS.items.find(x => x.id === parseInt(id))))).length);
   else if (m.tab === "system") maxLen = 4;
 
   if (m.tab === "main") m.mainCursor = (m.mainCursor + dy + maxLen) % maxLen;
@@ -1196,8 +1296,9 @@ function navigateMenu(dx, dy) {
 
 function confirmMenuAction() {
   const m = state.menu;
+  const movesLabel = (SYS.terminology && SYS.terminology.moves) || "Moves";
   if (m.tab === "main") {
-    const tabs = ["stuff", "jukes", "equip", "status", "system"];
+    const tabs = ["stuff", "moves", "equip", "status", "system"];
     m.tab = tabs[m.mainCursor] || "stuff";
     m.subCursor = 0;
     m.msg = "";
@@ -1211,19 +1312,20 @@ function confirmMenuAction() {
     useInventoryItem(parseInt(iidStr));
     return;
   }
-  if (m.tab === "jukes") {
+  if (m.tab === "moves") {
     const h = state.party[m.heroIdx] || state.party[0];
     if (!h || !h.magics.length) return;
     const mid = h.magics[Math.min(m.subCursor, h.magics.length - 1)];
     const mg = SYS.magics.find(x => x.id === mid);
-    if (mg && h.mp >= mg.mp_cost && mg.power > 0) {
+    const isHeal = mg && (mg.magic_mode === "heal" || mg.effect_type === 8);
+    if (mg && h.mp >= mg.mp_cost && isHeal && mg.power > 0) {
       h.mp -= mg.mp_cost;
       state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + mg.power); });
       m.msg = `Cast ${mg.name}: +${mg.power} HP!`;
       playSfxWav(10, 10);
       updateSidebarUI();
     } else {
-      m.msg = "Not enough MP or battle-only Juke.";
+      m.msg = mg && h.mp < mg.mp_cost ? "Not enough MP." : `Battle-only ${movesLabel}.`;
       playSfxWav(3, 10);
     }
     return;
@@ -1233,14 +1335,20 @@ function confirmMenuAction() {
     const gear = Object.entries(state.inventory).filter(([id, q]) => {
       if (q <= 0) return false;
       const it = SYS.items.find(x => x.id === parseInt(id));
-      return it && ["weapon","armor","shield","head","acc"].includes(getItemSlotKind(it));
+      return it && isEquippableSlot(getItemSlotKind(it));
     });
     if (!h || !gear.length) return;
     const [iidStr] = gear[Math.min(m.subCursor, gear.length - 1)];
     const iid = parseInt(iidStr);
     const it = SYS.items.find(x => x.id === iid);
-    const slot = getItemSlotKind(it);
-    h.equip[slot] = iid;
+    if (!canHeroEquip(h, it)) {
+      m.msg = `${h.name} can't equip ${it.name}!`;
+      playSfxWav(3, 10);
+      return;
+    }
+    const kind = getItemSlotKind(it);
+    const slotKey = kind === "acc" ? (h.equip.acc1 && !h.equip.acc2 ? "acc2" : "acc1") : kind;
+    h.equip[slotKey] = iid;
     m.msg = `${h.name} equipped ${it.name}!`;
     playSfxWav(1, 12);
     updateSidebarUI();
@@ -1264,7 +1372,8 @@ function useInventoryItem(itemId) {
     const checkCoords = [[state.x, state.y], [state.x + dx, state.y + dy]];
     for (const [cx, cy] of checkCoords) {
       for (const h of findEventsAt(m, cx, cy)) {
-        if (h.pg && (h.pg.trigger_byte & 7) === 4 && h.pg.required_item_id === itemId) {
+        const tr = h.pg ? (h.pg.trigger_byte & 7) : 0;
+        if (h.pg && (tr === 3 || tr === 4) && h.pg.required_item_id === itemId) {
           state.screen = "map";
           state.menu.msg = "";
           logMsg(`Used ${name} on Event #${h.ev.event_id}!`);
@@ -1275,8 +1384,8 @@ function useInventoryItem(itemId) {
     }
   }
   const kind = getItemSlotKind(it);
-  if (kind === "use" && state.inventory[itemId] > 0) {
-    state.inventory[itemId]--;
+  if ((kind === "consumable" || kind === "tool") && state.inventory[itemId] > 0) {
+    if (kind === "consumable") state.inventory[itemId]--;
     const heal = Math.max(15, it ? Math.abs(it.power || 25) : 25);
     state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + heal); });
     state.menu.msg = `Used ${name}: +${heal} HP!`;
@@ -1303,7 +1412,7 @@ function executeEvent(ev, mode) {
 
 function enqueueMessageChunks(cmd, frame) {
   const style = cmd.style || 0;
-  const allLines = (cmd.lines && cmd.lines.length) ? cmd.lines : String(cmd.text || "").split("\n");
+  let allLines = (cmd.lines && cmd.lines.length) ? [...cmd.lines] : String(cmd.text || "").split("\n");
   if (style === 3) {
     state.dialogueQueue.push({
       lines: allLines,
@@ -1314,6 +1423,11 @@ function enqueueMessageChunks(cmd, frame) {
     });
     return;
   }
+  if (style === 4) {
+    while (allLines.length > 1 && !allLines[0].trim()) allLines.shift();
+    while (allLines.length > 1 && !allLines[allLines.length - 1].trim()) allLines.pop();
+    allLines = allLines.map(ln => ln.trim());
+  }
   const perPage = 4;
   for (let i = 0; i < allLines.length; i += perPage) {
     const chunk = allLines.slice(i, i + perPage);
@@ -1321,9 +1435,30 @@ function enqueueMessageChunks(cmd, frame) {
       lines: chunk,
       text: chunk.join("\n"),
       style,
+      shownAt: style === 4 ? Date.now() : 0,
+      closingAt: 0,
       event: frame.event || null,
     });
   }
+}
+
+function resolveCallEventTarget(m, evId, pageNum) {
+  if (!m) return null;
+  const pnum = pageNum || 1;
+  const findCandidate = (allowTreasure) => {
+    for (let i = 0; i < m.events.length; i++) {
+      const e = m.events[i];
+      if (e.event_id !== evId) continue;
+      if (!allowTreasure && (e.is_treasure || state.disabledEvents[i])) continue;
+      const pages = e.pages || [];
+      if (pages.length === 0) continue;
+      const idx = pages.length >= pnum ? (pages.length - pnum) : 0;
+      const pg = pages[idx];
+      if (pg && pg.commands && pg.commands.length > 0) return { ev: e, pg };
+    }
+    return null;
+  };
+  return findCandidate(false) || findCandidate(true);
 }
 
 // --- ASYNC STACK-BASED SCRIPT VM ---
@@ -1366,7 +1501,12 @@ function pumpScript(opts) {
       state.uiChoiceCursor = 0;
       break;
     } else if (op === "DISPLAY_TITLE") {
-      state.dialogueQueue.push({ isTitleCard: true, text: "- W A R R I O R -", style: 4 });
+      state.dialogueQueue.push({
+        isTitleCard: true,
+        startedAt: Date.now(),
+        text: (SYS.title_edit && SYS.title_edit.title_text) || SYS.game_title || "- W A R R I O R -",
+        style: 4,
+      });
       if (instantWait) state.dialogueQueue.shift();
       else break;
     } else if (op === "CHOICE_YES_NO") {
@@ -1404,15 +1544,9 @@ function pumpScript(opts) {
       const tgt = roll < c1 ? b[0] : (roll < c1 + c2 ? b[1] : b[2]);
       if (typeof tgt === "number") frame.pc = tgt;
     } else if (op === "CALL_EVENT") {
-      const targetEv = m ? m.events.find(e => e.event_id === cmd.event_id) : null;
-      if (targetEv && targetEv.pages && targetEv.pages.length > 0) {
-        const pnum = cmd.page_num || 1;
-        let idx = targetEv.pages.length - pnum;
-        if (idx < 0 || idx >= targetEv.pages.length) idx = 0;
-        const targetPg = targetEv.pages[idx];
-        if (targetPg && targetPg.commands && targetPg.commands.length) {
-          state.scriptStack.push({ cmds: targetPg.commands, pc: 0, event: targetEv, page: targetPg, isIntro: false });
-        }
+      const resolved = resolveCallEventTarget(m, cmd.event_id, cmd.page_num || 1);
+      if (resolved) {
+        state.scriptStack.push({ cmds: resolved.pg.commands, pc: 0, event: resolved.ev, page: resolved.pg, isIntro: false });
       }
     } else if (op === "TELEPORT") {
       if (cmd.map_id > 0 && MAPS[String(cmd.map_id)]) {
@@ -1421,7 +1555,7 @@ function pumpScript(opts) {
       }
     } else if (op === "WAIT") {
       if (!instantWait && (cmd.frames || 0) > 0) {
-        state.waitUntil = Date.now() + Math.min(1800, cmd.frames * 32);
+        state.waitUntil = Date.now() + cmd.frames * 100; // PS1 0.1s per unit
         break;
       }
     } else if (op === "SET_SWITCH") {
@@ -1447,7 +1581,25 @@ function pumpScript(opts) {
     } else if (op === "CHANGE_MP") {
       state.party.forEach(p => { p.mp = Math.max(0, Math.min(p.maxMp, p.mp + (cmd.amount || 0))); });
     } else if (op === "GIVE_EXP") {
-      state.party.forEach(p => { p.exp += (cmd.amount || 0); });
+      state.party.forEach(p => { p.exp += (cmd.amount || 0); applyHeroLevelUps(p); });
+    } else if (op === "CHANGE_STAT") {
+      const h = state.party.find(p => p.id === cmd.hero_id) || state.party[0];
+      if (h) {
+        const d = cmd.amount || 0;
+        if (cmd.stat === "str") h.str = Math.max(1, h.str + d);
+        else if (cmd.stat === "def") h.def = Math.max(1, h.def + d);
+        else if (cmd.stat === "maxHp" || cmd.stat === "sta") { h.maxHp = Math.max(1, h.maxHp + d); h.hp = Math.min(h.maxHp, h.hp + d); h.sta = h.maxHp; }
+        else if (cmd.stat === "maxMp" || cmd.stat === "int") { h.maxMp = Math.max(0, h.maxMp + d); h.mp = Math.min(h.maxMp, h.mp + d); h.int = h.maxMp; }
+        else if (cmd.stat === "agi") h.agi = Math.max(1, h.agi + d);
+        else if (cmd.stat === "mojo") h.mojo = Math.max(0, h.mojo + d);
+      }
+    } else if (op === "CHANGE_CLASS") {
+      const h = state.party.find(p => p.id === cmd.hero_id) || state.party[0];
+      const cls = (SYS.classes || []).find(c => c.id === cmd.class_id);
+      if (h && cls) { h.class_id = cls.id; h.class_name = cls.name; }
+    } else if (op === "REMOVE_EQUIP") {
+      const h = state.party.find(p => p.id === cmd.hero_id) || state.party[0];
+      if (h) h.equip = { head: 0, body: 0, rhand: 0, lhand: 0, acc1: 0, acc2: 0 };
     } else if (op === "REVIVE_ALL" || op === "INN_RESTORE" || op === "CURE_STATUS") {
       state.party.forEach(p => { p.hp = p.maxHp; p.mp = p.maxMp; });
     } else if (op === "LEARN_MAGIC") {
@@ -1502,6 +1654,8 @@ function pumpScript(opts) {
         state.y = Math.max(0, Math.min(m.height - 1, cmd.y));
         state.walkFromX = state.x; state.walkFromY = state.y; state.walkProgress = 1.0;
       }
+    } else if (op === "SHIFT_CAMERA") {
+      state.camOffset = { x: (cmd.dx || 0), y: (cmd.dy || 0) };
     } else if (op === "RESET_CAMERA") {
       state.camOffset = { x: 0, y: 0 };
     } else if (op === "SET_EVENT_DIR") {
@@ -1619,6 +1773,16 @@ function pumpScript(opts) {
 
 function advanceDialogue(choiceIdx, opts) {
   if (state.dialogueQueue.length === 0) return;
+  const front = state.dialogueQueue[0];
+  const instantWait = opts && opts.instantWait;
+  // Message 2 (style === 4) fades out gracefully unless instantWait is requested
+  if (front.style === 4 && !front.isTitleCard && !front.choices && !instantWait) {
+    if (!front.closingAt) {
+      front.closingAt = Date.now();
+      playSfxWav(1, 10);
+    }
+    return;
+  }
   const cur = state.dialogueQueue.shift();
   playSfxWav(1, 10);
 
@@ -1698,6 +1862,9 @@ function startBattleByIds(monsterIds, bgId, noFlee, turnLimit = 0) {
     enemies: mons,
     targetIdx: 0,
     cmdCursor: 0,
+    subMenu: null, // null | "moves" | "stuff"
+    subCursor: 0,
+    guarding: false,
     bgId: bgId || 1,
     noFlee: !!noFlee,
     turnLimit,
@@ -1710,14 +1877,26 @@ function startBattleByIds(monsterIds, bgId, noFlee, turnLimit = 0) {
   logMsg(`Battle started vs ${mons.map(e => e.mon.name).join(", ")}`);
 }
 
-function battleAction(kind) {
+function battleAction(kind, paramId) {
   const b = state.battle;
   if (!b) return;
-  if (b.victory) {
+  if (b.victory || kind === "done") {
     state.lastBattleWon = true;
     state.screen = "map";
     state.battle = null;
     pumpScript();
+    return;
+  }
+  if (kind === "moves_menu") {
+    b.subMenu = "moves";
+    b.subCursor = 0;
+    playSfxWav(1, 10);
+    return;
+  }
+  if (kind === "stuff_menu") {
+    b.subMenu = "stuff";
+    b.subCursor = 0;
+    playSfxWav(1, 10);
     return;
   }
   if (kind === "flee") {
@@ -1741,9 +1920,50 @@ function battleAction(kind) {
   const tgtIdx = b.enemies.indexOf(tgt);
   const leader = state.party[0] || createHeroInstance(1);
   const now = Date.now();
-  b.turn++;
+  b.guarding = false;
+  b.subMenu = null;
 
-  if (kind === "attack") {
+  if (kind === "cast_magic") {
+    const mid = paramId || (leader.magics && leader.magics[0]);
+    const mg = SYS.magics.find(x => x.id === mid);
+    if (!mg) { b.log = ["No Move selected!"]; playSfxWav(3, 10); return; }
+    if (leader.mp < mg.mp_cost) { b.log = [`Need ${mg.mp_cost} MP for ${mg.name}!`]; playSfxWav(3, 10); return; }
+    leader.mp -= mg.mp_cost;
+    b.turn++;
+    if (mg.magic_mode === "heal" || mg.effect_type === 8) {
+      const heal = Math.max(20, mg.power || 30);
+      state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + heal); });
+      b.fx.push({ kind: "magic", cell: 8, tgtIdx: -1, startAt: now, dur: 440, dmg: 0 });
+      b.log = [`${leader.name} casts ${mg.name}! +${heal} HP!`];
+      playSfxWav(10, 11);
+    } else {
+      const basePwr = mg.power > 0 ? mg.power : 22;
+      const dmg = Math.max(8, Math.floor(basePwr * 1.15 + (leader.int || 6) * 1.1 - (tgt.mon.mdef || 0) * 0.25));
+      tgt.hp = Math.max(0, tgt.hp - dmg);
+      tgt.hitUntil = now + 320;
+      b.fx.push({ kind: "magic", cell: [0, 3, 19, 29, 10][b.turn % 5], tgtIdx, startAt: now, dur: 450, dmg });
+      b.log = [`${leader.name} casts ${mg.name}! ${dmg} dmg to ${tgt.mon.name}!`];
+      playSfxWav(33, 10);
+    }
+  } else if (kind === "use_item") {
+    const it = SYS.items.find(x => x.id === paramId);
+    if (!it || (state.inventory[paramId] || 0) <= 0) { b.log = ["No item available!"]; playSfxWav(3, 10); return; }
+    if (getItemSlotKind(it) === "consumable") state.inventory[paramId]--;
+    b.turn++;
+    const heal = Math.max(20, Math.abs(it.power || 25));
+    state.party.forEach(p => { p.hp = Math.min(p.maxHp, p.hp + heal); });
+    b.fx.push({ kind: "magic", cell: 8, tgtIdx: -1, startAt: now, dur: 420, dmg: 0 });
+    b.log = [`Used ${it.name}! Party +${heal} HP!`];
+    playSfxWav(10, 11);
+  } else if (kind === "juke") {
+    // Juke = Guard (halves incoming monster damage this turn)
+    b.turn++;
+    b.guarding = true;
+    const jukeTerm = (SYS.terminology && SYS.terminology.juke) || "Juke";
+    b.log = [`Party ${jukeTerm}s (Guard)! Damage halved.`];
+    playSfxWav(1, 8);
+  } else if (kind === "attack") {
+    b.turn++;
     let totalDmg = 0;
     state.party.forEach(p => {
       totalDmg += Math.max(4, Math.floor(getHeroAtk(p) * 1.5 - tgt.mon.def * 0.35 + Math.random() * 7));
@@ -1753,18 +1973,8 @@ function battleAction(kind) {
     b.fx.push({ kind: "slash", cell: 8 + (b.turn % 3), tgtIdx, startAt: now, dur: 380, dmg: totalDmg });
     b.log = [`Party hits ${tgt.mon.name} for ${totalDmg}!`];
     playSfxWav(25, 10);
-  } else if (kind === "juke") {
-    const dmg = Math.max(18, Math.floor(getHeroAtk(leader) * 2.3 + 18));
-    tgt.hp = Math.max(0, tgt.hp - dmg);
-    tgt.hitUntil = now + 320;
-    b.fx.push({ kind: "magic", cell: [0, 3, 19, 29, 10][b.turn % 5], tgtIdx, startAt: now, dur: 450, dmg });
-    b.log = [`${leader.name} uses Juke! ${dmg} dmg to ${tgt.mon.name}!`];
-    playSfxWav(33, 10);
-  } else if (kind === "heal") {
-    state.party.forEach(p => { p.hp = p.maxHp; });
-    b.fx.push({ kind: "magic", cell: 8, tgtIdx: -1, startAt: now, dur: 420, dmg: 0 });
-    b.log = ["Party recovers full HP!"];
-    playSfxWav(10, 11);
+  } else {
+    b.turn++;
   }
 
   alive = b.enemies.filter(e => e.hp > 0);
@@ -1780,8 +1990,8 @@ function battleAction(kind) {
       }
     });
     state.gold += totalGold;
-    state.party.forEach(p => { p.exp += totalExp; });
-    b.log.push(`Victory! +${totalExp} EXP, +${totalGold} Change!`);
+    state.party.forEach(p => { p.exp += totalExp; applyHeroLevelUps(p); });
+    b.log.push(`Victory! +${totalExp} EXP, +${totalGold} ${(SYS.terminology && SYS.terminology.currency) || "Change"}!`);
     playSfxWav(66, 10);
     updateSidebarUI();
     return;
@@ -1789,7 +1999,8 @@ function battleAction(kind) {
 
   const attacker = alive[Math.floor(Math.random() * alive.length)];
   const pTarget = state.party[Math.floor(Math.random() * state.party.length)];
-  const mdmg = Math.max(1, Math.floor(attacker.mon.atk * 0.6 - getHeroDef(pTarget) * 0.3 + Math.random() * 5));
+  let mdmg = Math.max(1, Math.floor(attacker.mon.atk * 0.6 - getHeroDef(pTarget) * 0.3 + Math.random() * 5));
+  if (b.guarding) mdmg = Math.max(1, Math.floor(mdmg * 0.5));
   pTarget.hp = Math.max(1, pTarget.hp - mdmg);
   b.log.push(`${attacker.mon.name} strikes ${pTarget.name} for ${mdmg}!`);
   while (b.log.length > 2) b.log.shift();
@@ -2100,6 +2311,7 @@ function renderBattleScene(now) {
   ctx.fillStyle = "rgba(0, 0, 0, 0.62)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  const term = SYS.terminology || {};
   const b = state.battle;
   const alive = b.enemies.filter(e => e.hp > 0);
   const drawList = alive.length ? alive : [b.enemies[0]];
@@ -2108,11 +2320,11 @@ function renderBattleScene(now) {
 
   drawList.forEach((en, idx) => {
     const cx = slotW * idx + slotW / 2;
-    const cy = 66;
+    const cy = 62;
     enemyCenters[b.enemies.indexOf(en)] = { x: cx, y: cy };
     const mImg = getImg(IMGS.monsters[en.mon.sprite_file]);
     if (mImg && mImg.complete) {
-      const scale = Math.min(1.0, (slotW - 14) / Math.max(1, mImg.width), 104 / Math.max(1, mImg.height));
+      const scale = Math.min(1.0, (slotW - 14) / Math.max(1, mImg.width), 98 / Math.max(1, mImg.height));
       const mw = Math.round(mImg.width * scale);
       const mh = Math.round(mImg.height * scale);
       const hitJitter = en.hitUntil > now ? (Math.floor(now / 45) % 2 === 0 ? -4 : 4) : 0;
@@ -2126,7 +2338,7 @@ function renderBattleScene(now) {
   b.fx = (b.fx || []).filter(fx => {
     const t = (now - fx.startAt) / fx.dur;
     if (t < 0 || t > 1) return false;
-    const pos = fx.tgtIdx >= 0 && enemyCenters[fx.tgtIdx] ? enemyCenters[fx.tgtIdx] : { x: 156, y: 70 };
+    const pos = fx.tgtIdx >= 0 && enemyCenters[fx.tgtIdx] ? enemyCenters[fx.tgtIdx] : { x: 156, y: 66 };
     const sheetName = fx.kind === "slash" ? "battle_slashes.png" : "magic_patterns.png";
     const sImg = IMGS.effects && getImg(IMGS.effects[sheetName]);
     if (sImg && sImg.complete) {
@@ -2151,23 +2363,100 @@ function renderBattleScene(now) {
   ctx.fillStyle = "#f0c654";
   ctx.font = "bold 9.5px monospace";
   const hero = state.party[0];
-  const pInfo = hero ? `${hero.name} HP:${hero.hp}/${hero.maxHp}` : "";
-  ctx.fillText(`${leadEn.mon.name} (${leadEn.hp}/${leadEn.maxHp})`, 12, 144);
+  const pInfo = hero ? `${hero.name} HP:${hero.hp}/${hero.maxHp} MP:${hero.mp}` : "";
+  ctx.fillText(`${leadEn.mon.name} (${leadEn.hp}/${leadEn.maxHp})`, 10, 144);
   ctx.fillStyle = "#9fe8c8";
   ctx.textAlign = "right";
-  ctx.fillText(pInfo, 300, 144);
+  ctx.fillText(pInfo, 302, 144);
   ctx.textAlign = "left";
 
   ctx.fillStyle = "#eef2ff";
   ctx.font = "9px monospace";
-  (b.log || []).slice(0, 2).forEach((ln, idx) => ctx.fillText(String(ln).slice(0, 46), 12, 159 + idx * 12));
+  (b.log || []).slice(0, 2).forEach((ln, idx) => ctx.fillText(String(ln).slice(0, 48), 10, 159 + idx * 12));
+
+  if (b.subMenu === "moves" && !b.victory) {
+    drawPs1Box(ctx, 16, 106, 280, 102, { goldBorder: true });
+    ctx.fillStyle = "#54c6f0";
+    ctx.font = "bold 9.5px monospace";
+    ctx.fillText(`${(term.moves || "Moves").toUpperCase()} (MP:${hero ? hero.mp : 0})`, 24, 121);
+    ctx.fillStyle = "#f0c654";
+    ctx.textAlign = "right";
+    ctx.fillText("[Back (Esc)]", 288, 121);
+    ctx.textAlign = "left";
+    const mgs = (hero && hero.magics) || [];
+    if (!mgs.length) {
+      ctx.fillStyle = "#9aa4b8";
+      ctx.font = "9px monospace";
+      ctx.fillText(`(No ${term.moves || "Moves"} learned yet)`, 26, 146);
+    } else {
+      const start = Math.max(0, Math.min(mgs.length - 5, (b.subCursor || 0) - 2));
+      ctx.font = "9px monospace";
+      mgs.slice(start, start + 5).forEach((mid, vi) => {
+        const idx = start + vi;
+        const mg = SYS.magics.find(x => x.id === mid);
+        const ry = 136 + vi * 14;
+        const canCast = mg && hero && hero.mp >= mg.mp_cost;
+        if (idx === (b.subCursor || 0)) {
+          ctx.fillStyle = "rgba(84, 198, 240, 0.25)";
+          ctx.fillRect(24, ry - 10, 264, 13);
+        }
+        ctx.fillStyle = idx === (b.subCursor || 0) ? "#f0c654" : (canCast ? "#fff" : "#77829a");
+        ctx.fillText(`${idx === (b.subCursor || 0) ? "▶" : " "} ${(mg ? mg.name : "#" + mid).slice(0, 22)}`, 26, ry);
+        ctx.textAlign = "right";
+        ctx.fillText(`MP ${mg ? mg.mp_cost : 0}`, 286, ry);
+        ctx.textAlign = "left";
+      });
+    }
+    return;
+  }
+
+  if (b.subMenu === "stuff" && !b.victory) {
+    drawPs1Box(ctx, 16, 106, 280, 102, { goldBorder: true });
+    ctx.fillStyle = "#54c6f0";
+    ctx.font = "bold 9.5px monospace";
+    ctx.fillText(`${(term.stuff || "Stuff").toUpperCase()} (Use Item)`, 24, 121);
+    ctx.fillStyle = "#f0c654";
+    ctx.textAlign = "right";
+    ctx.fillText("[Back (Esc)]", 288, 121);
+    ctx.textAlign = "left";
+    const entries = getConsumableInventoryEntries();
+    if (!entries.length) {
+      ctx.fillStyle = "#9aa4b8";
+      ctx.font = "9px monospace";
+      ctx.fillText("(No usable Stuff in inventory)", 26, 146);
+    } else {
+      const start = Math.max(0, Math.min(entries.length - 5, (b.subCursor || 0) - 2));
+      ctx.font = "9px monospace";
+      entries.slice(start, start + 5).forEach(([idStr, qty], vi) => {
+        const idx = start + vi;
+        const it = SYS.items.find(x => x.id === parseInt(idStr));
+        const ry = 136 + vi * 14;
+        if (idx === (b.subCursor || 0)) {
+          ctx.fillStyle = "rgba(84, 198, 240, 0.25)";
+          ctx.fillRect(24, ry - 10, 264, 13);
+        }
+        ctx.fillStyle = idx === (b.subCursor || 0) ? "#f0c654" : "#fff";
+        ctx.fillText(`${idx === (b.subCursor || 0) ? "▶" : " "} ${(it ? it.name : "#" + idStr).slice(0, 22)}`, 26, ry);
+        ctx.textAlign = "right";
+        ctx.fillText(`x${qty}`, 286, ry);
+        ctx.textAlign = "left";
+      });
+    }
+    return;
+  }
 
   const btns = b.victory
     ? [["Continue (Space/Tap)", "done"]]
-    : [["1.Fight", "attack"], ["2.Juke", "juke"], ["3.Heal", "heal"], ["4.Flee", "flee"]];
-  const bw = b.victory ? 286 : 70;
-  btns.forEach(([label, act], idx) => {
-    const bx = 12 + idx * 72;
+    : [
+        [`1.${(term.attack || "Attack").slice(0, 6)}`, "attack"],
+        [`2.${(term.moves || "Moves").slice(0, 6)}`, "moves_menu"],
+        [`3.${(term.juke || "Juke").slice(0, 6)}`, "juke"],
+        [`4.${(term.stuff || "Stuff").slice(0, 6)}`, "stuff_menu"],
+        ["5.Flee", "flee"],
+      ];
+  const bw = b.victory ? 286 : 57;
+  btns.forEach(([label], idx) => {
+    const bx = b.victory ? 12 : (8 + idx * 59);
     const by = 186;
     const sel = !b.victory && (b.cmdCursor || 0) === idx;
     ctx.fillStyle = sel ? "#34548c" : "#1d2842";
@@ -2176,8 +2465,8 @@ function renderBattleScene(now) {
     ctx.lineWidth = 1;
     ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 17);
     ctx.fillStyle = "#fff";
-    ctx.font = "bold 9px monospace";
-    ctx.fillText(label, bx + 6, by + 12);
+    ctx.font = "bold 8.5px monospace";
+    ctx.fillText(label, bx + 4, by + 12);
   });
 }
 
@@ -2187,8 +2476,15 @@ function renderMenuOverlay(now) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawPs1Box(ctx, 6, 6, 300, 204);
 
+  const term = SYS.terminology || {};
   const mState = state.menu;
-  const tabs = [["stuff", "Stuff"], ["jukes", "Jukes"], ["equip", "Equip"], ["status", "Status"], ["system", "System"]];
+  const tabs = [
+    ["stuff", term.stuff || "Stuff"],
+    ["moves", term.moves || "Moves"],
+    ["equip", term.equip || "Equip"],
+    ["status", "Status"],
+    ["system", "System"],
+  ];
   ctx.strokeStyle = "#626d8a";
   ctx.beginPath();
   ctx.moveTo(78, 10);
@@ -2204,12 +2500,12 @@ function renderMenuOverlay(now) {
     }
     ctx.fillStyle = mState.tab === key ? "#f0c654" : (active ? "#54c6f0" : "#e8ecf4");
     ctx.font = "bold 9.5px monospace";
-    ctx.fillText(`${active ? "▶" : " "} ${label}`, 12, ty + 13);
+    ctx.fillText(`${active ? "▶" : " "} ${label.slice(0, 7)}`, 12, ty + 13);
   });
 
   ctx.fillStyle = "#f0c654";
   ctx.font = "9px monospace";
-  ctx.fillText("Change:", 12, 182);
+  ctx.fillText(`${term.currency || "Change"}:`, 12, 182);
   ctx.fillStyle = "#fff";
   ctx.fillText(String(state.gold), 12, 194);
 
@@ -2223,14 +2519,14 @@ function renderMenuOverlay(now) {
       const pimg = getImg(IMGS.sprites[state.heroGfxOverride[p.id] || p.sprite_file]);
       if (pimg && pimg.complete) drawCharSprite(ctx, pimg, 1, 2, rx, py);
       ctx.fillStyle = "#f0c654";
-      ctx.fillText(`${p.name} Lv.${p.level}`, rx + 28, py + 11);
+      ctx.fillText(`${p.name} ${term.level ? term.level.slice(0, 2) : "Lv"}.${p.level}`, rx + 28, py + 11);
       ctx.fillStyle = "#e8ecf4";
       ctx.fillText(`${p.class_name}`, rx + 130, py + 11);
-      ctx.fillText(`HP ${p.hp}/${p.maxHp}  MP ${p.mp}/${p.maxMp}`, rx + 28, py + 25);
+      ctx.fillText(`${term.hp || "HP"} ${p.hp}/${p.maxHp}  ${term.mp || "MP"} ${p.mp}/${p.maxMp}`, rx + 28, py + 25);
     });
   } else if (mState.tab === "stuff") {
     ctx.fillStyle = "#54c6f0";
-    ctx.fillText("STUFF (Enter/Tap Use Item)", rx, 20);
+    ctx.fillText(`${(term.stuff || "Stuff").toUpperCase()} (Enter/Tap Use)`, rx, 20);
     const entries = Object.entries(state.inventory).filter(([, q]) => q > 0);
     if (!entries.length) {
       ctx.fillStyle = "#9aa4b8";
@@ -2252,47 +2548,71 @@ function renderMenuOverlay(now) {
         ctx.textAlign = "left";
       });
     }
-  } else if (mState.tab === "jukes") {
+  } else if (mState.tab === "moves") {
     const h = state.party[mState.heroIdx] || state.party[0];
     ctx.fillStyle = "#54c6f0";
-    ctx.fillText(`JUKES: < ${h ? h.name : "Hero"} >`, rx, 20);
+    ctx.fillText(`${(term.moves || "Moves").toUpperCase()}: < ${h ? h.name : "Hero"} >`, rx, 20);
     const mgs = (h && h.magics) || [];
     if (!mgs.length) {
       ctx.fillStyle = "#9aa4b8";
-      ctx.fillText("(No Jukes learned yet)", rx, 40);
+      ctx.fillText(`(No ${term.moves || "Moves"} learned yet)`, rx, 40);
     } else {
-      mgs.slice(0, 8).forEach((mid, idx) => {
+      const start = Math.max(0, Math.min(mgs.length - 8, mState.subCursor - 4));
+      mgs.slice(start, start + 8).forEach((mid, vi) => {
+        const idx = start + vi;
         const mg = SYS.magics.find(x => x.id === mid);
-        const ry = 34 + idx * 18;
+        const ry = 34 + vi * 18;
+        if (idx === mState.subCursor) {
+          ctx.fillStyle = "rgba(240, 198, 84, 0.2)";
+          ctx.fillRect(rx, ry - 10, 214, 15);
+        }
         ctx.fillStyle = idx === mState.subCursor ? "#f0c654" : "#fff";
-        ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} ${mg ? mg.name : "#" + mid}`, rx + 2, ry);
+        ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} ${(mg ? mg.name : "#" + mid).slice(0, 18)}`, rx + 2, ry);
         ctx.textAlign = "right";
-        ctx.fillText(`MP ${mg ? mg.mp_cost : 0}`, 296, ry);
+        ctx.fillText(`${term.mp || "MP"} ${mg ? mg.mp_cost : 0}`, 296, ry);
         ctx.textAlign = "left";
       });
     }
   } else if (mState.tab === "equip") {
     const h = state.party[mState.heroIdx] || state.party[0];
     ctx.fillStyle = "#54c6f0";
-    ctx.fillText(`EQUIP: < ${h ? h.name : "Hero"} >`, rx, 20);
+    ctx.fillText(`${(term.equip || "Equip").toUpperCase()}: < ${h ? h.name : "Hero"} >`, rx, 20);
     if (h) {
-      const slots = ["weapon", "armor", "shield", "head", "acc"];
-      slots.forEach((s, i) => {
-        const it = h.equip[s] ? SYS.items.find(x => x.id === h.equip[s]) : null;
+      const slots = [
+        ["head", "HD"], ["body", "BD"],
+        ["rhand", "RH"], ["lhand", "LH"],
+        ["acc1", "A1"], ["acc2", "A2"],
+      ];
+      slots.forEach(([s, lbl], i) => {
+        const it = h.equip && h.equip[s] ? SYS.items.find(x => x.id === h.equip[s]) : null;
+        const sx = i % 2 === 0 ? rx : rx + 108;
+        const sy = 34 + Math.floor(i / 2) * 13;
         ctx.fillStyle = "#9aa4b8";
-        ctx.fillText(`${s.slice(0, 3).toUpperCase()}: ${it ? it.name : "None"}`, rx, 34 + i * 13);
+        ctx.fillText(`${lbl}:${it ? it.name.slice(0, 10) : (term.none || "None")}`, sx, sy);
       });
       const gear = Object.entries(state.inventory).filter(([id, q]) => {
         if (q <= 0) return false;
         const it = SYS.items.find(x => x.id === parseInt(id));
-        return it && ["weapon", "armor", "shield", "head", "acc"].includes(getItemSlotKind(it));
+        return it && isEquippableSlot(getItemSlotKind(it));
       });
-      gear.slice(0, 4).forEach(([idStr], idx) => {
-        const it = SYS.items.find(x => x.id === parseInt(idStr));
-        const ry = 112 + idx * 16;
-        ctx.fillStyle = idx === mState.subCursor ? "#f0c654" : "#fff";
-        ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} Equip ${it ? it.name : idStr}`, rx, ry);
-      });
+      if (!gear.length) {
+        ctx.fillStyle = "#9aa4b8";
+        ctx.fillText("(No gear in Stuff)", rx, 92);
+      } else {
+        const start = Math.max(0, Math.min(gear.length - 5, mState.subCursor - 2));
+        gear.slice(start, start + 5).forEach(([idStr], vi) => {
+          const idx = start + vi;
+          const it = SYS.items.find(x => x.id === parseInt(idStr));
+          const allowed = it && canHeroEquip(h, it);
+          const ry = 88 + vi * 17;
+          if (idx === mState.subCursor) {
+            ctx.fillStyle = "rgba(240, 198, 84, 0.2)";
+            ctx.fillRect(rx, ry - 10, 214, 14);
+          }
+          ctx.fillStyle = idx === mState.subCursor ? "#f0c654" : (allowed ? "#fff" : "#727b91");
+          ctx.fillText(`${idx === mState.subCursor ? "▶" : " "} ${(it ? it.name : idStr).slice(0, 19)}${allowed ? "" : " (X)"}`, rx, ry);
+        });
+      }
     }
   } else if (mState.tab === "status") {
     const h = state.party[mState.heroIdx] || state.party[0];
@@ -2300,11 +2620,11 @@ function renderMenuOverlay(now) {
     ctx.fillText(`STATUS: < ${h ? h.name : "Hero"} >`, rx, 20);
     if (h) {
       const lines = [
-        `${h.class_name}  Lv.${h.level}  EXP:${h.exp}`,
-        `HP: ${h.hp}/${h.maxHp}   MP: ${h.mp}/${h.maxMp}`,
-        `ATK: ${getHeroAtk(h)}  DEF: ${getHeroDef(h)}`,
-        `STR:${h.str} DEF:${h.def} STA:${h.sta}`,
-        `INT:${h.int} AGI:${h.agi} MOJO:${h.mojo}`,
+        `${h.class_name}  ${term.level ? term.level.slice(0, 2) : "Lv"}.${h.level}  EXP:${h.exp}`,
+        `${term.hp || "HP"}: ${h.hp}/${h.maxHp}   ${term.mp || "MP"}: ${h.mp}/${h.maxMp}`,
+        `${term.attack || "ATK"}: ${getHeroAtk(h)}  ${term.def || "DEF"}: ${getHeroDef(h)}`,
+        `${term.str || "STR"}:${h.str} ${term.def || "DEF"}:${h.def} ${term.sta || "STA"}:${h.sta}`,
+        `${term.int || "INT"}:${h.int} ${term.agi || "AGI"}:${h.agi} ${term.mojo || "Mojo"}:${h.mojo}`,
       ];
       ctx.fillStyle = "#fff";
       lines.forEach((ln, i) => ctx.fillText(ln, rx, 38 + i * 18));
@@ -2330,15 +2650,84 @@ function renderMenuOverlay(now) {
   }
 }
 
+function renderNskWarriorTitle(targetCtx, elapsedMs, showStartHint) {
+  const te = SYS.title_edit || {};
+  const titleStr = te.title_text || "- W A R R I O R -";
+  targetCtx.fillStyle = "#000";
+  targetCtx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Fade in NSK title artwork (0..600ms)
+  const bgAlpha = Math.min(1, Math.max(0, elapsedMs / 600));
+  const timg = getImg(IMGS.title);
+  if (timg && timg.complete) {
+    targetCtx.save();
+    targetCtx.globalAlpha = bgAlpha;
+    targetCtx.drawImage(timg, 12, 4, 288, 208);
+    targetCtx.restore();
+  }
+
+  // Slide "- W A R R I O R -" horizontally from Left & Right across NSK (place=0 Center, effect=5 L/R)
+  if (te.text_enabled !== false) {
+    const rawSlide = Math.min(1, Math.max(0, (elapsedMs - 550) / 900));
+    const ease = 1 - Math.pow(1 - rawSlide, 3);
+    targetCtx.save();
+    targetCtx.font = "bold 15px monospace";
+    targetCtx.textAlign = "left";
+    const mid = Math.ceil(titleStr.length / 2);
+    const leftStr = titleStr.slice(0, mid);
+    const rightStr = titleStr.slice(mid);
+    const fullW = targetCtx.measureText(titleStr).width;
+    const leftW = targetCtx.measureText(leftStr).width;
+    const finalLeftX = Math.round(canvas.width / 2 - fullW / 2);
+    const finalRightX = Math.round(finalLeftX + leftW);
+    const leftX = Math.round(finalLeftX * ease + (-leftW - 24) * (1 - ease));
+    const rightX = Math.round(finalRightX * ease + (canvas.width + 24) * (1 - ease));
+    const ty = 112; // Center vertically across giant red NSK artwork
+
+    const grad = targetCtx.createLinearGradient(0, ty - 14, 0, ty + 2);
+    grad.addColorStop(0, "#fff8d6");
+    grad.addColorStop(0.55, "#f8d048");
+    grad.addColorStop(1, "#e89224");
+
+    const drawHalf = (txt, x) => {
+      targetCtx.fillStyle = "#000";
+      [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 2]].forEach(([ox, oy]) => {
+        targetCtx.fillText(txt, x + ox, ty + oy);
+      });
+      targetCtx.fillStyle = grad;
+      targetCtx.fillText(txt, x, ty);
+    };
+    targetCtx.globalAlpha = Math.min(1, Math.max(0, (elapsedMs - 450) / 250));
+    drawHalf(leftStr, leftX);
+    drawHalf(rightStr, rightX);
+    targetCtx.restore();
+  }
+
+  if (showStartHint) {
+    const hintAlpha = Math.min(1, Math.max(0, (elapsedMs - 950) / 400));
+    targetCtx.save();
+    targetCtx.globalAlpha = hintAlpha;
+    targetCtx.fillStyle = "rgba(0, 0, 0, 0.72)";
+    targetCtx.fillRect(0, 184, canvas.width, 32);
+    targetCtx.textAlign = "center";
+    targetCtx.fillStyle = "#e8ecf4";
+    targetCtx.font = "8.5px monospace";
+    targetCtx.fillText("KEEN FINE Edition • molasses prod.", 156, 195);
+    targetCtx.fillStyle = "#54c6f0";
+    targetCtx.font = "bold 9px monospace";
+    targetCtx.fillText("[ Press SPACE / ENTER or Tap to Start ]", 156, 209);
+    targetCtx.textAlign = "left";
+    targetCtx.restore();
+  }
+}
+
 function renderDialogueOverlay(camInfo) {
   const cur = state.dialogueQueue[0];
   if (!cur) return;
 
   if (cur.isTitleCard) {
-    const timg = getImg(IMGS.title);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (timg && timg.complete) ctx.drawImage(timg, 12, 4, 288, 208);
+    const nowMs = Date.now();
+    renderNskWarriorTitle(ctx, nowMs - (cur.startedAt || nowMs), false);
     drawMoreArrow(ctx, 294, 202);
     return;
   }
@@ -2406,11 +2795,33 @@ function renderDialogueOverlay(camInfo) {
   }
 
   if (cur.style === 4) {
-    drawPs1Box(ctx, 16, 68, 280, 76, { dark: true });
-    ctx.fillStyle = "#f4f6ff";
-    ctx.font = "9.5px monospace";
-    lines.forEach((ln, idx) => ctx.fillText(ln.slice(0, 43), 26, 88 + idx * 14));
-    drawMoreArrow(ctx, 284, 134);
+    // Message 2: Borderless, centered vertically & horizontally, fades in and out
+    const nowMs = Date.now();
+    if (!cur.shownAt) cur.shownAt = nowMs;
+    const fadeIn = Math.min(1, (nowMs - cur.shownAt) / 280);
+    const fadeOut = cur.closingAt ? Math.max(0, 1 - (nowMs - cur.closingAt) / 240) : 1;
+    if (cur.closingAt && fadeOut <= 0) {
+      state.dialogueQueue.shift();
+      pumpScript();
+      return;
+    }
+    const lineH = 15;
+    const startY = Math.round((canvas.height - lines.length * lineH) / 2 + 11);
+    ctx.save();
+    ctx.globalAlpha = fadeIn * fadeOut;
+    ctx.font = "bold 9.5px monospace";
+    ctx.textAlign = "center";
+    lines.forEach((ln, idx) => {
+      const txt = String(ln).trim().slice(0, 44);
+      const ly = startY + idx * lineH;
+      ctx.fillStyle = "#000";
+      ctx.fillText(txt, 157, ly + 1);
+      ctx.fillText(txt, 155, ly + 1);
+      ctx.fillStyle = "#f4f6ff";
+      ctx.fillText(txt, 156, ly);
+    });
+    ctx.textAlign = "left";
+    ctx.restore();
     return;
   }
 
@@ -2446,19 +2857,7 @@ function renderGameFrame() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   if (state.screen === "title") {
-    const timg = getImg(IMGS.title);
-    if (timg && timg.complete) ctx.drawImage(timg, 12, 4, 288, 208);
-    drawPs1Box(ctx, 28, 146, 256, 58, { goldBorder: true });
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#f0c654";
-    ctx.font = "bold 12px monospace";
-    ctx.fillText("- W A R R I O R -", 156, 163);
-    ctx.fillStyle = "#e8ecf4";
-    ctx.font = "9px monospace";
-    ctx.fillText("KEEN FINE Edition • molasses prod.", 156, 177);
-    ctx.fillStyle = "#54c6f0";
-    ctx.fillText("[ Press SPACE / ENTER or Tap to Start ]", 156, 193);
-    ctx.textAlign = "left";
+    renderNskWarriorTitle(ctx, now - (state.titleAnimStart || now), true);
     requestAnimationFrame(renderGameFrame);
     return;
   }
@@ -2526,10 +2925,11 @@ function renderGameFrame() {
   const camInfo = renderMapScene(now);
 
   if (state.screen === "shop" && state.shop) {
+    const curTerm = (SYS.terminology && SYS.terminology.currency) || "Change";
     drawPs1Box(ctx, 14, 14, 284, 188, { goldBorder: true });
     ctx.fillStyle = "#f0c654";
     ctx.font = "bold 9.5px monospace";
-    ctx.fillText(`SHOP (Change: ${state.gold})`, 24, 30);
+    ctx.fillText(`SHOP (${curTerm}: ${state.gold})`, 24, 30);
     state.shop.itemIds.slice(0, 6).forEach((iid, idx) => {
       const it = SYS.items.find(x => x.id === iid);
       const ry = 42 + idx * 21;
@@ -2553,13 +2953,14 @@ function renderGameFrame() {
   }
 
   if (state.screen === "save") {
+    const curTerm = (SYS.terminology && SYS.terminology.currency) || "Change";
     drawPs1Box(ctx, 26, 48, 260, 114);
     ctx.fillStyle = "#f0c654";
     ctx.font = "bold 10px monospace";
     ctx.fillText("SAVE PROGRESS TO BROWSER", 42, 70);
     ctx.fillStyle = "#e8ecf4";
     ctx.font = "9px monospace";
-    ctx.fillText(`Map ${state.mapId} (${state.x},${state.y}) • Change: ${state.gold}`, 42, 92);
+    ctx.fillText(`Map ${state.mapId} (${state.x},${state.y}) • ${curTerm}: ${state.gold}`, 42, 92);
     ctx.fillStyle = "#2b4c7e";
     ctx.fillRect(42, 116, 102, 24);
     ctx.strokeStyle = "#54c6f0";
@@ -2582,6 +2983,7 @@ function renderGameFrame() {
 }
 
 if (canvas) {
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("click", (e) => {
     unlockAudio();
     const rect = canvas.getBoundingClientRect();
@@ -2607,7 +3009,7 @@ if (canvas) {
     if (state.screen === "menu") {
       if (cx >= 10 && cx <= 74 && cy >= 14 && cy <= 134) {
         const idx = Math.floor((cy - 14) / 24);
-        const tabs = ["stuff", "jukes", "equip", "status", "system"];
+        const tabs = ["stuff", "moves", "equip", "status", "system"];
         if (tabs[idx]) {
           state.menu.mainCursor = idx;
           state.menu.tab = tabs[idx];
@@ -2627,6 +3029,31 @@ if (canvas) {
         }
         return;
       }
+      if (cx >= 82 && cx <= 298 && state.menu.tab === "moves") {
+        const h = state.party[state.menu.heroIdx] || state.party[0];
+        const mgs = (h && h.magics) || [];
+        const start = Math.max(0, Math.min(mgs.length - 8, state.menu.subCursor - 4));
+        const vi = Math.floor((cy - 24) / 18);
+        if (vi >= 0 && start + vi < mgs.length) {
+          state.menu.subCursor = start + vi;
+          confirmMenuAction();
+        }
+        return;
+      }
+      if (cx >= 82 && cx <= 298 && state.menu.tab === "equip") {
+        const gear = Object.entries(state.inventory).filter(([id, q]) => {
+          if (q <= 0) return false;
+          const it = SYS.items.find(x => x.id === parseInt(id));
+          return it && isEquippableSlot(getItemSlotKind(it));
+        });
+        const start = Math.max(0, Math.min(gear.length - 5, state.menu.subCursor - 2));
+        const vi = Math.floor((cy - 78) / 17);
+        if (vi >= 0 && start + vi < gear.length) {
+          state.menu.subCursor = start + vi;
+          confirmMenuAction();
+        }
+        return;
+      }
       if (cx >= 82 && cx <= 298 && state.menu.tab === "system") {
         const idx = Math.floor((cy - 30) / 22);
         if (idx >= 0 && idx < 4) {
@@ -2638,10 +3065,35 @@ if (canvas) {
       return;
     }
     if (state.screen === "battle" && state.battle) {
-      if (state.battle.victory) { battleAction("done"); return; }
+      const b = state.battle;
+      if (b.victory) { battleAction("done"); return; }
+      if (b.subMenu === "moves" || b.subMenu === "stuff") {
+        if (cy >= 106 && cy <= 126 && cx >= 210) {
+          b.subMenu = null;
+          playSfxWav(2, 10);
+          return;
+        }
+        const vi = Math.floor((cy - 126) / 14);
+        if (b.subMenu === "moves") {
+          const mgs = (state.party[0] && state.party[0].magics) || [];
+          const start = Math.max(0, Math.min(mgs.length - 5, (b.subCursor || 0) - 2));
+          if (vi >= 0 && vi < 5 && start + vi < mgs.length) {
+            b.subCursor = start + vi;
+            battleAction("cast_magic", mgs[start + vi]);
+          }
+        } else {
+          const entries = getConsumableInventoryEntries();
+          const start = Math.max(0, Math.min(entries.length - 5, (b.subCursor || 0) - 2));
+          if (vi >= 0 && vi < 5 && start + vi < entries.length) {
+            b.subCursor = start + vi;
+            battleAction("use_item", parseInt(entries[start + vi][0]));
+          }
+        }
+        return;
+      }
       if (cy >= 182) {
-        const idx = Math.floor((cx - 12) / 72);
-        const acts = ["attack", "juke", "heal", "flee"];
+        const idx = Math.floor((cx - 8) / 59);
+        const acts = ["attack", "moves_menu", "juke", "stuff_menu", "flee"];
         if (acts[idx]) battleAction(acts[idx]);
       }
       return;
@@ -2678,6 +3130,11 @@ function releaseHeldDir(dir) {
 }
 
 if (typeof document !== "undefined") {
+  // Disable mobile long-press browser context menu / text selection on touch controls
+  document.querySelectorAll(".controls-bar, .dpad-grid, .action-pad, .dpad-btn, .controls-bar .btn").forEach(el => {
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("selectstart", (e) => e.preventDefault());
+  });
   document.querySelectorAll(".dpad-btn[data-dir]").forEach(btn => {
     const dir = parseInt(btn.getAttribute("data-dir"));
     const startHold = (e) => {
@@ -2729,10 +3186,20 @@ if (typeof window !== "undefined") {
       if (e.key === "Enter" || e.key === " ") { performSaveSlot(); e.preventDefault(); return; }
     }
     if (state.screen === "battle" && state.battle) {
-      if (e.key === "1" || e.key === "Enter" || e.key === " ") { battleAction(state.battle.victory ? "done" : "attack"); e.preventDefault(); return; }
-      if (e.key === "2") { battleAction("juke"); e.preventDefault(); return; }
-      if (e.key === "3") { battleAction("heal"); e.preventDefault(); return; }
-      if (e.key === "4") { battleAction("flee"); e.preventDefault(); return; }
+      const b = state.battle;
+      if (e.key === "Enter" || e.key === " ") {
+        if (b.victory) battleAction("done");
+        else gameAction();
+        e.preventDefault();
+        return;
+      }
+      if (!b.victory && !b.subMenu) {
+        if (e.key === "1") { battleAction("attack"); e.preventDefault(); return; }
+        if (e.key === "2") { battleAction("moves_menu"); e.preventDefault(); return; }
+        if (e.key === "3") { battleAction("juke"); e.preventDefault(); return; }
+        if (e.key === "4") { battleAction("stuff_menu"); e.preventDefault(); return; }
+        if (e.key === "5") { battleAction("flee"); e.preventDefault(); return; }
+      }
     }
     if (state.dialogueQueue.length > 0 && state.dialogueQueue[0].choices && /^[1-9]$/.test(e.key)) {
       const idx = parseInt(e.key) - 1;
@@ -2923,7 +3390,7 @@ function formatCmdLine(c) {
   if (c.op === "CHOICE_KEY") return `[CHOICE_KEY] Win/Loss -> ${JSON.stringify(c.branch_indices)}`;
   if (c.op === "RAND_BRANCH_2" || c.op === "RAND_BRANCH_3") return `[${c.op}] -> ${JSON.stringify(c.branch_indices)}`;
   if (c.op === "SCREEN_EFFECT") return `[SCREEN_EFFECT] ${EFFECT_NAMES[c.sub] || ("sub=" + c.sub)} sfx=${c.sfx_id || 0}`;
-  if (c.op === "DISPLAY_TITLE") return `[DISPLAY_TITLE] B_Title Screen`;
+  if (c.op === "DISPLAY_TITLE") return `[DISPLAY_TITLE] B_Title Screen (NSK WARRIOR)`;
   if (c.op === "MOVE_SELF") return `[MOVE_SELF] dir=${c.dir} steps=${c.steps}`;
   if (c.op === "BATTLE" || c.op === "BOSS_BATTLE") return `[${c.op}] ${(c.monster_names || []).join(", ")}`;
   return `[${c.op}]`;
@@ -2937,10 +3404,11 @@ function renderPagesHtml(pages) {
     const ops = (pg.commands || []).slice(0, 40).map(formatCmdLine).join("\n");
     const reqTxt = pg.required_item_id ? ` • reqItem=#${pg.required_item_id}` : "";
     const ghostTxt = pg.is_ghost ? " • Ghost" : "";
+    const fixTxt = pg.fixed_facing ? " • FixedFacing" : "";
     return `
       <div class="panel-box" style="margin-bottom:8px;">
         <div class="panel-title">
-          <span>P${pg.page_index} (${pg.sprite_type} • fac=${facNames[pg.initial_facing ?? 2]} • mv=${pg.move_name || "still"} • ${pg.trigger_kind || ("0x" + pg.trigger_byte.toString(16))} mask=0x${(pg.trigger_dir_mask ?? 0x78).toString(16)}${reqTxt}${ghostTxt})</span>
+          <span>P${pg.page_index} (${pg.sprite_type} • fac=${facNames[pg.initial_facing ?? 2]} • mv=${pg.move_name || "still"} • ${pg.trigger_kind || ("0x" + pg.trigger_byte.toString(16))} mask=0x${(pg.trigger_dir_mask ?? 0x78).toString(16)}${reqTxt}${ghostTxt}${fixTxt})</span>
         </div>
         <div style="margin-bottom:6px; display:flex; flex-wrap:wrap; gap:4px;">${conds}</div>
         ${dlgs}
@@ -3003,6 +3471,7 @@ function showDbSection(sec) {
   document.querySelectorAll("#tab-db .list-item").forEach(el => el.classList.remove("active"));
   document.getElementById(`dbNav-${sec}`).classList.add("active");
   const area = document.getElementById("dbContentArea");
+  const term = SYS.terminology || {};
 
   if (sec === "monsters") {
     area.innerHTML = `<div class="db-grid">` + SYS.monsters.map(m => `
@@ -3016,14 +3485,19 @@ function showDbSection(sec) {
           <span>HP: <strong>${m.hp}</strong></span><span>MP: <strong>${m.mp}</strong></span>
           <span>ATK: <strong>${m.atk}</strong></span><span>DEF: <strong>${m.def}</strong></span>
           <span>AGI: <strong>${m.agi}</strong></span><span>MDEF: <strong>${m.mdef}</strong></span>
-          <span>EXP: <strong>${m.exp}</strong></span><span>Change: <strong>${m.gold}</strong></span>
+          <span>EXP: <strong>${m.exp}</strong></span><span>${term.currency || "Change"}: <strong>${m.gold}</strong></span>
         </div>
         <div style="font-size:11px;">Drop: <span class="badge">${m.drop_item_name}</span></div>
         <button class="btn danger" onclick="switchTab('play'); startBattleByIds([${m.id}], 1, false);">Fight in Battle Engine</button>
       </div>
     `).join("") + `</div>`;
   } else if (sec === "heroes") {
-    area.innerHTML = `<div class="db-grid">` + SYS.heroes.map(h => `
+    area.innerHTML = `<div class="db-grid">` + SYS.heroes.map(h => {
+      const mnames = (h.initial_magic_ids || []).map(mid => {
+        const mg = SYS.magics.find(x => x.id === mid);
+        return mg ? mg.name : `#${mid}`;
+      });
+      return `
       <div class="db-card">
         <div style="display:flex; justify-content:space-between;">
           <strong>Hero #${h.id}: ${h.name}</strong>
@@ -3031,28 +3505,32 @@ function showDbSection(sec) {
         </div>
         <img src="${IMGS.sprites[h.sprite_file] || ''}" style="width:72px; height:96px;">
         <div style="font-size:11px; color:var(--text-dim);">
-          Initial Level: ${h.initial_level} • Equip: ${h.initial_equip_names.join(", ") || "None"}
+          Lv.${h.initial_level} • Equip: ${h.initial_equip_names.join(", ") || "None"}${mnames.length ? ` • ${term.moves || "Moves"}: ${mnames.join(", ")}` : ""}
         </div>
       </div>
-    `).join("") + `</div>`;
+    `;
+    }).join("") + `</div>`;
   } else if (sec === "items") {
     area.innerHTML = `<div class="db-grid">` + SYS.items.map(it => `
       <div class="db-card">
         <div style="display:flex; justify-content:space-between;">
           <strong>#${String(it.id).padStart(3,'0')} ${it.name}</strong>
-          <span class="badge">${it.price} Change</span>
+          <span class="badge">${it.price} ${term.currency || "Change"}</span>
         </div>
-        <div style="font-size:11px; color:var(--text-dim);">Power/Mod: ${it.power} • Type: 0x${it.type.toString(16)}</div>
+        <div style="font-size:11px; color:var(--text-dim);">Power/Mod: ${it.power} • Slot: ${it.slot_kind || getItemSlotKind(it)} • Type: 0x${it.type.toString(16)}</div>
       </div>
     `).join("") + `</div>`;
   } else if (sec === "magics") {
     area.innerHTML = `<div class="db-grid">` + SYS.magics.map(mg => `
       <div class="db-card">
-        <div style="display:flex; justify-content:space-between;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
           <strong>#${String(mg.id).padStart(2,'0')} ${mg.name}</strong>
-          <span class="badge">MP ${mg.mp_cost}</span>
+          <span>
+            ${mg.is_satk ? `<span class="badge custom">${term.s_atk || "S ATK"}</span> ` : ""}
+            <span class="badge">${term.mp || "MP"} ${mg.mp_cost}</span>
+          </span>
         </div>
-        <div style="font-size:11px; color:var(--text-dim);">Power: ${mg.power} • Effect: 0x${mg.effect_type.toString(16)}</div>
+        <div style="font-size:11px; color:var(--text-dim);">Power: ${mg.power} • Mode: ${mg.magic_mode || "status"} • Effect: 0x${mg.effect_type.toString(16)}</div>
       </div>
     `).join("") + `</div>`;
   } else if (sec === "classes") {
@@ -3117,6 +3595,7 @@ function switchTab(tabName) {
 
 function boot() {
   const su = SYS.startup || { map_id: 1, x: 18, y: 2, facing: 2, initial_party_hero_ids: [1], initial_gold: 0 };
+  state.titleAnimStart = Date.now();
   state.party = (su.initial_party_hero_ids || [1]).map(createHeroInstance);
   state.gold = su.initial_gold || 0;
   state.x = su.x;
@@ -3142,10 +3621,11 @@ function boot() {
 
 if (typeof window !== "undefined") {
   window.__SHINBUN__ = {
-    state, SYS, MAPS, startNewGame, warpToMap, moveStep, gameAction,
+    state, SYS, MAPS, startNewGame, resetToTitle, warpToMap, moveStep, gameAction,
     advanceDialogue, pumpScript, getActivePage, evalPageConditions, getFirstMatchingIntroPage,
-    toggleGameMenu, handleBackCancel, useInventoryItem, startBattleByIds, tickNpcs,
-    enqueueMessageChunks, triggerDirAllows, syncEventRuntimePage
+    toggleGameMenu, handleBackCancel, useInventoryItem, startBattleByIds, battleAction,
+    canHeroEquip, applyHeroLevelUps, resolveCallEventTarget, getConsumableInventoryEntries,
+    tickNpcs, enqueueMessageChunks, triggerDirAllows, syncEventRuntimePage
   };
 }
 
@@ -3214,6 +3694,7 @@ var disabled_events: Dictionary = {}
 var script_stack: Array = []
 var dialogue_queue: Array = []
 var choice_cursor: int = 0
+var title_anim_time: float = 0.0
 var wait_timer: float = 0.0
 var screen_tint: Color = Color(0.5, 0.5, 0.5, 1.0)
 var cam_offset: Vector2 = Vector2.ZERO
@@ -3276,6 +3757,7 @@ var btn_pg_del: Button
 var opt_spr_type: OptionButton
 var spin_spr_id: SpinBox
 var opt_trig: OptionButton
+var chk_fixed_facing: CheckBox
 var cond_list: ItemList
 var opt_cond_type: OptionButton
 var spin_cond_val: SpinBox
@@ -3293,6 +3775,11 @@ func _ready() -> void:
     _reset_to_title()
     _sync_editor_ui_visibility()
     queue_redraw()
+
+func _term(key: String, fallback: String) -> String:
+    var t: Dictionary = system_data.get("terminology", {})
+    var v := String(t.get(key, ""))
+    return v if v != "" else fallback
 
 func _setup_audio() -> void:
     bgm_player = AudioStreamPlayer.new()
@@ -3407,16 +3894,34 @@ func _get_item_dict(iid: int) -> Dictionary:
             return it
     return {}
 
+func _get_magic_dict(mid: int) -> Dictionary:
+    for mg in system_data.get("magics", []):
+        if int(mg["id"]) == mid:
+            return mg
+    return {}
+
 func _get_item_slot_kind(it: Dictionary) -> String:
-    if it.is_empty(): return "key"
+    if it.is_empty(): return "key_item"
+    var sk := String(it.get("slot_kind", ""))
+    if sk != "": return sk
     var lo := int(it.get("type", 0)) & 0x0F
-    if lo == 1: return "weapon"
-    if lo == 2: return "armor"
-    if lo == 3: return "shield"
+    if lo == 1: return "rhand"
+    if lo == 2: return "body"
+    if lo == 3: return "lhand"
     if lo == 4: return "head"
     if lo == 5: return "acc"
-    if lo == 6 or lo == 7: return "use"
-    return "use" if int(it.get("power", 0)) > 0 else "key"
+    if lo == 6 or lo == 7 or lo == 10: return "consumable"
+    return "consumable" if int(it.get("power", 0)) > 0 else "key_item"
+
+func _is_equippable_slot(kind: String) -> bool:
+    return kind in ["rhand", "body", "lhand", "head", "acc"]
+
+func _can_hero_equip(h: Dictionary, it: Dictionary) -> bool:
+    if h.is_empty() or it.is_empty(): return false
+    if not _is_equippable_slot(_get_item_slot_kind(it)): return false
+    var mask := int(it.get("equip_mask", 0))
+    if mask == 0: return true
+    return (mask & (1 << (int(h.get("id", 1)) - 1))) != 0
 
 func _get_hero_atk(h: Dictionary) -> int:
     var bonus := 0
@@ -3442,24 +3947,76 @@ func _create_hero(hero_id: int) -> Dictionary:
     for h in system_data.get("heroes", []):
         if int(h["id"]) == hero_id:
             var bs: Dictionary = h["base_stats"]
-            var eq := {"weapon": 0, "armor": 0, "shield": 0, "head": 0, "acc": 0}
+            var slots: Dictionary = h.get("initial_equip_slots", {})
             var init_eq: Array = h.get("initial_equip_ids", [])
-            var slot_names := ["weapon", "armor", "shield", "head", "acc"]
-            for i in range(mini(init_eq.size(), 5)):
-                if int(init_eq[i]) > 0:
-                    eq[slot_names[i]] = int(init_eq[i])
+            var eq := {
+                "head": int(slots.get("head", init_eq[0] if init_eq.size() > 0 else 0)),
+                "body": int(slots.get("body", init_eq[1] if init_eq.size() > 1 else 0)),
+                "rhand": int(slots.get("rhand", init_eq[2] if init_eq.size() > 2 else 0)),
+                "lhand": int(slots.get("lhand", init_eq[3] if init_eq.size() > 3 else 0)),
+                "acc1": int(slots.get("acc1", init_eq[4] if init_eq.size() > 4 else 0)),
+                "acc2": int(slots.get("acc2", init_eq[5] if init_eq.size() > 5 else 0)),
+            }
+            var mgs: Array = []
+            for mid in h.get("initial_magic_ids", []):
+                mgs.append(int(mid))
             return {
-                "id": int(h["id"]), "name": String(h["name"]), "class_name": String(h["class_name"]),
+                "id": int(h["id"]), "name": String(h["name"]),
+                "class_id": int(h.get("class_id", 1)), "class_name": String(h["class_name"]),
                 "level": int(h.get("initial_level", 1)), "sprite_file": String(h["sprite_file"]),
                 "hp": int(bs["hp"]), "maxHp": int(bs["hp"]), "mp": int(bs["mp"]), "maxMp": int(bs["mp"]),
-                "str": int(bs["str"]), "def": int(bs["def"]), "sta": int(bs.get("sta", 10)),
-                "int": int(bs.get("int", 10)), "agi": int(bs["agi"]), "mojo": int(bs.get("mojo", 10)),
-                "exp": 0, "equip": eq, "magics": []
+                "str": int(bs["str"]), "def": int(bs["def"]), "sta": int(bs.get("sta", bs["hp"])),
+                "int": int(bs.get("int", bs["mp"])), "agi": int(bs["agi"]), "mojo": int(bs.get("mojo", 10)),
+                "mdef": int(bs.get("mdef", 0)),
+                "growth": h.get("growth", [2, 2, 4, 1, 1, 1, 1]),
+                "learn_table": h.get("learn_table", []),
+                "exp": 0, "equip": eq, "magics": mgs
             }
-    return {"id": 1, "name": "Tim", "class_name": "Hero", "level": 1, "sprite_file": "char_custom_45_Tim.png", "hp": 30, "maxHp": 30, "mp": 10, "maxMp": 10, "str": 10, "def": 10, "sta": 10, "int": 10, "agi": 10, "mojo": 10, "exp": 0, "equip": {"weapon": 0, "armor": 0, "shield": 0, "head": 0, "acc": 0}, "magics": []}
+    return {
+        "id": 1, "name": "Tim", "class_id": 1, "class_name": "Janitor", "level": 1,
+        "sprite_file": "char_custom_45_Tim.png", "hp": 36, "maxHp": 36, "mp": 2, "maxMp": 2,
+        "str": 14, "def": 12, "sta": 36, "int": 2, "agi": 2, "mojo": 1, "mdef": 3,
+        "growth": [4, 2, 6, 2, 2, 1, 3], "learn_table": [], "exp": 0,
+        "equip": {"head": 0, "body": 0, "rhand": 0, "lhand": 0, "acc1": 0, "acc2": 0}, "magics": []
+    }
+
+func _apply_hero_level_ups(h: Dictionary) -> void:
+    var cid := int(h.get("class_id", 1))
+    var smods: Array = [0, 0, 0, 0, 0, 0, 0]
+    for c in system_data.get("classes", []):
+        if int(c.get("id", -1)) == cid:
+            smods = c.get("stat_mods", smods)
+            break
+    var gr: Array = h.get("growth", [2, 2, 4, 1, 1, 1, 1])
+    while int(h["level"]) < 99 and int(h["exp"]) >= int(h["level"]) * int(h["level"]) * 20:
+        h["level"] = int(h["level"]) + 1
+        var d_str := maxi(0, (int(gr[0]) if gr.size() > 0 else 2) + (int(smods[0]) if smods.size() > 0 else 0))
+        var d_def := maxi(0, (int(gr[1]) if gr.size() > 1 else 2) + (int(smods[1]) if smods.size() > 1 else 0))
+        var d_hp := maxi(1, (int(gr[2]) if gr.size() > 2 else 4) + (int(smods[2]) if smods.size() > 2 else 0))
+        var d_mp := maxi(0, (int(gr[3]) if gr.size() > 3 else 1) + (int(smods[3]) if smods.size() > 3 else 0))
+        var d_agi := maxi(0, (int(gr[4]) if gr.size() > 4 else 1) + (int(smods[4]) if smods.size() > 4 else 0))
+        var d_mojo := maxi(0, (int(gr[5]) if gr.size() > 5 else 1) + (int(smods[5]) if smods.size() > 5 else 0))
+        var d_mdef := maxi(0, (int(gr[6]) if gr.size() > 6 else 1) + (int(smods[6]) if smods.size() > 6 else 0))
+        h["str"] = int(h["str"]) + d_str
+        h["def"] = int(h["def"]) + d_def
+        h["maxHp"] = int(h["maxHp"]) + d_hp
+        h["hp"] = mini(int(h["maxHp"]), int(h["hp"]) + d_hp)
+        h["maxMp"] = int(h["maxMp"]) + d_mp
+        h["mp"] = mini(int(h["maxMp"]), int(h["mp"]) + d_mp)
+        h["sta"] = int(h.get("sta", h["maxHp"])) + d_hp
+        h["int"] = int(h.get("int", h["maxMp"])) + d_mp
+        h["agi"] = int(h["agi"]) + d_agi
+        h["mojo"] = int(h.get("mojo", 0)) + d_mojo
+        h["mdef"] = int(h.get("mdef", 0)) + d_mdef
+        for entry in h.get("learn_table", []):
+            var mid := int(entry.get("magic_id", 0))
+            if int(entry.get("level", 99)) <= int(h["level"]) and mid > 0:
+                var mgs: Array = h["magics"]
+                if not mgs.has(mid): mgs.append(mid)
 
 func _reset_to_title() -> void:
     screen_mode = "title"
+    title_anim_time = 0.0
     dialogue_queue.clear()
     script_stack.clear()
     active_effects.clear()
@@ -3625,7 +4182,8 @@ func _is_ev_blocking(ev: Dictionary, idx: int = -1) -> bool:
         return false
     var pg := _get_active_page(ev)
     if pg.is_empty(): return false
-    if (int(pg.get("trigger_byte", 0)) & 7) == 4: return false
+    var tr := int(pg.get("trigger_byte", 0)) & 7
+    if tr == 3 or tr == 4: return false
     var st := String(ev_runtime.get(ev_idx, {}).get("sprite_type", ""))
     if st == "": st = String(pg.get("sprite_type", "none"))
     return st == "builtin_char" or st == "custom_char" or st == "map_object"
@@ -3749,13 +4307,16 @@ func _use_inventory_item(item_id: int) -> bool:
     for cp in check_coords:
         for h in _find_events_at(cp):
             var pg: Dictionary = h["pg"]
-            if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 4 and int(pg.get("required_item_id", -1)) == item_id:
+            var tr := int(pg.get("trigger_byte", 0)) & 7 if not pg.is_empty() else 0
+            if not pg.is_empty() and (tr == 3 or tr == 4) and int(pg.get("required_item_id", -1)) == item_id:
                 screen_mode = "map"
                 menu_state["msg"] = ""
                 _execute_event(h["ev"])
                 return true
-    if _get_item_slot_kind(it) == "use" and int(inventory.get(item_id, 0)) > 0:
-        inventory[item_id] = int(inventory[item_id]) - 1
+    var kind := _get_item_slot_kind(it)
+    if (kind == "consumable" or kind == "tool") and int(inventory.get(item_id, 0)) > 0:
+        if kind == "consumable":
+            inventory[item_id] = int(inventory[item_id]) - 1
         var heal := maxi(15, absi(int(it.get("power", 25))))
         for p in party:
             p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + heal)
@@ -3767,8 +4328,32 @@ func _use_inventory_item(item_id: int) -> bool:
     queue_redraw()
     return false
 
+func _get_usable_inventory_ids() -> Array:
+    var res: Array = []
+    for iid in _get_positive_inventory():
+        var k := _get_item_slot_kind(_get_item_dict(iid))
+        if k == "consumable" or k == "tool":
+            res.append(iid)
+    return res
+
 func _process(delta: float) -> void:
     fx_clock += delta
+    if screen_mode == "title":
+        title_anim_time += delta
+        queue_redraw()
+    if not dialogue_queue.is_empty():
+        var front: Dictionary = dialogue_queue[0]
+        if bool(front.get("is_title_card", false)):
+            front["anim_time"] = float(front.get("anim_time", 0.0)) + delta
+            queue_redraw()
+        elif int(front.get("style", 0)) == 4 and not front.has("choices"):
+            front["shown_time"] = float(front.get("shown_time", 0.0)) + delta
+            if bool(front.get("closing", false)):
+                front["close_time"] = float(front.get("close_time", 0.0)) + delta
+                if float(front["close_time"]) >= 0.24:
+                    dialogue_queue.pop_front()
+                    _pump_script()
+            queue_redraw()
     if walk_progress < 1.0:
         walk_progress = minf(1.0, walk_progress + delta * 8.0)
         queue_redraw()
@@ -3884,37 +4469,88 @@ func _unhandled_input(event: InputEvent) -> void:
         return
 
     if screen_mode == "battle":
+        var subm := String(battle_state.get("sub_menu", ""))
+        var bvic := bool(battle_state.get("victory", false))
         if event is InputEventKey and event.pressed:
-            if bool(battle_state.get("victory", false)):
+            if bvic:
                 if event.keycode in [KEY_ENTER, KEY_SPACE, KEY_Z, KEY_1]:
                     _battle_action("done")
-            elif event.keycode == KEY_1:
-                _battle_action("attack")
-            elif event.keycode == KEY_2:
-                _battle_action("juke")
-            elif event.keycode == KEY_3:
-                _battle_action("heal")
-            elif event.keycode == KEY_4 or event.keycode == KEY_ESCAPE:
-                _battle_action("flee")
-            elif event.is_action_pressed("ui_left"):
-                battle_state["cmd_cursor"] = (int(battle_state.get("cmd_cursor", 0)) + 3) % 4
+                return
+            if event.is_action_pressed("ui_cancel"):
+                if subm != "":
+                    battle_state["sub_menu"] = ""
+                    _play_sfx(2, 10)
+                    queue_redraw()
+                else:
+                    _battle_action("flee")
+                return
+            if subm != "":
+                var list_sz := 1
+                if subm == "moves" and not party.is_empty():
+                    list_sz = maxi(1, party[0].get("magics", []).size())
+                elif subm == "stuff":
+                    list_sz = maxi(1, _get_usable_inventory_ids().size())
+                if event.is_action_pressed("ui_up"):
+                    battle_state["sub_cursor"] = (int(battle_state.get("sub_cursor", 0)) - 1 + list_sz) % list_sz
+                    _play_sfx(1, 10)
+                    queue_redraw()
+                elif event.is_action_pressed("ui_down"):
+                    battle_state["sub_cursor"] = (int(battle_state.get("sub_cursor", 0)) + 1) % list_sz
+                    _play_sfx(1, 10)
+                    queue_redraw()
+                elif event.is_action_pressed("ui_accept"):
+                    if subm == "moves" and not party.is_empty():
+                        var mgs: Array = party[0].get("magics", [])
+                        if not mgs.is_empty():
+                            _battle_action("cast_magic", int(mgs[mini(int(battle_state.get("sub_cursor", 0)), mgs.size() - 1)]))
+                    elif subm == "stuff":
+                        var u_ids := _get_usable_inventory_ids()
+                        if not u_ids.is_empty():
+                            _battle_action("use_item", int(u_ids[mini(int(battle_state.get("sub_cursor", 0)), u_ids.size() - 1)]))
+                return
+            if event.keycode == KEY_1: _battle_action("attack")
+            elif event.keycode == KEY_2: _battle_action("moves_menu")
+            elif event.keycode == KEY_3: _battle_action("juke")
+            elif event.keycode == KEY_4: _battle_action("stuff_menu")
+            elif event.keycode == KEY_5: _battle_action("flee")
+            elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up"):
+                battle_state["cmd_cursor"] = (int(battle_state.get("cmd_cursor", 0)) + 4) % 5
                 _play_sfx(1, 10)
                 queue_redraw()
-            elif event.is_action_pressed("ui_right"):
-                battle_state["cmd_cursor"] = (int(battle_state.get("cmd_cursor", 0)) + 1) % 4
+            elif event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down"):
+                battle_state["cmd_cursor"] = (int(battle_state.get("cmd_cursor", 0)) + 1) % 5
                 _play_sfx(1, 10)
                 queue_redraw()
             elif event.is_action_pressed("ui_accept"):
-                var acts := ["attack", "juke", "heal", "flee"]
-                _battle_action(acts[int(battle_state.get("cmd_cursor", 0)) % 4])
+                var acts := ["attack", "moves_menu", "juke", "stuff_menu", "flee"]
+                _battle_action(acts[int(battle_state.get("cmd_cursor", 0)) % 5])
         elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
             var mp := (event.position - Vector2(16, 56)) * 0.5
-            if Rect2(0, 0, PLAY_W, PLAY_H).has_point(mp) and mp.y >= 180:
-                if bool(battle_state.get("victory", false)):
+            if Rect2(0, 0, PLAY_W, PLAY_H).has_point(mp):
+                if bvic:
                     _battle_action("done")
-                else:
-                    var idx := clampi(int((mp.x - 12.0) / 72.0), 0, 3)
-                    var acts := ["attack", "juke", "heal", "flee"]
+                elif subm != "":
+                    if mp.y >= 106 and mp.y <= 126 and mp.x >= 210:
+                        battle_state["sub_menu"] = ""
+                        _play_sfx(2, 10)
+                        queue_redraw()
+                    else:
+                        var vi := int((mp.y - 126.0) / 14.0)
+                        if subm == "moves" and not party.is_empty():
+                            var mgs: Array = party[0].get("magics", [])
+                            var start := maxi(0, mini(mgs.size() - 5, int(battle_state.get("sub_cursor", 0)) - 2))
+                            if vi >= 0 and vi < 5 and start + vi < mgs.size():
+                                battle_state["sub_cursor"] = start + vi
+                                _battle_action("cast_magic", int(mgs[start + vi]))
+                        elif subm == "stuff":
+                            var u_ids := _get_usable_inventory_ids()
+                            var start_u := maxi(0, mini(u_ids.size() - 5, int(battle_state.get("sub_cursor", 0)) - 2))
+                            if vi >= 0 and vi < 5 and start_u + vi < u_ids.size():
+                                battle_state["sub_cursor"] = start_u + vi
+                                _battle_action("use_item", int(u_ids[start_u + vi]))
+                elif mp.y >= 182:
+                    var idx := clampi(int((mp.x - 8.0) / 59.0), 0, 4)
+                    var acts := ["attack", "moves_menu", "juke", "stuff_menu", "flee"]
                     _battle_action(acts[idx])
         return
 
@@ -3937,17 +4573,12 @@ func _unhandled_input(event: InputEvent) -> void:
             get_viewport().set_input_as_handled()
         return
 
-    if event.is_action_pressed("ui_accept"):
-        if wait_timer > 0.0:
-            wait_timer = 0.0
-            _pump_script()
-            queue_redraw()
-            return
-        if script_stack.is_empty():
-            _interact()
+    # WAIT command blocks controller input until timer expires
+    if not script_stack.is_empty():
         return
 
-    if not script_stack.is_empty():
+    if event.is_action_pressed("ui_accept"):
+        _interact()
         return
 
     var hdir := -1
@@ -3966,10 +4597,11 @@ func _attempt_move_dir(move_dir: int, animate_walk: bool) -> void:
     player_facing = move_dir
     anim_frame = (anim_frame + 1) % 3
     var np := player_pos + PS1_DIRS[move_dir]
+    # Touch trigger (trigger_byte & 7 == 1)
     if not noclip:
         for h in _find_events_at(np):
             var pg: Dictionary = h["pg"]
-            if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 2 and _trigger_dir_allows(pg, move_dir):
+            if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 1 and _trigger_dir_allows(pg, move_dir):
                 if not _is_tile_passable(np) or _is_ev_blocking(h["ev"], int(h["idx"])):
                     _execute_event(h["ev"])
                     return
@@ -3982,7 +4614,7 @@ func _attempt_move_dir(move_dir: int, animate_walk: bool) -> void:
             var pg2: Dictionary = h["pg"]
             if not pg2.is_empty():
                 var st := int(pg2.get("trigger_byte", 0)) & 7
-                if st == 2 and _trigger_dir_allows(pg2, move_dir):
+                if st == 1 and _trigger_dir_allows(pg2, move_dir):
                     _execute_event(h["ev"])
                     return
         if encounters_enabled and current_map_id >= 3 and step_count % 18 == 0:
@@ -3993,23 +4625,25 @@ func _attempt_move_dir(move_dir: int, animate_walk: bool) -> void:
                 _start_battle([mid], int(ez.get("battle_bg_id", 2)), false)
 
 func _interact() -> void:
+    # Check trigger (trigger_byte & 7 == 2)
     var target := player_pos + PS1_DIRS[player_facing]
     var picked: Dictionary = {}
     for h in _find_events_at(target):
         var pg: Dictionary = h["pg"]
-        if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 1 and _trigger_dir_allows(pg, player_facing):
+        if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 2 and _trigger_dir_allows(pg, player_facing):
             picked = h
             break
     if picked.is_empty():
         for h in _find_events_at(player_pos):
             var pg2: Dictionary = h["pg"]
-            if not pg2.is_empty() and (int(pg2.get("trigger_byte", 0)) & 7) == 1:
+            if not pg2.is_empty() and (int(pg2.get("trigger_byte", 0)) & 7) == 2:
                 picked = h
                 break
     if not picked.is_empty():
         var eidx := int(picked["idx"])
         var pgp: Dictionary = picked["pg"]
-        if ev_runtime.has(eidx):
+        var is_fixed := bool(pgp.get("fixed_facing", false)) or ((int(pgp.get("move_byte", 0)) & 0x80) != 0)
+        if ev_runtime.has(eidx) and not is_fixed:
             var st := String(ev_runtime[eidx].get("sprite_type", ""))
             if st == "": st = String(pgp.get("sprite_type", "none"))
             if st == "builtin_char" or st == "custom_char":
@@ -4047,13 +4681,13 @@ func _get_equip_gear_ids() -> Array:
     var res: Array = []
     for iid in _get_positive_inventory():
         var it := _get_item_dict(iid)
-        if _get_item_slot_kind(it) in ["weapon", "armor", "shield", "head", "acc"]:
+        if _is_equippable_slot(_get_item_slot_kind(it)):
             res.append(iid)
     return res
 
 func _navigate_menu(dx: int, dy: int) -> void:
     var tab := String(menu_state.get("tab", "main"))
-    if dx != 0 and party.size() > 1 and tab in ["equip", "status", "jukes"]:
+    if dx != 0 and party.size() > 1 and tab in ["equip", "status", "moves"]:
         menu_state["hero_idx"] = (int(menu_state.get("hero_idx", 0)) + (1 if dx > 0 else -1) + party.size()) % party.size()
         _play_sfx(1, 10)
         return
@@ -4061,7 +4695,7 @@ func _navigate_menu(dx: int, dy: int) -> void:
     var max_len := 5
     if tab == "stuff":
         max_len = maxi(1, _get_positive_inventory().size())
-    elif tab == "jukes":
+    elif tab == "moves":
         var hi := clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))
         var mgs: Array = party[hi].get("magics", []) if not party.is_empty() else []
         max_len = maxi(1, mgs.size())
@@ -4078,7 +4712,7 @@ func _navigate_menu(dx: int, dy: int) -> void:
 func _confirm_menu_action() -> void:
     var tab := String(menu_state.get("tab", "main"))
     if tab == "main":
-        var tabs := ["stuff", "jukes", "equip", "status", "system"]
+        var tabs := ["stuff", "moves", "equip", "status", "system"]
         menu_state["tab"] = tabs[int(menu_state.get("main_cursor", 0)) % 5]
         menu_state["sub_cursor"] = 0
         menu_state["msg"] = ""
@@ -4090,24 +4724,24 @@ func _confirm_menu_action() -> void:
         var iid := int(ids[mini(int(menu_state.get("sub_cursor", 0)), ids.size() - 1)])
         _use_inventory_item(iid)
         return
-    if tab == "jukes":
+    if tab == "moves":
         if party.is_empty(): return
         var h: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, party.size() - 1)]
         var mgs: Array = h.get("magics", [])
         if mgs.is_empty(): return
         var mid := int(mgs[mini(int(menu_state.get("sub_cursor", 0)), mgs.size() - 1)])
-        for mg in system_data.get("magics", []):
-            if int(mg["id"]) == mid:
-                if int(h["mp"]) >= int(mg["mp_cost"]) and int(mg["power"]) > 0:
-                    h["mp"] = int(h["mp"]) - int(mg["mp_cost"])
-                    for p in party:
-                        p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + int(mg["power"]))
-                    menu_state["msg"] = "Cast %s: +%d HP!" % [String(mg["name"]), int(mg["power"])]
-                    _play_sfx(10, 10)
-                else:
-                    menu_state["msg"] = "Not enough MP or battle-only Juke."
-                    _play_sfx(3, 10)
-                break
+        var mg := _get_magic_dict(mid)
+        if not mg.is_empty():
+            var is_heal := (String(mg.get("magic_mode", "")) == "heal" or int(mg.get("effect_type", 0)) == 8)
+            if int(h["mp"]) >= int(mg["mp_cost"]) and is_heal and int(mg["power"]) > 0:
+                h["mp"] = int(h["mp"]) - int(mg["mp_cost"])
+                for p in party:
+                    p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + int(mg["power"]))
+                menu_state["msg"] = "Cast %s: +%d HP!" % [String(mg["name"]), int(mg["power"])]
+                _play_sfx(10, 10)
+            else:
+                menu_state["msg"] = "Not enough MP." if int(h["mp"]) < int(mg["mp_cost"]) else "Battle-only %s." % _term("moves", "Move")
+                _play_sfx(3, 10)
         return
     if tab == "equip":
         var gids := _get_equip_gear_ids()
@@ -4115,7 +4749,14 @@ func _confirm_menu_action() -> void:
         var h2: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, party.size() - 1)]
         var giid := int(gids[mini(int(menu_state.get("sub_cursor", 0)), gids.size() - 1)])
         var it := _get_item_dict(giid)
-        var slot := _get_item_slot_kind(it)
+        if not _can_hero_equip(h2, it):
+            menu_state["msg"] = "%s can't equip %s!" % [String(h2["name"]), String(it.get("name", ""))]
+            _play_sfx(3, 10)
+            return
+        var kind := _get_item_slot_kind(it)
+        var slot := kind
+        if kind == "acc":
+            slot = "acc2" if (int(h2["equip"].get("acc1", 0)) > 0 and int(h2["equip"].get("acc2", 0)) == 0) else "acc1"
         h2["equip"][slot] = giid
         menu_state["msg"] = "%s equipped %s!" % [String(h2["name"]), String(it.get("name", ""))]
         _play_sfx(1, 12)
@@ -4167,14 +4808,41 @@ func _enqueue_message_chunks(cmd: Dictionary, frame: Dictionary) -> void:
             "event": ev_obj,
         })
         return
+    if style == 4:
+        while all_lines.size() > 1 and String(all_lines[0]).strip_edges() == "":
+            all_lines.pop_front()
+        while all_lines.size() > 1 and String(all_lines[all_lines.size() - 1]).strip_edges() == "":
+            all_lines.pop_back()
+        for k in range(all_lines.size()):
+            all_lines[k] = String(all_lines[k]).strip_edges()
     for i in range(0, maxi(1, all_lines.size()), 4):
         var chunk: Array = all_lines.slice(i, i + 4)
         dialogue_queue.append({
             "lines": chunk,
             "text": "\n".join(chunk),
             "style": style,
+            "shown_time": 0.0,
+            "closing": false,
+            "close_time": 0.0,
             "event": ev_obj,
         })
+
+func _resolve_call_event_target(ev_id: int, page_num: int) -> Dictionary:
+    var evs: Array = current_map.get("events", [])
+    for pass_i in range(2):
+        var allow_treasure := (pass_i == 1)
+        for i in range(evs.size()):
+            var tev: Dictionary = evs[i]
+            if int(tev.get("event_id", -1)) != ev_id: continue
+            if not allow_treasure and (bool(tev.get("is_treasure", false)) or bool(disabled_events.get(i, false))):
+                continue
+            var tpages: Array = tev.get("pages", [])
+            if tpages.is_empty(): continue
+            var idx := tpages.size() - page_num if tpages.size() >= page_num else 0
+            var tpg: Dictionary = tpages[clampi(idx, 0, tpages.size() - 1)]
+            if not tpg.get("commands", []).is_empty():
+                return {"ev": tev, "pg": tpg}
+    return {}
 
 # --- ASYNC BYTECODE SCRIPT VM ---
 func _pump_script() -> void:
@@ -4206,7 +4874,13 @@ func _pump_script() -> void:
             choice_cursor = 0
             break
         elif op == "DISPLAY_TITLE":
-            dialogue_queue.append({"is_title_card": true, "text": "- W A R R I O R -", "style": 4})
+            var te: Dictionary = system_data.get("title_edit", {})
+            dialogue_queue.append({
+                "is_title_card": true,
+                "anim_time": 0.0,
+                "text": String(te.get("title_text", "- W A R R I O R -")),
+                "style": 4
+            })
             break
         elif op == "CHOICE_YES_NO":
             choice_cursor = 0
@@ -4233,18 +4907,9 @@ func _pump_script() -> void:
                 var c2 := float(cmd.get("chance2", 33))
                 frame["pc"] = int(bi3[0]) if r < c1 else (int(bi3[1]) if r < c1 + c2 else int(bi3[2]))
         elif op == "CALL_EVENT":
-            var tid := int(cmd.get("event_id", -1))
-            var pnum := int(cmd.get("page_num", 1))
-            for tev in current_map.get("events", []):
-                if int(tev["event_id"]) == tid:
-                    var tpages: Array = tev.get("pages", [])
-                    if not tpages.is_empty():
-                        var idx := clampi(tpages.size() - pnum, 0, tpages.size() - 1)
-                        var tpg: Dictionary = tpages[idx]
-                        var tcmds: Array = tpg.get("commands", [])
-                        if not tcmds.is_empty():
-                            script_stack.append({"cmds": tcmds, "pc": 0, "event": tev, "page": tpg, "is_intro": false})
-                    break
+            var resolved := _resolve_call_event_target(int(cmd.get("event_id", -1)), int(cmd.get("page_num", 1)))
+            if not resolved.is_empty():
+                script_stack.append({"cmds": resolved["pg"]["commands"], "pc": 0, "event": resolved["ev"], "page": resolved["pg"], "is_intro": false})
         elif op == "TELEPORT":
             var dst_map := int(cmd.get("map_id", 0))
             if dst_map > 0 and map_file_by_id.has(dst_map):
@@ -4253,7 +4918,7 @@ func _pump_script() -> void:
         elif op == "WAIT":
             var fr := int(cmd.get("frames", 0))
             if fr > 0:
-                wait_timer = minf(1.8, float(fr) * 0.032)
+                wait_timer = float(fr) * 0.1
                 break
         elif op == "SET_SWITCH":
             switches[int(cmd["switch_id"])] = int(cmd.get("value", 1)) > 0
@@ -4282,6 +4947,40 @@ func _pump_script() -> void:
         elif op == "GIVE_EXP":
             for p in party:
                 p["exp"] = int(p["exp"]) + int(cmd.get("amount", 0))
+                _apply_hero_level_ups(p)
+        elif op == "CHANGE_STAT":
+            var shid_s := int(cmd.get("hero_id", 1))
+            var st_name := String(cmd.get("stat", ""))
+            var delta_s := int(cmd.get("amount", 0))
+            for p in party:
+                if int(p["id"]) == shid_s:
+                    if st_name == "str": p["str"] = maxi(1, int(p["str"]) + delta_s)
+                    elif st_name == "def": p["def"] = maxi(1, int(p["def"]) + delta_s)
+                    elif st_name == "maxHp" or st_name == "sta":
+                        p["maxHp"] = maxi(1, int(p["maxHp"]) + delta_s)
+                        p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + delta_s)
+                        p["sta"] = int(p["maxHp"])
+                    elif st_name == "maxMp" or st_name == "int":
+                        p["maxMp"] = maxi(0, int(p["maxMp"]) + delta_s)
+                        p["mp"] = mini(int(p["maxMp"]), int(p["mp"]) + delta_s)
+                        p["int"] = int(p["maxMp"])
+                    elif st_name == "agi": p["agi"] = maxi(1, int(p["agi"]) + delta_s)
+                    elif st_name == "mojo": p["mojo"] = maxi(0, int(p.get("mojo", 0)) + delta_s)
+        elif op == "CHANGE_CLASS":
+            var chid_c := int(cmd.get("hero_id", 1))
+            var clid := int(cmd.get("class_id", 1))
+            for c in system_data.get("classes", []):
+                if int(c.get("id", -1)) == clid:
+                    for p in party:
+                        if int(p["id"]) == chid_c:
+                            p["class_id"] = clid
+                            p["class_name"] = String(c["name"])
+                    break
+        elif op == "REMOVE_EQUIP":
+            var rhid := int(cmd.get("hero_id", 1))
+            for p in party:
+                if int(p["id"]) == rhid:
+                    p["equip"] = {"head": 0, "body": 0, "rhand": 0, "lhand": 0, "acc1": 0, "acc2": 0}
         elif op == "REVIVE_ALL" or op == "INN_RESTORE" or op == "CURE_STATUS":
             for p in party:
                 p["hp"] = p["maxHp"]; p["mp"] = p["maxMp"]
@@ -4358,6 +5057,8 @@ func _pump_script() -> void:
             player_pos = Vector2i(int(cmd["x"]), int(cmd["y"]))
             walk_from = Vector2(player_pos)
             walk_progress = 1.0
+        elif op == "SHIFT_CAMERA":
+            cam_offset = Vector2(float(cmd.get("dx", 0)), float(cmd.get("dy", 0)))
         elif op == "RESET_CAMERA":
             cam_offset = Vector2.ZERO
         elif op == "SET_EVENT_DIR":
@@ -4467,6 +5168,14 @@ func _pump_script() -> void:
 
 func _advance_dialogue(idx: int) -> void:
     if dialogue_queue.is_empty(): return
+    var front: Dictionary = dialogue_queue[0]
+    if int(front.get("style", 0)) == 4 and not bool(front.get("is_title_card", false)) and not front.has("choices"):
+        if not bool(front.get("closing", false)):
+            front["closing"] = true
+            front["close_time"] = 0.0
+            _play_sfx(1, 10)
+            queue_redraw()
+        return
     var cur: Dictionary = dialogue_queue.pop_front()
     _play_sfx(1, 10)
     if cur.has("choices") and cur.has("frame"):
@@ -4527,18 +5236,31 @@ func _start_battle(mids: Array, bg_id: int, no_flee: bool) -> void:
         mnames.append(String(en["mon"]["name"]))
     battle_state = {
         "enemies": enemies, "bg_id": bg_id, "no_flee": no_flee,
-        "cmd_cursor": 0, "turn": 0, "fx": [],
+        "cmd_cursor": 0, "sub_menu": "", "sub_cursor": 0, "guarding": false,
+        "turn": 0, "fx": [],
         "victory": false, "log": ["%s block the way!" % ", ".join(mnames)]
     }
     screen_mode = "battle"
     _play_sfx(21, 10)
     queue_redraw()
 
-func _battle_action(kind: String) -> void:
+func _battle_action(kind: String, param_id: int = 0) -> void:
     if bool(battle_state.get("victory", false)) or kind == "done":
         last_battle_won = true
         screen_mode = "map"
         _pump_script()
+        queue_redraw()
+        return
+    if kind == "moves_menu":
+        battle_state["sub_menu"] = "moves"
+        battle_state["sub_cursor"] = 0
+        _play_sfx(1, 10)
+        queue_redraw()
+        return
+    if kind == "stuff_menu":
+        battle_state["sub_menu"] = "stuff"
+        battle_state["sub_cursor"] = 0
+        _play_sfx(1, 10)
         queue_redraw()
         return
     if kind == "flee":
@@ -4561,12 +5283,68 @@ func _battle_action(kind: String) -> void:
             break
     if tgt_idx < 0: return
     var target: Dictionary = enemies[tgt_idx]
-    var turn := int(battle_state.get("turn", 0)) + 1
-    battle_state["turn"] = turn
-    var fx_list: Array = battle_state.get("fx", [])
     var leader: Dictionary = party[0] if not party.is_empty() else _create_hero(1)
+    battle_state["guarding"] = false
+    battle_state["sub_menu"] = ""
+    var fx_list: Array = battle_state.get("fx", [])
+    var turn := int(battle_state.get("turn", 0))
 
-    if kind == "attack":
+    if kind == "cast_magic":
+        var mg := _get_magic_dict(param_id)
+        if mg.is_empty():
+            battle_state["log"] = ["No %s selected!" % _term("moves", "Move")]
+            _play_sfx(3, 10)
+            queue_redraw()
+            return
+        if int(leader["mp"]) < int(mg["mp_cost"]):
+            battle_state["log"] = ["Need %d MP for %s!" % [int(mg["mp_cost"]), String(mg["name"])]]
+            _play_sfx(3, 10)
+            queue_redraw()
+            return
+        leader["mp"] = int(leader["mp"]) - int(mg["mp_cost"])
+        turn += 1
+        battle_state["turn"] = turn
+        if String(mg.get("magic_mode", "")) == "heal" or int(mg.get("effect_type", 0)) == 8:
+            var heal_p := maxi(20, int(mg.get("power", 30)))
+            for p in party: p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + heal_p)
+            fx_list.append({"kind": "magic", "cell": 8, "tgt_idx": -1, "start": fx_clock, "dur": 0.44, "dmg": 0})
+            battle_state["log"] = ["%s casts %s! +%d HP!" % [String(leader["name"]), String(mg["name"]), heal_p]]
+            _play_sfx(10, 11)
+        else:
+            var bpwr := int(mg["power"]) if int(mg.get("power", 0)) > 0 else 22
+            var dmg_m := maxi(8, int(float(bpwr) * 1.15 + float(leader.get("int", 6)) * 1.1 - float(target["mon"].get("mdef", 0)) * 0.25))
+            target["hp"] = maxi(0, int(target["hp"]) - dmg_m)
+            target["hit_until"] = fx_clock + 0.32
+            var cells := [0, 3, 19, 29, 10]
+            fx_list.append({"kind": "magic", "cell": cells[turn % 5], "tgt_idx": tgt_idx, "start": fx_clock, "dur": 0.46, "dmg": dmg_m})
+            battle_state["log"] = ["%s casts %s! %d dmg!" % [String(leader["name"]), String(mg["name"]), dmg_m]]
+            _play_sfx(33, 10)
+    elif kind == "use_item":
+        var it := _get_item_dict(param_id)
+        if it.is_empty() or int(inventory.get(param_id, 0)) <= 0:
+            battle_state["log"] = ["No item available!"]
+            _play_sfx(3, 10)
+            queue_redraw()
+            return
+        if _get_item_slot_kind(it) == "consumable":
+            inventory[param_id] = int(inventory[param_id]) - 1
+        turn += 1
+        battle_state["turn"] = turn
+        var heal_i := maxi(20, absi(int(it.get("power", 25))))
+        for p in party: p["hp"] = mini(int(p["maxHp"]), int(p["hp"]) + heal_i)
+        fx_list.append({"kind": "magic", "cell": 8, "tgt_idx": -1, "start": fx_clock, "dur": 0.42, "dmg": 0})
+        battle_state["log"] = ["Used %s! Party +%d HP!" % [String(it["name"]), heal_i]]
+        _play_sfx(10, 11)
+    elif kind == "juke":
+        # Juke = Guard (halves incoming monster damage this turn)
+        turn += 1
+        battle_state["turn"] = turn
+        battle_state["guarding"] = true
+        battle_state["log"] = ["Party %ss (Guard)! Damage halved." % _term("juke", "Juke")]
+        _play_sfx(1, 8)
+    elif kind == "attack":
+        turn += 1
+        battle_state["turn"] = turn
         var total_dmg := 0
         for p in party:
             total_dmg += maxi(4, int(float(_get_hero_atk(p)) * 1.5 - float(target["mon"]["def"]) * 0.35 + randf() * 7.0))
@@ -4575,19 +5353,6 @@ func _battle_action(kind: String) -> void:
         fx_list.append({"kind": "slash", "cell": 8 + (turn % 3), "tgt_idx": tgt_idx, "start": fx_clock, "dur": 0.42, "dmg": total_dmg})
         battle_state["log"] = ["Party hits %s for %d!" % [target["mon"]["name"], total_dmg]]
         _play_sfx(25, 10)
-    elif kind == "juke":
-        var dmg_j := maxi(18, int(float(_get_hero_atk(leader)) * 2.3 + 18.0))
-        target["hp"] = maxi(0, int(target["hp"]) - dmg_j)
-        target["hit_until"] = fx_clock + 0.32
-        var cells := [0, 3, 19, 29, 10]
-        fx_list.append({"kind": "magic", "cell": cells[turn % 5], "tgt_idx": tgt_idx, "start": fx_clock, "dur": 0.46, "dmg": dmg_j})
-        battle_state["log"] = ["%s uses Juke! %d dmg!" % [String(leader["name"]), dmg_j]]
-        _play_sfx(33, 10)
-    elif kind == "heal":
-        for p in party: p["hp"] = p["maxHp"]
-        fx_list.append({"kind": "magic", "cell": 8, "tgt_idx": -1, "start": fx_clock, "dur": 0.42, "dmg": 0})
-        battle_state["log"] = ["Party HP restored!"]
-        _play_sfx(10, 11)
 
     var alive: Array = []
     for e in enemies:
@@ -4604,8 +5369,10 @@ func _battle_action(kind: String) -> void:
             if did > 0:
                 inventory[did] = int(inventory.get(did, 0)) + 1
         gold += tot_gold
-        for p in party: p["exp"] = int(p["exp"]) + tot_exp
-        battle_state["log"] = ["Victory! +%d EXP, +%d Change!" % [tot_exp, tot_gold]]
+        for p in party:
+            p["exp"] = int(p["exp"]) + tot_exp
+            _apply_hero_level_ups(p)
+        battle_state["log"] = ["Victory! +%d EXP, +%d %s!" % [tot_exp, tot_gold, _term("currency", "Change")]]
         _play_sfx(66, 10)
         queue_redraw()
         return
@@ -4614,6 +5381,8 @@ func _battle_action(kind: String) -> void:
     if not party.is_empty():
         var pt: Dictionary = party[randi() % party.size()]
         var mdmg := maxi(1, int(float(atk_e["mon"]["atk"]) * 0.6 - float(_get_hero_def(pt)) * 0.3 + randf() * 5.0))
+        if bool(battle_state.get("guarding", false)):
+            mdmg = maxi(1, mdmg / 2)
         pt["hp"] = maxi(1, int(pt["hp"]) - mdmg)
         battle_state["log"].append("%s strikes %s for %d!" % [String(atk_e["mon"]["name"]), String(pt["name"]), mdmg])
         while battle_state["log"].size() > 2:
@@ -4794,6 +5563,45 @@ func _draw_actor_item(it: Dictionary, cam_x: float, cam_y: float, alpha: float) 
 var _cur_draw_off: Vector2 = Vector2.ZERO
 var _cur_draw_scale: Vector2 = Vector2.ONE
 
+func _draw_nsk_warrior_title(f: Font, t_sec: float, show_hint: bool) -> void:
+    var te: Dictionary = system_data.get("title_edit", {})
+    var title_str := String(te.get("title_text", "- W A R R I O R -"))
+    draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color.BLACK)
+
+    # Fade in NSK title artwork (0..0.6s)
+    var bg_alpha := clampf(t_sec / 0.6, 0.0, 1.0)
+    var tt := _get_tex("backgrounds/background_00_custom_title.png")
+    if tt:
+        draw_texture_rect(tt, Rect2(12, 4, 288, 208), false, Color(1, 1, 1, bg_alpha))
+
+    # Slide "- W A R R I O R -" horizontally from Left & Right across NSK (place=0 Center, effect=5 L/R)
+    if bool(te.get("text_enabled", true)):
+        var raw_slide := clampf((t_sec - 0.55) / 0.9, 0.0, 1.0)
+        var ease := 1.0 - pow(1.0 - raw_slide, 3.0)
+        var txt_alpha := clampf((t_sec - 0.45) / 0.25, 0.0, 1.0)
+        var mid_idx := ceili(float(title_str.length()) / 2.0)
+        var left_str := title_str.substr(0, mid_idx)
+        var right_str := title_str.substr(mid_idx)
+        var full_w := f.get_string_size(title_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+        var left_w := f.get_string_size(left_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+        var final_left_x := roundf(float(PLAY_W) * 0.5 - full_w * 0.5)
+        var final_right_x := roundf(final_left_x + left_w)
+        var left_x := roundf(lerpf(-left_w - 24.0, final_left_x, ease))
+        var right_x := roundf(lerpf(float(PLAY_W) + 24.0, final_right_x, ease))
+        var ty := 112.0
+        for off in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1), Vector2(0, 2)]:
+            draw_string(f, Vector2(left_x, ty) + off, left_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0, 0, 0, txt_alpha))
+            draw_string(f, Vector2(right_x, ty) + off, right_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0, 0, 0, txt_alpha))
+        var gold_col := Color(0.97, 0.82, 0.28, txt_alpha)
+        draw_string(f, Vector2(left_x, ty), left_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, gold_col)
+        draw_string(f, Vector2(right_x, ty), right_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, gold_col)
+
+    if show_hint:
+        var hint_alpha := clampf((t_sec - 0.95) / 0.4, 0.0, 1.0)
+        draw_rect(Rect2(0, 184, PLAY_W, 32), Color(0, 0, 0, 0.72 * hint_alpha))
+        draw_string(f, Vector2(0, 195), "KEEN FINE Edition • molasses prod.", HORIZONTAL_ALIGNMENT_CENTER, float(PLAY_W), 9, Color(0.91, 0.93, 0.96, hint_alpha))
+        draw_string(f, Vector2(0, 209), "[ Press ENTER / Tap Start • F5 = Editor ]", HORIZONTAL_ALIGNMENT_CENTER, float(PLAY_W), 9, Color(0.33, 0.78, 0.94, hint_alpha))
+
 func _draw() -> void:
     draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color(0.05, 0.06, 0.08, 1.0))
 
@@ -4819,12 +5627,7 @@ func _draw() -> void:
     var f := ThemeDB.fallback_font
 
     if screen_mode == "title":
-        var tt := _get_tex("backgrounds/background_00_custom_title.png")
-        if tt: draw_texture_rect(tt, Rect2(12, 4, 288, 208), false)
-        _draw_ps1_box(28, 146, 256, 58, true, false)
-        draw_string(f, Vector2(90, 163), "- W A R R I O R -", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.78, 0.33))
-        draw_string(f, Vector2(54, 178), "KEEN FINE Edition • molasses prod.", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.91, 0.93, 0.96))
-        draw_string(f, Vector2(48, 194), "[ Press ENTER / Tap Start • F5 = Editor ]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        _draw_nsk_warrior_title(f, title_anim_time, true)
         draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
         return
 
@@ -4862,11 +5665,11 @@ func _draw() -> void:
         for i in range(draw_list.size()):
             var en: Dictionary = draw_list[i]
             var cx := slot_w * float(i) + slot_w * 0.5
-            var cy := 66.0
+            var cy := 62.0
             centers[enemies.find(en)] = Vector2(cx, cy)
             var mt := _get_tex("monsters/" + String(en["mon"]["sprite_file"]))
             if mt:
-                var sc := minf(1.0, minf((slot_w - 14.0) / maxf(1.0, mt.get_width()), 104.0 / maxf(1.0, mt.get_height())))
+                var sc := minf(1.0, minf((slot_w - 14.0) / maxf(1.0, mt.get_width()), 98.0 / maxf(1.0, mt.get_height())))
                 var mw := mt.get_width() * sc
                 var mh := mt.get_height() * sc
                 var hitting := float(en.get("hit_until", 0.0)) > fx_clock
@@ -4879,7 +5682,7 @@ func _draw() -> void:
             var bt := (fx_clock - float(fx["start"])) / maxf(0.1, float(fx["dur"]))
             if bt >= 0.0 and bt <= 1.0:
                 next_bfx.append(fx)
-                var pos: Vector2 = centers.get(int(fx["tgt_idx"]), Vector2(156, 70))
+                var pos: Vector2 = centers.get(int(fx["tgt_idx"]), Vector2(156, 66))
                 var sname := "effects/battle_slashes.png" if String(fx["kind"]) == "slash" else "effects/magic_patterns.png"
                 var stex := _get_tex(sname)
                 if stex:
@@ -4892,25 +5695,77 @@ func _draw() -> void:
 
         _draw_ps1_box(4, 130, 304, 82)
         var lead_en: Dictionary = draw_list[0]
-        draw_string(f, Vector2(12, 144), "%s (%d/%d)" % [String(lead_en["mon"]["name"]), int(lead_en["hp"]), int(lead_en["maxHp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+        draw_string(f, Vector2(10, 144), "%s (%d/%d)" % [String(lead_en["mon"]["name"]), int(lead_en["hp"]), int(lead_en["maxHp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
         if not party.is_empty():
-            draw_string(f, Vector2(198, 144), "%s HP:%d/%d" % [String(party[0]["name"]), int(party[0]["hp"]), int(party[0]["maxHp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.62, 0.91, 0.78))
+            draw_string(f, Vector2(166, 144), "%s HP:%d/%d MP:%d" % [String(party[0]["name"]), int(party[0]["hp"]), int(party[0]["maxHp"]), int(party[0]["mp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.62, 0.91, 0.78))
         var logs: Array = battle_state.get("log", [])
         for li in range(mini(2, logs.size())):
-            draw_string(f, Vector2(12, 159 + li * 12), String(logs[li]).substr(0, 44), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
-        var bbtns := [["Continue (Space)", "done"]] if bool(battle_state.get("victory", false)) else [["1.Fight", "attack"], ["2.Juke", "juke"], ["3.Heal", "heal"], ["4.Flee", "flee"]]
-        var bwidth := 286.0 if bool(battle_state.get("victory", false)) else 70.0
-        for bi in range(bbtns.size()):
-            var bx := 12.0 + float(bi) * 72.0
-            var sel := not bool(battle_state.get("victory", false)) and int(battle_state.get("cmd_cursor", 0)) == bi
-            draw_rect(Rect2(bx, 186, bwidth, 18), Color(0.20, 0.33, 0.55) if sel else Color(0.11, 0.16, 0.26))
-            draw_rect(Rect2(bx, 186, bwidth, 18), Color(0.94, 0.78, 0.33) if sel else Color(0.50, 0.58, 0.77), false, 1.0)
-            draw_string(f, Vector2(bx + 6, 198), String(bbtns[bi][0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+            draw_string(f, Vector2(10, 159 + li * 12), String(logs[li]).substr(0, 46), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+
+        var subm := String(battle_state.get("sub_menu", ""))
+        var bvic := bool(battle_state.get("victory", false))
+        if subm == "moves" and not bvic:
+            _draw_ps1_box(16, 106, 280, 102, true)
+            var hmp := int(party[0]["mp"]) if not party.is_empty() else 0
+            draw_string(f, Vector2(24, 121), "%s (MP:%d)" % [_term("moves", "Moves").to_upper(), hmp], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+            draw_string(f, Vector2(226, 121), "[Back (Esc)]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+            var mgs: Array = party[0].get("magics", []) if not party.is_empty() else []
+            if mgs.is_empty():
+                draw_string(f, Vector2(26, 146), "(No %s learned yet)" % _term("moves", "Moves"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.60, 0.64, 0.72))
+            else:
+                var sc_m := int(battle_state.get("sub_cursor", 0))
+                var start_m := maxi(0, mini(mgs.size() - 5, sc_m - 2))
+                for vi in range(mini(5, mgs.size() - start_m)):
+                    var idx_m := start_m + vi
+                    var mid_m := int(mgs[idx_m])
+                    var mg := _get_magic_dict(mid_m)
+                    var ry_m := 136.0 + float(vi) * 14.0
+                    var can_cast := not mg.is_empty() and hmp >= int(mg["mp_cost"])
+                    if idx_m == sc_m:
+                        draw_rect(Rect2(24, ry_m - 10, 264, 13), Color(0.33, 0.78, 0.94, 0.25))
+                    var col_m := Color(0.94, 0.78, 0.33) if idx_m == sc_m else (Color.WHITE if can_cast else Color(0.47, 0.51, 0.60))
+                    draw_string(f, Vector2(26, ry_m), "%s %s" % [("▶" if idx_m == sc_m else " "), String(mg.get("name", "#%d" % mid_m)).substr(0, 22)], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col_m)
+                    draw_string(f, Vector2(244, ry_m), "MP %d" % int(mg.get("mp_cost", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col_m)
+        elif subm == "stuff" and not bvic:
+            _draw_ps1_box(16, 106, 280, 102, true)
+            draw_string(f, Vector2(24, 121), "%s (Use Item)" % _term("stuff", "Stuff").to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+            draw_string(f, Vector2(226, 121), "[Back (Esc)]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+            var u_ids := _get_usable_inventory_ids()
+            if u_ids.is_empty():
+                draw_string(f, Vector2(26, 146), "(No usable %s)" % _term("stuff", "Stuff"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.60, 0.64, 0.72))
+            else:
+                var sc_u := int(battle_state.get("sub_cursor", 0))
+                var start_u := maxi(0, mini(u_ids.size() - 5, sc_u - 2))
+                for vi in range(mini(5, u_ids.size() - start_u)):
+                    var idx_u := start_u + vi
+                    var iid_u := int(u_ids[idx_u])
+                    var it_u := _get_item_dict(iid_u)
+                    var ry_u := 136.0 + float(vi) * 14.0
+                    if idx_u == sc_u:
+                        draw_rect(Rect2(24, ry_u - 10, 264, 13), Color(0.33, 0.78, 0.94, 0.25))
+                    var col_u := Color(0.94, 0.78, 0.33) if idx_u == sc_u else Color.WHITE
+                    draw_string(f, Vector2(26, ry_u), "%s %s" % [("▶" if idx_u == sc_u else " "), String(it_u.get("name", "#%d" % iid_u)).substr(0, 22)], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col_u)
+                    draw_string(f, Vector2(252, ry_u), "x%d" % int(inventory.get(iid_u, 0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col_u)
+        else:
+            var bbtns := [["Continue (Space)", "done"]] if bvic else [
+                ["1.%s" % _term("attack", "Attack").substr(0, 6), "attack"],
+                ["2.%s" % _term("moves", "Moves").substr(0, 6), "moves_menu"],
+                ["3.%s" % _term("juke", "Juke").substr(0, 6), "juke"],
+                ["4.%s" % _term("stuff", "Stuff").substr(0, 6), "stuff_menu"],
+                ["5.Flee", "flee"]
+            ]
+            var bwidth := 286.0 if bvic else 57.0
+            for bi in range(bbtns.size()):
+                var bx := 12.0 if bvic else (8.0 + float(bi) * 59.0)
+                var sel := not bvic and int(battle_state.get("cmd_cursor", 0)) == bi
+                draw_rect(Rect2(bx, 186, bwidth, 18), Color(0.20, 0.33, 0.55) if sel else Color(0.11, 0.16, 0.26))
+                draw_rect(Rect2(bx, 186, bwidth, 18), Color(0.94, 0.78, 0.33) if sel else Color(0.50, 0.58, 0.77), false, 1.0)
+                draw_string(f, Vector2(bx + 4, 198), String(bbtns[bi][0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color.WHITE)
     elif screen_mode == "menu":
         _draw_menu_overlay(f)
     elif screen_mode == "shop":
         _draw_ps1_box(14, 14, 284, 188, true)
-        draw_string(f, Vector2(24, 30), "SHOP (Change: %d)  Up/Down + Enter, Esc" % gold, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+        draw_string(f, Vector2(24, 30), "SHOP (%s: %d) Up/Down+Enter, Esc" % [_term("currency", "Change"), gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
         var ids: Array = shop_state.get("item_ids", [])
         for i in range(mini(7, ids.size())):
             var iid := int(ids[i])
@@ -4922,7 +5777,7 @@ func _draw() -> void:
     elif screen_mode == "save":
         _draw_ps1_box(26, 48, 260, 114, true)
         draw_string(f, Vector2(44, 74), "SAVE PROGRESS?", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.94, 0.78, 0.33))
-        draw_string(f, Vector2(44, 98), "Map %d (%d,%d) • Change: %d" % [current_map_id, player_pos.x, player_pos.y, gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+        draw_string(f, Vector2(44, 98), "Map %d (%d,%d) • %s: %d" % [current_map_id, player_pos.x, player_pos.y, _term("currency", "Change"), gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
         draw_string(f, Vector2(44, 128), "[Enter = Save, Esc = Cancel]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.CYAN)
     elif not dialogue_queue.is_empty():
         _draw_dialogue_overlay(f, cam_info)
@@ -4933,16 +5788,16 @@ func _draw() -> void:
     draw_rect(Rect2(hud_pos, Vector2(604, 432)), Color(0.08, 0.10, 0.15, 0.94))
     draw_rect(Rect2(hud_pos, Vector2(604, 432)), Color(0.24, 0.29, 0.40, 1.0), false, 1.5)
     if not current_map.is_empty():
-        draw_string(f, hud_pos + Vector2(14, 24), "MAP #%02d: %s   Pos (%d, %d)   Change: %d" % [current_map_id, String(current_map.get("name", "")), player_pos.x, player_pos.y, gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.GOLD)
+        draw_string(f, hud_pos + Vector2(14, 24), "MAP #%02d: %s   Pos (%d, %d)   %s: %d" % [current_map_id, String(current_map.get("name", "")), player_pos.x, player_pos.y, _term("currency", "Change"), gold], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.GOLD)
     var py := 54
     for p in party:
-        draw_string(f, hud_pos + Vector2(14, py), "%s (%s) Lv.%d   HP %d/%d   MP %d/%d   ATK %d DEF %d" % [String(p["name"]), String(p["class_name"]), int(p["level"]), int(p["hp"]), int(p["maxHp"]), int(p["mp"]), int(p["maxMp"]), _get_hero_atk(p), _get_hero_def(p)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+        draw_string(f, hud_pos + Vector2(14, py), "%s (%s) Lv.%d   %s %d/%d   %s %d/%d   ATK %d DEF %d" % [String(p["name"]), String(p["class_name"]), int(p["level"]), _term("hp", "HP"), int(p["hp"]), int(p["maxHp"]), _term("mp", "MP"), int(p["mp"]), int(p["maxMp"]), _get_hero_atk(p), _get_hero_def(p)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
         py += 20
     var inv_items: Array[String] = []
     for k in _get_positive_inventory():
         var it2 := _get_item_dict(int(k))
         inv_items.append("%s x%d" % [String(it2.get("name", "#%d" % int(k))), int(inventory[k])])
-    draw_string(f, hud_pos + Vector2(14, 160), "Stuff: %s" % (", ".join(inv_items.slice(0, 6)) if not inv_items.is_empty() else "Empty"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.75, 0.85, 0.98))
+    draw_string(f, hud_pos + Vector2(14, 160), "%s: %s" % [_term("stuff", "Stuff"), (", ".join(inv_items.slice(0, 6)) if not inv_items.is_empty() else "Empty")], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.75, 0.85, 0.98))
     var active_sw: Array[String] = []
     for sk in switches.keys():
         if bool(switches[sk]): active_sw.append(str(sk))
@@ -4954,15 +5809,21 @@ func _draw_menu_overlay(f: Font) -> void:
     _draw_ps1_box(6, 6, 300, 204)
     draw_line(Vector2(78, 10), Vector2(78, 206), Color(0.38, 0.43, 0.54), 1.0)
     var tab := String(menu_state.get("tab", "main"))
-    var tabs := [["stuff", "Stuff"], ["jukes", "Jukes"], ["equip", "Equip"], ["status", "Status"], ["system", "System"]]
+    var tabs := [
+        ["stuff", _term("stuff", "Stuff")],
+        ["moves", _term("moves", "Moves")],
+        ["equip", _term("equip", "Equip")],
+        ["status", "Status"],
+        ["system", "System"]
+    ]
     for i in range(tabs.size()):
         var ty := 14.0 + float(i) * 24.0
         var active := (tab == tabs[i][0]) or (tab == "main" and int(menu_state.get("main_cursor", 0)) == i)
         if active:
             draw_rect(Rect2(10, ty, 64, 19), Color(0.33, 0.78, 0.94, 0.22))
         var col := Color(0.94, 0.78, 0.33) if tab == tabs[i][0] else (Color(0.33, 0.78, 0.94) if active else Color.WHITE)
-        draw_string(f, Vector2(12, ty + 13), "%s %s" % [("▶" if active else " "), tabs[i][1]], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col)
-    draw_string(f, Vector2(12, 182), "Change:", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+        draw_string(f, Vector2(12, ty + 13), "%s %s" % [("▶" if active else " "), String(tabs[i][1]).substr(0, 7)], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col)
+    draw_string(f, Vector2(12, 182), "%s:" % _term("currency", "Change"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
     draw_string(f, Vector2(12, 194), str(gold), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
     var rx := 84.0
     if tab == "main":
@@ -4972,53 +5833,79 @@ func _draw_menu_overlay(f: Font) -> void:
             var py := 30.0 + float(i) * 42.0
             var ptex := _get_tex("sprites/" + String(hero_gfx_override.get(int(p["id"]), p["sprite_file"])))
             if ptex: _draw_char(ptex, 1, 2, Vector2(rx, py))
-            draw_string(f, Vector2(rx + 28, py + 11), "%s Lv.%d  %s" % [String(p["name"]), int(p["level"]), String(p["class_name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
-            draw_string(f, Vector2(rx + 28, py + 25), "HP %d/%d  MP %d/%d" % [int(p["hp"]), int(p["maxHp"]), int(p["mp"]), int(p["maxMp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+            draw_string(f, Vector2(rx + 28, py + 11), "%s %s.%d  %s" % [String(p["name"]), _term("level", "Lv").substr(0, 2), int(p["level"]), String(p["class_name"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33))
+            draw_string(f, Vector2(rx + 28, py + 25), "%s %d/%d  %s %d/%d" % [_term("hp", "HP"), int(p["hp"]), int(p["maxHp"]), _term("mp", "MP"), int(p["mp"]), int(p["maxMp"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
     elif tab == "stuff":
-        draw_string(f, Vector2(rx, 20), "STUFF (Enter Use)", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        draw_string(f, Vector2(rx, 20), "%s (Enter Use)" % _term("stuff", "Stuff").to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
         var ids := _get_positive_inventory()
         if ids.is_empty():
             draw_string(f, Vector2(rx, 40), "(Empty)", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.64, 0.72))
         else:
             var sc := int(menu_state.get("sub_cursor", 0))
-            for i in range(mini(8, ids.size())):
+            var start_s := maxi(0, mini(ids.size() - 8, sc - 4))
+            for vi in range(mini(8, ids.size() - start_s)):
+                var i := start_s + vi
                 var iid := int(ids[i])
                 var it := _get_item_dict(iid)
-                var ry := 34.0 + float(i) * 18.0
-                draw_string(f, Vector2(rx, ry), "%s %s x%d" % [("▶" if i == sc else " "), String(it.get("name", "#%d" % iid)).substr(0, 18), int(inventory[iid])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if i == sc else Color.WHITE)
-    elif tab == "jukes":
+                var ry := 34.0 + float(vi) * 18.0
+                if i == sc:
+                    draw_rect(Rect2(rx, ry - 10, 214, 15), Color(0.94, 0.78, 0.33, 0.2))
+                draw_string(f, Vector2(rx, ry), "%s %s" % [("▶" if i == sc else " "), String(it.get("name", "#%d" % iid)).substr(0, 18)], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if i == sc else Color.WHITE)
+                draw_string(f, Vector2(268, ry), "x%d" % int(inventory[iid]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if i == sc else Color.WHITE)
+    elif tab == "moves":
         var h: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))] if not party.is_empty() else {}
-        draw_string(f, Vector2(rx, 20), "JUKES: < %s >" % String(h.get("name", "Hero")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        draw_string(f, Vector2(rx, 20), "%s: < %s >" % [_term("moves", "Moves").to_upper(), String(h.get("name", "Hero"))], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
         var mgs: Array = h.get("magics", [])
         if mgs.is_empty():
-            draw_string(f, Vector2(rx, 40), "(None learned)", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.64, 0.72))
+            draw_string(f, Vector2(rx, 40), "(No %s learned yet)" % _term("moves", "Moves"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.64, 0.72))
         else:
             var sc2 := int(menu_state.get("sub_cursor", 0))
-            for i in range(mini(8, mgs.size())):
-                draw_string(f, Vector2(rx, 36.0 + float(i) * 18.0), "%s Juke #%d" % [("▶" if i == sc2 else " "), int(mgs[i])], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if i == sc2 else Color.WHITE)
+            var start_m := maxi(0, mini(mgs.size() - 8, sc2 - 4))
+            for vi in range(mini(8, mgs.size() - start_m)):
+                var i := start_m + vi
+                var mid_m := int(mgs[i])
+                var mg := _get_magic_dict(mid_m)
+                var ry_m := 36.0 + float(vi) * 18.0
+                if i == sc2:
+                    draw_rect(Rect2(rx, ry_m - 10, 214, 15), Color(0.94, 0.78, 0.33, 0.2))
+                var col_m := Color(0.94, 0.78, 0.33) if i == sc2 else Color.WHITE
+                draw_string(f, Vector2(rx, ry_m), "%s %s" % [("▶" if i == sc2 else " "), String(mg.get("name", "#%d" % mid_m)).substr(0, 18)], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col_m)
+                draw_string(f, Vector2(258, ry_m), "%s %d" % [_term("mp", "MP"), int(mg.get("mp_cost", 0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col_m)
     elif tab == "equip":
         var h2: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))] if not party.is_empty() else {}
-        draw_string(f, Vector2(rx, 20), "EQUIP: < %s >" % String(h2.get("name", "Hero")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
-        var slots := ["weapon", "armor", "shield", "head", "acc"]
+        draw_string(f, Vector2(rx, 20), "%s: < %s >" % [_term("equip", "Equip").to_upper(), String(h2.get("name", "Hero"))], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
+        var slots := [["head", "HD"], ["body", "BD"], ["rhand", "RH"], ["lhand", "LH"], ["acc1", "A1"], ["acc2", "A2"]]
         for i in range(slots.size()):
-            var eq_id := int(h2.get("equip", {}).get(slots[i], 0))
+            var eq_id := int(h2.get("equip", {}).get(slots[i][0], 0))
             var eq_it := _get_item_dict(eq_id) if eq_id > 0 else {}
-            draw_string(f, Vector2(rx, 34.0 + float(i) * 13.0), "%s: %s" % [slots[i].substr(0, 3).to_upper(), String(eq_it.get("name", "None"))], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.65, 0.70, 0.78))
+            var sx := rx if (i % 2 == 0) else (rx + 108.0)
+            var sy := 34.0 + float(i / 2) * 13.0
+            draw_string(f, Vector2(sx, sy), "%s:%s" % [slots[i][1], String(eq_it.get("name", _term("none", "None"))).substr(0, 10)], HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.65, 0.70, 0.78))
         var gids := _get_equip_gear_ids()
-        var sc3 := int(menu_state.get("sub_cursor", 0))
-        for j in range(mini(4, gids.size())):
-            var git := _get_item_dict(int(gids[j]))
-            draw_string(f, Vector2(rx, 114.0 + float(j) * 16.0), "%s Equip %s" % [("▶" if j == sc3 else " "), String(git.get("name", ""))], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.94, 0.78, 0.33) if j == sc3 else Color.WHITE)
+        if gids.is_empty():
+            draw_string(f, Vector2(rx, 92), "(No gear in %s)" % _term("stuff", "Stuff"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.64, 0.72))
+        else:
+            var sc3 := int(menu_state.get("sub_cursor", 0))
+            var start_e := maxi(0, mini(gids.size() - 5, sc3 - 2))
+            for vj in range(mini(5, gids.size() - start_e)):
+                var j := start_e + vj
+                var git := _get_item_dict(int(gids[j]))
+                var allowed := _can_hero_equip(h2, git)
+                var ry_e := 88.0 + float(vj) * 17.0
+                if j == sc3:
+                    draw_rect(Rect2(rx, ry_e - 10, 214, 14), Color(0.94, 0.78, 0.33, 0.2))
+                var col_e := Color(0.94, 0.78, 0.33) if j == sc3 else (Color.WHITE if allowed else Color(0.45, 0.48, 0.57))
+                draw_string(f, Vector2(rx, ry_e), "%s %s%s" % [("▶" if j == sc3 else " "), String(git.get("name", "")).substr(0, 18), ("" if allowed else " (X)")], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col_e)
     elif tab == "status":
         var h3: Dictionary = party[clampi(int(menu_state.get("hero_idx", 0)), 0, maxi(0, party.size() - 1))] if not party.is_empty() else {}
         draw_string(f, Vector2(rx, 20), "STATUS: < %s >" % String(h3.get("name", "Hero")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.33, 0.78, 0.94))
         if not h3.is_empty():
             var slines := [
-                "%s Lv.%d  EXP:%d" % [String(h3["class_name"]), int(h3["level"]), int(h3["exp"])],
-                "HP: %d/%d  MP: %d/%d" % [int(h3["hp"]), int(h3["maxHp"]), int(h3["mp"]), int(h3["maxMp"])],
-                "ATK: %d  DEF: %d" % [_get_hero_atk(h3), _get_hero_def(h3)],
-                "STR:%d DEF:%d STA:%d" % [int(h3["str"]), int(h3["def"]), int(h3.get("sta", 10))],
-                "INT:%d AGI:%d MOJO:%d" % [int(h3.get("int", 10)), int(h3["agi"]), int(h3.get("mojo", 10))],
+                "%s  %s.%d  EXP:%d" % [String(h3["class_name"]), _term("level", "Lv").substr(0, 2), int(h3["level"]), int(h3["exp"])],
+                "%s: %d/%d  %s: %d/%d" % [_term("hp", "HP"), int(h3["hp"]), int(h3["maxHp"]), _term("mp", "MP"), int(h3["mp"]), int(h3["maxMp"])],
+                "%s: %d  %s: %d" % [_term("attack", "ATK"), _get_hero_atk(h3), _term("def", "DEF"), _get_hero_def(h3)],
+                "%s:%d %s:%d %s:%d" % [_term("str", "STR"), int(h3["str"]), _term("def", "DEF"), int(h3["def"]), _term("sta", "STA"), int(h3.get("sta", 10))],
+                "%s:%d %s:%d %s:%d" % [_term("int", "INT"), int(h3.get("int", 10)), _term("agi", "AGI"), int(h3["agi"]), _term("mojo", "Mojo"), int(h3.get("mojo", 10))],
             ]
             for i in range(slines.size()):
                 draw_string(f, Vector2(rx, 40.0 + float(i) * 18.0), slines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
@@ -5035,9 +5922,7 @@ func _draw_menu_overlay(f: Font) -> void:
 func _draw_dialogue_overlay(f: Font, cam_info: Vector2) -> void:
     var cur: Dictionary = dialogue_queue[0]
     if bool(cur.get("is_title_card", false)):
-        draw_rect(Rect2(0, 0, PLAY_W, PLAY_H), Color.BLACK)
-        var tt2 := _get_tex("backgrounds/background_00_custom_title.png")
-        if tt2: draw_texture_rect(tt2, Rect2(12, 4, 288, 208), false)
+        _draw_nsk_warrior_title(f, float(cur.get("anim_time", 0.0)), false)
         _draw_more_arrow(294, 202)
         return
     if cur.has("choices"):
@@ -5057,7 +5942,7 @@ func _draw_dialogue_overlay(f: Font, cam_info: Vector2) -> void:
         for i in range(lines.size()):
             var ly := so + float(i) * 16.0
             if ly > -10.0 and ly < 226.0:
-                draw_string(f, Vector2(28, ly), String(lines[i]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
+                draw_string(f, Vector2(0, ly), String(lines[i]), HORIZONTAL_ALIGNMENT_CENTER, float(PLAY_W), 9, Color.WHITE)
         if so + float(lines.size()) * 16.0 < 10.0:
             _advance_dialogue(0)
         return
@@ -5078,10 +5963,19 @@ func _draw_dialogue_overlay(f: Font, cam_info: Vector2) -> void:
         _draw_more_arrow(bbx + bw - 10.0, bby + bbh - 8.0)
         return
     if style == 4:
-        _draw_ps1_box(16, 68, 280, 76, false, true)
+        # Message 2: Borderless, centered horizontally & vertically, fades in & out
+        var shown_t := float(cur.get("shown_time", 0.0))
+        var fade_in := clampf(shown_t / 0.28, 0.0, 1.0)
+        var fade_out := clampf(1.0 - float(cur.get("close_time", 0.0)) / 0.24, 0.0, 1.0) if bool(cur.get("closing", false)) else 1.0
+        var alpha := fade_in * fade_out
+        var line_h := 15.0
+        var start_y := roundf((float(PLAY_H) - float(visible_lines.size()) * line_h) * 0.5 + 11.0)
         for i in range(visible_lines.size()):
-            draw_string(f, Vector2(26, 88.0 + float(i) * 14.0), String(visible_lines[i]).substr(0, 42), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
-        _draw_more_arrow(284, 134)
+            var txt := String(visible_lines[i]).strip_edges().substr(0, 44)
+            var ly := start_y + float(i) * line_h
+            draw_string(f, Vector2(1.0, ly + 1.0), txt, HORIZONTAL_ALIGNMENT_CENTER, float(PLAY_W), 10, Color(0, 0, 0, alpha))
+            draw_string(f, Vector2(-1.0, ly + 1.0), txt, HORIZONTAL_ALIGNMENT_CENTER, float(PLAY_W), 10, Color(0, 0, 0, alpha))
+            draw_string(f, Vector2(0.0, ly), txt, HORIZONTAL_ALIGNMENT_CENTER, float(PLAY_W), 10, Color(0.96, 0.96, 1.0, alpha))
         return
     _draw_ps1_box(6, 136, 300, 74)
     for i in range(visible_lines.size()):
@@ -5258,12 +6152,15 @@ func _build_ui() -> void:
     row_props.add_child(opt_spr_type)
     spin_spr_id = SpinBox.new(); spin_spr_id.max_value = 255; row_props.add_child(spin_spr_id)
     opt_trig = OptionButton.new()
-    opt_trig.add_item("Auto/Called (0x78)", 0x78)
-    opt_trig.add_item("Action Key (0x79)", 0x79)
-    opt_trig.add_item("Touch/Bump (0x7A)", 0x7A)
-    opt_trig.add_item("Step Floor (0x7C)", 0x7C)
+    opt_trig.add_item("Do Not Start (0x78)", 0x78)
+    opt_trig.add_item("Touch (0x79)", 0x79)
+    opt_trig.add_item("Check (0x7A)", 0x7A)
+    opt_trig.add_item("Use Item (0x7C)", 0x7C)
     row_props.add_child(opt_trig)
-    var btn_apply_props := Button.new(); btn_apply_props.text = "Apply Props"; btn_apply_props.pressed.connect(_apply_page_props); row_props.add_child(btn_apply_props)
+    chk_fixed_facing = CheckBox.new()
+    chk_fixed_facing.text = "Fixed Face"
+    row_props.add_child(chk_fixed_facing)
+    var btn_apply_props := Button.new(); btn_apply_props.text = "Apply"; btn_apply_props.pressed.connect(_apply_page_props); row_props.add_child(btn_apply_props)
 
     var lbl_c := Label.new(); lbl_c.text = "Conditions:"; ev_box.add_child(lbl_c)
     cond_list = ItemList.new(); cond_list.custom_minimum_size = Vector2(0, 68); ev_box.add_child(cond_list)
@@ -5293,9 +6190,10 @@ func _build_ui() -> void:
     for opname in [
         "MESSAGE", "DISPLAY_TITLE", "CHOICE_YES_NO", "CHOICE", "CHOICE_KEY",
         "RAND_BRANCH_2", "RAND_BRANCH_3", "SET_SWITCH", "CLEAR_SWITCH", "TELEPORT",
-        "CALL_EVENT", "EXIT_EVENT", "GIVE_ITEM", "TAKE_ITEM", "CHANGE_GOLD",
+        "CALL_EVENT", "EXIT_EVENT", "GIVE_ITEM", "TAKE_ITEM", "CHANGE_GOLD", "GIVE_EXP",
+        "LEARN_MAGIC", "CHANGE_STAT", "CHANGE_CLASS", "REMOVE_EQUIP",
         "SHOW_HERO", "HIDE_HERO", "TOGGLE_HERO", "SHOW_PORTRAIT", "SET_HERO_FACING",
-        "STEP_HERO", "MOVE_PARTY_TO", "RESET_CAMERA", "SET_EVENT_DIR", "TURN_LEFT", "TURN_RIGHT",
+        "STEP_HERO", "MOVE_PARTY_TO", "SHIFT_CAMERA", "RESET_CAMERA", "SET_EVENT_DIR", "TURN_LEFT", "TURN_RIGHT",
         "HIDE_EVENT", "SHOW_EVENT", "FLASH_EVENT", "MOVE_SELF", "MOVE_EVENT_TO",
         "SET_SCREEN_TINT", "FADE_SCREEN_TINT", "FADE_OUT", "RESTORE_SCREEN",
         "SCREEN_EFFECT", "SCREEN_SHAKE", "SCREEN_FLASH", "WAIT",
@@ -5305,9 +6203,9 @@ func _build_ui() -> void:
     ]:
         opt_cmd_op.add_item(opname)
     row_ce.add_child(opt_cmd_op)
-    spin_arg1 = SpinBox.new(); spin_arg1.max_value = 9999; spin_arg1.prefix = "A1:"; row_ce.add_child(spin_arg1)
-    spin_arg2 = SpinBox.new(); spin_arg2.max_value = 9999; spin_arg2.prefix = "A2:"; row_ce.add_child(spin_arg2)
-    spin_arg3 = SpinBox.new(); spin_arg3.max_value = 9999; spin_arg3.prefix = "A3:"; row_ce.add_child(spin_arg3)
+    spin_arg1 = SpinBox.new(); spin_arg1.min_value = -9999; spin_arg1.max_value = 9999; spin_arg1.prefix = "A1:"; row_ce.add_child(spin_arg1)
+    spin_arg2 = SpinBox.new(); spin_arg2.min_value = -9999; spin_arg2.max_value = 9999; spin_arg2.prefix = "A2:"; row_ce.add_child(spin_arg2)
+    spin_arg3 = SpinBox.new(); spin_arg3.min_value = -9999; spin_arg3.max_value = 9999; spin_arg3.prefix = "A3:"; row_ce.add_child(spin_arg3)
 
     txt_cmd_msg = TextEdit.new(); txt_cmd_msg.custom_minimum_size = Vector2(0, 62); ev_box.add_child(txt_cmd_msg)
 
@@ -5547,7 +6445,7 @@ func _add_page() -> void:
     var pages := _get_active_edit_pages()
     pages.append({
         "page_index": pages.size(), "gfx_byte": 0x80, "sprite_type": "none", "sprite_id": 0, "sprite_file": null,
-        "move_byte": 0, "trigger_byte": 0x79, "extra_byte": 0, "cond_header": 0, "conditions": [],
+        "move_byte": 0, "fixed_facing": false, "trigger_byte": 0x7A, "extra_byte": 0, "cond_header": 0, "conditions": [],
         "commands": [{"offset": 0, "op": "MESSAGE", "opcode": 16, "style": 0, "lines": ["New event dialogue."], "text": "New event dialogue."}],
         "dialogues": ["New event dialogue."], "bytecode_hex": ""
     })
@@ -5567,7 +6465,7 @@ func _add_new_event() -> void:
     for ev in evs: max_id = maxi(max_id, int(ev["event_id"]))
     var new_ev := {
         "event_id": max_id + 1, "x": edit_cam.x + 12, "y": edit_cam.y + 8, "is_clone": false, "flags": 0,
-        "pages": [{"page_index": 0, "gfx_byte": 0x81, "sprite_type": "builtin_char", "sprite_id": 1, "sprite_file": "char_builtin_01.png", "move_byte": 0, "trigger_byte": 0x79, "extra_byte": 0, "cond_header": 0, "conditions": [], "commands": [], "dialogues": [], "bytecode_hex": ""}]
+        "pages": [{"page_index": 0, "gfx_byte": 0x81, "sprite_type": "builtin_char", "sprite_id": 1, "sprite_file": "char_builtin_01.png", "move_byte": 0, "fixed_facing": false, "trigger_byte": 0x7A, "extra_byte": 0, "cond_header": 0, "conditions": [], "commands": [], "dialogues": [], "bytecode_hex": ""}]
     }
     evs.append(new_ev)
     _refresh_editor_for_map()
@@ -5593,8 +6491,10 @@ func _populate_page_fields() -> void:
     for i in range(opt_spr_type.item_count):
         if opt_spr_type.get_item_text(i) == st: opt_spr_type.select(i)
     spin_spr_id.value = int(pg.get("sprite_id", 0))
-    var tb := int(pg.get("trigger_byte", 0x79)) & 7
-    opt_trig.select(1 if tb == 1 else (2 if tb == 2 else (3 if tb == 4 else 0)))
+    var tb := int(pg.get("trigger_byte", 0x78)) & 7
+    opt_trig.select(1 if tb == 1 else (2 if tb == 2 else (3 if (tb == 3 or tb == 4) else 0)))
+    if chk_fixed_facing:
+        chk_fixed_facing.button_pressed = bool(pg.get("fixed_facing", false)) or ((int(pg.get("move_byte", 0)) & 0x80) != 0)
 
     for c in pg.get("conditions", []):
         cond_list.add_item(String(c.get("desc", c.get("type", "cond"))))
@@ -5628,6 +6528,10 @@ func _apply_page_props() -> void:
     elif st == "map_object": pg["sprite_file"] = "obj_%02X.png" % clampi(sid, 0, 126)
     else: pg["sprite_file"] = null
     pg["trigger_byte"] = opt_trig.get_selected_id()
+    var ff := chk_fixed_facing.button_pressed if chk_fixed_facing else false
+    pg["fixed_facing"] = ff
+    var mb := int(pg.get("move_byte", 0))
+    pg["move_byte"] = (mb | 0x80) if ff else (mb & 0x7F)
     _populate_pages_list()
     queue_redraw()
 
@@ -5663,9 +6567,15 @@ func _on_cmd_selected(idx: int) -> void:
     var op := String(cm.get("op", "MESSAGE"))
     for i in range(opt_cmd_op.item_count):
         if opt_cmd_op.get_item_text(i) == op: opt_cmd_op.select(i)
+    if op == "CHANGE_STAT":
+        txt_cmd_msg.text = String(cm.get("stat", "str"))
+        spin_arg1.value = int(cm.get("hero_id", 1))
+        spin_arg2.value = int(cm.get("amount", 0))
+        spin_arg3.value = 0
+        return
     txt_cmd_msg.text = String(cm.get("text", ""))
-    spin_arg1.value = int(cm.get("switch_id", cm.get("map_id", cm.get("event_id", cm.get("item_id", cm.get("amount", cm.get("frames", cm.get("bgm_id", cm.get("sfx_id", cm.get("r", 0))))))))))
-    spin_arg2.value = int(cm.get("x", cm.get("page_num", cm.get("dir", cm.get("g", cm.get("value", 0))))))
+    spin_arg1.value = int(cm.get("switch_id", cm.get("map_id", cm.get("event_id", cm.get("item_id", cm.get("hero_id", cm.get("amount", cm.get("frames", cm.get("bgm_id", cm.get("sfx_id", cm.get("r", cm.get("dx", cm.get("arg", 0)))))))))))))
+    spin_arg2.value = int(cm.get("x", cm.get("page_num", cm.get("class_id", cm.get("magic_id", cm.get("dir", cm.get("g", cm.get("dy", cm.get("value", 0)))))))))
     spin_arg3.value = int(cm.get("y", cm.get("steps", cm.get("b", 0))))
 
 func _move_cmd(delta: int) -> void:
@@ -5720,7 +6630,15 @@ func _apply_cmd_edit() -> void:
     elif op == "TELEPORT": nc["map_id"] = a1; nc["x"] = a2; nc["y"] = a3; nc["dir"] = 2
     elif op == "CALL_EVENT": nc["event_id"] = a1; nc["page_num"] = maxi(1, a2)
     elif op == "GIVE_ITEM" or op == "TAKE_ITEM": nc["item_id"] = a1
-    elif op == "CHANGE_GOLD": nc["amount"] = a1
+    elif op == "CHANGE_GOLD" or op == "GIVE_EXP": nc["amount"] = a1
+    elif op == "LEARN_MAGIC": nc["hero_id"] = maxi(1, a1); nc["magic_id"] = maxi(1, a2)
+    elif op == "CHANGE_STAT":
+        nc["hero_id"] = maxi(1, a1); nc["amount"] = a2
+        var sn := txt_cmd_msg.text.strip_edges()
+        nc["stat"] = sn if sn != "" else "str"
+    elif op == "CHANGE_CLASS": nc["hero_id"] = maxi(1, a1); nc["class_id"] = maxi(1, a2)
+    elif op == "REMOVE_EQUIP": nc["hero_id"] = maxi(1, a1)
+    elif op == "SHIFT_CAMERA": nc["dx"] = a1; nc["dy"] = a2
     elif op == "SHOW_PORTRAIT": nc["arg"] = a1
     elif op == "STEP_HERO" or op == "MOVE_SELF": nc["dir"] = a2 % 4; nc["steps"] = maxi(1, a3)
     elif op == "SET_HERO_FACING": nc["facing"] = a1 % 4
