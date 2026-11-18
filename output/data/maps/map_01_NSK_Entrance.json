@@ -10167,6 +10167,7 @@
               "opcode": 84,
               "gfx_byte": 126,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 126,
               "sprite_file": "obj_7E.png"
@@ -10195,6 +10196,7 @@
               "opcode": 84,
               "gfx_byte": 124,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 124,
               "sprite_file": "obj_7C.png"
@@ -10223,8 +10225,9 @@
             },
             {
               "offset": 67,
-              "op": "PLAY_ME",
+              "op": "SET_BGM_VOLUME",
               "opcode": 19,
+              "level": 4,
               "track_id": 4
             },
             {
@@ -10309,6 +10312,7 @@
               "opcode": 84,
               "gfx_byte": 126,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 126,
               "sprite_file": "obj_7E.png"
@@ -10337,6 +10341,7 @@
               "opcode": 84,
               "gfx_byte": 124,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 124,
               "sprite_file": "obj_7C.png"
@@ -10436,6 +10441,7 @@
               "opcode": 84,
               "gfx_byte": 126,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 126,
               "sprite_file": "obj_7E.png"
@@ -10464,6 +10470,7 @@
               "opcode": 84,
               "gfx_byte": 124,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 124,
               "sprite_file": "obj_7C.png"
@@ -10804,7 +10811,7 @@
           "gfx_byte": 50,
           "sprite_type": "map_object",
           "sprite_id": 50,
-          "sprite_file": "obj_32.png",
+          "sprite_file": "obj_32_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 1,
@@ -10936,8 +10943,9 @@
             },
             {
               "offset": 5,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 13,
               "arg": 13
             }
           ],
@@ -10978,8 +10986,9 @@
           "commands": [
             {
               "offset": 0,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 14,
               "arg": 14
             },
             {
@@ -10990,8 +10999,9 @@
             },
             {
               "offset": 4,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 10,
               "arg": 10
             },
             {
@@ -11330,7 +11340,7 @@
           "gfx_byte": 11,
           "sprite_type": "map_object",
           "sprite_id": 11,
-          "sprite_file": "obj_0B.png",
+          "sprite_file": "obj_0B_p3.png",
           "char_pal": 3,
           "initial_facing": 0,
           "move_type": 0,
@@ -11420,9 +11430,10 @@
               "opcode": 84,
               "gfx_byte": 12,
               "facing": 3,
+              "pal": 3,
               "sprite_type": "map_object",
               "sprite_id": 12,
-              "sprite_file": "obj_0C.png"
+              "sprite_file": "obj_0C_p3.png"
             },
             {
               "offset": 176,
@@ -11473,9 +11484,10 @@
               "opcode": 84,
               "gfx_byte": 12,
               "facing": 3,
+              "pal": 3,
               "sprite_type": "map_object",
               "sprite_id": 12,
-              "sprite_file": "obj_0C.png"
+              "sprite_file": "obj_0C_p3.png"
             },
             {
               "offset": 209,
@@ -11511,9 +11523,10 @@
               "opcode": 84,
               "gfx_byte": 12,
               "facing": 3,
+              "pal": 3,
               "sprite_type": "map_object",
               "sprite_id": 12,
-              "sprite_file": "obj_0C.png"
+              "sprite_file": "obj_0C_p3.png"
             },
             {
               "offset": 222,
@@ -11549,9 +11562,10 @@
               "opcode": 84,
               "gfx_byte": 12,
               "facing": 3,
+              "pal": 3,
               "sprite_type": "map_object",
               "sprite_id": 12,
-              "sprite_file": "obj_0C.png"
+              "sprite_file": "obj_0C_p3.png"
             },
             {
               "offset": 235,

@@ -2996,6 +2996,7 @@
               "opcode": 84,
               "gfx_byte": 128,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "none",
               "sprite_id": 0,
               "sprite_file": null
@@ -3070,14 +3071,17 @@
           "commands": [
             {
               "offset": 0,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 1,
               "arg": 1
             },
             {
               "offset": 2,
-              "op": "SET_BGM_TEMPO_REVERB",
+              "op": "SET_BGM_REVERB",
               "opcode": 21,
+              "reverb_type": 4,
+              "reverb_depth": 1,
               "tempo": 4,
               "reverb": 1
             },

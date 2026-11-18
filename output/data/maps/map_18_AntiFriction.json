@@ -18267,8 +18267,9 @@
             },
             {
               "offset": 2,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 8,
               "arg": 8
             },
             {
@@ -18279,8 +18280,9 @@
             },
             {
               "offset": 6,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 6,
               "arg": 6
             },
             {
@@ -18291,8 +18293,9 @@
             },
             {
               "offset": 10,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 4,
               "arg": 4
             },
             {
@@ -18303,8 +18306,9 @@
             },
             {
               "offset": 14,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 2,
               "arg": 2
             },
             {
@@ -18315,8 +18319,9 @@
             },
             {
               "offset": 18,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 0,
               "arg": 0
             },
             {
@@ -18333,8 +18338,9 @@
             },
             {
               "offset": 67,
-              "op": "PLAY_ME",
+              "op": "SET_BGM_VOLUME",
               "opcode": 19,
+              "level": 4,
               "track_id": 4
             },
             {
@@ -19154,7 +19160,7 @@
           "gfx_byte": 99,
           "sprite_type": "map_object",
           "sprite_id": 99,
-          "sprite_file": "obj_63.png",
+          "sprite_file": "obj_63_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -19189,7 +19195,7 @@
           "gfx_byte": 99,
           "sprite_type": "map_object",
           "sprite_id": 99,
-          "sprite_file": "obj_63.png",
+          "sprite_file": "obj_63_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -19254,8 +19260,9 @@
             },
             {
               "offset": 2,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 12,
               "arg": 12
             },
             {
@@ -19272,6 +19279,7 @@
               "opcode": 84,
               "gfx_byte": 128,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "none",
               "sprite_id": 0,
               "sprite_file": null
@@ -19410,6 +19418,7 @@
               "opcode": 84,
               "gfx_byte": 201,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "custom_char",
               "sprite_id": 73,
               "sprite_file": "char_custom_49_Jim.png"

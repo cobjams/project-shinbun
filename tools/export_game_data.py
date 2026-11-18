@@ -106,7 +106,11 @@ def resolve_sprite_byte(b2: int, spr_manifest: dict, pal_var: int = 0) -> tuple[
         if vfiles and 0 <= (pal_var & 3) < len(vfiles):
             return "builtin_char", cid, vfiles[pal_var & 3]
         return "builtin_char", cid, binfo.get("file")
-    return "map_object", b2, spr_manifest["map_objects"].get(str(b2), {}).get("file")
+    oinfo = spr_manifest["map_objects"].get(str(b2), {})
+    vfiles = oinfo.get("variant_files")
+    if vfiles and 0 <= (pal_var & 3) < len(vfiles):
+        return "map_object", b2, vfiles[pal_var & 3]
+    return "map_object", b2, oinfo.get("file")
 
 
 def disassemble_bytecode(
@@ -296,11 +300,11 @@ def disassemble_bytecode(
         elif op == 0x12 and len(args) >= 1:
             cmds.append({"offset": start, "op": "SFX_TRIGGER", "opcode": 0x12, "sfx_id": args[0]})
         elif op == 0x13 and len(args) >= 1:
-            cmds.append({"offset": start, "op": "PLAY_ME", "opcode": 0x13, "track_id": args[0]})
+            cmds.append({"offset": start, "op": "SET_BGM_VOLUME", "opcode": 0x13, "level": args[0], "track_id": args[0]})
         elif op == 0x14 and len(args) >= 1:
-            cmds.append({"offset": start, "op": "SET_BGM_FADE", "opcode": 0x14, "arg": args[0]})
+            cmds.append({"offset": start, "op": "SET_BGM_TEMPO", "opcode": 0x14, "tempo_idx": args[0], "arg": args[0]})
         elif op == 0x15 and len(args) >= 2:
-            cmds.append({"offset": start, "op": "SET_BGM_TEMPO_REVERB", "opcode": 0x15, "tempo": args[0], "reverb": args[1]})
+            cmds.append({"offset": start, "op": "SET_BGM_REVERB", "opcode": 0x15, "reverb_type": args[0], "reverb_depth": args[1], "tempo": args[0], "reverb": args[1]})
         elif op == 0x16 and len(args) >= 2:
             cmds.append({"offset": start, "op": "PLAY_SFX", "opcode": 0x16, "sfx_id": args[0], "param": args[1]})
         elif op in (0x18, 0x19) and len(args) >= 1:
@@ -432,13 +436,15 @@ def disassemble_bytecode(
         elif op == 0x53:
             cmds.append({"offset": start, "op": "TURN_LEFT", "opcode": 0x53})
         elif op == 0x54 and len(args) >= 2:
-            stype, sid, sfile = resolve_sprite_byte(args[0], spr_manifest)
+            pal_var = (args[1] & 3) if args[0] < 0x80 else 0
+            stype, sid, sfile = resolve_sprite_byte(args[0], spr_manifest, pal_var)
             cmds.append({
                 "offset": start,
                 "op": "SET_EVENT_GFX",
                 "opcode": 0x54,
                 "gfx_byte": args[0],
                 "facing": args[1],
+                "pal": args[1] & 3,
                 "sprite_type": stype,
                 "sprite_id": sid,
                 "sprite_file": sfile,
@@ -1429,6 +1435,7 @@ def main():
         "gameplay_edit": gameplay_edit,
         "global_l2_atlas": global_l2_atlas_fname,
         "global_l2_pass_meta": global_l2_pass,
+        "map_objects": spr_manifest.get("map_objects", {}),
         "terminology": terminology,
         "heroes": heroes,
         "classes": classes,

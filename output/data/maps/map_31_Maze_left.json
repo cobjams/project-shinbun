@@ -3705,6 +3705,7 @@
               "opcode": 84,
               "gfx_byte": 128,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "none",
               "sprite_id": 0,
               "sprite_file": null

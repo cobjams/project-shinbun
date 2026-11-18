@@ -3646,7 +3646,7 @@
           "gfx_byte": 1,
           "sprite_type": "map_object",
           "sprite_id": 1,
-          "sprite_file": "obj_01.png",
+          "sprite_file": "obj_01_p3.png",
           "char_pal": 3,
           "initial_facing": 2,
           "move_type": 0,
@@ -3676,7 +3676,7 @@
           "gfx_byte": 0,
           "sprite_type": "map_object",
           "sprite_id": 0,
-          "sprite_file": "obj_00.png",
+          "sprite_file": "obj_00_p3.png",
           "char_pal": 3,
           "initial_facing": 2,
           "move_type": 0,
@@ -3704,9 +3704,10 @@
               "opcode": 84,
               "gfx_byte": 1,
               "facing": 3,
+              "pal": 3,
               "sprite_type": "map_object",
               "sprite_id": 1,
-              "sprite_file": "obj_01.png"
+              "sprite_file": "obj_01_p3.png"
             },
             {
               "offset": 5,

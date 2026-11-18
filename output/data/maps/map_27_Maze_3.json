@@ -5347,6 +5347,7 @@
               "opcode": 84,
               "gfx_byte": 128,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "none",
               "sprite_id": 0,
               "sprite_file": null
@@ -5472,6 +5473,7 @@
               "opcode": 84,
               "gfx_byte": 97,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 97,
               "sprite_file": "obj_61.png"
@@ -5514,6 +5516,7 @@
               "opcode": 84,
               "gfx_byte": 128,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "none",
               "sprite_id": 0,
               "sprite_file": null

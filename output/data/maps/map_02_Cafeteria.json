@@ -14651,8 +14651,9 @@
         },
         {
           "offset": 2,
-          "op": "SET_BGM_FADE",
+          "op": "SET_BGM_TEMPO",
           "opcode": 20,
+          "tempo_idx": 3,
           "arg": 3
         },
         {
@@ -15877,7 +15878,7 @@
           "gfx_byte": 78,
           "sprite_type": "map_object",
           "sprite_id": 78,
-          "sprite_file": "obj_4E.png",
+          "sprite_file": "obj_4E_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -18266,6 +18267,7 @@
               "opcode": 84,
               "gfx_byte": 126,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 126,
               "sprite_file": "obj_7E.png"
@@ -22092,7 +22094,7 @@
           "gfx_byte": 36,
           "sprite_type": "map_object",
           "sprite_id": 36,
-          "sprite_file": "obj_24.png",
+          "sprite_file": "obj_24_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -22631,8 +22633,9 @@
             },
             {
               "offset": 127,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 14,
               "arg": 14
             },
             {
@@ -23305,7 +23308,7 @@
           "gfx_byte": 111,
           "sprite_type": "map_object",
           "sprite_id": 111,
-          "sprite_file": "obj_6F.png",
+          "sprite_file": "obj_6F_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -23347,7 +23350,7 @@
           "gfx_byte": 109,
           "sprite_type": "map_object",
           "sprite_id": 109,
-          "sprite_file": "obj_6D.png",
+          "sprite_file": "obj_6D_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -23394,7 +23397,7 @@
           "gfx_byte": 44,
           "sprite_type": "map_object",
           "sprite_id": 44,
-          "sprite_file": "obj_2C.png",
+          "sprite_file": "obj_2C_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -23439,7 +23442,7 @@
           "gfx_byte": 44,
           "sprite_type": "map_object",
           "sprite_id": 44,
-          "sprite_file": "obj_2C.png",
+          "sprite_file": "obj_2C_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -25255,6 +25258,7 @@
               "opcode": 84,
               "gfx_byte": 128,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "none",
               "sprite_id": 0,
               "sprite_file": null
@@ -25931,9 +25935,10 @@
               "opcode": 84,
               "gfx_byte": 116,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 116,
-              "sprite_file": "obj_74.png"
+              "sprite_file": "obj_74_p2.png"
             },
             {
               "offset": 3,
@@ -25991,7 +25996,7 @@
           "gfx_byte": 109,
           "sprite_type": "map_object",
           "sprite_id": 109,
-          "sprite_file": "obj_6D.png",
+          "sprite_file": "obj_6D_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -26019,6 +26024,7 @@
               "opcode": 84,
               "gfx_byte": 111,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 111,
               "sprite_file": "obj_6F.png"
@@ -26038,7 +26044,7 @@
           "gfx_byte": 109,
           "sprite_type": "map_object",
           "sprite_id": 109,
-          "sprite_file": "obj_6D.png",
+          "sprite_file": "obj_6D_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -26072,9 +26078,10 @@
               "opcode": 84,
               "gfx_byte": 109,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 109,
-              "sprite_file": "obj_6D.png"
+              "sprite_file": "obj_6D_p2.png"
             },
             {
               "offset": 5,
@@ -26105,7 +26112,7 @@
           "gfx_byte": 109,
           "sprite_type": "map_object",
           "sprite_id": 109,
-          "sprite_file": "obj_6D.png",
+          "sprite_file": "obj_6D_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -26123,8 +26130,9 @@
           "commands": [
             {
               "offset": 0,
-              "op": "PLAY_ME",
+              "op": "SET_BGM_VOLUME",
               "opcode": 19,
+              "level": 4,
               "track_id": 4
             },
             {
@@ -26135,8 +26143,9 @@
             },
             {
               "offset": 4,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 3,
               "arg": 3
             },
             {
@@ -26145,6 +26154,7 @@
               "opcode": 84,
               "gfx_byte": 111,
               "facing": 0,
+              "pal": 0,
               "sprite_type": "map_object",
               "sprite_id": 111,
               "sprite_file": "obj_6F.png"
@@ -26254,7 +26264,7 @@
           "gfx_byte": 112,
           "sprite_type": "map_object",
           "sprite_id": 112,
-          "sprite_file": "obj_70.png",
+          "sprite_file": "obj_70_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 1,
@@ -26313,7 +26323,7 @@
           "gfx_byte": 112,
           "sprite_type": "map_object",
           "sprite_id": 112,
-          "sprite_file": "obj_70.png",
+          "sprite_file": "obj_70_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 0,
@@ -26335,9 +26345,10 @@
               "opcode": 84,
               "gfx_byte": 113,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 113,
-              "sprite_file": "obj_71.png"
+              "sprite_file": "obj_71_p2.png"
             },
             {
               "offset": 3,
@@ -26539,8 +26550,9 @@
             },
             {
               "offset": 252,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 5,
               "arg": 5
             },
             {
@@ -26551,8 +26563,9 @@
             },
             {
               "offset": 256,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 7,
               "arg": 7
             },
             {
@@ -26563,8 +26576,9 @@
             },
             {
               "offset": 260,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 10,
               "arg": 10
             },
             {
@@ -26618,8 +26632,9 @@
             },
             {
               "offset": 811,
-              "op": "PLAY_ME",
+              "op": "SET_BGM_VOLUME",
               "opcode": 19,
+              "level": 4,
               "track_id": 4
             },
             {
@@ -27309,8 +27324,9 @@
             },
             {
               "offset": 946,
-              "op": "SET_BGM_FADE",
+              "op": "SET_BGM_TEMPO",
               "opcode": 20,
+              "tempo_idx": 3,
               "arg": 3
             },
             {
@@ -28343,7 +28359,7 @@
           "gfx_byte": 63,
           "sprite_type": "map_object",
           "sprite_id": 63,
-          "sprite_file": "obj_3F.png",
+          "sprite_file": "obj_3F_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -28547,7 +28563,7 @@
           "gfx_byte": 112,
           "sprite_type": "map_object",
           "sprite_id": 112,
-          "sprite_file": "obj_70.png",
+          "sprite_file": "obj_70_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 1,
@@ -28581,9 +28597,10 @@
               "opcode": 84,
               "gfx_byte": 113,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 113,
-              "sprite_file": "obj_71.png"
+              "sprite_file": "obj_71_p2.png"
             },
             {
               "offset": 5,
@@ -28609,9 +28626,10 @@
               "opcode": 84,
               "gfx_byte": 112,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 112,
-              "sprite_file": "obj_70.png"
+              "sprite_file": "obj_70_p2.png"
             },
             {
               "offset": 14,
@@ -28629,7 +28647,7 @@
           "gfx_byte": 112,
           "sprite_type": "map_object",
           "sprite_id": 112,
-          "sprite_file": "obj_70.png",
+          "sprite_file": "obj_70_p2.png",
           "char_pal": 2,
           "initial_facing": 2,
           "move_type": 1,
@@ -28683,9 +28701,10 @@
               "opcode": 84,
               "gfx_byte": 113,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 113,
-              "sprite_file": "obj_71.png"
+              "sprite_file": "obj_71_p2.png"
             },
             {
               "offset": 32,
@@ -28712,9 +28731,10 @@
               "opcode": 84,
               "gfx_byte": 112,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 112,
-              "sprite_file": "obj_70.png"
+              "sprite_file": "obj_70_p2.png"
             },
             {
               "offset": 42,
@@ -28786,9 +28806,10 @@
               "opcode": 84,
               "gfx_byte": 112,
               "facing": 2,
+              "pal": 2,
               "sprite_type": "map_object",
               "sprite_id": 112,
-              "sprite_file": "obj_70.png"
+              "sprite_file": "obj_70_p2.png"
             },
             {
               "offset": 3,
@@ -29908,7 +29929,7 @@
           "gfx_byte": 84,
           "sprite_type": "map_object",
           "sprite_id": 84,
-          "sprite_file": "obj_54.png",
+          "sprite_file": "obj_54_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -29938,7 +29959,7 @@
           "gfx_byte": 84,
           "sprite_type": "map_object",
           "sprite_id": 84,
-          "sprite_file": "obj_54.png",
+          "sprite_file": "obj_54_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -29981,7 +30002,7 @@
           "gfx_byte": 84,
           "sprite_type": "map_object",
           "sprite_id": 84,
-          "sprite_file": "obj_54.png",
+          "sprite_file": "obj_54_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -30011,7 +30032,7 @@
           "gfx_byte": 84,
           "sprite_type": "map_object",
           "sprite_id": 84,
-          "sprite_file": "obj_54.png",
+          "sprite_file": "obj_54_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,
@@ -30972,7 +30993,7 @@
           "gfx_byte": 36,
           "sprite_type": "map_object",
           "sprite_id": 36,
-          "sprite_file": "obj_24.png",
+          "sprite_file": "obj_24_p1.png",
           "char_pal": 1,
           "initial_facing": 2,
           "move_type": 0,

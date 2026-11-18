@@ -19,12 +19,16 @@ const PLAY_H := 216
 const PLAY_COLS := 13
 const PLAY_ROWS := 9
 
+const BGM_VOL_TABLE: Array = [9, 19, 28, 38, 47, 57, 66, 76, 85, 95]
+const BGM_TEMPO_PCT: Array = [5, 25, 40, 50, 60, 70, 75, 80, 85, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200]
+
 # --- GAME DATA & ASSETS ---
 var system_data: Dictionary = {}
 var maps_cache: Dictionary = {}
 var map_file_by_id: Dictionary = {}
 var tex_cache: Dictionary = {}
 var audio_pitch_table: Array = []
+var sfx_min_pitch: Dictionary = {}
 
 # --- AUDIO ---
 var bgm_player: AudioStreamPlayer
@@ -32,6 +36,10 @@ var sfx_players: Array[AudioStreamPlayer] = []
 var audio_enabled: bool = true
 var current_bgm_id: int = 0
 var bgm_volume_db: float = -4.0
+var bgm_volume: float = 1.0
+var bgm_vol_anim: Dictionary = {}
+var bgm_rate: float = 1.0
+var bgm_reverb: Dictionary = {"type": 0, "depth": 0}
 
 # --- RUNTIME STATE ---
 var editor_mode: bool = false
@@ -59,7 +67,13 @@ var choice_cursor: int = 0
 var title_anim_time: float = 0.0
 var wait_timer: float = 0.0
 var screen_tint: Color = Color(0.5, 0.5, 0.5, 1.0)
+var tint_anim: Dictionary = {}
 var cam_offset: Vector2 = Vector2.ZERO
+var cam_offset_anim: Dictionary = {}
+var pan_anim: Dictionary = {}
+var hero_move_queue: Array = []
+var hero_step_anim: Dictionary = {}
+var transition_anim: Dictionary = {}
 var flash_timer: float = 0.0
 var flash_color: Color = Color(1.0, 1.0, 1.0, 0.65)
 var shake_timer: float = 0.0
@@ -161,6 +175,14 @@ func _setup_audio() -> void:
         var parsed: Variant = JSON.parse_string(af.get_as_text())
         if typeof(parsed) == TYPE_DICTIONARY:
             audio_pitch_table = parsed.get("pitch_table_semitones", [])
+            for s in parsed.get("sfx_samples", []):
+                sfx_min_pitch[int(s.get("sfx_id", 0))] = int(s.get("min_pitch", 0))
+
+func _apply_bgm_audio_props() -> void:
+    if not bgm_player:
+        return
+    bgm_player.volume_db = linear_to_db(maxf(0.0001, bgm_volume)) + bgm_volume_db
+    bgm_player.pitch_scale = clampf(bgm_rate, 0.05, 2.0)
 
 func _load_audio_stream(res_path: String) -> AudioStream:
     if ResourceLoader.exists(res_path):
@@ -178,8 +200,13 @@ func _play_bgm(bgm_id: int) -> void:
     if bgm_id <= 0:
         bgm_player.stop()
         current_bgm_id = 0
+        bgm_vol_anim.clear()
         return
+    bgm_volume = 1.0
+    bgm_vol_anim.clear()
+    bgm_rate = 1.0
     if current_bgm_id == bgm_id and bgm_player.playing:
+        _apply_bgm_audio_props()
         return
     current_bgm_id = bgm_id
     if not audio_enabled:
@@ -188,29 +215,29 @@ func _play_bgm(bgm_id: int) -> void:
     var stream := _load_audio_stream(path)
     if stream:
         bgm_player.stream = stream
-        bgm_player.pitch_scale = 1.0
-        bgm_player.volume_db = bgm_volume_db
+        _apply_bgm_audio_props()
         bgm_player.play()
 
 func _play_sfx(sfx_id: int, param: int = 10) -> void:
     if not audio_enabled or sfx_id <= 0:
         return
-    var path := "res://audio/sfx/sfx_%03d.wav" % sfx_id
+    var id_clamp := clampi(sfx_id, 1, 78)
+    var min_p := int(sfx_min_pitch.get(id_clamp, 0))
+    var p_clamp := clampi(param, min_p, 18)
+    var path := "res://audio/sfx/sfx_%03d.wav" % id_clamp
     var stream := _load_audio_stream(path)
     if stream == null:
         return
     var semitones := 0.0
-    if param >= 0 and param < audio_pitch_table.size():
-        semitones = float(audio_pitch_table[param])
-    elif param != 10 and param > 0:
-        semitones = float(param - 10)
+    if p_clamp >= 0 and p_clamp < audio_pitch_table.size():
+        semitones = float(audio_pitch_table[p_clamp])
     var player := sfx_players[0]
     for sp in sfx_players:
         if not sp.playing:
             player = sp
             break
     player.stream = stream
-    player.pitch_scale = clampf(pow(2.0, semitones / 12.0), 0.35, 3.0)
+    player.pitch_scale = clampf(pow(2.0, semitones / 12.0), 0.125, 4.0)
     player.play()
 
 func _load_system() -> void:
@@ -343,6 +370,7 @@ func _create_hero(hero_id: int) -> Dictionary:
     }
 
 func _apply_hero_level_ups(h: Dictionary) -> void:
+    var leveled := false
     var cid := int(h.get("class_id", 1))
     var smods: Array = [0, 0, 0, 0, 0, 0, 0]
     for c in system_data.get("classes", []):
@@ -352,6 +380,7 @@ func _apply_hero_level_ups(h: Dictionary) -> void:
     var gr: Array = h.get("growth", [2, 2, 4, 1, 1, 1, 1])
     while int(h["level"]) < 99 and int(h["exp"]) >= int(h["level"]) * int(h["level"]) * 20:
         h["level"] = int(h["level"]) + 1
+        leveled = true
         var d_str := maxi(0, (int(gr[0]) if gr.size() > 0 else 2) + (int(smods[0]) if smods.size() > 0 else 0))
         var d_def := maxi(0, (int(gr[1]) if gr.size() > 1 else 2) + (int(smods[1]) if smods.size() > 1 else 0))
         var d_hp := maxi(1, (int(gr[2]) if gr.size() > 2 else 4) + (int(smods[2]) if smods.size() > 2 else 0))
@@ -375,6 +404,9 @@ func _apply_hero_level_ups(h: Dictionary) -> void:
             if int(entry.get("level", 99)) <= int(h["level"]) and mid > 0:
                 var mgs: Array = h["magics"]
                 if not mgs.has(mid): mgs.append(mid)
+    if leveled:
+        var lu_sfx := int(system_data.get("config", {}).get("level_up_sfx", 75))
+        _play_sfx(lu_sfx, 10)
 
 func _reset_to_title() -> void:
     screen_mode = "title"
@@ -385,6 +417,13 @@ func _reset_to_title() -> void:
     weather_sub = 0
     wait_timer = 0.0
     screen_tint = Color(0.5, 0.5, 0.5, 1.0)
+    tint_anim.clear()
+    cam_offset_anim.clear()
+    pan_anim.clear()
+    hero_move_queue.clear()
+    hero_step_anim.clear()
+    transition_anim.clear()
+    bgm_vol_anim.clear()
     if bgm_player:
         bgm_player.stop()
     current_bgm_id = 0
@@ -402,6 +441,13 @@ func start_new_game() -> void:
     step_count = 0
     last_battle_won = true
     screen_tint = Color(0.5, 0.5, 0.5, 1.0)
+    tint_anim.clear()
+    cam_offset = Vector2.ZERO
+    cam_offset_anim.clear()
+    pan_anim.clear()
+    hero_move_queue.clear()
+    hero_step_anim.clear()
+    transition_anim.clear()
     flash_timer = 0.0
     shake_timer = 0.0
     weather_sub = 0
@@ -411,9 +457,9 @@ func start_new_game() -> void:
     party.clear()
     for hid in su.get("initial_party_hero_ids", [1]):
         party.append(_create_hero(int(hid)))
-    load_map(int(su.get("map_id", 1)), Vector2i(int(su.get("x", 18)), int(su.get("y", 2))), int(su.get("facing", 2)), true)
+    load_map(int(su.get("map_id", 1)), Vector2i(int(su.get("x", 18)), int(su.get("y", 2))), int(su.get("facing", 2)), true, 0)
 
-func load_map(map_id: int, spawn: Vector2i, facing: int = -1, run_intro: bool = true) -> void:
+func load_map(map_id: int, spawn: Vector2i, facing: int = -1, run_intro: bool = true, transition: int = -1) -> void:
     var md := _get_map_dict(map_id)
     if md.is_empty():
         return
@@ -425,8 +471,18 @@ func load_map(map_id: int, spawn: Vector2i, facing: int = -1, run_intro: bool = 
     disabled_events.clear()
     active_effects.clear()
     cam_offset = Vector2.ZERO
+    cam_offset_anim.clear()
+    pan_anim.clear()
+    hero_move_queue.clear()
+    hero_step_anim.clear()
     weather_sub = 0
     wait_timer = 0.0
+    if not editor_mode and transition >= 0:
+        var ttype := transition & 3
+        var dur := 0.18 if ttype == 0 else (0.45 if ttype == 1 else 0.42)
+        transition_anim = {"type": ttype, "t": 0.0, "dur": dur}
+    else:
+        transition_anim.clear()
     ev_runtime.clear()
     var map_evs: Array = current_map.get("events", [])
     for idx in range(map_evs.size()):
@@ -435,8 +491,11 @@ func load_map(map_id: int, spawn: Vector2i, facing: int = -1, run_intro: bool = 
         var mt := int(pg.get("move_type", 0)) if not pg.is_empty() else 0
         var ifc := int(pg.get("initial_facing", 2)) & 3 if not pg.is_empty() else 2
         ev_runtime[idx] = {
-            "x": int(ev["x"]), "y": int(ev["y"]), "facing": ifc,
-            "gfx_file": "", "sprite_type": "", "hidden": false,
+            "x": int(ev["x"]), "y": int(ev["y"]),
+            "walk_from": Vector2(int(ev["x"]), int(ev["y"])), "walk_progress": 1.0,
+            "move_queue": [], "step_anim": {},
+            "facing": ifc,
+            "gfx_file": "", "sprite_type": "", "sprite_id": -1, "hidden": false,
             "anim_frame": 1, "flash_timer": 0.0,
             "move_dir": (1 if mt == 2 else 2),
             "move_timer": 0.45 + float(idx % 7) * 0.14,
@@ -516,6 +575,26 @@ func _get_ev_pos(ev: Dictionary, idx: int = -1) -> Vector2i:
         return Vector2i(int(ev_runtime[ev_idx]["x"]), int(ev_runtime[ev_idx]["y"]))
     return Vector2i(int(ev["x"]), int(ev["y"]))
 
+func _get_map_object_meta(sprite_id: int) -> Dictionary:
+    var tbl: Dictionary = system_data.get("map_objects", {})
+    var v: Variant = tbl.get(str(sprite_id), null)
+    return v if typeof(v) == TYPE_DICTIONARY else {}
+
+func _get_ev_render_meta(ev: Dictionary, idx: int = -1, pg_override: Variant = null) -> Dictionary:
+    var ev_idx := idx if idx >= 0 else _get_ev_idx(ev)
+    var rt: Dictionary = ev_runtime.get(ev_idx, {})
+    var pg: Dictionary = pg_override if typeof(pg_override) == TYPE_DICTIONARY else _get_active_page(ev)
+    if pg.is_empty():
+        return {"pg": {}, "stype": "none", "spr_id": 0, "sfile": "", "obj_meta": {}, "width_tiles": 1}
+    var rt_st := String(rt.get("sprite_type", ""))
+    var has_ov := rt_st != ""
+    var stype := rt_st if has_ov else String(pg.get("sprite_type", "none"))
+    var spr_id := int(rt.get("sprite_id", 0)) if (has_ov and int(rt.get("sprite_id", -1)) >= 0) else int(pg.get("sprite_id", 0))
+    var sfile := String(rt.get("gfx_file", "")) if has_ov else (String(pg.get("sprite_file", "")) if pg.get("sprite_file") != null else "")
+    var obj_meta := _get_map_object_meta(spr_id) if stype == "map_object" else {}
+    var w_tiles := 2 if (stype == "map_object" and ((int(obj_meta.get("width", 24)) >= 48) or spr_id >= 0x72)) else 1
+    return {"pg": pg, "stype": stype, "spr_id": spr_id, "sfile": sfile, "obj_meta": obj_meta, "width_tiles": w_tiles}
+
 func _sync_ev_runtime_page(ev: Dictionary, idx: int) -> void:
     if not ev_runtime.has(idx): return
     var rt: Dictionary = ev_runtime[idx]
@@ -525,6 +604,7 @@ func _sync_ev_runtime_page(ev: Dictionary, idx: int) -> void:
         rt["last_page_idx"] = pidx
         rt["gfx_file"] = ""
         rt["sprite_type"] = ""
+        rt["sprite_id"] = -1
         rt["hidden"] = false
         if not pg.is_empty() and pg.has("initial_facing"):
             rt["facing"] = int(pg["initial_facing"]) & 3
@@ -538,17 +618,25 @@ func _trigger_dir_allows(pg: Dictionary, move_dir: int) -> bool:
     var req_bit := 0x08 << ((move_dir + 2) & 3)
     return (mask & req_bit) != 0
 
-func _is_ev_blocking(ev: Dictionary, idx: int = -1) -> bool:
+func _is_ev_blocking(ev: Dictionary, idx: int = -1, check_x: int = -999) -> bool:
     var ev_idx := idx if idx >= 0 else _get_ev_idx(ev)
-    if ev_runtime.has(ev_idx) and bool(ev_runtime[ev_idx]["hidden"]):
+    if ev_runtime.has(ev_idx) and bool(ev_runtime[ev_idx].get("hidden", false)):
         return false
-    var pg := _get_active_page(ev)
-    if pg.is_empty(): return false
+    var meta := _get_ev_render_meta(ev, ev_idx)
+    var pg: Dictionary = meta["pg"]
+    var st := String(meta["stype"])
+    if pg.is_empty() or st == "" or st == "none": return false
+    if bool(pg.get("is_ghost", false)): return false
+    if st == "map_object":
+        var om: Dictionary = meta["obj_meta"]
+        if om.is_empty(): return true
+        var epos := _get_ev_pos(ev, ev_idx)
+        if check_x != -999 and int(meta["width_tiles"]) > 1 and check_x == epos.x + 1:
+            return not bool(om.get("passable_right", false))
+        return not bool(om.get("passable", false))
     var tr := int(pg.get("trigger_byte", 0)) & 7
     if tr == 3 or tr == 4: return false
-    var st := String(ev_runtime.get(ev_idx, {}).get("sprite_type", ""))
-    if st == "": st = String(pg.get("sprite_type", "none"))
-    return st == "builtin_char" or st == "custom_char" or st == "map_object"
+    return st == "builtin_char" or st == "custom_char"
 
 func _find_events_at(pos: Vector2i) -> Array:
     var hits: Array = []
@@ -556,8 +644,12 @@ func _find_events_at(pos: Vector2i) -> Array:
     for idx in range(evs.size()):
         var ev: Dictionary = evs[idx]
         _sync_ev_runtime_page(ev, idx)
-        if _get_ev_pos(ev, idx) == pos:
-            hits.append({"ev": ev, "idx": idx, "pg": _get_active_page(ev)})
+        var epos := _get_ev_pos(ev, idx)
+        var pg := _get_active_page(ev)
+        var meta := _get_ev_render_meta(ev, idx, pg)
+        var hits_x := (epos.x == pos.x) or (int(meta["width_tiles"]) > 1 and epos.x + 1 == pos.x)
+        if hits_x and epos.y == pos.y:
+            hits.append({"ev": ev, "idx": idx, "pg": pg, "meta": meta})
     return hits
 
 func _find_ev_at(pos: Vector2i) -> Dictionary:
@@ -582,7 +674,10 @@ func _is_tile_passable(pos: Vector2i) -> bool:
     var evs: Array = current_map.get("events", [])
     for idx in range(evs.size()):
         var ev: Dictionary = evs[idx]
-        if _get_ev_pos(ev, idx) == pos and _is_ev_blocking(ev, idx):
+        var epos := _get_ev_pos(ev, idx)
+        var meta := _get_ev_render_meta(ev, idx)
+        var hits_x := (epos.x == pos.x) or (int(meta["width_tiles"]) > 1 and epos.x + 1 == pos.x)
+        if hits_x and epos.y == pos.y and _is_ev_blocking(ev, idx, pos.x):
             return false
     return true
 
@@ -601,12 +696,15 @@ func _is_npc_tile_passable(pos: Vector2i, self_idx: int) -> bool:
     for idx in range(evs.size()):
         if idx == self_idx: continue
         var ev: Dictionary = evs[idx]
-        if _get_ev_pos(ev, idx) == pos and _is_ev_blocking(ev, idx):
+        var epos := _get_ev_pos(ev, idx)
+        var meta := _get_ev_render_meta(ev, idx)
+        var hits_x := (epos.x == pos.x) or (int(meta["width_tiles"]) > 1 and epos.x + 1 == pos.x)
+        if hits_x and epos.y == pos.y and _is_ev_blocking(ev, idx, pos.x):
             return false
     return true
 
 func _tick_npcs(delta: float) -> void:
-    if screen_mode != "map" or not script_stack.is_empty() or not dialogue_queue.is_empty():
+    if screen_mode != "map" or not script_stack.is_empty() or not dialogue_queue.is_empty() or _has_pending_cutscene_motion():
         return
     var evs: Array = current_map.get("events", [])
     for idx in range(evs.size()):
@@ -652,8 +750,10 @@ func _tick_npcs(delta: float) -> void:
         var np := Vector2i(int(rt["x"]), int(rt["y"])) + PS1_DIRS[dir]
         rt["facing"] = dir
         if _is_npc_tile_passable(np, idx):
+            rt["walk_from"] = Vector2(int(rt["x"]), int(rt["y"]))
             rt["x"] = np.x
             rt["y"] = np.y
+            rt["walk_progress"] = 1.0
             rt["anim_frame"] = (int(rt.get("anim_frame", 1)) + 1) % 3
         elif mt == 2:
             rt["move_dir"] = 3 if dir == 1 else 1
@@ -698,6 +798,129 @@ func _get_usable_inventory_ids() -> Array:
             res.append(iid)
     return res
 
+func _has_pending_cutscene_motion() -> bool:
+    if not tint_anim.is_empty() or not cam_offset_anim.is_empty() or not pan_anim.is_empty() or not hero_step_anim.is_empty() or not hero_move_queue.is_empty():
+        return true
+    for rt in ev_runtime.values():
+        if typeof(rt) == TYPE_DICTIONARY:
+            if not rt.get("step_anim", {}).is_empty() or not rt.get("move_queue", []).is_empty():
+                return true
+    return false
+
+func _start_next_hero_step() -> bool:
+    if not hero_step_anim.is_empty() or hero_move_queue.is_empty():
+        return false
+    var st: Dictionary = hero_move_queue.pop_front()
+    var sdir := int(st.get("dir", -1))
+    if sdir >= 0 and sdir <= 3:
+        player_facing = sdir
+    walk_from = Vector2(player_pos)
+    player_pos = Vector2i(int(st["toX"]), int(st["toY"]))
+    walk_progress = 0.0
+    anim_frame = (anim_frame + 1) % 3
+    hero_step_anim = {
+        "from": walk_from,
+        "to": Vector2(player_pos),
+        "t": 0.0,
+        "dur": float(st.get("dur", 0.145)),
+    }
+    return true
+
+func _start_next_ev_step(rt: Dictionary) -> bool:
+    var mq: Array = rt.get("move_queue", [])
+    if not rt.get("step_anim", {}).is_empty() or mq.is_empty():
+        return false
+    var st: Dictionary = mq.pop_front()
+    var sdir := int(st.get("dir", -1))
+    if String(rt.get("sprite_type", "")) != "map_object" and sdir >= 0 and sdir <= 3:
+        rt["facing"] = sdir
+    var wf := Vector2(int(rt["x"]), int(rt["y"]))
+    rt["walk_from"] = wf
+    rt["x"] = int(st["toX"])
+    rt["y"] = int(st["toY"])
+    rt["walk_progress"] = 0.0
+    rt["anim_frame"] = (int(rt.get("anim_frame", 1)) + 1) % 3
+    rt["step_anim"] = {
+        "from": wf,
+        "to": Vector2(int(rt["x"]), int(rt["y"])),
+        "t": 0.0,
+        "dur": float(st.get("dur", 0.160)),
+    }
+    return true
+
+func _step_cutscene_motion(delta: float) -> bool:
+    var redraw := false
+    if not bgm_vol_anim.is_empty():
+        bgm_vol_anim["t"] = float(bgm_vol_anim.get("t", 0.0)) + delta
+        var bt := clampf(float(bgm_vol_anim["t"]) / maxf(0.01, float(bgm_vol_anim.get("dur", 0.667))), 0.0, 1.0)
+        bgm_volume = lerpf(float(bgm_vol_anim["from"]), float(bgm_vol_anim["to"]), bt)
+        _apply_bgm_audio_props()
+        if bt >= 1.0:
+            bgm_vol_anim.clear()
+    if not tint_anim.is_empty():
+        redraw = true
+        tint_anim["t"] = float(tint_anim.get("t", 0.0)) + delta
+        var tt := clampf(float(tint_anim["t"]) / maxf(0.01, float(tint_anim.get("dur", 0.45))), 0.0, 1.0)
+        var fc: Color = tint_anim["from"]
+        var tc: Color = tint_anim["to"]
+        screen_tint = fc.lerp(tc, tt)
+        if tt >= 1.0:
+            tint_anim.clear()
+    if not cam_offset_anim.is_empty():
+        redraw = true
+        cam_offset_anim["t"] = float(cam_offset_anim.get("t", 0.0)) + delta
+        var ct := clampf(float(cam_offset_anim["t"]) / maxf(0.01, float(cam_offset_anim.get("dur", 0.3))), 0.0, 1.0)
+        var ease := 2.0 * ct * ct if ct < 0.5 else 1.0 - pow(-2.0 * ct + 2.0, 2.0) * 0.5
+        var fv: Vector2 = cam_offset_anim["from"]
+        var tv: Vector2 = cam_offset_anim["to"]
+        cam_offset = fv.lerp(tv, ease)
+        if ct >= 1.0:
+            cam_offset_anim.clear()
+    if not pan_anim.is_empty():
+        redraw = true
+        pan_anim["t"] = float(pan_anim.get("t", 0.0)) + delta
+        if float(pan_anim["t"]) >= maxf(0.01, float(pan_anim.get("dur", 0.3))):
+            pan_anim.clear()
+    if not hero_step_anim.is_empty():
+        redraw = true
+        hero_step_anim["t"] = float(hero_step_anim.get("t", 0.0)) + delta
+        var ht := clampf(float(hero_step_anim["t"]) / maxf(0.01, float(hero_step_anim.get("dur", 0.145))), 0.0, 1.0)
+        walk_progress = ht
+        if ht >= 1.0:
+            walk_from = Vector2(player_pos)
+            walk_progress = 1.0
+            hero_step_anim.clear()
+            if not hero_move_queue.is_empty():
+                _start_next_hero_step()
+    elif walk_progress < 1.0:
+        redraw = true
+        walk_progress = minf(1.0, walk_progress + delta * 8.0)
+    for rt_v in ev_runtime.values():
+        if typeof(rt_v) != TYPE_DICTIONARY:
+            continue
+        var rt: Dictionary = rt_v
+        var sa: Dictionary = rt.get("step_anim", {})
+        if not sa.is_empty():
+            redraw = true
+            sa["t"] = float(sa.get("t", 0.0)) + delta
+            var et := clampf(float(sa["t"]) / maxf(0.01, float(sa.get("dur", 0.160))), 0.0, 1.0)
+            rt["walk_progress"] = et
+            if et >= 1.0:
+                rt["walk_from"] = Vector2(int(rt["x"]), int(rt["y"]))
+                rt["walk_progress"] = 1.0
+                rt["step_anim"] = {}
+                if not rt.get("move_queue", []).is_empty():
+                    _start_next_ev_step(rt)
+        elif float(rt.get("walk_progress", 1.0)) < 1.0:
+            redraw = true
+            rt["walk_progress"] = minf(1.0, float(rt["walk_progress"]) + delta * 8.0)
+    if not transition_anim.is_empty():
+        redraw = true
+        transition_anim["t"] = float(transition_anim.get("t", 0.0)) + delta
+        if float(transition_anim["t"]) >= maxf(0.01, float(transition_anim.get("dur", 0.25))):
+            transition_anim.clear()
+    return redraw
+
 func _process(delta: float) -> void:
     fx_clock += delta
     if screen_mode == "title":
@@ -716,8 +939,7 @@ func _process(delta: float) -> void:
                     dialogue_queue.pop_front()
                     _pump_script()
             queue_redraw()
-    if walk_progress < 1.0:
-        walk_progress = minf(1.0, walk_progress + delta * 8.0)
+    if _step_cutscene_motion(delta):
         queue_redraw()
     if hero_flash_timer > 0.0:
         hero_flash_timer = maxf(0.0, hero_flash_timer - delta)
@@ -746,7 +968,10 @@ func _process(delta: float) -> void:
                     wait_timer = 0.0
                     _pump_script()
                     queue_redraw()
-            elif script_stack.is_empty() and dialogue_queue.is_empty() and walk_progress >= 1.0:
+            elif not script_stack.is_empty() and dialogue_queue.is_empty() and not _has_pending_cutscene_motion():
+                _pump_script()
+                queue_redraw()
+            elif script_stack.is_empty() and dialogue_queue.is_empty() and walk_progress >= 1.0 and not _has_pending_cutscene_motion():
                 var now_ms := Time.get_ticks_msec()
                 if now_ms - last_step_ms >= 125:
                     var hdir := -1
@@ -935,8 +1160,8 @@ func _unhandled_input(event: InputEvent) -> void:
             get_viewport().set_input_as_handled()
         return
 
-    # WAIT command blocks controller input until timer expires
-    if not script_stack.is_empty():
+    # WAIT command / cutscene motion blocks controller input until finished
+    if not script_stack.is_empty() or _has_pending_cutscene_motion():
         return
 
     if event.is_action_pressed("ui_accept"):
@@ -954,7 +1179,7 @@ func _unhandled_input(event: InputEvent) -> void:
         queue_redraw()
 
 func _attempt_move_dir(move_dir: int, animate_walk: bool) -> void:
-    if screen_mode != "map" or not script_stack.is_empty() or not dialogue_queue.is_empty():
+    if screen_mode != "map" or not script_stack.is_empty() or not dialogue_queue.is_empty() or _has_pending_cutscene_motion():
         return
     player_facing = move_dir
     anim_frame = (anim_frame + 1) % 3
@@ -964,7 +1189,7 @@ func _attempt_move_dir(move_dir: int, animate_walk: bool) -> void:
         for h in _find_events_at(np):
             var pg: Dictionary = h["pg"]
             if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 1 and _trigger_dir_allows(pg, move_dir):
-                if not _is_tile_passable(np) or _is_ev_blocking(h["ev"], int(h["idx"])):
+                if not _is_tile_passable(np) or _is_ev_blocking(h["ev"], int(h["idx"]), np.x):
                     _execute_event(h["ev"])
                     return
     if _is_tile_passable(np):
@@ -1016,7 +1241,7 @@ func _toggle_game_menu() -> void:
     if screen_mode == "menu":
         screen_mode = "map"
         _play_sfx(2, 10)
-    elif screen_mode == "map" and script_stack.is_empty() and dialogue_queue.is_empty():
+    elif screen_mode == "map" and script_stack.is_empty() and dialogue_queue.is_empty() and not _has_pending_cutscene_motion():
         screen_mode = "menu"
         menu_state = {"tab": "main", "main_cursor": 0, "sub_cursor": 0, "hero_idx": 0, "msg": ""}
         _play_sfx(1, 10)
@@ -1146,6 +1371,15 @@ func _execute_event(ev: Dictionary) -> void:
     if eidx >= 0 and bool(disabled_events.get(eidx, false)): return
     var pg := _get_active_page(ev)
     if pg.is_empty(): return
+    if bool(ev.get("is_treasure", false)) or (int(ev.get("flags", 0)) & 3) == 2:
+        if eidx >= 0: disabled_events[eidx] = true
+        var pages_t: Array = ev.get("pages", [])
+        if not pages_t.is_empty():
+            var p0: Dictionary = pages_t[0]
+            for c in p0.get("conditions", []):
+                if String(c.get("type", "")) == "switch_on" and c.has("switch_id"):
+                    switches[int(c["switch_id"])] = true
+        if eidx >= 0: _sync_ev_runtime_page(ev, eidx)
     var cmds: Array = pg.get("commands", [])
     if cmds.is_empty(): return
     script_stack.append({"cmds": cmds, "pc": 0, "event": ev, "page": pg, "is_intro": false})
@@ -1209,7 +1443,7 @@ func _resolve_call_event_target(ev_id: int, page_num: int) -> Dictionary:
 # --- ASYNC BYTECODE SCRIPT VM ---
 func _pump_script() -> void:
     var guard := 0
-    while not script_stack.is_empty() and dialogue_queue.is_empty() and screen_mode == "map" and wait_timer <= 0.0:
+    while not script_stack.is_empty() and dialogue_queue.is_empty() and screen_mode == "map" and wait_timer <= 0.0 and not _has_pending_cutscene_motion():
         guard += 1
         if guard > 2500:
             break
@@ -1260,14 +1494,15 @@ func _pump_script() -> void:
         elif op == "RAND_BRANCH_2":
             var bi: Array = cmd.get("branch_indices", [])
             if bi.size() >= 2:
-                frame["pc"] = int(bi[0]) if (randf() * 100.0 < float(cmd.get("chance", 50))) else int(bi[1])
+                frame["pc"] = int(bi[1]) if (randf() * 100.0 < float(cmd.get("chance", 50))) else int(bi[0])
         elif op == "RAND_BRANCH_3":
             var bi3: Array = cmd.get("branch_indices", [])
             if bi3.size() >= 3:
                 var r := randf() * 100.0
                 var c1 := float(cmd.get("chance1", 33))
                 var c2 := float(cmd.get("chance2", 33))
-                frame["pc"] = int(bi3[0]) if r < c1 else (int(bi3[1]) if r < c1 + c2 else int(bi3[2]))
+                var c0 := maxf(0.0, 100.0 - c1 - c2)
+                frame["pc"] = int(bi3[0]) if r < c0 else (int(bi3[1]) if r < c0 + c1 else int(bi3[2]))
         elif op == "CALL_EVENT":
             var resolved := _resolve_call_event_target(int(cmd.get("event_id", -1)), int(cmd.get("page_num", 1)))
             if not resolved.is_empty():
@@ -1275,7 +1510,8 @@ func _pump_script() -> void:
         elif op == "TELEPORT":
             var dst_map := int(cmd.get("map_id", 0))
             if dst_map > 0 and map_file_by_id.has(dst_map):
-                load_map(dst_map, Vector2i(int(cmd.get("x", 0)), int(cmd.get("y", 0))), int(cmd.get("dir", -1)), true)
+                var trans := int(cmd.get("transition", cmd.get("dir", 0)))
+                load_map(dst_map, Vector2i(int(cmd.get("x", 0)), int(cmd.get("y", 0))), -1, true, trans)
                 return
         elif op == "WAIT":
             var fr := int(cmd.get("frames", 0))
@@ -1409,20 +1645,79 @@ func _pump_script() -> void:
             if fc <= 3: player_facing = fc
         elif op == "STEP_HERO":
             var sd := int(cmd.get("dir", 2))
-            var steps := int(cmd.get("steps", 1))
+            var steps := maxi(0, int(cmd.get("steps", 1)))
             if sd >= 0 and sd <= 3:
                 player_facing = sd
-                player_pos += PS1_DIRS[sd] * steps
-                walk_from = Vector2(player_pos)
-                walk_progress = 1.0
+                var dv: Vector2i = PS1_DIRS[sd]
+                var mw := int(current_map.get("width", 24))
+                var mh := int(current_map.get("height", 20))
+                var start_p := player_pos
+                if not hero_visible:
+                    var np := Vector2i(clampi(start_p.x + dv.x * steps, 0, mw - 1), clampi(start_p.y + dv.y * steps, 0, mh - 1))
+                    player_pos = np
+                    walk_from = Vector2(np)
+                    walk_progress = 1.0
+                    if np != start_p:
+                        var dist := Vector2(np - start_p).length()
+                        pan_anim = {"from": Vector2(start_p), "to": Vector2(np), "t": 0.0, "dur": clampf(dist * 0.2, 0.22, 2.6)}
+                        break
+                else:
+                    var cx := start_p.x
+                    var cy := start_p.y
+                    var queued := false
+                    for _si in range(steps):
+                        var nx := clampi(cx + dv.x, 0, mw - 1)
+                        var ny := clampi(cy + dv.y, 0, mh - 1)
+                        if nx != cx or ny != cy:
+                            hero_move_queue.append({"toX": nx, "toY": ny, "dir": sd, "dur": 0.145})
+                            cx = nx
+                            cy = ny
+                            queued = true
+                    if queued:
+                        _start_next_hero_step()
+                        break
         elif op == "MOVE_PARTY_TO":
-            player_pos = Vector2i(int(cmd["x"]), int(cmd["y"]))
-            walk_from = Vector2(player_pos)
-            walk_progress = 1.0
+            var mw2 := int(current_map.get("width", 24))
+            var mh2 := int(current_map.get("height", 20))
+            var start_p2 := player_pos
+            var tx2 := clampi(int(cmd.get("x", start_p2.x)), 0, mw2 - 1)
+            var ty2 := clampi(int(cmd.get("y", start_p2.y)), 0, mh2 - 1)
+            if tx2 != start_p2.x or ty2 != start_p2.y:
+                if not hero_visible:
+                    player_pos = Vector2i(tx2, ty2)
+                    walk_from = Vector2(player_pos)
+                    walk_progress = 1.0
+                    var dist2 := Vector2(player_pos - start_p2).length()
+                    pan_anim = {"from": Vector2(start_p2), "to": Vector2(player_pos), "t": 0.0, "dur": clampf(dist2 * 0.2, 0.22, 2.6)}
+                    break
+                else:
+                    var cx2 := start_p2.x
+                    var cy2 := start_p2.y
+                    var queued2 := false
+                    while cx2 != tx2:
+                        var d_x := 1 if tx2 > cx2 else 3
+                        cx2 += (1 if tx2 > cx2 else -1)
+                        hero_move_queue.append({"toX": cx2, "toY": cy2, "dir": d_x, "dur": 0.145})
+                        queued2 = true
+                    while cy2 != ty2:
+                        var d_y := 2 if ty2 > cy2 else 0
+                        cy2 += (1 if ty2 > cy2 else -1)
+                        hero_move_queue.append({"toX": cx2, "toY": cy2, "dir": d_y, "dur": 0.145})
+                        queued2 = true
+                    if queued2:
+                        _start_next_hero_step()
+                        break
         elif op == "SHIFT_CAMERA":
-            cam_offset = Vector2(float(cmd.get("dx", 0)), float(cmd.get("dy", 0)))
+            var target_cam := Vector2(float(cmd.get("dx", 0)), float(cmd.get("dy", 0)))
+            if target_cam != cam_offset:
+                var cdist := (target_cam - cam_offset).length()
+                cam_offset_anim = {"from": cam_offset, "to": target_cam, "t": 0.0, "dur": clampf(cdist * 0.18, 0.24, 1.4)}
+                break
         elif op == "RESET_CAMERA":
-            cam_offset = Vector2.ZERO
+            if cam_offset != Vector2.ZERO:
+                var cdist0 := cam_offset.length()
+                cam_offset_anim = {"from": cam_offset, "to": Vector2.ZERO, "t": 0.0, "dur": clampf(cdist0 * 0.18, 0.24, 1.4)}
+                break
         elif op == "SET_EVENT_DIR":
             var ev_d: Dictionary = frame.get("event", {})
             if not ev_d.is_empty():
@@ -1441,18 +1736,51 @@ func _pump_script() -> void:
             if not ev_obj.is_empty():
                 var eidx := _get_ev_idx(ev_obj)
                 var d := int(cmd.get("dir", 2))
-                var stp := int(cmd.get("steps", 1))
+                var stp := maxi(0, int(cmd.get("steps", 1)))
+                var step_dur := 0.095 if int(cmd.get("speed", 0)) >= 16 else 0.160
                 if ev_runtime.has(eidx) and d >= 0 and d <= 3:
-                    ev_runtime[eidx]["x"] = int(ev_runtime[eidx]["x"]) + PS1_DIRS[d].x * stp
-                    ev_runtime[eidx]["y"] = int(ev_runtime[eidx]["y"]) + PS1_DIRS[d].y * stp
-                    ev_runtime[eidx]["facing"] = d
+                    var rt: Dictionary = ev_runtime[eidx]
+                    if String(rt.get("sprite_type", "")) != "map_object":
+                        rt["facing"] = d
+                    var dv_e := PS1_DIRS[d]
+                    if stp > 0 and dv_e != Vector2i.ZERO:
+                        var ecx := int(rt["x"])
+                        var ecy := int(rt["y"])
+                        var eq: Array = rt.get("move_queue", [])
+                        for _sei in range(stp):
+                            ecx += dv_e.x
+                            ecy += dv_e.y
+                            eq.append({"toX": ecx, "toY": ecy, "dir": d, "dur": step_dur})
+                        rt["move_queue"] = eq
+                        _start_next_ev_step(rt)
+                        break
         elif op == "MOVE_EVENT_TO":
             var ev_obj2: Dictionary = frame.get("event", {})
             if not ev_obj2.is_empty():
                 var eidx2 := _get_ev_idx(ev_obj2)
+                var step_dur2 := 0.095 if int(cmd.get("speed", 0)) >= 16 else 0.160
                 if ev_runtime.has(eidx2):
-                    ev_runtime[eidx2]["x"] = int(cmd["x"])
-                    ev_runtime[eidx2]["y"] = int(cmd["y"])
+                    var rt2: Dictionary = ev_runtime[eidx2]
+                    var etx := int(cmd.get("x", int(rt2["x"])))
+                    var ety := int(cmd.get("y", int(rt2["y"])))
+                    var ecx2 := int(rt2["x"])
+                    var ecy2 := int(rt2["y"])
+                    var eq2: Array = rt2.get("move_queue", [])
+                    var queued_e := false
+                    while ecx2 != etx:
+                        var edx := 1 if etx > ecx2 else 3
+                        ecx2 += (1 if etx > ecx2 else -1)
+                        eq2.append({"toX": ecx2, "toY": ecy2, "dir": edx, "dur": step_dur2})
+                        queued_e = true
+                    while ecy2 != ety:
+                        var edy := 2 if ety > ecy2 else 0
+                        ecy2 += (1 if ety > ecy2 else -1)
+                        eq2.append({"toX": ecx2, "toY": ecy2, "dir": edy, "dur": step_dur2})
+                        queued_e = true
+                    if queued_e:
+                        rt2["move_queue"] = eq2
+                        _start_next_ev_step(rt2)
+                        break
         elif op == "FLASH_EVENT":
             var ev_f: Dictionary = frame.get("event", {})
             if not ev_f.is_empty():
@@ -1470,16 +1798,37 @@ func _pump_script() -> void:
             if not ev_obj3.is_empty():
                 var eidx3 := _get_ev_idx(ev_obj3)
                 if ev_runtime.has(eidx3):
-                    ev_runtime[eidx3]["gfx_file"] = String(cmd.get("sprite_file", ""))
-                    ev_runtime[eidx3]["sprite_type"] = String(cmd.get("sprite_type", "none"))
-                    var efc := int(cmd.get("facing", 255))
-                    if efc <= 3: ev_runtime[eidx3]["facing"] = efc
-        elif op == "SET_SCREEN_TINT" or op == "FADE_SCREEN_TINT":
+                    var rt3: Dictionary = ev_runtime[eidx3]
+                    var stype3 := String(cmd.get("sprite_type", "none"))
+                    var spr_id3 := int(cmd.get("sprite_id", -1))
+                    rt3["sprite_type"] = stype3
+                    rt3["sprite_id"] = spr_id3
+                    if stype3 == "map_object" and spr_id3 >= 0:
+                        var om3 := _get_map_object_meta(spr_id3)
+                        var vfiles: Array = om3.get("variant_files", [])
+                        var pal3 := int(cmd.get("pal", cmd.get("facing", 0))) & 3
+                        if pal3 < vfiles.size() and String(vfiles[pal3]) != "":
+                            rt3["gfx_file"] = String(vfiles[pal3])
+                        else:
+                            rt3["gfx_file"] = String(cmd.get("sprite_file", ""))
+                    else:
+                        rt3["gfx_file"] = String(cmd.get("sprite_file", ""))
+                        var efc := int(cmd.get("facing", 255))
+                        if efc <= 3: rt3["facing"] = efc
+        elif op == "SET_SCREEN_TINT":
             screen_tint = Color(float(cmd.get("r", 128)) / 255.0, float(cmd.get("g", 128)) / 255.0, float(cmd.get("b", 128)) / 255.0, 1.0)
+            tint_anim.clear()
+        elif op == "FADE_SCREEN_TINT":
+            var tgt_c := Color(float(cmd.get("r", 128)) / 255.0, float(cmd.get("g", 128)) / 255.0, float(cmd.get("b", 128)) / 255.0, 1.0)
+            var dur_t := clampf(float(cmd.get("speed", 4)) * 0.09, 0.30, 1.40)
+            tint_anim = {"from": screen_tint, "to": tgt_c, "t": 0.0, "dur": dur_t}
+            break
         elif op == "FADE_OUT":
-            screen_tint = Color(0, 0, 0, 1)
+            tint_anim = {"from": screen_tint, "to": Color(0, 0, 0, 1), "t": 0.0, "dur": 0.45}
+            break
         elif op == "RESTORE_SCREEN":
-            screen_tint = Color(0.5, 0.5, 0.5, 1)
+            tint_anim = {"from": screen_tint, "to": Color(0.5, 0.5, 0.5, 1), "t": 0.0, "dur": 0.45}
+            break
         elif op == "SCREEN_SHAKE":
             shake_timer = 0.65
         elif op == "SCREEN_FLASH" or op == "FLASH_BRIEF":
@@ -1495,19 +1844,26 @@ func _pump_script() -> void:
                 active_effects.append({"sub": sub, "target": int(cmd.get("target", 0)), "t": 0.0, "dur": 0.8})
         elif op == "PLAY_BGM":
             _play_bgm(int(cmd.get("bgm_id", 0)))
-        elif op == "SET_BGM_FADE":
-            if bgm_player:
-                var vol := clampf(float(cmd.get("arg", 10)) / 10.0, 0.01, 1.0)
-                bgm_player.volume_db = linear_to_db(vol)
-        elif op == "SET_BGM_TEMPO_REVERB":
-            if bgm_player:
-                bgm_player.pitch_scale = clampf(1.0 + float(int(cmd.get("tempo", 4)) - 4) * 0.08, 0.5, 2.0)
+        elif op == "SET_BGM_VOLUME" or op == "PLAY_ME":
+            var lvl := int(cmd.get("level", cmd.get("track_id", 10)))
+            var target_vol := 1.0 if lvl >= 10 else float(BGM_VOL_TABLE[maxi(0, lvl)]) / 100.0
+            bgm_vol_anim = {"from": bgm_volume, "to": target_vol, "t": 0.0, "dur": 0.667}
+        elif op == "SET_BGM_TEMPO" or op == "SET_BGM_FADE":
+            var raw_idx := int(cmd.get("tempo_idx", cmd.get("arg", 10)))
+            var tidx_b := raw_idx if (raw_idx >= 0 and raw_idx < BGM_TEMPO_PCT.size()) else 10
+            bgm_rate = float(BGM_TEMPO_PCT[tidx_b]) / 100.0
+            _apply_bgm_audio_props()
+        elif op == "SET_BGM_REVERB" or op == "SET_BGM_TEMPO_REVERB":
+            bgm_reverb = {
+                "type": int(cmd.get("reverb_type", cmd.get("tempo", 0))),
+                "depth": int(cmd.get("reverb_depth", cmd.get("reverb", 0))),
+            }
         elif op == "SPEED_UP" or op == "SLOW_DOWN":
-            if bgm_player:
-                bgm_player.pitch_scale = clampf(1.0 - float(cmd.get("delta", 0)) * 0.02, 0.6, 1.6)
+            bgm_rate = clampf(1.0 - float(cmd.get("delta", 0)) * 0.02, 0.5, 1.8)
+            _apply_bgm_audio_props()
         elif op == "PLAY_SFX":
             _play_sfx(int(cmd.get("sfx_id", 1)), int(cmd.get("param", 10)))
-        elif op == "SFX_TRIGGER" or op == "PLAY_ME":
+        elif op == "SFX_TRIGGER":
             _play_sfx(int(cmd.get("sfx_id", cmd.get("track_id", 1))), 10)
         elif op == "BATTLE" or op == "BOSS_BATTLE":
             _start_battle(cmd.get("monster_ids", [1]), int(cmd.get("bg_id", 1)), bool(cmd.get("no_flee", false)))
@@ -1782,6 +2138,13 @@ func _draw_map_viewport(cols: int, rows: int, view_w: int, view_h: int, is_edit:
 
     var hx := float(player_pos.x) if walk_progress >= 1.0 else lerpf(walk_from.x, float(player_pos.x), walk_progress)
     var hy := float(player_pos.y) if walk_progress >= 1.0 else lerpf(walk_from.y, float(player_pos.y), walk_progress)
+    if not is_edit and not pan_anim.is_empty():
+        var pt := clampf(float(pan_anim.get("t", 0.0)) / maxf(0.01, float(pan_anim.get("dur", 0.3))), 0.0, 1.0)
+        var ease_p := 2.0 * pt * pt if pt < 0.5 else 1.0 - pow(-2.0 * pt + 2.0, 2.0) * 0.5
+        var pf: Vector2 = pan_anim["from"]
+        var pto: Vector2 = pan_anim["to"]
+        hx = lerpf(pf.x, pto.x, ease_p)
+        hy = lerpf(pf.y, pto.y, ease_p)
 
     var cam_x := float(edit_cam.x) if is_edit else clampf(hx - float(cols) * 0.5 + 0.5, 0.0, float(maxi(0, w - cols))) + cam_offset.x
     var cam_y := float(edit_cam.y) if is_edit else clampf(hy - float(rows) * 0.5 + 0.5, 0.0, float(maxi(0, h - rows))) + cam_offset.y
@@ -1815,34 +2178,38 @@ func _draw_map_viewport(cols: int, rows: int, view_w: int, view_h: int, is_edit:
     var events: Array = current_map.get("events", [])
     for idx in range(events.size()):
         var ev: Dictionary = events[idx]
-        var epos := Vector2i(int(ev["x"]), int(ev["y"])) if is_edit else _get_ev_pos(ev, idx)
-        if float(epos.x) < cam_x - 2.0 or float(epos.x) > cam_x + float(cols) + 2.0 or float(epos.y) < cam_y - 2.0 or float(epos.y) > cam_y + float(rows) + 2.0:
-            continue
-        if is_edit:
-            var edp := Vector2((float(epos.x) - cam_x) * 24.0, (float(epos.y) - cam_y) * 24.0)
-            var sel := (edit_target_mode == "event" and idx == edit_event_idx)
-            draw_rect(Rect2(edp + Vector2(1, 1), Vector2(22, 22)), Color.CYAN if sel else Color(1, 0.82, 0.25, 0.9), false, 2.0 if sel else 1.0)
         if not is_edit and ev_runtime.has(idx):
-            var rt: Dictionary = ev_runtime[idx]
-            if bool(rt.get("hidden", false)): continue
-            if float(rt.get("flash_timer", 0.0)) > 0.0 and int(fx_clock * 14.0) % 2 == 0: continue
+            var rt_chk: Dictionary = ev_runtime[idx]
+            if bool(rt_chk.get("hidden", false)): continue
+            if float(rt_chk.get("flash_timer", 0.0)) > 0.0 and int(fx_clock * 14.0) % 2 == 0: continue
         if not is_edit:
             _sync_ev_runtime_page(ev, idx)
         var pg := _get_active_page(ev)
         if pg.is_empty() and is_edit and not ev.get("pages", []).is_empty():
             pg = ev["pages"][ev["pages"].size() - 1]
+        var rt_ev: Dictionary = ev_runtime.get(idx, {})
+        var wp := float(rt_ev.get("walk_progress", 1.0)) if not is_edit else 1.0
+        var epos := Vector2i(int(ev["x"]), int(ev["y"])) if is_edit else _get_ev_pos(ev, idx)
+        var wf: Vector2 = rt_ev.get("walk_from", Vector2(epos)) if not is_edit else Vector2(epos)
+        var ex := float(epos.x) if (is_edit or wp >= 1.0) else lerpf(wf.x, float(epos.x), wp)
+        var ey := float(epos.y) if (is_edit or wp >= 1.0) else lerpf(wf.y, float(epos.y), wp)
+        if ex < cam_x - 2.0 or ex > cam_x + float(cols) + 2.0 or ey < cam_y - 2.0 or ey > cam_y + float(rows) + 2.0:
+            continue
+        var rmeta := _get_ev_render_meta(ev, idx, pg)
+        if is_edit:
+            var edp := Vector2((ex - cam_x) * 24.0, (ey - cam_y) * 24.0)
+            var sel := (edit_target_mode == "event" and idx == edit_event_idx)
+            var box_w := float(int(rmeta["width_tiles"]) * 24 - 2)
+            draw_rect(Rect2(edp + Vector2(1, 1), Vector2(box_w, 22)), Color.CYAN if sel else Color(1, 0.82, 0.25, 0.9), false, 2.0 if sel else 1.0)
         if pg.is_empty(): continue
-        var stype := String(pg.get("sprite_type", "none"))
-        var sfile := String(pg.get("sprite_file", "")) if pg.get("sprite_file") != null else ""
-        if not is_edit and ev_runtime.has(idx) and String(ev_runtime[idx]["sprite_type"]) != "":
-            stype = String(ev_runtime[idx]["sprite_type"])
-            sfile = String(ev_runtime[idx]["gfx_file"])
+        var stype := String(rmeta["stype"])
+        var sfile := String(rmeta["sfile"])
         if stype != "none" and sfile != "":
             var item := {
-                "y": float(epos.y), "x": float(epos.x), "kind": "ev",
+                "y": ey, "x": ex, "kind": "ev",
                 "stype": stype, "sfile": sfile,
-                "facing": int(ev_runtime.get(idx, {}).get("facing", pg.get("initial_facing", 2))),
-                "frame": int(ev_runtime.get(idx, {}).get("anim_frame", 1)),
+                "facing": int(rt_ev.get("facing", pg.get("initial_facing", 2))),
+                "frame": int(rt_ev.get("anim_frame", 1)),
             }
             if bool(pg.get("is_ghost", false)): ghosts.append(item)
             else: actors.append(item)
@@ -1879,7 +2246,7 @@ func _draw_map_viewport(cols: int, rows: int, view_w: int, view_h: int, is_edit:
     for g in ghosts:
         _draw_actor_item(g, cam_x, cam_y, 0.55)
 
-    # 5) Effects, rain weather, tint, flash
+    # 5) Effects, rain weather, tint, flash, map transition
     if not is_edit:
         var next_fx: Array = []
         for fx in active_effects:
@@ -1902,12 +2269,30 @@ func _draw_map_viewport(cols: int, rows: int, view_w: int, view_h: int, is_edit:
                 var ry := float(((i * 31 + tick * 11) % (view_h + 8)) - 4)
                 draw_line(Vector2(rx, ry), Vector2(rx - 4.0, ry + 9.0), Color(0.7, 0.84, 1.0, 0.45), 1.0)
 
-        if screen_tint.r == 0.0 and screen_tint.g == 0.0 and screen_tint.b == 0.0:
+        if screen_tint.r <= 0.005 and screen_tint.g <= 0.005 and screen_tint.b <= 0.005:
             draw_rect(Rect2(0, 0, view_w, view_h), Color.BLACK)
+        elif is_equal_approx(screen_tint.r, screen_tint.g) and is_equal_approx(screen_tint.g, screen_tint.b) and screen_tint.r < 0.495:
+            var dark_a := clampf(1.0 - screen_tint.r * 2.0, 0.0, 1.0)
+            draw_rect(Rect2(0, 0, view_w, view_h), Color(0.0, 0.0, 0.0, dark_a))
         elif not is_equal_approx(screen_tint.r, 0.5) or not is_equal_approx(screen_tint.g, 0.5) or not is_equal_approx(screen_tint.b, 0.5):
             draw_rect(Rect2(0, 0, view_w, view_h), Color(screen_tint.r, screen_tint.g, screen_tint.b, 0.45))
         if flash_timer > 0.0:
             draw_rect(Rect2(0, 0, view_w, view_h), flash_color)
+        if not transition_anim.is_empty():
+            var tr_t := clampf(float(transition_anim.get("t", 0.0)) / maxf(0.01, float(transition_anim.get("dur", 0.25))), 0.0, 1.0)
+            if tr_t < 1.0:
+                var rem := 1.0 - tr_t
+                var ttype := int(transition_anim.get("type", 0))
+                if ttype == 1:
+                    var slice_h := ceilf(float(view_h) / 8.0)
+                    for s in range(8):
+                        draw_rect(Rect2(0, float(s) * slice_h, float(view_w), ceilf(slice_h * rem)), Color.BLACK)
+                elif ttype == 2 or ttype == 3:
+                    var half_h := ceilf(float(view_h) * 0.5 * rem)
+                    draw_rect(Rect2(0, 0, float(view_w), half_h), Color.BLACK)
+                    draw_rect(Rect2(0, float(view_h) - half_h, float(view_w), half_h), Color.BLACK)
+                else:
+                    draw_rect(Rect2(0, 0, float(view_w), float(view_h)), Color(0.0, 0.0, 0.0, rem))
 
     return Vector2(cam_x, cam_y)
 
@@ -2325,13 +2710,18 @@ func _draw_dialogue_overlay(f: Font, cam_info: Vector2) -> void:
         _draw_more_arrow(bbx + bw - 10.0, bby + bbh - 8.0)
         return
     if style == 4:
-        # Message 2: Borderless, centered horizontally & vertically, fades in & out
+        # Message 2: Borderless, centered horizontally & vertically, fades in & out over dark banner (~33% viewport height)
         var shown_t := float(cur.get("shown_time", 0.0))
         var fade_in := clampf(shown_t / 0.28, 0.0, 1.0)
         var fade_out := clampf(1.0 - float(cur.get("close_time", 0.0)) / 0.24, 0.0, 1.0) if bool(cur.get("closing", false)) else 1.0
         var alpha := fade_in * fade_out
         var line_h := 15.0
         var start_y := roundf((float(PLAY_H) - float(visible_lines.size()) * line_h) * 0.5 + 11.0)
+        var banner_h := maxf(roundf(float(PLAY_H) / 3.0), float(visible_lines.size()) * line_h + 16.0)
+        var banner_y := roundf((float(PLAY_H) - banner_h) * 0.5)
+        draw_rect(Rect2(0.0, banner_y, float(PLAY_W), banner_h), Color(0.0, 0.0, 0.0, 0.72 * alpha))
+        draw_rect(Rect2(0.0, banner_y, float(PLAY_W), 1.0), Color(1.0, 1.0, 1.0, 0.14 * alpha))
+        draw_rect(Rect2(0.0, banner_y + banner_h - 1.0, float(PLAY_W), 1.0), Color(1.0, 1.0, 1.0, 0.14 * alpha))
         for i in range(visible_lines.size()):
             var txt := String(visible_lines[i]).strip_edges().substr(0, 44)
             var ly := start_y + float(i) * line_h
@@ -2722,7 +3112,13 @@ func _apply_map_tool_at(mpos: Vector2) -> void:
     elif edit_tool == "select_ev":
         var evs: Array = current_map.get("events", [])
         for i in range(evs.size()):
-            if int(evs[i]["x"]) == tx and int(evs[i]["y"]) == ty:
+            var ex_i := int(evs[i]["x"])
+            var ey_i := int(evs[i]["y"])
+            var pg_i := _get_active_page(evs[i])
+            if pg_i.is_empty() and not evs[i].get("pages", []).is_empty():
+                pg_i = evs[i]["pages"][evs[i]["pages"].size() - 1]
+            var w_i := int(_get_ev_render_meta(evs[i], i, pg_i)["width_tiles"])
+            if (ex_i == tx or (w_i > 1 and ex_i + 1 == tx)) and ey_i == ty:
                 edit_target_mode = "event"; edit_event_idx = i; edit_page_idx = 0
                 opt_ev_target.select(i + 1)
                 dock_tabs.current_tab = 1
@@ -2989,7 +3385,11 @@ func _apply_cmd_edit() -> void:
         nc["chance1"] = clampi(a1, 1, 98); nc["chance2"] = clampi(a2, 1, 98); nc["branch_indices"] = [edit_cmd_idx + 1, a3, a3 + 1]
     elif op == "SET_SWITCH": nc["switch_id"] = a1; nc["value"] = 1
     elif op == "CLEAR_SWITCH": nc["switch_id"] = a1; nc["value"] = 0
-    elif op == "TELEPORT": nc["map_id"] = a1; nc["x"] = a2; nc["y"] = a3; nc["dir"] = 2
+    elif op == "TELEPORT":
+        var prev_cmd: Dictionary = cmds[edit_cmd_idx] if (edit_cmd_idx >= 0 and edit_cmd_idx < cmds.size()) else {}
+        nc["map_id"] = a1; nc["x"] = a2; nc["y"] = a3
+        nc["transition"] = int(prev_cmd.get("transition", 0))
+        nc["dir"] = int(prev_cmd.get("dir", -1))
     elif op == "CALL_EVENT": nc["event_id"] = a1; nc["page_num"] = maxi(1, a2)
     elif op == "GIVE_ITEM" or op == "TAKE_ITEM": nc["item_id"] = a1
     elif op == "CHANGE_GOLD" or op == "GIVE_EXP": nc["amount"] = a1

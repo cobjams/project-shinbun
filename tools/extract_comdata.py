@@ -518,13 +518,6 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
         dst_name = f"char_custom_{spr_id:02X}_{name}.png"
         if src.exists():
             img = Image.open(src).convert("RGBA")
-            # Make background color (index 0 at top-left pixel) transparent
-            px = img.load()
-            bg = px[0, 0]
-            for y in range(img.height):
-                for x in range(img.width):
-                    if px[x, y][:3] == bg[:3]:
-                        px[x, y] = (0, 0, 0, 0)
             img.save(out_spr_dir / dst_name)
             manifest["custom_characters"][str(spr_id)] = {
                 "sprite_id": spr_id,
@@ -590,13 +583,15 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
 
     # 3. Decode Built-in Map Object Sprites (0x00..0x7E)
     # Stored as 200 frames of 24x24 in COM[683] (frames 0..99) and COM[684] (frames 100..199),
-    # sharing the exact GL2 palette index table COM[682] and CLUT COM[687].
+    # sharing the exact GL2 palette index table COM[682], passability table COM[685], and 4-TIM CLUT stream COM[687].
     pix_683 = parse_tim(get_comdata_entry(exe, com, 683))["pix"]["raw"]
     pix_684 = parse_tim(get_comdata_entry(exe, com, 684))["pix"]["raw"]
     pal_map_682 = list(get_comdata_entry(exe, com, 682))  # 194 bytes matching tileset_global_l2.png
-    clut_687 = parse_tim(get_comdata_entry(exe, com, 687))["clut"]["raw"]  # 448x4 colors = 112 pals of 16 colors
+    pass_tbl_685 = list(get_comdata_entry(exe, com, 685))  # 194 bytes: bit 0x80 = blocked
+    tims_687 = parse_tim_stream(get_comdata_entry(exe, com, 687))
+    clut_vars_687 = [t["clut"]["raw"] for t in tims_687 if t.get("clut")]  # 4 color option TIMs
 
-    def render_obj_frame(obj_frame_idx: int) -> Image.Image:
+    def render_obj_frame(obj_frame_idx: int, pal_var: int = 0) -> Image.Image:
         idx = max(0, min(199, obj_frame_idx))
         raw = pix_683 if idx < 100 else pix_684
         local = idx if idx < 100 else (idx - 100)
@@ -607,13 +602,14 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
         prow = pal_id // 28
         pcol = pal_id % 28
         poff = (prow * 448 + pcol * 16) * 2
-        pal = decode_palette(clut_687[poff : poff + 32], 16, transparent_zero=True)
+        craw = clut_vars_687[pal_var % len(clut_vars_687)]
+        pal = decode_palette(craw[poff : poff + 32], 16, transparent_zero=True)
         return render_4bpp_tile(raw, 120, col * 24, row * 24, 24, 24, pal, transparent_zero=True)
 
     # Render an atlas of all 200 object frames (10x20 of 24x24)
     obj_atlas = Image.new("RGBA", (240, 480), (0, 0, 0, 0))
     for idx in range(200):
-        fimg = render_obj_frame(idx)
+        fimg = render_obj_frame(idx, 0)
         obj_atlas.paste(fimg, ((idx % 10) * 24, (idx // 10) * 24))
     obj_atlas.save(out_spr_dir / "map_objects_atlas.png")
 
@@ -634,32 +630,51 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
             frames = [f0, f0 + 1, f0 + 2, f0 + 3]
             w_cells, h_cells = 2, 2
 
-        obj_img = Image.new("RGBA", (24 * w_cells, 24 * h_cells), (0, 0, 0, 0))
-        if w_cells == 1 and h_cells == 1:
-            if frames[0] < 200:
-                obj_img.paste(render_obj_frame(frames[0]), (0, 0))
-        elif w_cells == 1 and h_cells == 2:
-            for ry in range(2):
-                if frames[ry] < 200:
-                    obj_img.paste(render_obj_frame(frames[ry]), (0, ry * 24))
-        elif w_cells == 2 and h_cells == 1:
-            for cx in range(2):
-                if frames[cx] < 200:
-                    obj_img.paste(render_obj_frame(frames[cx]), (cx * 24, 0))
-        else:
-            coords = [(0, 0), (24, 0), (0, 24), (24, 24)]
-            for idx_f, (cx, ry) in zip(frames, coords):
-                if idx_f < 200:
-                    obj_img.paste(render_obj_frame(idx_f), (cx, ry))
+        variant_files = []
+        for pvar in range(len(clut_vars_687)):
+            obj_img = Image.new("RGBA", (24 * w_cells, 24 * h_cells), (0, 0, 0, 0))
+            if w_cells == 1 and h_cells == 1:
+                if frames[0] < 200:
+                    obj_img.paste(render_obj_frame(frames[0], pvar), (0, 0))
+            elif w_cells == 1 and h_cells == 2:
+                # PS1 stores bottom tile first (frames[0] at y=24) and top tile second (frames[1] at y=0)
+                if frames[1] < 200:
+                    obj_img.paste(render_obj_frame(frames[1], pvar), (0, 0))
+                if frames[0] < 200:
+                    obj_img.paste(render_obj_frame(frames[0], pvar), (0, 24))
+            elif w_cells == 2 and h_cells == 1:
+                for cx in range(2):
+                    if frames[cx] < 200:
+                        obj_img.paste(render_obj_frame(frames[cx], pvar), (cx * 24, 0))
+            else:
+                # PS1 stores bottom row first (frames[0]=BL, frames[1]=BR) then top row (frames[2]=TL, frames[3]=TR)
+                coords = [(0, 24), (24, 24), (0, 0), (24, 0)]
+                for idx_f, (cx, ry) in zip(frames, coords):
+                    if idx_f < 200:
+                        obj_img.paste(render_obj_frame(idx_f, pvar), (cx, ry))
 
-        fname = f"obj_{spr_id:02X}.png"
-        obj_img.save(out_spr_dir / fname)
+            vname = f"obj_{spr_id:02X}.png" if pvar == 0 else f"obj_{spr_id:02X}_p{pvar}.png"
+            obj_img.save(out_spr_dir / vname)
+            variant_files.append(vname)
+
+        p_left = pass_tbl_685[frames[0]] if frames[0] < len(pass_tbl_685) else 0x80
+        passable_left = (p_left & 0x80) == 0
+        if w_cells == 2 and len(frames) >= 2:
+            p_right = pass_tbl_685[frames[1]] if frames[1] < len(pass_tbl_685) else 0x80
+            passable_right = (p_right & 0x80) == 0
+        else:
+            passable_right = passable_left
+
         manifest["map_objects"][str(spr_id)] = {
             "sprite_id": spr_id,
             "frames": frames,
-            "file": fname,
-            "width": obj_img.width,
-            "height": obj_img.height,
+            "file": variant_files[0],
+            "variant_files": variant_files,
+            "width": 24 * w_cells,
+            "height": 24 * h_cells,
+            "passable": passable_left,
+            "passable_right": passable_right,
+            "pass_byte": p_left,
         }
 
     with open(out_spr_dir / "manifest.json", "w") as f:

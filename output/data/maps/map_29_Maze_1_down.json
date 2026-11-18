@@ -3642,7 +3642,7 @@
           "gfx_byte": 94,
           "sprite_type": "map_object",
           "sprite_id": 94,
-          "sprite_file": "obj_5E.png",
+          "sprite_file": "obj_5E_p3.png",
           "char_pal": 3,
           "initial_facing": 2,
           "move_type": 0,

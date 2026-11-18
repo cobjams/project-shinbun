@@ -75,7 +75,7 @@ def lzss_decode(src: bytes, pos: int = 0, in_size: int | None = None) -> bytes:
 
 
 def bgr555_to_rgba(v: int, idx: int = 0, zero_transparent: bool = True) -> tuple[int, int, int, int]:
-    if zero_transparent and (v == 0 or (idx == 0 and v == 0)):
+    if zero_transparent and idx == 0:
         return (0, 0, 0, 0)
     r = (v & 0x1F) << 3
     g = ((v >> 5) & 0x1F) << 3
