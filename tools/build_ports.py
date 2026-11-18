@@ -871,7 +871,8 @@ function syncEventRuntimePage(ev, idx) {
     rt.spriteType = null;
     rt.spriteId = null;
     rt.hidden = false;
-    if (pg && typeof pg.initial_facing === "number") {
+    const isSpeaking = state.dialogueQueue.length > 0 && state.dialogueQueue[0].event === ev;
+    if (!isSpeaking && pg && typeof pg.initial_facing === "number") {
       rt.facing = pg.initial_facing & 3;
     }
   }
@@ -932,7 +933,17 @@ function triggerDirAllows(pg, moveDir) {
 }
 
 // --- MAP LOADING, NEW GAME & INTRO EXECUTION ---
+function playTitleBgm() {
+  const titleBgm = (SYS.title_edit && SYS.title_edit.bgm_id) || 0;
+  playBgmTrack(titleBgm);
+}
+
 function startNewGame(skipPump) {
+  if (!skipPump) unlockAudio();
+  const titleBgm = (SYS.title_edit && SYS.title_edit.bgm_id) || 0;
+  if (titleBgm > 0 && (state.screen !== "title" || state.currentBgmId !== titleBgm)) {
+    playBgmTrack(titleBgm);
+  }
   const su = SYS.startup || { map_id: 1, x: 18, y: 2, facing: 2, initial_party_hero_ids: [1], initial_gold: 0 };
   state.switches = {};
   state.inventory = {};
@@ -1060,8 +1071,7 @@ function resetToTitle() {
   state.heroStepAnim = null;
   state.transitionAnim = null;
   state.bgmVolAnim = null;
-  if (bgmAudio) bgmAudio.pause();
-  state.currentBgmId = 0;
+  playTitleBgm();
 }
 
 function isTilePassable(m, tx, ty) {
@@ -1333,10 +1343,10 @@ function gameAction() {
     }
   }
   if (picked) {
-    // Turn NPC to face hero when checked unless fixed_facing (move_byte & 0x80) is set
+    // Turn NPC to face hero when checked unless explicitly marked fixed_facing
     const rt = state.evRuntime[picked.idx];
     const st = (rt && rt.spriteType) ? rt.spriteType : picked.pg.sprite_type;
-    const isFixed = !!(picked.pg.fixed_facing || ((picked.pg.move_byte || 0) & 0x80));
+    const isFixed = !!picked.pg.fixed_facing;
     if (rt && !isFixed && (st === "builtin_char" || st === "custom_char")) {
       rt.facing = (state.facing + 2) & 3;
     }
@@ -2413,10 +2423,11 @@ const canvas = typeof document !== "undefined" ? document.getElementById("gameCa
 const ctx = canvas ? canvas.getContext("2d") : null;
 if (ctx) ctx.imageSmoothingEnabled = false;
 
-function drawTileFromAtlas(targetCtx, atlasImg, tid, dx, dy) {
+function drawTileFromAtlas(targetCtx, atlasImg, tid, dx, dy, isGl2 = false) {
   if (!atlasImg || !atlasImg.complete || tid < 0) return;
-  const sx = (tid % 10) * 24;
-  const sy = Math.floor(tid / 10) * 24;
+  const coords = isGl2 && Array.isArray(SYS.global_l2_coords) ? SYS.global_l2_coords[tid] : null;
+  const sx = coords ? coords[0] * 24 : (tid % 10) * 24;
+  const sy = coords ? coords[1] * 24 : Math.floor(tid / 10) * 24;
   if (sy + 24 <= atlasImg.height) {
     targetCtx.drawImage(atlasImg, sx, sy, 24, 24, Math.round(dx), Math.round(dy), 24, 24);
   }
@@ -2601,7 +2612,7 @@ function renderMapScene(now) {
       const tid2 = m.layer2[my][mx];
       const isAbove = m.layer2_above && m.layer2_above[my] && m.layer2_above[my][mx] === 1;
       if (tid2 >= 0 && !isAbove) {
-        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, dx, dy);
+        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, dx, dy, tid2 < 200);
       }
     }
   }
@@ -2662,7 +2673,7 @@ function renderMapScene(now) {
       const tid2 = m.layer2[my][mx];
       const isAbove = m.layer2_above && m.layer2_above[my] && m.layer2_above[my][mx] === 1;
       if (tid2 >= 0 && isAbove) {
-        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, (mx - camX) * 24, dy);
+        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, (mx - camX) * 24, dy, tid2 < 200);
       }
     }
   }
@@ -3248,9 +3259,6 @@ function renderDialogueOverlay(camInfo, targetCtx = ctx, targetCanvas = canvas) 
     targetCtx.globalAlpha = fadeIn * fadeOut;
     targetCtx.fillStyle = "rgba(0, 0, 0, 0.72)";
     targetCtx.fillRect(0, bannerY, targetCanvas.width, bannerH);
-    targetCtx.fillStyle = "rgba(255, 255, 255, 0.14)";
-    targetCtx.fillRect(0, bannerY, targetCanvas.width, 1);
-    targetCtx.fillRect(0, bannerY + bannerH - 1, targetCanvas.width, 1);
     targetCtx.font = "bold 9.5px monospace";
     targetCtx.textAlign = "center";
     const midX = Math.round(targetCanvas.width / 2);
@@ -3841,7 +3849,7 @@ function renderInspectorMap() {
       }
       if (showL2 && m.layer2[y][x] >= 0 && !(m.layer2_above && m.layer2_above[y] && m.layer2_above[y][x] === 1)) {
         const tid2 = m.layer2[y][x];
-        drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24);
+        drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24, tid2 < 200);
       }
       if (showPass && m.passable && m.passable[y] && m.passable[y][x] === 0) {
         ictx.fillStyle = "rgba(224, 82, 82, 0.38)";
@@ -3881,7 +3889,7 @@ function renderInspectorMap() {
       for (let x = 0; x < m.width; x++) {
         if (m.layer2[y][x] >= 0 && m.layer2_above && m.layer2_above[y] && m.layer2_above[y][x] === 1) {
           const tid2 = m.layer2[y][x];
-          drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24);
+          drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24, tid2 < 200);
         }
       }
     }
@@ -4120,6 +4128,7 @@ function boot() {
   state.x = su.x;
   state.y = su.y;
   state.facing = su.facing;
+  playTitleBgm();
 
   if (typeof document !== "undefined") {
     const selWarp = document.getElementById("selWarpMap");
@@ -4140,7 +4149,7 @@ function boot() {
 
 if (typeof window !== "undefined") {
   window.__SHINBUN__ = {
-    state, SYS, MAPS, AUDIO_META, startNewGame, resetToTitle, warpToMap, moveStep, gameAction,
+    state, SYS, MAPS, AUDIO_META, startNewGame, resetToTitle, playTitleBgm, warpToMap, moveStep, gameAction,
     advanceDialogue, pumpScript, executeEvent, getActivePage, evalPageConditions, getFirstMatchingIntroPage,
     toggleGameMenu, handleBackCancel, useInventoryItem, startBattleByIds, battleAction,
     canHeroEquip, applyHeroLevelUps, resolveCallEventTarget, getConsumableInventoryEntries,
@@ -4188,6 +4197,7 @@ var map_file_by_id: Dictionary = {}
 var tex_cache: Dictionary = {}
 var audio_pitch_table: Array = []
 var sfx_min_pitch: Dictionary = {}
+var global_l2_coords: Array = []
 
 # --- AUDIO ---
 var bgm_player: AudioStreamPlayer
@@ -4321,7 +4331,7 @@ func _setup_audio() -> void:
     bgm_player.volume_db = bgm_volume_db
     add_child(bgm_player)
     bgm_player.finished.connect(func():
-        if audio_enabled and current_bgm_id > 0 and screen_mode != "title":
+        if audio_enabled and current_bgm_id > 0:
             bgm_player.play()
     )
     for _i in range(4):
@@ -4405,8 +4415,18 @@ func _load_system() -> void:
         var parsed: Variant = JSON.parse_string(f.get_as_text())
         if typeof(parsed) == TYPE_DICTIONARY:
             system_data = parsed
+    global_l2_coords = system_data.get("global_l2_coords", [])
     for m in system_data.get("map_directory", []):
         map_file_by_id[int(m["map_id"])] = String(m["json_file"])
+
+func _gl2_tid_at(c: int, r: int) -> int:
+    if global_l2_coords.is_empty():
+        return r * 10 + c
+    for tid in range(global_l2_coords.size()):
+        var cr: Array = global_l2_coords[tid]
+        if cr.size() >= 2 and int(cr[0]) == c and int(cr[1]) == r:
+            return tid
+    return -1
 
 func _get_tex(rel_path: String) -> Texture2D:
     if rel_path == "":
@@ -4583,12 +4603,14 @@ func _reset_to_title() -> void:
     hero_step_anim.clear()
     transition_anim.clear()
     bgm_vol_anim.clear()
-    if bgm_player:
-        bgm_player.stop()
-    current_bgm_id = 0
+    var title_bgm := int(system_data.get("title_edit", {}).get("bgm_id", 0))
+    _play_bgm(title_bgm)
     queue_redraw()
 
 func start_new_game() -> void:
+    var title_bgm := int(system_data.get("title_edit", {}).get("bgm_id", 0))
+    if title_bgm > 0 and (screen_mode != "title" or current_bgm_id != title_bgm):
+        _play_bgm(title_bgm)
     var su: Dictionary = system_data.get("startup", {})
     switches.clear()
     inventory.clear()
@@ -4765,7 +4787,8 @@ func _sync_ev_runtime_page(ev: Dictionary, idx: int) -> void:
         rt["sprite_type"] = ""
         rt["sprite_id"] = -1
         rt["hidden"] = false
-        if not pg.is_empty() and pg.has("initial_facing"):
+        var is_speaking := (not dialogue_queue.is_empty()) and (dialogue_queue[0].get("event", {}) == ev)
+        if not is_speaking and not pg.is_empty() and pg.has("initial_facing"):
             rt["facing"] = int(pg["initial_facing"]) & 3
 
 func _trigger_dir_allows(pg: Dictionary, move_dir: int) -> bool:
@@ -5388,7 +5411,7 @@ func _interact() -> void:
     if not picked.is_empty():
         var eidx := int(picked["idx"])
         var pgp: Dictionary = picked["pg"]
-        var is_fixed := bool(pgp.get("fixed_facing", false)) or ((int(pgp.get("move_byte", 0)) & 0x80) != 0)
+        var is_fixed := bool(pgp.get("fixed_facing", false))
         if ev_runtime.has(eidx) and not is_fixed:
             var st := String(ev_runtime[eidx].get("sprite_type", ""))
             if st == "": st = String(pgp.get("sprite_type", "none"))
@@ -6327,7 +6350,7 @@ func _draw_map_viewport(cols: int, rows: int, view_w: int, view_h: int, is_edit:
             var t2 := int(l2[my][mx])
             var above := (my < l2_above.size() and mx < l2_above[my].size() and int(l2_above[my][mx]) == 1)
             if t2 >= 0 and not above:
-                _draw_atlas_tile(gl2_atlas if t2 < 200 else atlas, t2, dp)
+                _draw_atlas_tile(gl2_atlas if t2 < 200 else atlas, t2, dp, t2 < 200)
             if is_edit and edit_show_collision and my < pass_grid.size() and int(pass_grid[my][mx]) == 0:
                 draw_rect(Rect2(dp, Vector2(24, 24)), Color(0.9, 0.2, 0.2, 0.35))
 
@@ -6399,7 +6422,7 @@ func _draw_map_viewport(cols: int, rows: int, view_w: int, view_h: int, is_edit:
             if above2:
                 var t2b := int(l2[my2][mx2])
                 if t2b >= 0:
-                    _draw_atlas_tile(gl2_atlas if t2b < 200 else atlas, t2b, Vector2((float(mx2) - cam_x) * 24.0, dy2))
+                    _draw_atlas_tile(gl2_atlas if t2b < 200 else atlas, t2b, Vector2((float(mx2) - cam_x) * 24.0, dy2), t2b < 200)
 
     # 4) Ghost actors drawn over overhead layer
     for g in ghosts:
@@ -6879,8 +6902,6 @@ func _draw_dialogue_overlay(f: Font, cam_info: Vector2) -> void:
         var banner_h := maxf(roundf(float(PLAY_H) / 3.0), float(visible_lines.size()) * line_h + 16.0)
         var banner_y := roundf((float(PLAY_H) - banner_h) * 0.5)
         draw_rect(Rect2(0.0, banner_y, float(PLAY_W), banner_h), Color(0.0, 0.0, 0.0, 0.72 * alpha))
-        draw_rect(Rect2(0.0, banner_y, float(PLAY_W), 1.0), Color(1.0, 1.0, 1.0, 0.14 * alpha))
-        draw_rect(Rect2(0.0, banner_y + banner_h - 1.0, float(PLAY_W), 1.0), Color(1.0, 1.0, 1.0, 0.14 * alpha))
         for i in range(visible_lines.size()):
             var txt := String(visible_lines[i]).strip_edges().substr(0, 44)
             var ly := start_y + float(i) * line_h
@@ -6893,10 +6914,15 @@ func _draw_dialogue_overlay(f: Font, cam_info: Vector2) -> void:
         draw_string(f, Vector2(16, 154.0 + float(i) * 14.0), String(visible_lines[i]).substr(0, 46), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color.WHITE)
     _draw_more_arrow(156, 203)
 
-func _draw_atlas_tile(tex: Texture2D, tid: int, pos: Vector2) -> void:
+func _draw_atlas_tile(tex: Texture2D, tid: int, pos: Vector2, is_gl2: bool = false) -> void:
     if tex == null or tid < 0: return
     var sx := (tid % 10) * 24
     var sy := (tid / 10) * 24
+    if is_gl2 and tid < global_l2_coords.size():
+        var cr: Array = global_l2_coords[tid]
+        if cr.size() >= 2:
+            sx = int(cr[0]) * 24
+            sy = int(cr[1]) * 24
     if sy + 24 <= int(tex.get_height()):
         draw_texture_rect_region(tex, Rect2(pos, Vector2(24, 24)), Rect2(sx, sy, 24, 24))
 
@@ -7186,8 +7212,8 @@ func _on_picker_draw() -> void:
     var c2 := int(current_map.get("c2", 200))
     for r in range(rows):
         for c in range(10):
-            var tid := r * 10 + c
-            if is_gl2 and tid >= pm.size(): continue
+            var tid := _gl2_tid_at(c, r) if is_gl2 else (r * 10 + c)
+            if tid < 0 or (is_gl2 and tid >= pm.size()): continue
             var rect := Rect2(c * 48, r * 48, 48, 48)
             picker_ctrl.draw_rect(rect, Color(1, 1, 1, 0.14), false, 1.0)
             var pidx := tid if (is_gl2 or tid < c1) else (c1 + (tid - c2))
@@ -7208,7 +7234,8 @@ func _on_picker_gui_input(event: InputEvent) -> void:
         var tex := _get_tex("tilesets/" + tpath)
         var max_rows := (int(tex.get_height()) / 24) if tex else 60
         if row >= max_rows: return
-        var tid := row * 10 + col
+        var tid := _gl2_tid_at(col, row) if is_gl2 else (row * 10 + col)
+        if tid < 0: return
         var gl2_pm: Array = system_data.get("global_l2_pass_meta", [])
         if is_gl2 and tid >= gl2_pm.size(): return
         edit_selected_tid = tid
@@ -7411,7 +7438,7 @@ func _populate_page_fields() -> void:
     var tb := int(pg.get("trigger_byte", 0x78)) & 7
     opt_trig.select(1 if tb == 1 else (2 if tb == 2 else (3 if (tb == 3 or tb == 4) else 0)))
     if chk_fixed_facing:
-        chk_fixed_facing.button_pressed = bool(pg.get("fixed_facing", false)) or ((int(pg.get("move_byte", 0)) & 0x80) != 0)
+        chk_fixed_facing.button_pressed = bool(pg.get("fixed_facing", false))
 
     for c in pg.get("conditions", []):
         cond_list.add_item(String(c.get("desc", c.get("type", "cond"))))
@@ -7447,8 +7474,6 @@ func _apply_page_props() -> void:
     pg["trigger_byte"] = opt_trig.get_selected_id()
     var ff := chk_fixed_facing.button_pressed if chk_fixed_facing else false
     pg["fixed_facing"] = ff
-    var mb := int(pg.get("move_byte", 0))
-    pg["move_byte"] = (mb | 0x80) if ff else (mb & 0x7F)
     _populate_pages_list()
     queue_redraw()
 

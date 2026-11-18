@@ -520,6 +520,7 @@ def main():
     global_l2_info = ts_manifest.get("global_l2", {})
     global_l2_atlas_fname = global_l2_info.get("atlas_file", "tileset_global_l2.png")
     global_l2_pass = global_l2_info.get("pass_meta", [])
+    global_l2_coords = global_l2_info.get("tile_coords", [])
     if not global_l2_pass:
         t_addr_g = struct.unpack_from("<I", exe_data, 0x18)[0]
         off_g = (0x800944BC - t_addr_g) + 0x800
@@ -970,7 +971,8 @@ def main():
         char_pal = b3 & 3
         initial_facing = (b3 >> 2) & 3
         move_type = (b3 >> 4) & 7
-        fixed_facing = bool(b3 & 0x80)
+        fixed_facing = False
+        move_speed_flag = bool(b3 & 0x80)
         trigger_kind = trigger_kind_names.get(b4 & 7, "none")
         trigger_dir_mask = b4 & 0x78
         is_ghost = bool(b4 & 0x80)
@@ -990,6 +992,7 @@ def main():
             "move_type": move_type,
             "move_name": move_type_names[move_type],
             "fixed_facing": fixed_facing,
+            "move_speed_flag": move_speed_flag,
             "trigger_kind": trigger_kind,
             "trigger_dir_mask": trigger_dir_mask,
             "is_ghost": is_ghost,
@@ -1242,8 +1245,12 @@ def main():
 
         def get_gl2_slice(tid: int) -> Image.Image:
             if tid not in gl2_slice_cache:
-                tx = (tid % 10) * 24
-                ty = (tid // 10) * 24
+                if 0 <= tid < len(global_l2_coords):
+                    tx = global_l2_coords[tid][0] * 24
+                    ty = global_l2_coords[tid][1] * 24
+                else:
+                    tx = (tid % 10) * 24
+                    ty = (tid // 10) * 24
                 if ty + 24 <= global_l2_img.height:
                     gl2_slice_cache[tid] = global_l2_img.crop((tx, ty, tx + 24, ty + 24))
                 else:
@@ -1435,6 +1442,7 @@ def main():
         "gameplay_edit": gameplay_edit,
         "global_l2_atlas": global_l2_atlas_fname,
         "global_l2_pass_meta": global_l2_pass,
+        "global_l2_coords": global_l2_coords,
         "map_objects": spr_manifest.get("map_objects", {}),
         "terminology": terminology,
         "heroes": heroes,

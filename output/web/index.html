@@ -762,7 +762,8 @@ function syncEventRuntimePage(ev, idx) {
     rt.spriteType = null;
     rt.spriteId = null;
     rt.hidden = false;
-    if (pg && typeof pg.initial_facing === "number") {
+    const isSpeaking = state.dialogueQueue.length > 0 && state.dialogueQueue[0].event === ev;
+    if (!isSpeaking && pg && typeof pg.initial_facing === "number") {
       rt.facing = pg.initial_facing & 3;
     }
   }
@@ -823,7 +824,17 @@ function triggerDirAllows(pg, moveDir) {
 }
 
 // --- MAP LOADING, NEW GAME & INTRO EXECUTION ---
+function playTitleBgm() {
+  const titleBgm = (SYS.title_edit && SYS.title_edit.bgm_id) || 0;
+  playBgmTrack(titleBgm);
+}
+
 function startNewGame(skipPump) {
+  if (!skipPump) unlockAudio();
+  const titleBgm = (SYS.title_edit && SYS.title_edit.bgm_id) || 0;
+  if (titleBgm > 0 && (state.screen !== "title" || state.currentBgmId !== titleBgm)) {
+    playBgmTrack(titleBgm);
+  }
   const su = SYS.startup || { map_id: 1, x: 18, y: 2, facing: 2, initial_party_hero_ids: [1], initial_gold: 0 };
   state.switches = {};
   state.inventory = {};
@@ -951,8 +962,7 @@ function resetToTitle() {
   state.heroStepAnim = null;
   state.transitionAnim = null;
   state.bgmVolAnim = null;
-  if (bgmAudio) bgmAudio.pause();
-  state.currentBgmId = 0;
+  playTitleBgm();
 }
 
 function isTilePassable(m, tx, ty) {
@@ -1224,10 +1234,10 @@ function gameAction() {
     }
   }
   if (picked) {
-    // Turn NPC to face hero when checked unless fixed_facing (move_byte & 0x80) is set
+    // Turn NPC to face hero when checked unless explicitly marked fixed_facing
     const rt = state.evRuntime[picked.idx];
     const st = (rt && rt.spriteType) ? rt.spriteType : picked.pg.sprite_type;
-    const isFixed = !!(picked.pg.fixed_facing || ((picked.pg.move_byte || 0) & 0x80));
+    const isFixed = !!picked.pg.fixed_facing;
     if (rt && !isFixed && (st === "builtin_char" || st === "custom_char")) {
       rt.facing = (state.facing + 2) & 3;
     }
@@ -2304,10 +2314,11 @@ const canvas = typeof document !== "undefined" ? document.getElementById("gameCa
 const ctx = canvas ? canvas.getContext("2d") : null;
 if (ctx) ctx.imageSmoothingEnabled = false;
 
-function drawTileFromAtlas(targetCtx, atlasImg, tid, dx, dy) {
+function drawTileFromAtlas(targetCtx, atlasImg, tid, dx, dy, isGl2 = false) {
   if (!atlasImg || !atlasImg.complete || tid < 0) return;
-  const sx = (tid % 10) * 24;
-  const sy = Math.floor(tid / 10) * 24;
+  const coords = isGl2 && Array.isArray(SYS.global_l2_coords) ? SYS.global_l2_coords[tid] : null;
+  const sx = coords ? coords[0] * 24 : (tid % 10) * 24;
+  const sy = coords ? coords[1] * 24 : Math.floor(tid / 10) * 24;
   if (sy + 24 <= atlasImg.height) {
     targetCtx.drawImage(atlasImg, sx, sy, 24, 24, Math.round(dx), Math.round(dy), 24, 24);
   }
@@ -2492,7 +2503,7 @@ function renderMapScene(now) {
       const tid2 = m.layer2[my][mx];
       const isAbove = m.layer2_above && m.layer2_above[my] && m.layer2_above[my][mx] === 1;
       if (tid2 >= 0 && !isAbove) {
-        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, dx, dy);
+        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, dx, dy, tid2 < 200);
       }
     }
   }
@@ -2553,7 +2564,7 @@ function renderMapScene(now) {
       const tid2 = m.layer2[my][mx];
       const isAbove = m.layer2_above && m.layer2_above[my] && m.layer2_above[my][mx] === 1;
       if (tid2 >= 0 && isAbove) {
-        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, (mx - camX) * 24, dy);
+        drawTileFromAtlas(ctx, tid2 < 200 ? gl2Atlas : atlas, tid2, (mx - camX) * 24, dy, tid2 < 200);
       }
     }
   }
@@ -3139,9 +3150,6 @@ function renderDialogueOverlay(camInfo, targetCtx = ctx, targetCanvas = canvas) 
     targetCtx.globalAlpha = fadeIn * fadeOut;
     targetCtx.fillStyle = "rgba(0, 0, 0, 0.72)";
     targetCtx.fillRect(0, bannerY, targetCanvas.width, bannerH);
-    targetCtx.fillStyle = "rgba(255, 255, 255, 0.14)";
-    targetCtx.fillRect(0, bannerY, targetCanvas.width, 1);
-    targetCtx.fillRect(0, bannerY + bannerH - 1, targetCanvas.width, 1);
     targetCtx.font = "bold 9.5px monospace";
     targetCtx.textAlign = "center";
     const midX = Math.round(targetCanvas.width / 2);
@@ -3732,7 +3740,7 @@ function renderInspectorMap() {
       }
       if (showL2 && m.layer2[y][x] >= 0 && !(m.layer2_above && m.layer2_above[y] && m.layer2_above[y][x] === 1)) {
         const tid2 = m.layer2[y][x];
-        drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24);
+        drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24, tid2 < 200);
       }
       if (showPass && m.passable && m.passable[y] && m.passable[y][x] === 0) {
         ictx.fillStyle = "rgba(224, 82, 82, 0.38)";
@@ -3772,7 +3780,7 @@ function renderInspectorMap() {
       for (let x = 0; x < m.width; x++) {
         if (m.layer2[y][x] >= 0 && m.layer2_above && m.layer2_above[y] && m.layer2_above[y][x] === 1) {
           const tid2 = m.layer2[y][x];
-          drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24);
+          drawTileFromAtlas(ictx, tid2 < 200 ? gl2Atlas : atlas, tid2, x * 24, y * 24, tid2 < 200);
         }
       }
     }
@@ -4011,6 +4019,7 @@ function boot() {
   state.x = su.x;
   state.y = su.y;
   state.facing = su.facing;
+  playTitleBgm();
 
   if (typeof document !== "undefined") {
     const selWarp = document.getElementById("selWarpMap");
@@ -4031,7 +4040,7 @@ function boot() {
 
 if (typeof window !== "undefined") {
   window.__SHINBUN__ = {
-    state, SYS, MAPS, AUDIO_META, startNewGame, resetToTitle, warpToMap, moveStep, gameAction,
+    state, SYS, MAPS, AUDIO_META, startNewGame, resetToTitle, playTitleBgm, warpToMap, moveStep, gameAction,
     advanceDialogue, pumpScript, executeEvent, getActivePage, evalPageConditions, getFirstMatchingIntroPage,
     toggleGameMenu, handleBackCancel, useInventoryItem, startBattleByIds, battleAction,
     canHeroEquip, applyHeroLevelUps, resolveCallEventTarget, getConsumableInventoryEntries,

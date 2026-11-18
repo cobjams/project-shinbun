@@ -116,15 +116,12 @@ The raw CD image (`RPG Maker (USA).bin`) uses `2352`-byte Mode 2 sectors (`24`-b
 
 ---
 
-## 5. Next Steps for Resuming
+## 5. Implementation Status (Completed)
 
-1. **Parse Structured Tables in `RMSYSA.dec` & `RMSCEA.dec`**:
-   - Map exact offsets in `card3_BASLUS-00640RMSYSA.dec` for Hero definitions, Classes, Items (`Simple Green`, `Smurf Urine`, `Lime-Away`, `Lava Soap`, `Altoids`, `Binaca`, `Listerine`), Skills/Jukes (`Wit`, `Keen Wit`, `PiercingWit`, `Reasoning`, `Grizzle`, `Sarcasm`, `Nausea`, `Migraine`), Enemies, and System Switches/Variables.
-   - Map exact offsets in `card4_BASLUS-00640RMSCEA.dec` for Map headers, Tile ID grids, Event placement tables, and Event script opcodes.
-2. **Decode Remaining Card 2 Anime Maker Formats**:
-   - Decode the packed monster/background graphics (`card2_BASLUS-00640M_L_Dean.bin`, `LLHord.bin`, `M_Cut.bin`, `S_P-3.bin`, and `card2_BASLUS-00640B_Title.bin`).
-3. **Godot Project Generator (`output/godot_project/`)**:
-   - Build a converter script that exports decoded maps, tilesets, built-in + custom Anime Maker sprites, database tables, and event scripts into a playable Godot project.
+All binary formats discovered in Sections 1–4 are now decoded in `tools/` and documented in Sections 6–8:
+1. **System & Scenario Databases**: Parsed `RMSYSA.dec` (`7` heroes, `11` classes, `142` items, `62` magics, `45` monsters, `33` encounter zones, `34` map records) and `RMSCEA.dec` (`32` scenario blocks, `1,380` events, `2,863` pages) via `tools/export_game_data.py`.
+2. **Card 2 Anime Maker Assets**: Decoded all `9` custom characters, `4` LZSS-compressed custom monsters (`M_Cut`, `S_P-3`, `L_Dean`, `LLHord`), `1` custom title screen (`B_Title`), and deleted `P_Map1` palette via `tools/extract_anime_maker.py`.
+3. **Playable Web & Godot 4 Ports**: Generated `output/web/index.html` (+ `game_bundle.js`) and `output/godot_project/` (`scripts/GameMain.gd` + F5 Map & Event Editor) via `tools/build_ports.py`.
 
 ---
 
@@ -155,6 +152,7 @@ Memory Card 2 (`input/mednafen_psx_libretro_shared.2.mcr`) contains 14 active an
   `249` entries (`Rec[0..248]`) of `20` bytes (`<10H`):
   `(dims, c1, c2, tim_p0, tim_p1, tim_p2, pal_meta_idx, l1_comdata_idx, l2_comdata_idx, pass_meta_idx)`.
   - `c1` is the count of Layer 1 tiles (`0 .. c1 - 1`). Layer 2 tiles are stored starting at `p_i = c1` (`c1 .. num_tiles - 1`) and are always referenced in map Layer 2 (`L2`) as tile IDs `tid >= 200` (`p_i = c1 + (tid - 200)`).
+  - Global L2 object tiles (`tid < 200`, `0..193`) come from `COMDATA[683..684]` + CLUT `COMDATA[687]` and are exported in `tileset_global_l2.png` (`240×504`) with `global_l2_coords` aligning `1×2`, `2×1`, and `2×2` multi-tile objects cleanly top-above-bottom without row wraps.
 - **Built-In Monster Graphics (`COMDATA[688..787]`)**:
   Each entry contains four 64-color BGR555 palettes at `pal_idx * 0x220 + 20` (`pal_idx = (monster_rec[32] >> 1) & 3`) and an 8bpp TIM bitmap at `0x880`.
 - **Built-In Character Sprite Sheets (`COMDATA[789..795]` + `COMDATA[796]`)**:
@@ -165,8 +163,9 @@ Memory Card 2 (`input/mednafen_psx_libretro_shared.2.mcr`) contains 14 active an
   - `0x56 <= b2 < 0x72`: `1×2` tall (`24×48`) frames `[(b2 - 0x56)*2 + 87, (b2 - 0x56)*2 + 88]`
   - `b2 == 0x72`: `2×1` wide (`48×24`) frames `[143, 144]`
   - `0x73 <= b2 <= 0x7E`: `2×2` large (`48×48`) frames `[f0, f0+1, f0+2, f0+3]` where `f0 = (b2 - 0x73)*4 + 145`.
-- **Audio Archive (`RPG3/SOUND0.BIN` + `RPG3.EXE` BGM Table at `0x846A4`)**:
-  `SOUND0.BIN` starts with a 2048-byte sector offset table (`u32_le * 1168`, ending at `0x1240`) and an entry-pair table at `0x2538`. The 35 BGM tracks (`0x01..0x23`) use standard PlayStation `pQES` (`SEQp`) MIDI streams paired with `.vh`/`.vb` SPU soundbanks; `SND[3..4]` holds the master SFX bank (`121` SPU ADPCM sound effects).
+  - Multi-tile frames are also assembled in an aligned contact sheet at `output/assets/sprites/map_objects_atlas.png` (`240×528`), and `4`-palette CLUT variants in `COMDATA[687]` select object colors (e.g., red blood).
+- **Audio Archive (`RPG3/SOUND0.BIN` + `RPG3.EXE` BGM Table at `0x846A4` & Pitch Table at `0x84804`)**:
+  `SOUND0.BIN` starts with a 2048-byte sector offset table (`u32_le * 1168`, ending at `0x1240`) and an entry-pair table at `0x2538`. The 35 BGM tracks (`0x01..0x23`) use standard PlayStation `pQES` (`SEQp`) MIDI streams paired with `.vh`/`.vb` SPU instrument banks (synthesized to `.ogg` + `.mid`); `SND[0..1]` holds the `78` SPU ADPCM sound effects (`.wav`), scaled via `RPG3.EXE`'s pitch table (`0x84804`).
 
 ---
 
@@ -186,6 +185,6 @@ Memory Card 2 (`input/mednafen_psx_libretro_shared.2.mcr`) contains 14 active an
   - `+2..6` (`5` B): block metadata
   - `+7..10` (`u32_le`): `placement_table_size`
   - `pos + 7 + placement_table_size .. pos + block_total_size`: Sequential **Event Records**:
-    - `7`-byte Event Header: `<H` `event_len`, `u8` `event_id`, `u8` `x`, `u8` `y`, `u8` `num_pages_or_ref_id`, `u8` `flags`.
+    - `7`-byte Event Header: `<H` `event_len`, `u8` `event_id`, `u8` `x`, `u8` `y`, `u8` `num_pages_or_ref_id`, `u8` `flags` (`(flags & 3) == 2` marks one-shot Treasure events).
     - If `event_len == 7`: Cloned event placement at `(x, y)` referencing `num_pages_or_ref_id`.
-    - If `event_len > 7`: Followed by `num_pages` sequential **Event Pages** (`<H` `page_len`, `u8` `gfx_byte`, `u8` `move_byte`, `u8` `trigger_byte`, `u8` `extra_byte`, `u8` `cond_header`, `(cond_header >> 4) & 0xFE` bytes of 2-byte conditions, and `page_len - 7 - cond_bytes` bytes of event script bytecode).
+    - If `event_len > 7`: Followed by `num_pages` sequential **Event Pages** (`<H` `page_len`, `u8` `gfx_byte`, `u8` `move_byte` where `0x80` is a movement speed/stepping flag rather than fixed facing, `u8` `trigger_byte`, `u8` `extra_byte`, `u8` `cond_header`, `(cond_header >> 4) & 0xFE` bytes of 2-byte conditions, and `page_len - 7 - cond_bytes` bytes of event script bytecode).

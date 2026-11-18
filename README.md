@@ -38,18 +38,20 @@
 ### 1. HTML5 / Canvas Playable Port & 4-Tab Inspector (`output/web/index.html`)
 Open `output/web/index.html` directly in any modern browser (or serve `output/web/` via `python3 -m http.server 8080`) to access:
 - **Tab 1 — Playable Game (`- W A R R I O R -` KEEN FINE Edition)**:
-  - Starts at the custom `"NSK"` Title Screen and spawns **Tim** outside `NSK Entrance` (`Map 01`).
-  - Full Layer 1 + Layer 2 tile renderer, animated party sprites (`Tim`, `James`, `Colby`, `half-a-Craig`, `Cart`, `Jim`, `Scurvy`), collision detection, real-time Event Page condition evaluation (`Switch ON/OFF`, `Has Item`, `Hero in Party`), dialogue & choice windows, map transitions, turn-based battles against all 45 monsters, and WebAudio BGM synthesis from the extracted PS1 `.seq` tracks.
+  - Starts at the custom `"NSK"` Title Screen with `title_edit.bgm_id` (`bgm_01.ogg`) playing through `NSK Entrance` (`Map 01`) and the opening event Title sequence (`Ev#2`) until `PLAY_BGM(4)`.
+  - Full Layer 1 + aligned Layer 2 (`global_l2_coords` for `24×48`, `48×24`, and `48×48` objects) tile renderer, `48px`-wide interactive object hitboxes, `map_object` passability & 4-color palette variants, animated walking/camera panning, NPC turn-to-face on check, one-shot Treasure events, branching probabilities, borderless `Message 2` banners, dialogue & choice windows, turn-based battles against all 45 monsters, and PS1-sampled `.ogg` BGM + pitch-scaled `.wav` SFX via WebAudio.
   - Built-in debug tools: **Map Warp** (`Map 01..36`), **Fight Any Monster**, **Walk Through Walls**, **Recruit All 7 Heroes**, and **+Jim's Quest Items**.
 - **Tab 2 — Map & Event Inspector (All 33 Maps)**:
   - Interactive pan/zoom canvas with toggleable Layer 1, Layer 2, Collision overlay, and Event `#ID` markers. Click any event on any map to inspect all of its pages, conditions, sprite graphics, and disassembled bytecode.
 - **Tab 3 — Database & Monster Gallery**:
   - Browse all **45 Monsters**, **7 Heroes**, **142 Stuff (Items)**, **62 Jukes (Skills/Magic)**, and **11 Classes/Ranks**.
 - **Tab 4 — Dialogue & Script Search**:
-  - Instant full-text search across all **1,380 events** and **2,421 event pages** with one-click **Inspect** and **Warp Here** buttons.
+  - Instant full-text search across all **1,380 events** and **2,863 event pages** with one-click **Inspect** and **Warp Here** buttons.
 
 ### 2. Godot 4 Project (`output/godot_project/project.godot`)
-Open `output/godot_project/project.godot` in **Godot 4.2+** to run or extend the native GDScript 2.0 port (`scripts/GameMain.gd`), which directly loads `res://data/system.json`, `res://data/maps/map_XX_*.json`, and `res://assets/`.
+Open `output/godot_project/project.godot` in **Godot 4.2+** to run, customize, or build the native GDScript 2.0 port (`scripts/GameMain.gd`, mounted on `scenes/Main.tscn`), which directly loads `res://data/system.json`, `res://data/maps/map_XX_*.json`, `res://assets/`, and `res://audio/`.
+- Includes the complete runtime plus a built-in **F5 Map & Event Editor** for painting tiles, selecting aligned Global L2 / Primary tiles, and editing event pages/scripts.
+- You can make final touches to graphics (`assets/`), sound/music (`audio/`), or UI/gameplay directly in the Godot Editor (note that re-running `tools/bootstrap.py` or `tools/build_ports.py` regenerates `scripts/GameMain.gd`).
 
 ---
 
@@ -68,10 +70,10 @@ python3 tools/bootstrap.py
   - `tools/dump_saves.py` — PS1 Memory Card parser (including deleted slot recovery) & Okumura LZSS decompressor.
   - `tools/iso_extract.py` — Mode 2/Form 1 raw CD-ROM sector extractor (`RPG3/RPG3.EXE`, `COMDATA.BIN`, `SOUND0.BIN`).
   - `tools/extract_anime_maker.py` — Custom Anime Maker character, monster, palette, and background decoder.
-  - `tools/extract_comdata.py` — Built-in tileset, monster, sprite, map object, background, and font extractor.
-  - `tools/extract_audio.py` — PS1 `pQES` `.seq` to MIDI converter & SPU ADPCM `.wav` sound effect extractor.
+  - `tools/extract_comdata.py` — Built-in & custom tileset (aligned `tileset_global_l2.png` + `map_objects_atlas.png`), monster, sprite, map object, background, and font extractor.
+  - `tools/extract_audio.py` — PS1 `pQES` `.seq` to MIDI & PS1-sampled `.ogg` synthesizer plus SPU ADPCM `.wav` sound effect + pitch-table extractor.
   - `tools/export_game_data.py` — Full `RMSYSA.dec` & `RMSCEA.dec` JSON exporter (`system.json`, `scenario.json`, `maps/*.json`) & full-resolution map renderer.
-  - `tools/build_ports.py` — HTML5/Canvas playable port + inspector and Godot 4 project builder.
+  - `tools/build_ports.py` — HTML5/Canvas playable port + inspector (`output/web/`) and Godot 4 project (`output/godot_project/`) builder.
 - `output/` — All extracted assets (`output/assets/`), audio (`output/audio/`), structured JSON data (`output/data/`), full-resolution rendered maps (`output/maps/`), playable Web port (`output/web/`), and Godot 4 project (`output/godot_project/`).
 - `docs/REVERSE_ENGINEERING.md` — Comprehensive binary format specification and reverse-engineering reference.
 - `AGENTS.md` — Technical onboarding guide for developers and AI agents.

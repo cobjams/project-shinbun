@@ -301,6 +301,48 @@ def extract_tilesets(exe: bytes, com: bytes) -> dict:
     # Global Layer 2 Shared Object Tileset (tiles 0..193 used when map layer2 raw byte < 200)
     # Pixels: COMDATA[683] (0..99) + COMDATA[684] (100..193); CLUT: COMDATA[687] (448x4)
     # Palettes: COMDATA[682] (194B); Passability flags: RPG3.EXE 0x800944BC (194B)
+    # Multi-tile objects (24x48, 48x24, 48x48) are arranged visually aligned (top above bottom, no row wrap)
+    # while keeping `tid` (0..193) unchanged via `tile_coords`.
+    def build_gl2_aligned_coords(num_tiles: int) -> tuple[list[tuple[int, int]], int]:
+        coords: list[tuple[int, int]] = [(0, 0)] * num_tiles
+        # 1x1 tiles: 0..86 -> rows 0..8 cols 0..9 (row 8 uses cols 0..6)
+        for tid in range(min(87, num_tiles)):
+            coords[tid] = (tid % 10, tid // 10)
+        # 2x1 bridge: 143..144 -> row 8 cols 8..9
+        if num_tiles > 144:
+            coords[143] = (8, 8)
+            coords[144] = (9, 8)
+        # 1x2 tall objects (28 objects: 87..142, pairs [bottom, top]) -> rows 9..14
+        for i in range(28):
+            f0 = 87 + i * 2
+            f1 = f0 + 1
+            col = i % 10
+            row_top = 9 + (i // 10) * 2
+            if f1 < num_tiles:
+                coords[f1] = (col, row_top)      # Top tile
+            if f0 < num_tiles:
+                coords[f0] = (col, row_top + 1)  # Bottom tile
+        # 2x2 large objects (12 objects: 145..192, quads [BL, BR, TL, TR]) -> rows 15..20
+        for j in range(12):
+            f0 = 145 + j * 4
+            col = (j % 5) * 2
+            row_top = 15 + (j // 5) * 2
+            if f0 + 2 < num_tiles:
+                coords[f0 + 2] = (col, row_top)          # TL
+            if f0 + 3 < num_tiles:
+                coords[f0 + 3] = (col + 1, row_top)      # TR
+            if f0 < num_tiles:
+                coords[f0] = (col, row_top + 1)          # BL
+            if f0 + 1 < num_tiles:
+                coords[f0 + 1] = (col + 1, row_top + 1)  # BR
+        # Remaining marker tile(s) (193+)
+        rem_idx = 0
+        for tid in range(193, num_tiles):
+            coords[tid] = (4 + (rem_idx % 6), 20 + (rem_idx // 6))
+            rem_idx += 1
+        max_row = max((r for _, r in coords), default=0) + 1
+        return coords, max_row
+
     gl2_p0 = parse_tim(get_comdata_entry(exe, com, 683))["pix"]
     gl2_p1 = parse_tim(get_comdata_entry(exe, com, 684))["pix"]
     gl2_clut = parse_tim(get_comdata_entry(exe, com, 687))["clut"]["raw"]
@@ -308,7 +350,7 @@ def extract_tilesets(exe: bytes, com: bytes) -> dict:
     t_addr = struct.unpack_from("<I", exe, 0x18)[0]
     gl2_pass_off = (0x800944BC - t_addr) + 0x800
     gl2_pass_meta = list(exe[gl2_pass_off : gl2_pass_off + 194])
-    gl2_rows = (len(gl2_pal_meta) + 9) // 10
+    gl2_coords, gl2_rows = build_gl2_aligned_coords(len(gl2_pal_meta))
     gl2_atlas = Image.new("RGBA", (240, gl2_rows * 24), (0, 0, 0, 0))
     for tid in range(len(gl2_pal_meta)):
         pinfo = gl2_p0 if tid < 100 else gl2_p1
@@ -323,13 +365,15 @@ def extract_tilesets(exe: bytes, com: bytes) -> dict:
         timg = render_4bpp_tile(
             pinfo["raw"], pinfo["pw"] * 2, tc * 24, tr * 24, 24, 24, pal, transparent_zero=True
         )
-        gl2_atlas.paste(timg, (tc * 24, (tid // 10) * 24))
+        dc, dr = gl2_coords[tid]
+        gl2_atlas.paste(timg, (dc * 24, dr * 24))
     gl2_atlas.save(out_ts_dir / "tileset_global_l2.png")
     manifest["global_l2"] = {
         "atlas_file": "tileset_global_l2.png",
         "num_tiles": len(gl2_pal_meta),
         "pal_meta": gl2_pal_meta,
         "pass_meta": gl2_pass_meta,
+        "tile_coords": [[c, r] for c, r in gl2_coords],
     }
 
     # Build a showcase image of Rec[0] (Modern/Factory NSK) + Rec[1] (Fantasy/Dungeon) side by side for docs/assets
@@ -606,11 +650,35 @@ def extract_sprites(exe: bytes, com: bytes) -> dict:
         pal = decode_palette(craw[poff : poff + 32], 16, transparent_zero=True)
         return render_4bpp_tile(raw, 120, col * 24, row * 24, 24, 24, pal, transparent_zero=True)
 
-    # Render an atlas of all 200 object frames (10x20 of 24x24)
-    obj_atlas = Image.new("RGBA", (240, 480), (0, 0, 0, 0))
+    # Render an aligned atlas of all map object frames (multi-tile objects assembled top-above-bottom, no row wrap)
+    obj_coords = [(0, 0)] * 200
+    for idx in range(87):
+        obj_coords[idx] = (idx % 10, idx // 10)
+    obj_coords[143] = (8, 8)
+    obj_coords[144] = (9, 8)
+    for i in range(28):
+        f0 = 87 + i * 2
+        col = i % 10
+        row_top = 9 + (i // 10) * 2
+        obj_coords[f0 + 1] = (col, row_top)
+        obj_coords[f0] = (col, row_top + 1)
+    for j in range(12):
+        f0 = 145 + j * 4
+        col = (j % 5) * 2
+        row_top = 15 + (j // 5) * 2
+        obj_coords[f0 + 2] = (col, row_top)
+        obj_coords[f0 + 3] = (col + 1, row_top)
+        obj_coords[f0] = (col, row_top + 1)
+        obj_coords[f0 + 1] = (col + 1, row_top + 1)
+    for idx in range(193, 200):
+        ri = idx - 193
+        obj_coords[idx] = (4 + (ri % 6), 20 + (ri // 6))
+    obj_rows = max((r for _, r in obj_coords), default=0) + 1
+    obj_atlas = Image.new("RGBA", (240, obj_rows * 24), (0, 0, 0, 0))
     for idx in range(200):
         fimg = render_obj_frame(idx, 0)
-        obj_atlas.paste(fimg, ((idx % 10) * 24, (idx // 10) * 24))
+        dc, dr = obj_coords[idx]
+        obj_atlas.paste(fimg, (dc * 24, dr * 24))
     obj_atlas.save(out_spr_dir / "map_objects_atlas.png")
 
     for spr_id in range(0x00, 0x7F):
