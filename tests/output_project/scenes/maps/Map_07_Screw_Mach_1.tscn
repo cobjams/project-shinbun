@@ -1,0 +1,252 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_07_Screw_Mach_1_events.gd" id="1_mapev"]
+
+[node name="Map_07_Screw_Mach_1" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+
+[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+position = Vector2(1368, 864)
+
+[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+position = Vector2(1224, 1512)
+
+[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+position = Vector2(456, 1080)
+
+[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+position = Vector2(408, 1152)
+
+[node name="Ev_004_ID004" type="Node2D" parent="Events"]
+position = Vector2(384, 1152)
+
+[node name="Ev_005_ID005" type="Node2D" parent="Events"]
+position = Vector2(360, 1152)
+
+[node name="Ev_006_ID006" type="Node2D" parent="Events"]
+position = Vector2(384, 1536)
+
+[node name="Ev_007_ID007" type="Node2D" parent="Events"]
+position = Vector2(936, 696)
+
+[node name="Ev_008_ID008" type="Node2D" parent="Events"]
+position = Vector2(912, 984)
+
+[node name="Ev_009_ID009" type="Node2D" parent="Events"]
+position = Vector2(1344, 1488)
+
+[node name="Ev_010_ID010" type="Node2D" parent="Events"]
+position = Vector2(1464, 1488)
+
+[node name="Ev_011_ID011" type="Node2D" parent="Events"]
+position = Vector2(360, 528)
+
+[node name="Ev_012_ID012" type="Node2D" parent="Events"]
+position = Vector2(336, 1440)
+
+[node name="Ev_013_ID013" type="Node2D" parent="Events"]
+position = Vector2(1440, 984)
+
+[node name="Ev_014_ID014" type="Node2D" parent="Events"]
+position = Vector2(1464, 912)
+
+[node name="Ev_015_ID015" type="Node2D" parent="Events"]
+position = Vector2(1464, 504)
+
+[node name="Ev_016_ID016" type="Node2D" parent="Events"]
+position = Vector2(1488, 504)
+
+[node name="Ev_017_ID017" type="Node2D" parent="Events"]
+position = Vector2(1128, 576)
+
+[node name="Ev_018_ID018" type="Node2D" parent="Events"]
+position = Vector2(144, 1416)
+
+[node name="Ev_019_ID019" type="Node2D" parent="Events"]
+position = Vector2(384, 1080)
+
+[node name="Ev_020_ID020" type="Node2D" parent="Events"]
+position = Vector2(960, 552)
+
+[node name="Ev_021_ID021" type="Node2D" parent="Events"]
+position = Vector2(384, 528)
+
+[node name="Ev_022_ID022" type="Node2D" parent="Events"]
+position = Vector2(0, 1176)
+
+[node name="Ev_023_ID023" type="Node2D" parent="Events"]
+position = Vector2(1464, 960)
+
+[node name="Ev_024_ID024" type="Node2D" parent="Events"]
+position = Vector2(384, 1512)
+
+[node name="Ev_025_ID025" type="Node2D" parent="Events"]
+position = Vector2(72, 336)
+
+[node name="Ev_026_ID028" type="Node2D" parent="Events"]
+position = Vector2(312, 528)
+
+[node name="Ev_027_ID029" type="Node2D" parent="Events"]
+position = Vector2(1080, 528)
+
+[node name="Ev_028_ID033" type="Node2D" parent="Events"]
+position = Vector2(192, 1344)
+
+[node name="Ev_029_ID034" type="Node2D" parent="Events"]
+position = Vector2(1368, 1512)
+
+[node name="Ev_030_ID035" type="Node2D" parent="Events"]
+position = Vector2(1440, 1008)
+
+[node name="Ev_031_ID036" type="Node2D" parent="Events"]
+position = Vector2(192, 1464)
+
+[node name="Ev_032_ID037" type="Node2D" parent="Events"]
+position = Vector2(336, 504)
+
+[node name="Ev_033_ID038" type="Node2D" parent="Events"]
+position = Vector2(360, 480)
+
+[node name="Ev_034_ID040" type="Node2D" parent="Events"]
+position = Vector2(144, 1320)
+
+[node name="Ev_035_ID041" type="Node2D" parent="Events"]
+position = Vector2(144, 1368)
+
+[node name="Ev_036_ID042" type="Node2D" parent="Events"]
+position = Vector2(216, 1152)
+
+[node name="Ev_037_ID043" type="Node2D" parent="Events"]
+position = Vector2(216, 1104)
+
+[node name="Ev_038_ID045" type="Node2D" parent="Events"]
+position = Vector2(192, 1032)
+
+[node name="Ev_039_ID047" type="Node2D" parent="Events"]
+position = Vector2(216, 984)
+
+[node name="Ev_040_ID048" type="Node2D" parent="Events"]
+position = Vector2(360, 456)
+
+[node name="Ev_041_ID049" type="Node2D" parent="Events"]
+position = Vector2(1464, 1536)
+
+[node name="Ev_042_ID050" type="Node2D" parent="Events"]
+position = Vector2(336, 456)
+
+[node name="Ev_043_ID051" type="Node2D" parent="Events"]
+position = Vector2(264, 984)
+
+[node name="Ev_044_ID053" type="Node2D" parent="Events"]
+position = Vector2(480, 1032)
+
+[node name="Ev_045_ID055" type="Node2D" parent="Events"]
+position = Vector2(696, 120)
+
+[node name="Ev_046_ID056" type="Node2D" parent="Events"]
+position = Vector2(744, 168)
+
+[node name="Ev_047_ID057" type="Node2D" parent="Events"]
+position = Vector2(216, 1176)
+
+[node name="Ev_048_ID058" type="Node2D" parent="Events"]
+position = Vector2(672, 216)
+
+[node name="Ev_049_ID059" type="Node2D" parent="Events"]
+position = Vector2(192, 1488)
+
+[node name="Ev_050_ID060" type="Node2D" parent="Events"]
+position = Vector2(936, 672)
+
+[node name="Ev_051_ID061" type="Node2D" parent="Events"]
+position = Vector2(912, 696)
+
+[node name="Ev_052_ID009" type="Node2D" parent="Events"]
+position = Vector2(1368, 1488)
+
+[node name="Ev_053_ID072" type="Node2D" parent="Events"]
+position = Vector2(336, 792)
+
+[node name="Ev_054_ID072" type="Node2D" parent="Events"]
+position = Vector2(1512, 1080)
+
+[node name="Ev_055_ID072" type="Node2D" parent="Events"]
+position = Vector2(72, 1464)
+
+[node name="Ev_056_ID072" type="Node2D" parent="Events"]
+position = Vector2(480, 528)
+
+[node name="Ev_057_ID009" type="Node2D" parent="Events"]
+position = Vector2(1512, 792)
+
+[node name="Ev_058_ID009" type="Node2D" parent="Events"]
+position = Vector2(432, 912)
+
+[node name="Ev_059_ID006" type="Node2D" parent="Events"]
+position = Vector2(1512, 960)
+
+[node name="Ev_060_ID035" type="Node2D" parent="Events"]
+position = Vector2(1464, 624)
+
+[node name="Ev_061_ID035" type="Node2D" parent="Events"]
+position = Vector2(360, 1032)
+
+[node name="Ev_062_ID018" type="Node2D" parent="Events"]
+position = Vector2(72, 144)
+
+[node name="Ev_063_ID062" type="Node2D" parent="Events"]
+position = Vector2(1104, 1392)
+
+[node name="Ev_064_ID002" type="Node2D" parent="Events"]
+position = Vector2(384, 1128)
+
+[node name="Ev_065_ID050" type="Node2D" parent="Events"]
+position = Vector2(1488, 840)
+
+[node name="Ev_066_ID039" type="Node2D" parent="Events"]
+position = Vector2(384, 1248)
+
+[node name="Ev_067_ID054" type="Node2D" parent="Events"]
+position = Vector2(72, 312)
+
+[node name="Ev_068_ID006" type="Node2D" parent="Events"]
+position = Vector2(336, 1152)
+
+[node name="Ev_069_ID032" type="Node2D" parent="Events"]
+position = Vector2(312, 552)
+
+[node name="Ev_070_ID032" type="Node2D" parent="Events"]
+position = Vector2(312, 576)
+
+[node name="Ev_071_ID032" type="Node2D" parent="Events"]
+position = Vector2(312, 600)
+
+[node name="Ev_072_ID032" type="Node2D" parent="Events"]
+position = Vector2(312, 624)
+
+[node name="Ev_073_ID029" type="Node2D" parent="Events"]
+position = Vector2(1056, 528)
+
+[node name="Ev_074_ID027" type="Node2D" parent="Events"]
+position = Vector2(0, 1200)
+
+[node name="Ev_075_ID027" type="Node2D" parent="Events"]
+position = Vector2(0, 1224)
+
+[node name="Ev_076_ID027" type="Node2D" parent="Events"]
+position = Vector2(0, 1248)
+
+[node name="Ev_077_ID027" type="Node2D" parent="Events"]
+position = Vector2(0, 1272)
+
+[node name="Ev_078_ID027" type="Node2D" parent="Events"]
+position = Vector2(0, 1296)

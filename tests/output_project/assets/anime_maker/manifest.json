@@ -1,0 +1,233 @@
+{
+  "characters": [
+    {
+      "name": "Tim",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　Ｔｉｍ",
+      "file": "card2_BASLUS-00640C_Tim_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "Jim",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　Ｊｉｍ",
+      "file": "card2_BASLUS-00640C_Jim_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "740",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　７４０",
+      "file": "card2_BASLUS-00640C_740_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "Vend",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　Ｖｅｎｄ",
+      "file": "card2_BASLUS-00640C_Vend_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "James",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　Ｊａｍｅｓ",
+      "file": "card2_BASLUS-00640C_James_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "Colby",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　Ｃｏｌｂｙ",
+      "file": "card2_BASLUS-00640C_Colby_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "Craig",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　Ｃｒａｉｇ",
+      "file": "card2_BASLUS-00640C_Craig_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "Cart",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　Ｃａｒｔ",
+      "file": "card2_BASLUS-00640C_Cart_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    },
+    {
+      "name": "840",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＣＨＡＲＡＣＴＯＲ　８４０",
+      "file": "card2_BASLUS-00640C_840_72x96.png",
+      "width": 72,
+      "height": 96,
+      "frame_w": 24,
+      "frame_h": 32
+    }
+  ],
+  "monsters": [
+    {
+      "name": "M_Cut",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＭＯＮＳＴＥＲ　Ｍ　Ｃｕｔ　／Ｐ",
+      "size_class": 1,
+      "file": "card2_BASLUS-00640M_M_Cut_72x120.png",
+      "width": 72,
+      "height": 120
+    },
+    {
+      "name": "S_P-3",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＭＯＮＳＴＥＲ　Ｓ　Ｐ−３",
+      "size_class": 0,
+      "file": "card2_BASLUS-00640M_S_P-3_48x120.png",
+      "width": 48,
+      "height": 120
+    },
+    {
+      "name": "L_Dean",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＭＯＮＳＴＥＲ　Ｌ　Ｄｅａｎ／Ｐ",
+      "size_class": 2,
+      "file": "card2_BASLUS-00640M_L_Dean_144x120.png",
+      "width": 144,
+      "height": 120
+    },
+    {
+      "name": "LLHord",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＭＯＮＳＴＥＲ　ＬＬＨｏｒｄ／Ｐ",
+      "size_class": 3,
+      "file": "card2_BASLUS-00640M_LLHord_240x120.png",
+      "width": 240,
+      "height": 120
+    }
+  ],
+  "backgrounds": [
+    {
+      "name": "Title",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＢＡＣＫＧＲＯＵＮＤ　Ｔｉｔｌｅ　／Ｐ",
+      "file": "card2_BASLUS-00640B_Title_288x208.png",
+      "width": 288,
+      "height": 208
+    }
+  ],
+  "palettes": [
+    {
+      "name": "Map1",
+      "title": "ＡＮＩＭＥ　ＭＡＫＥＲ／ＰＡＬＥＴ　Ｍａｐ１",
+      "file": "card2_del_BASLUS-00640P_Map1_palette.png",
+      "colors": [
+        [
+          0,
+          0,
+          0,
+          255
+        ],
+        [
+          248,
+          248,
+          248,
+          255
+        ],
+        [
+          168,
+          248,
+          248,
+          255
+        ],
+        [
+          0,
+          248,
+          0,
+          255
+        ],
+        [
+          0,
+          248,
+          248,
+          255
+        ],
+        [
+          248,
+          0,
+          0,
+          255
+        ],
+        [
+          248,
+          0,
+          248,
+          255
+        ],
+        [
+          248,
+          248,
+          0,
+          255
+        ],
+        [
+          0,
+          0,
+          0,
+          255
+        ],
+        [
+          240,
+          240,
+          240,
+          255
+        ],
+        [
+          0,
+          0,
+          240,
+          255
+        ],
+        [
+          0,
+          240,
+          0,
+          255
+        ],
+        [
+          0,
+          240,
+          240,
+          255
+        ],
+        [
+          240,
+          0,
+          0,
+          255
+        ],
+        [
+          240,
+          0,
+          240,
+          255
+        ],
+        [
+          240,
+          240,
+          0,
+          255
+        ]
+      ]
+    }
+  ]
+}

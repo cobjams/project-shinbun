@@ -1,0 +1,51 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_18_AntiFriction_events.gd" id="1_mapev"]
+
+[node name="Map_18_AntiFriction" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+
+[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+position = Vector2(648, 1152)
+
+[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+position = Vector2(840, 1392)
+
+[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+position = Vector2(312, 408)
+
+[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+position = Vector2(864, 192)
+
+[node name="Ev_004_ID004" type="Node2D" parent="Events"]
+position = Vector2(1008, 1152)
+
+[node name="Ev_005_ID005" type="Node2D" parent="Events"]
+position = Vector2(840, 912)
+
+[node name="Ev_006_ID006" type="Node2D" parent="Events"]
+position = Vector2(1224, 984)
+
+[node name="Ev_007_ID007" type="Node2D" parent="Events"]
+position = Vector2(480, 960)
+
+[node name="Ev_008_ID008" type="Node2D" parent="Events"]
+position = Vector2(888, 216)
+
+[node name="Ev_009_ID009" type="Node2D" parent="Events"]
+position = Vector2(840, 216)
+
+[node name="Ev_010_ID010" type="Node2D" parent="Events"]
+position = Vector2(840, 1248)
+
+[node name="Ev_011_ID011" type="Node2D" parent="Events"]
+position = Vector2(1392, 264)

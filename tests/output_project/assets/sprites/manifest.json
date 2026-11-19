@@ -1,0 +1,3238 @@
+{
+  "custom_characters": {
+    "69": {
+      "sprite_id": 69,
+      "name": "Tim",
+      "file": "char_custom_45_Tim.png",
+      "width": 72,
+      "height": 96
+    },
+    "70": {
+      "sprite_id": 70,
+      "name": "James",
+      "file": "char_custom_46_James.png",
+      "width": 72,
+      "height": 96
+    },
+    "71": {
+      "sprite_id": 71,
+      "name": "Vend",
+      "file": "char_custom_47_Vend.png",
+      "width": 72,
+      "height": 96
+    },
+    "72": {
+      "sprite_id": 72,
+      "name": "740",
+      "file": "char_custom_48_740.png",
+      "width": 72,
+      "height": 96
+    },
+    "73": {
+      "sprite_id": 73,
+      "name": "Jim",
+      "file": "char_custom_49_Jim.png",
+      "width": 72,
+      "height": 96
+    },
+    "74": {
+      "sprite_id": 74,
+      "name": "Colby",
+      "file": "char_custom_4A_Colby.png",
+      "width": 72,
+      "height": 96
+    },
+    "75": {
+      "sprite_id": 75,
+      "name": "Craig",
+      "file": "char_custom_4B_Craig.png",
+      "width": 72,
+      "height": 96
+    },
+    "76": {
+      "sprite_id": 76,
+      "name": "Cart",
+      "file": "char_custom_4C_Cart.png",
+      "width": 72,
+      "height": 96
+    },
+    "77": {
+      "sprite_id": 77,
+      "name": "840",
+      "file": "char_custom_4D_840.png",
+      "width": 72,
+      "height": 96
+    }
+  },
+  "builtin_characters": {
+    "1": {
+      "sprite_id": 1,
+      "file": "char_builtin_01.png",
+      "variant_files": [
+        "char_builtin_01.png",
+        "char_builtin_01_p1.png",
+        "char_builtin_01_p2.png",
+        "char_builtin_01_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "2": {
+      "sprite_id": 2,
+      "file": "char_builtin_02.png",
+      "variant_files": [
+        "char_builtin_02.png",
+        "char_builtin_02_p1.png",
+        "char_builtin_02_p2.png",
+        "char_builtin_02_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "3": {
+      "sprite_id": 3,
+      "file": "char_builtin_03.png",
+      "variant_files": [
+        "char_builtin_03.png",
+        "char_builtin_03_p1.png",
+        "char_builtin_03_p2.png",
+        "char_builtin_03_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "4": {
+      "sprite_id": 4,
+      "file": "char_builtin_04.png",
+      "variant_files": [
+        "char_builtin_04.png",
+        "char_builtin_04_p1.png",
+        "char_builtin_04_p2.png",
+        "char_builtin_04_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "5": {
+      "sprite_id": 5,
+      "file": "char_builtin_05.png",
+      "variant_files": [
+        "char_builtin_05.png",
+        "char_builtin_05_p1.png",
+        "char_builtin_05_p2.png",
+        "char_builtin_05_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "6": {
+      "sprite_id": 6,
+      "file": "char_builtin_06.png",
+      "variant_files": [
+        "char_builtin_06.png",
+        "char_builtin_06_p1.png",
+        "char_builtin_06_p2.png",
+        "char_builtin_06_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "7": {
+      "sprite_id": 7,
+      "file": "char_builtin_07.png",
+      "variant_files": [
+        "char_builtin_07.png",
+        "char_builtin_07_p1.png",
+        "char_builtin_07_p2.png",
+        "char_builtin_07_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "8": {
+      "sprite_id": 8,
+      "file": "char_builtin_08.png",
+      "variant_files": [
+        "char_builtin_08.png",
+        "char_builtin_08_p1.png",
+        "char_builtin_08_p2.png",
+        "char_builtin_08_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "9": {
+      "sprite_id": 9,
+      "file": "char_builtin_09.png",
+      "variant_files": [
+        "char_builtin_09.png",
+        "char_builtin_09_p1.png",
+        "char_builtin_09_p2.png",
+        "char_builtin_09_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "10": {
+      "sprite_id": 10,
+      "file": "char_builtin_0A.png",
+      "variant_files": [
+        "char_builtin_0A.png",
+        "char_builtin_0A_p1.png",
+        "char_builtin_0A_p2.png",
+        "char_builtin_0A_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "11": {
+      "sprite_id": 11,
+      "file": "char_builtin_0B.png",
+      "variant_files": [
+        "char_builtin_0B.png",
+        "char_builtin_0B_p1.png",
+        "char_builtin_0B_p2.png",
+        "char_builtin_0B_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "12": {
+      "sprite_id": 12,
+      "file": "char_builtin_0C.png",
+      "variant_files": [
+        "char_builtin_0C.png",
+        "char_builtin_0C_p1.png",
+        "char_builtin_0C_p2.png",
+        "char_builtin_0C_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "13": {
+      "sprite_id": 13,
+      "file": "char_builtin_0D.png",
+      "variant_files": [
+        "char_builtin_0D.png",
+        "char_builtin_0D_p1.png",
+        "char_builtin_0D_p2.png",
+        "char_builtin_0D_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "14": {
+      "sprite_id": 14,
+      "file": "char_builtin_0E.png",
+      "variant_files": [
+        "char_builtin_0E.png",
+        "char_builtin_0E_p1.png",
+        "char_builtin_0E_p2.png",
+        "char_builtin_0E_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "15": {
+      "sprite_id": 15,
+      "file": "char_builtin_0F.png",
+      "variant_files": [
+        "char_builtin_0F.png",
+        "char_builtin_0F_p1.png",
+        "char_builtin_0F_p2.png",
+        "char_builtin_0F_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "16": {
+      "sprite_id": 16,
+      "file": "char_builtin_10.png",
+      "variant_files": [
+        "char_builtin_10.png",
+        "char_builtin_10_p1.png",
+        "char_builtin_10_p2.png",
+        "char_builtin_10_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "17": {
+      "sprite_id": 17,
+      "file": "char_builtin_11.png",
+      "variant_files": [
+        "char_builtin_11.png",
+        "char_builtin_11_p1.png",
+        "char_builtin_11_p2.png",
+        "char_builtin_11_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "18": {
+      "sprite_id": 18,
+      "file": "char_builtin_12.png",
+      "variant_files": [
+        "char_builtin_12.png",
+        "char_builtin_12_p1.png",
+        "char_builtin_12_p2.png",
+        "char_builtin_12_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "19": {
+      "sprite_id": 19,
+      "file": "char_builtin_13.png",
+      "variant_files": [
+        "char_builtin_13.png",
+        "char_builtin_13_p1.png",
+        "char_builtin_13_p2.png",
+        "char_builtin_13_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "20": {
+      "sprite_id": 20,
+      "file": "char_builtin_14.png",
+      "variant_files": [
+        "char_builtin_14.png",
+        "char_builtin_14_p1.png",
+        "char_builtin_14_p2.png",
+        "char_builtin_14_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "21": {
+      "sprite_id": 21,
+      "file": "char_builtin_15.png",
+      "variant_files": [
+        "char_builtin_15.png",
+        "char_builtin_15_p1.png",
+        "char_builtin_15_p2.png",
+        "char_builtin_15_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "22": {
+      "sprite_id": 22,
+      "file": "char_builtin_16.png",
+      "variant_files": [
+        "char_builtin_16.png",
+        "char_builtin_16_p1.png",
+        "char_builtin_16_p2.png",
+        "char_builtin_16_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "23": {
+      "sprite_id": 23,
+      "file": "char_builtin_17.png",
+      "variant_files": [
+        "char_builtin_17.png",
+        "char_builtin_17_p1.png",
+        "char_builtin_17_p2.png",
+        "char_builtin_17_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "24": {
+      "sprite_id": 24,
+      "file": "char_builtin_18.png",
+      "variant_files": [
+        "char_builtin_18.png",
+        "char_builtin_18_p1.png",
+        "char_builtin_18_p2.png",
+        "char_builtin_18_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "25": {
+      "sprite_id": 25,
+      "file": "char_builtin_19.png",
+      "variant_files": [
+        "char_builtin_19.png",
+        "char_builtin_19_p1.png",
+        "char_builtin_19_p2.png",
+        "char_builtin_19_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "26": {
+      "sprite_id": 26,
+      "file": "char_builtin_1A.png",
+      "variant_files": [
+        "char_builtin_1A.png",
+        "char_builtin_1A_p1.png",
+        "char_builtin_1A_p2.png",
+        "char_builtin_1A_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "27": {
+      "sprite_id": 27,
+      "file": "char_builtin_1B.png",
+      "variant_files": [
+        "char_builtin_1B.png",
+        "char_builtin_1B_p1.png",
+        "char_builtin_1B_p2.png",
+        "char_builtin_1B_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "28": {
+      "sprite_id": 28,
+      "file": "char_builtin_1C.png",
+      "variant_files": [
+        "char_builtin_1C.png",
+        "char_builtin_1C_p1.png",
+        "char_builtin_1C_p2.png",
+        "char_builtin_1C_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "29": {
+      "sprite_id": 29,
+      "file": "char_builtin_1D.png",
+      "variant_files": [
+        "char_builtin_1D.png",
+        "char_builtin_1D_p1.png",
+        "char_builtin_1D_p2.png",
+        "char_builtin_1D_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "30": {
+      "sprite_id": 30,
+      "file": "char_builtin_1E.png",
+      "variant_files": [
+        "char_builtin_1E.png",
+        "char_builtin_1E_p1.png",
+        "char_builtin_1E_p2.png",
+        "char_builtin_1E_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "31": {
+      "sprite_id": 31,
+      "file": "char_builtin_1F.png",
+      "variant_files": [
+        "char_builtin_1F.png",
+        "char_builtin_1F_p1.png",
+        "char_builtin_1F_p2.png",
+        "char_builtin_1F_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "32": {
+      "sprite_id": 32,
+      "file": "char_builtin_20.png",
+      "variant_files": [
+        "char_builtin_20.png",
+        "char_builtin_20_p1.png",
+        "char_builtin_20_p2.png",
+        "char_builtin_20_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "33": {
+      "sprite_id": 33,
+      "file": "char_builtin_21.png",
+      "variant_files": [
+        "char_builtin_21.png",
+        "char_builtin_21_p1.png",
+        "char_builtin_21_p2.png",
+        "char_builtin_21_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "34": {
+      "sprite_id": 34,
+      "file": "char_builtin_22.png",
+      "variant_files": [
+        "char_builtin_22.png",
+        "char_builtin_22_p1.png",
+        "char_builtin_22_p2.png",
+        "char_builtin_22_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "35": {
+      "sprite_id": 35,
+      "file": "char_builtin_23.png",
+      "variant_files": [
+        "char_builtin_23.png",
+        "char_builtin_23_p1.png",
+        "char_builtin_23_p2.png",
+        "char_builtin_23_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "36": {
+      "sprite_id": 36,
+      "file": "char_builtin_24.png",
+      "variant_files": [
+        "char_builtin_24.png",
+        "char_builtin_24_p1.png",
+        "char_builtin_24_p2.png",
+        "char_builtin_24_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "37": {
+      "sprite_id": 37,
+      "file": "char_builtin_25.png",
+      "variant_files": [
+        "char_builtin_25.png",
+        "char_builtin_25_p1.png",
+        "char_builtin_25_p2.png",
+        "char_builtin_25_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "38": {
+      "sprite_id": 38,
+      "file": "char_builtin_26.png",
+      "variant_files": [
+        "char_builtin_26.png",
+        "char_builtin_26_p1.png",
+        "char_builtin_26_p2.png",
+        "char_builtin_26_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "39": {
+      "sprite_id": 39,
+      "file": "char_builtin_27.png",
+      "variant_files": [
+        "char_builtin_27.png",
+        "char_builtin_27_p1.png",
+        "char_builtin_27_p2.png",
+        "char_builtin_27_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "40": {
+      "sprite_id": 40,
+      "file": "char_builtin_28.png",
+      "variant_files": [
+        "char_builtin_28.png",
+        "char_builtin_28_p1.png",
+        "char_builtin_28_p2.png",
+        "char_builtin_28_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "41": {
+      "sprite_id": 41,
+      "file": "char_builtin_29.png",
+      "variant_files": [
+        "char_builtin_29.png",
+        "char_builtin_29_p1.png",
+        "char_builtin_29_p2.png",
+        "char_builtin_29_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "42": {
+      "sprite_id": 42,
+      "file": "char_builtin_2A.png",
+      "variant_files": [
+        "char_builtin_2A.png",
+        "char_builtin_2A_p1.png",
+        "char_builtin_2A_p2.png",
+        "char_builtin_2A_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "43": {
+      "sprite_id": 43,
+      "file": "char_builtin_2B.png",
+      "variant_files": [
+        "char_builtin_2B.png",
+        "char_builtin_2B_p1.png",
+        "char_builtin_2B_p2.png",
+        "char_builtin_2B_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "44": {
+      "sprite_id": 44,
+      "file": "char_builtin_2C.png",
+      "variant_files": [
+        "char_builtin_2C.png",
+        "char_builtin_2C_p1.png",
+        "char_builtin_2C_p2.png",
+        "char_builtin_2C_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "45": {
+      "sprite_id": 45,
+      "file": "char_builtin_2D.png",
+      "variant_files": [
+        "char_builtin_2D.png",
+        "char_builtin_2D_p1.png",
+        "char_builtin_2D_p2.png",
+        "char_builtin_2D_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "46": {
+      "sprite_id": 46,
+      "file": "char_builtin_2E.png",
+      "variant_files": [
+        "char_builtin_2E.png",
+        "char_builtin_2E_p1.png",
+        "char_builtin_2E_p2.png",
+        "char_builtin_2E_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "47": {
+      "sprite_id": 47,
+      "file": "char_builtin_2F.png",
+      "variant_files": [
+        "char_builtin_2F.png",
+        "char_builtin_2F_p1.png",
+        "char_builtin_2F_p2.png",
+        "char_builtin_2F_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "48": {
+      "sprite_id": 48,
+      "file": "char_builtin_30.png",
+      "variant_files": [
+        "char_builtin_30.png",
+        "char_builtin_30_p1.png",
+        "char_builtin_30_p2.png",
+        "char_builtin_30_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "49": {
+      "sprite_id": 49,
+      "file": "char_builtin_31.png",
+      "variant_files": [
+        "char_builtin_31.png",
+        "char_builtin_31_p1.png",
+        "char_builtin_31_p2.png",
+        "char_builtin_31_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "50": {
+      "sprite_id": 50,
+      "file": "char_builtin_32.png",
+      "variant_files": [
+        "char_builtin_32.png",
+        "char_builtin_32_p1.png",
+        "char_builtin_32_p2.png",
+        "char_builtin_32_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "51": {
+      "sprite_id": 51,
+      "file": "char_builtin_33.png",
+      "variant_files": [
+        "char_builtin_33.png",
+        "char_builtin_33_p1.png",
+        "char_builtin_33_p2.png",
+        "char_builtin_33_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "52": {
+      "sprite_id": 52,
+      "file": "char_builtin_34.png",
+      "variant_files": [
+        "char_builtin_34.png",
+        "char_builtin_34_p1.png",
+        "char_builtin_34_p2.png",
+        "char_builtin_34_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "53": {
+      "sprite_id": 53,
+      "file": "char_builtin_35.png",
+      "variant_files": [
+        "char_builtin_35.png",
+        "char_builtin_35_p1.png",
+        "char_builtin_35_p2.png",
+        "char_builtin_35_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "54": {
+      "sprite_id": 54,
+      "file": "char_builtin_36.png",
+      "variant_files": [
+        "char_builtin_36.png",
+        "char_builtin_36_p1.png",
+        "char_builtin_36_p2.png",
+        "char_builtin_36_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "55": {
+      "sprite_id": 55,
+      "file": "char_builtin_37.png",
+      "variant_files": [
+        "char_builtin_37.png",
+        "char_builtin_37_p1.png",
+        "char_builtin_37_p2.png",
+        "char_builtin_37_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "56": {
+      "sprite_id": 56,
+      "file": "char_builtin_38.png",
+      "variant_files": [
+        "char_builtin_38.png",
+        "char_builtin_38_p1.png",
+        "char_builtin_38_p2.png",
+        "char_builtin_38_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "57": {
+      "sprite_id": 57,
+      "file": "char_builtin_39.png",
+      "variant_files": [
+        "char_builtin_39.png",
+        "char_builtin_39_p1.png",
+        "char_builtin_39_p2.png",
+        "char_builtin_39_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "58": {
+      "sprite_id": 58,
+      "file": "char_builtin_3A.png",
+      "variant_files": [
+        "char_builtin_3A.png",
+        "char_builtin_3A_p1.png",
+        "char_builtin_3A_p2.png",
+        "char_builtin_3A_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "59": {
+      "sprite_id": 59,
+      "file": "char_builtin_3B.png",
+      "variant_files": [
+        "char_builtin_3B.png",
+        "char_builtin_3B_p1.png",
+        "char_builtin_3B_p2.png",
+        "char_builtin_3B_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "60": {
+      "sprite_id": 60,
+      "file": "char_builtin_3C.png",
+      "variant_files": [
+        "char_builtin_3C.png",
+        "char_builtin_3C_p1.png",
+        "char_builtin_3C_p2.png",
+        "char_builtin_3C_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "61": {
+      "sprite_id": 61,
+      "file": "char_builtin_3D.png",
+      "variant_files": [
+        "char_builtin_3D.png",
+        "char_builtin_3D_p1.png",
+        "char_builtin_3D_p2.png",
+        "char_builtin_3D_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "62": {
+      "sprite_id": 62,
+      "file": "char_builtin_3E.png",
+      "variant_files": [
+        "char_builtin_3E.png",
+        "char_builtin_3E_p1.png",
+        "char_builtin_3E_p2.png",
+        "char_builtin_3E_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "63": {
+      "sprite_id": 63,
+      "file": "char_builtin_3F.png",
+      "variant_files": [
+        "char_builtin_3F.png",
+        "char_builtin_3F_p1.png",
+        "char_builtin_3F_p2.png",
+        "char_builtin_3F_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "64": {
+      "sprite_id": 64,
+      "file": "char_builtin_40.png",
+      "variant_files": [
+        "char_builtin_40.png",
+        "char_builtin_40_p1.png",
+        "char_builtin_40_p2.png",
+        "char_builtin_40_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "65": {
+      "sprite_id": 65,
+      "file": "char_builtin_41.png",
+      "variant_files": [
+        "char_builtin_41.png",
+        "char_builtin_41_p1.png",
+        "char_builtin_41_p2.png",
+        "char_builtin_41_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "66": {
+      "sprite_id": 66,
+      "file": "char_builtin_42.png",
+      "variant_files": [
+        "char_builtin_42.png",
+        "char_builtin_42_p1.png",
+        "char_builtin_42_p2.png",
+        "char_builtin_42_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "67": {
+      "sprite_id": 67,
+      "file": "char_builtin_43.png",
+      "variant_files": [
+        "char_builtin_43.png",
+        "char_builtin_43_p1.png",
+        "char_builtin_43_p2.png",
+        "char_builtin_43_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    },
+    "68": {
+      "sprite_id": 68,
+      "file": "char_builtin_44.png",
+      "variant_files": [
+        "char_builtin_44.png",
+        "char_builtin_44_p1.png",
+        "char_builtin_44_p2.png",
+        "char_builtin_44_p3.png"
+      ],
+      "width": 72,
+      "height": 96
+    }
+  },
+  "map_objects": {
+    "0": {
+      "sprite_id": 0,
+      "frames": [
+        1
+      ],
+      "file": "obj_00.png",
+      "variant_files": [
+        "obj_00.png",
+        "obj_00_p1.png",
+        "obj_00_p2.png",
+        "obj_00_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "1": {
+      "sprite_id": 1,
+      "frames": [
+        2
+      ],
+      "file": "obj_01.png",
+      "variant_files": [
+        "obj_01.png",
+        "obj_01_p1.png",
+        "obj_01_p2.png",
+        "obj_01_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "2": {
+      "sprite_id": 2,
+      "frames": [
+        3
+      ],
+      "file": "obj_02.png",
+      "variant_files": [
+        "obj_02.png",
+        "obj_02_p1.png",
+        "obj_02_p2.png",
+        "obj_02_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "3": {
+      "sprite_id": 3,
+      "frames": [
+        4
+      ],
+      "file": "obj_03.png",
+      "variant_files": [
+        "obj_03.png",
+        "obj_03_p1.png",
+        "obj_03_p2.png",
+        "obj_03_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "4": {
+      "sprite_id": 4,
+      "frames": [
+        5
+      ],
+      "file": "obj_04.png",
+      "variant_files": [
+        "obj_04.png",
+        "obj_04_p1.png",
+        "obj_04_p2.png",
+        "obj_04_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "5": {
+      "sprite_id": 5,
+      "frames": [
+        6
+      ],
+      "file": "obj_05.png",
+      "variant_files": [
+        "obj_05.png",
+        "obj_05_p1.png",
+        "obj_05_p2.png",
+        "obj_05_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "6": {
+      "sprite_id": 6,
+      "frames": [
+        7
+      ],
+      "file": "obj_06.png",
+      "variant_files": [
+        "obj_06.png",
+        "obj_06_p1.png",
+        "obj_06_p2.png",
+        "obj_06_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "7": {
+      "sprite_id": 7,
+      "frames": [
+        8
+      ],
+      "file": "obj_07.png",
+      "variant_files": [
+        "obj_07.png",
+        "obj_07_p1.png",
+        "obj_07_p2.png",
+        "obj_07_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "8": {
+      "sprite_id": 8,
+      "frames": [
+        9
+      ],
+      "file": "obj_08.png",
+      "variant_files": [
+        "obj_08.png",
+        "obj_08_p1.png",
+        "obj_08_p2.png",
+        "obj_08_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "9": {
+      "sprite_id": 9,
+      "frames": [
+        10
+      ],
+      "file": "obj_09.png",
+      "variant_files": [
+        "obj_09.png",
+        "obj_09_p1.png",
+        "obj_09_p2.png",
+        "obj_09_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "10": {
+      "sprite_id": 10,
+      "frames": [
+        11
+      ],
+      "file": "obj_0A.png",
+      "variant_files": [
+        "obj_0A.png",
+        "obj_0A_p1.png",
+        "obj_0A_p2.png",
+        "obj_0A_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "11": {
+      "sprite_id": 11,
+      "frames": [
+        12
+      ],
+      "file": "obj_0B.png",
+      "variant_files": [
+        "obj_0B.png",
+        "obj_0B_p1.png",
+        "obj_0B_p2.png",
+        "obj_0B_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "12": {
+      "sprite_id": 12,
+      "frames": [
+        13
+      ],
+      "file": "obj_0C.png",
+      "variant_files": [
+        "obj_0C.png",
+        "obj_0C_p1.png",
+        "obj_0C_p2.png",
+        "obj_0C_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "13": {
+      "sprite_id": 13,
+      "frames": [
+        14
+      ],
+      "file": "obj_0D.png",
+      "variant_files": [
+        "obj_0D.png",
+        "obj_0D_p1.png",
+        "obj_0D_p2.png",
+        "obj_0D_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "14": {
+      "sprite_id": 14,
+      "frames": [
+        15
+      ],
+      "file": "obj_0E.png",
+      "variant_files": [
+        "obj_0E.png",
+        "obj_0E_p1.png",
+        "obj_0E_p2.png",
+        "obj_0E_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "15": {
+      "sprite_id": 15,
+      "frames": [
+        16
+      ],
+      "file": "obj_0F.png",
+      "variant_files": [
+        "obj_0F.png",
+        "obj_0F_p1.png",
+        "obj_0F_p2.png",
+        "obj_0F_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "16": {
+      "sprite_id": 16,
+      "frames": [
+        17
+      ],
+      "file": "obj_10.png",
+      "variant_files": [
+        "obj_10.png",
+        "obj_10_p1.png",
+        "obj_10_p2.png",
+        "obj_10_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "17": {
+      "sprite_id": 17,
+      "frames": [
+        18
+      ],
+      "file": "obj_11.png",
+      "variant_files": [
+        "obj_11.png",
+        "obj_11_p1.png",
+        "obj_11_p2.png",
+        "obj_11_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "18": {
+      "sprite_id": 18,
+      "frames": [
+        19
+      ],
+      "file": "obj_12.png",
+      "variant_files": [
+        "obj_12.png",
+        "obj_12_p1.png",
+        "obj_12_p2.png",
+        "obj_12_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "19": {
+      "sprite_id": 19,
+      "frames": [
+        20
+      ],
+      "file": "obj_13.png",
+      "variant_files": [
+        "obj_13.png",
+        "obj_13_p1.png",
+        "obj_13_p2.png",
+        "obj_13_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "20": {
+      "sprite_id": 20,
+      "frames": [
+        21
+      ],
+      "file": "obj_14.png",
+      "variant_files": [
+        "obj_14.png",
+        "obj_14_p1.png",
+        "obj_14_p2.png",
+        "obj_14_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "21": {
+      "sprite_id": 21,
+      "frames": [
+        22
+      ],
+      "file": "obj_15.png",
+      "variant_files": [
+        "obj_15.png",
+        "obj_15_p1.png",
+        "obj_15_p2.png",
+        "obj_15_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "22": {
+      "sprite_id": 22,
+      "frames": [
+        23
+      ],
+      "file": "obj_16.png",
+      "variant_files": [
+        "obj_16.png",
+        "obj_16_p1.png",
+        "obj_16_p2.png",
+        "obj_16_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "23": {
+      "sprite_id": 23,
+      "frames": [
+        24
+      ],
+      "file": "obj_17.png",
+      "variant_files": [
+        "obj_17.png",
+        "obj_17_p1.png",
+        "obj_17_p2.png",
+        "obj_17_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "24": {
+      "sprite_id": 24,
+      "frames": [
+        25
+      ],
+      "file": "obj_18.png",
+      "variant_files": [
+        "obj_18.png",
+        "obj_18_p1.png",
+        "obj_18_p2.png",
+        "obj_18_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "25": {
+      "sprite_id": 25,
+      "frames": [
+        26
+      ],
+      "file": "obj_19.png",
+      "variant_files": [
+        "obj_19.png",
+        "obj_19_p1.png",
+        "obj_19_p2.png",
+        "obj_19_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "26": {
+      "sprite_id": 26,
+      "frames": [
+        27
+      ],
+      "file": "obj_1A.png",
+      "variant_files": [
+        "obj_1A.png",
+        "obj_1A_p1.png",
+        "obj_1A_p2.png",
+        "obj_1A_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "27": {
+      "sprite_id": 27,
+      "frames": [
+        28
+      ],
+      "file": "obj_1B.png",
+      "variant_files": [
+        "obj_1B.png",
+        "obj_1B_p1.png",
+        "obj_1B_p2.png",
+        "obj_1B_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "28": {
+      "sprite_id": 28,
+      "frames": [
+        29
+      ],
+      "file": "obj_1C.png",
+      "variant_files": [
+        "obj_1C.png",
+        "obj_1C_p1.png",
+        "obj_1C_p2.png",
+        "obj_1C_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "29": {
+      "sprite_id": 29,
+      "frames": [
+        30
+      ],
+      "file": "obj_1D.png",
+      "variant_files": [
+        "obj_1D.png",
+        "obj_1D_p1.png",
+        "obj_1D_p2.png",
+        "obj_1D_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "30": {
+      "sprite_id": 30,
+      "frames": [
+        31
+      ],
+      "file": "obj_1E.png",
+      "variant_files": [
+        "obj_1E.png",
+        "obj_1E_p1.png",
+        "obj_1E_p2.png",
+        "obj_1E_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "31": {
+      "sprite_id": 31,
+      "frames": [
+        32
+      ],
+      "file": "obj_1F.png",
+      "variant_files": [
+        "obj_1F.png",
+        "obj_1F_p1.png",
+        "obj_1F_p2.png",
+        "obj_1F_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "32": {
+      "sprite_id": 32,
+      "frames": [
+        33
+      ],
+      "file": "obj_20.png",
+      "variant_files": [
+        "obj_20.png",
+        "obj_20_p1.png",
+        "obj_20_p2.png",
+        "obj_20_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "33": {
+      "sprite_id": 33,
+      "frames": [
+        34
+      ],
+      "file": "obj_21.png",
+      "variant_files": [
+        "obj_21.png",
+        "obj_21_p1.png",
+        "obj_21_p2.png",
+        "obj_21_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "34": {
+      "sprite_id": 34,
+      "frames": [
+        35
+      ],
+      "file": "obj_22.png",
+      "variant_files": [
+        "obj_22.png",
+        "obj_22_p1.png",
+        "obj_22_p2.png",
+        "obj_22_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "35": {
+      "sprite_id": 35,
+      "frames": [
+        36
+      ],
+      "file": "obj_23.png",
+      "variant_files": [
+        "obj_23.png",
+        "obj_23_p1.png",
+        "obj_23_p2.png",
+        "obj_23_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "36": {
+      "sprite_id": 36,
+      "frames": [
+        37
+      ],
+      "file": "obj_24.png",
+      "variant_files": [
+        "obj_24.png",
+        "obj_24_p1.png",
+        "obj_24_p2.png",
+        "obj_24_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "37": {
+      "sprite_id": 37,
+      "frames": [
+        38
+      ],
+      "file": "obj_25.png",
+      "variant_files": [
+        "obj_25.png",
+        "obj_25_p1.png",
+        "obj_25_p2.png",
+        "obj_25_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "38": {
+      "sprite_id": 38,
+      "frames": [
+        39
+      ],
+      "file": "obj_26.png",
+      "variant_files": [
+        "obj_26.png",
+        "obj_26_p1.png",
+        "obj_26_p2.png",
+        "obj_26_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "39": {
+      "sprite_id": 39,
+      "frames": [
+        40
+      ],
+      "file": "obj_27.png",
+      "variant_files": [
+        "obj_27.png",
+        "obj_27_p1.png",
+        "obj_27_p2.png",
+        "obj_27_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "40": {
+      "sprite_id": 40,
+      "frames": [
+        41
+      ],
+      "file": "obj_28.png",
+      "variant_files": [
+        "obj_28.png",
+        "obj_28_p1.png",
+        "obj_28_p2.png",
+        "obj_28_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "41": {
+      "sprite_id": 41,
+      "frames": [
+        42
+      ],
+      "file": "obj_29.png",
+      "variant_files": [
+        "obj_29.png",
+        "obj_29_p1.png",
+        "obj_29_p2.png",
+        "obj_29_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "42": {
+      "sprite_id": 42,
+      "frames": [
+        43
+      ],
+      "file": "obj_2A.png",
+      "variant_files": [
+        "obj_2A.png",
+        "obj_2A_p1.png",
+        "obj_2A_p2.png",
+        "obj_2A_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "43": {
+      "sprite_id": 43,
+      "frames": [
+        44
+      ],
+      "file": "obj_2B.png",
+      "variant_files": [
+        "obj_2B.png",
+        "obj_2B_p1.png",
+        "obj_2B_p2.png",
+        "obj_2B_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "44": {
+      "sprite_id": 44,
+      "frames": [
+        45
+      ],
+      "file": "obj_2C.png",
+      "variant_files": [
+        "obj_2C.png",
+        "obj_2C_p1.png",
+        "obj_2C_p2.png",
+        "obj_2C_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "45": {
+      "sprite_id": 45,
+      "frames": [
+        46
+      ],
+      "file": "obj_2D.png",
+      "variant_files": [
+        "obj_2D.png",
+        "obj_2D_p1.png",
+        "obj_2D_p2.png",
+        "obj_2D_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "46": {
+      "sprite_id": 46,
+      "frames": [
+        47
+      ],
+      "file": "obj_2E.png",
+      "variant_files": [
+        "obj_2E.png",
+        "obj_2E_p1.png",
+        "obj_2E_p2.png",
+        "obj_2E_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "47": {
+      "sprite_id": 47,
+      "frames": [
+        48
+      ],
+      "file": "obj_2F.png",
+      "variant_files": [
+        "obj_2F.png",
+        "obj_2F_p1.png",
+        "obj_2F_p2.png",
+        "obj_2F_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "48": {
+      "sprite_id": 48,
+      "frames": [
+        49
+      ],
+      "file": "obj_30.png",
+      "variant_files": [
+        "obj_30.png",
+        "obj_30_p1.png",
+        "obj_30_p2.png",
+        "obj_30_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "49": {
+      "sprite_id": 49,
+      "frames": [
+        50
+      ],
+      "file": "obj_31.png",
+      "variant_files": [
+        "obj_31.png",
+        "obj_31_p1.png",
+        "obj_31_p2.png",
+        "obj_31_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "50": {
+      "sprite_id": 50,
+      "frames": [
+        51
+      ],
+      "file": "obj_32.png",
+      "variant_files": [
+        "obj_32.png",
+        "obj_32_p1.png",
+        "obj_32_p2.png",
+        "obj_32_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "51": {
+      "sprite_id": 51,
+      "frames": [
+        52
+      ],
+      "file": "obj_33.png",
+      "variant_files": [
+        "obj_33.png",
+        "obj_33_p1.png",
+        "obj_33_p2.png",
+        "obj_33_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "52": {
+      "sprite_id": 52,
+      "frames": [
+        53
+      ],
+      "file": "obj_34.png",
+      "variant_files": [
+        "obj_34.png",
+        "obj_34_p1.png",
+        "obj_34_p2.png",
+        "obj_34_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "53": {
+      "sprite_id": 53,
+      "frames": [
+        54
+      ],
+      "file": "obj_35.png",
+      "variant_files": [
+        "obj_35.png",
+        "obj_35_p1.png",
+        "obj_35_p2.png",
+        "obj_35_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "54": {
+      "sprite_id": 54,
+      "frames": [
+        55
+      ],
+      "file": "obj_36.png",
+      "variant_files": [
+        "obj_36.png",
+        "obj_36_p1.png",
+        "obj_36_p2.png",
+        "obj_36_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "55": {
+      "sprite_id": 55,
+      "frames": [
+        56
+      ],
+      "file": "obj_37.png",
+      "variant_files": [
+        "obj_37.png",
+        "obj_37_p1.png",
+        "obj_37_p2.png",
+        "obj_37_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "56": {
+      "sprite_id": 56,
+      "frames": [
+        57
+      ],
+      "file": "obj_38.png",
+      "variant_files": [
+        "obj_38.png",
+        "obj_38_p1.png",
+        "obj_38_p2.png",
+        "obj_38_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "57": {
+      "sprite_id": 57,
+      "frames": [
+        58
+      ],
+      "file": "obj_39.png",
+      "variant_files": [
+        "obj_39.png",
+        "obj_39_p1.png",
+        "obj_39_p2.png",
+        "obj_39_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "58": {
+      "sprite_id": 58,
+      "frames": [
+        59
+      ],
+      "file": "obj_3A.png",
+      "variant_files": [
+        "obj_3A.png",
+        "obj_3A_p1.png",
+        "obj_3A_p2.png",
+        "obj_3A_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "59": {
+      "sprite_id": 59,
+      "frames": [
+        60
+      ],
+      "file": "obj_3B.png",
+      "variant_files": [
+        "obj_3B.png",
+        "obj_3B_p1.png",
+        "obj_3B_p2.png",
+        "obj_3B_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "60": {
+      "sprite_id": 60,
+      "frames": [
+        61
+      ],
+      "file": "obj_3C.png",
+      "variant_files": [
+        "obj_3C.png",
+        "obj_3C_p1.png",
+        "obj_3C_p2.png",
+        "obj_3C_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "61": {
+      "sprite_id": 61,
+      "frames": [
+        62
+      ],
+      "file": "obj_3D.png",
+      "variant_files": [
+        "obj_3D.png",
+        "obj_3D_p1.png",
+        "obj_3D_p2.png",
+        "obj_3D_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "62": {
+      "sprite_id": 62,
+      "frames": [
+        63
+      ],
+      "file": "obj_3E.png",
+      "variant_files": [
+        "obj_3E.png",
+        "obj_3E_p1.png",
+        "obj_3E_p2.png",
+        "obj_3E_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "63": {
+      "sprite_id": 63,
+      "frames": [
+        64
+      ],
+      "file": "obj_3F.png",
+      "variant_files": [
+        "obj_3F.png",
+        "obj_3F_p1.png",
+        "obj_3F_p2.png",
+        "obj_3F_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "64": {
+      "sprite_id": 64,
+      "frames": [
+        65
+      ],
+      "file": "obj_40.png",
+      "variant_files": [
+        "obj_40.png",
+        "obj_40_p1.png",
+        "obj_40_p2.png",
+        "obj_40_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "65": {
+      "sprite_id": 65,
+      "frames": [
+        66
+      ],
+      "file": "obj_41.png",
+      "variant_files": [
+        "obj_41.png",
+        "obj_41_p1.png",
+        "obj_41_p2.png",
+        "obj_41_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "66": {
+      "sprite_id": 66,
+      "frames": [
+        67
+      ],
+      "file": "obj_42.png",
+      "variant_files": [
+        "obj_42.png",
+        "obj_42_p1.png",
+        "obj_42_p2.png",
+        "obj_42_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "67": {
+      "sprite_id": 67,
+      "frames": [
+        68
+      ],
+      "file": "obj_43.png",
+      "variant_files": [
+        "obj_43.png",
+        "obj_43_p1.png",
+        "obj_43_p2.png",
+        "obj_43_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "68": {
+      "sprite_id": 68,
+      "frames": [
+        69
+      ],
+      "file": "obj_44.png",
+      "variant_files": [
+        "obj_44.png",
+        "obj_44_p1.png",
+        "obj_44_p2.png",
+        "obj_44_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "69": {
+      "sprite_id": 69,
+      "frames": [
+        70
+      ],
+      "file": "obj_45.png",
+      "variant_files": [
+        "obj_45.png",
+        "obj_45_p1.png",
+        "obj_45_p2.png",
+        "obj_45_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "70": {
+      "sprite_id": 70,
+      "frames": [
+        71
+      ],
+      "file": "obj_46.png",
+      "variant_files": [
+        "obj_46.png",
+        "obj_46_p1.png",
+        "obj_46_p2.png",
+        "obj_46_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "71": {
+      "sprite_id": 71,
+      "frames": [
+        72
+      ],
+      "file": "obj_47.png",
+      "variant_files": [
+        "obj_47.png",
+        "obj_47_p1.png",
+        "obj_47_p2.png",
+        "obj_47_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "72": {
+      "sprite_id": 72,
+      "frames": [
+        73
+      ],
+      "file": "obj_48.png",
+      "variant_files": [
+        "obj_48.png",
+        "obj_48_p1.png",
+        "obj_48_p2.png",
+        "obj_48_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "73": {
+      "sprite_id": 73,
+      "frames": [
+        74
+      ],
+      "file": "obj_49.png",
+      "variant_files": [
+        "obj_49.png",
+        "obj_49_p1.png",
+        "obj_49_p2.png",
+        "obj_49_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "74": {
+      "sprite_id": 74,
+      "frames": [
+        75
+      ],
+      "file": "obj_4A.png",
+      "variant_files": [
+        "obj_4A.png",
+        "obj_4A_p1.png",
+        "obj_4A_p2.png",
+        "obj_4A_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "75": {
+      "sprite_id": 75,
+      "frames": [
+        76
+      ],
+      "file": "obj_4B.png",
+      "variant_files": [
+        "obj_4B.png",
+        "obj_4B_p1.png",
+        "obj_4B_p2.png",
+        "obj_4B_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "76": {
+      "sprite_id": 76,
+      "frames": [
+        77
+      ],
+      "file": "obj_4C.png",
+      "variant_files": [
+        "obj_4C.png",
+        "obj_4C_p1.png",
+        "obj_4C_p2.png",
+        "obj_4C_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "77": {
+      "sprite_id": 77,
+      "frames": [
+        78
+      ],
+      "file": "obj_4D.png",
+      "variant_files": [
+        "obj_4D.png",
+        "obj_4D_p1.png",
+        "obj_4D_p2.png",
+        "obj_4D_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "78": {
+      "sprite_id": 78,
+      "frames": [
+        79
+      ],
+      "file": "obj_4E.png",
+      "variant_files": [
+        "obj_4E.png",
+        "obj_4E_p1.png",
+        "obj_4E_p2.png",
+        "obj_4E_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "79": {
+      "sprite_id": 79,
+      "frames": [
+        80
+      ],
+      "file": "obj_4F.png",
+      "variant_files": [
+        "obj_4F.png",
+        "obj_4F_p1.png",
+        "obj_4F_p2.png",
+        "obj_4F_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "80": {
+      "sprite_id": 80,
+      "frames": [
+        81
+      ],
+      "file": "obj_50.png",
+      "variant_files": [
+        "obj_50.png",
+        "obj_50_p1.png",
+        "obj_50_p2.png",
+        "obj_50_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "81": {
+      "sprite_id": 81,
+      "frames": [
+        82
+      ],
+      "file": "obj_51.png",
+      "variant_files": [
+        "obj_51.png",
+        "obj_51_p1.png",
+        "obj_51_p2.png",
+        "obj_51_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "82": {
+      "sprite_id": 82,
+      "frames": [
+        83
+      ],
+      "file": "obj_52.png",
+      "variant_files": [
+        "obj_52.png",
+        "obj_52_p1.png",
+        "obj_52_p2.png",
+        "obj_52_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "83": {
+      "sprite_id": 83,
+      "frames": [
+        84
+      ],
+      "file": "obj_53.png",
+      "variant_files": [
+        "obj_53.png",
+        "obj_53_p1.png",
+        "obj_53_p2.png",
+        "obj_53_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "84": {
+      "sprite_id": 84,
+      "frames": [
+        85
+      ],
+      "file": "obj_54.png",
+      "variant_files": [
+        "obj_54.png",
+        "obj_54_p1.png",
+        "obj_54_p2.png",
+        "obj_54_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "85": {
+      "sprite_id": 85,
+      "frames": [
+        86
+      ],
+      "file": "obj_55.png",
+      "variant_files": [
+        "obj_55.png",
+        "obj_55_p1.png",
+        "obj_55_p2.png",
+        "obj_55_p3.png"
+      ],
+      "width": 24,
+      "height": 24,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 16
+    },
+    "86": {
+      "sprite_id": 86,
+      "frames": [
+        87,
+        88
+      ],
+      "file": "obj_56.png",
+      "variant_files": [
+        "obj_56.png",
+        "obj_56_p1.png",
+        "obj_56_p2.png",
+        "obj_56_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "87": {
+      "sprite_id": 87,
+      "frames": [
+        89,
+        90
+      ],
+      "file": "obj_57.png",
+      "variant_files": [
+        "obj_57.png",
+        "obj_57_p1.png",
+        "obj_57_p2.png",
+        "obj_57_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "88": {
+      "sprite_id": 88,
+      "frames": [
+        91,
+        92
+      ],
+      "file": "obj_58.png",
+      "variant_files": [
+        "obj_58.png",
+        "obj_58_p1.png",
+        "obj_58_p2.png",
+        "obj_58_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "89": {
+      "sprite_id": 89,
+      "frames": [
+        93,
+        94
+      ],
+      "file": "obj_59.png",
+      "variant_files": [
+        "obj_59.png",
+        "obj_59_p1.png",
+        "obj_59_p2.png",
+        "obj_59_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "90": {
+      "sprite_id": 90,
+      "frames": [
+        95,
+        96
+      ],
+      "file": "obj_5A.png",
+      "variant_files": [
+        "obj_5A.png",
+        "obj_5A_p1.png",
+        "obj_5A_p2.png",
+        "obj_5A_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "91": {
+      "sprite_id": 91,
+      "frames": [
+        97,
+        98
+      ],
+      "file": "obj_5B.png",
+      "variant_files": [
+        "obj_5B.png",
+        "obj_5B_p1.png",
+        "obj_5B_p2.png",
+        "obj_5B_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "92": {
+      "sprite_id": 92,
+      "frames": [
+        99,
+        100
+      ],
+      "file": "obj_5C.png",
+      "variant_files": [
+        "obj_5C.png",
+        "obj_5C_p1.png",
+        "obj_5C_p2.png",
+        "obj_5C_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "93": {
+      "sprite_id": 93,
+      "frames": [
+        101,
+        102
+      ],
+      "file": "obj_5D.png",
+      "variant_files": [
+        "obj_5D.png",
+        "obj_5D_p1.png",
+        "obj_5D_p2.png",
+        "obj_5D_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "94": {
+      "sprite_id": 94,
+      "frames": [
+        103,
+        104
+      ],
+      "file": "obj_5E.png",
+      "variant_files": [
+        "obj_5E.png",
+        "obj_5E_p1.png",
+        "obj_5E_p2.png",
+        "obj_5E_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "95": {
+      "sprite_id": 95,
+      "frames": [
+        105,
+        106
+      ],
+      "file": "obj_5F.png",
+      "variant_files": [
+        "obj_5F.png",
+        "obj_5F_p1.png",
+        "obj_5F_p2.png",
+        "obj_5F_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "96": {
+      "sprite_id": 96,
+      "frames": [
+        107,
+        108
+      ],
+      "file": "obj_60.png",
+      "variant_files": [
+        "obj_60.png",
+        "obj_60_p1.png",
+        "obj_60_p2.png",
+        "obj_60_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "97": {
+      "sprite_id": 97,
+      "frames": [
+        109,
+        110
+      ],
+      "file": "obj_61.png",
+      "variant_files": [
+        "obj_61.png",
+        "obj_61_p1.png",
+        "obj_61_p2.png",
+        "obj_61_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "98": {
+      "sprite_id": 98,
+      "frames": [
+        111,
+        112
+      ],
+      "file": "obj_62.png",
+      "variant_files": [
+        "obj_62.png",
+        "obj_62_p1.png",
+        "obj_62_p2.png",
+        "obj_62_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "99": {
+      "sprite_id": 99,
+      "frames": [
+        113,
+        114
+      ],
+      "file": "obj_63.png",
+      "variant_files": [
+        "obj_63.png",
+        "obj_63_p1.png",
+        "obj_63_p2.png",
+        "obj_63_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "100": {
+      "sprite_id": 100,
+      "frames": [
+        115,
+        116
+      ],
+      "file": "obj_64.png",
+      "variant_files": [
+        "obj_64.png",
+        "obj_64_p1.png",
+        "obj_64_p2.png",
+        "obj_64_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "101": {
+      "sprite_id": 101,
+      "frames": [
+        117,
+        118
+      ],
+      "file": "obj_65.png",
+      "variant_files": [
+        "obj_65.png",
+        "obj_65_p1.png",
+        "obj_65_p2.png",
+        "obj_65_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "102": {
+      "sprite_id": 102,
+      "frames": [
+        119,
+        120
+      ],
+      "file": "obj_66.png",
+      "variant_files": [
+        "obj_66.png",
+        "obj_66_p1.png",
+        "obj_66_p2.png",
+        "obj_66_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "103": {
+      "sprite_id": 103,
+      "frames": [
+        121,
+        122
+      ],
+      "file": "obj_67.png",
+      "variant_files": [
+        "obj_67.png",
+        "obj_67_p1.png",
+        "obj_67_p2.png",
+        "obj_67_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "104": {
+      "sprite_id": 104,
+      "frames": [
+        123,
+        124
+      ],
+      "file": "obj_68.png",
+      "variant_files": [
+        "obj_68.png",
+        "obj_68_p1.png",
+        "obj_68_p2.png",
+        "obj_68_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "105": {
+      "sprite_id": 105,
+      "frames": [
+        125,
+        126
+      ],
+      "file": "obj_69.png",
+      "variant_files": [
+        "obj_69.png",
+        "obj_69_p1.png",
+        "obj_69_p2.png",
+        "obj_69_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "106": {
+      "sprite_id": 106,
+      "frames": [
+        127,
+        128
+      ],
+      "file": "obj_6A.png",
+      "variant_files": [
+        "obj_6A.png",
+        "obj_6A_p1.png",
+        "obj_6A_p2.png",
+        "obj_6A_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "107": {
+      "sprite_id": 107,
+      "frames": [
+        129,
+        130
+      ],
+      "file": "obj_6B.png",
+      "variant_files": [
+        "obj_6B.png",
+        "obj_6B_p1.png",
+        "obj_6B_p2.png",
+        "obj_6B_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "108": {
+      "sprite_id": 108,
+      "frames": [
+        131,
+        132
+      ],
+      "file": "obj_6C.png",
+      "variant_files": [
+        "obj_6C.png",
+        "obj_6C_p1.png",
+        "obj_6C_p2.png",
+        "obj_6C_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "109": {
+      "sprite_id": 109,
+      "frames": [
+        133,
+        134
+      ],
+      "file": "obj_6D.png",
+      "variant_files": [
+        "obj_6D.png",
+        "obj_6D_p1.png",
+        "obj_6D_p2.png",
+        "obj_6D_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "110": {
+      "sprite_id": 110,
+      "frames": [
+        135,
+        136
+      ],
+      "file": "obj_6E.png",
+      "variant_files": [
+        "obj_6E.png",
+        "obj_6E_p1.png",
+        "obj_6E_p2.png",
+        "obj_6E_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "111": {
+      "sprite_id": 111,
+      "frames": [
+        137,
+        138
+      ],
+      "file": "obj_6F.png",
+      "variant_files": [
+        "obj_6F.png",
+        "obj_6F_p1.png",
+        "obj_6F_p2.png",
+        "obj_6F_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "112": {
+      "sprite_id": 112,
+      "frames": [
+        139,
+        140
+      ],
+      "file": "obj_70.png",
+      "variant_files": [
+        "obj_70.png",
+        "obj_70_p1.png",
+        "obj_70_p2.png",
+        "obj_70_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "113": {
+      "sprite_id": 113,
+      "frames": [
+        141,
+        142
+      ],
+      "file": "obj_71.png",
+      "variant_files": [
+        "obj_71.png",
+        "obj_71_p1.png",
+        "obj_71_p2.png",
+        "obj_71_p3.png"
+      ],
+      "width": 24,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "114": {
+      "sprite_id": 114,
+      "frames": [
+        143,
+        144
+      ],
+      "file": "obj_72.png",
+      "variant_files": [
+        "obj_72.png",
+        "obj_72_p1.png",
+        "obj_72_p2.png",
+        "obj_72_p3.png"
+      ],
+      "width": 48,
+      "height": 24,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "115": {
+      "sprite_id": 115,
+      "frames": [
+        145,
+        146,
+        147,
+        148
+      ],
+      "file": "obj_73.png",
+      "variant_files": [
+        "obj_73.png",
+        "obj_73_p1.png",
+        "obj_73_p2.png",
+        "obj_73_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "116": {
+      "sprite_id": 116,
+      "frames": [
+        149,
+        150,
+        151,
+        152
+      ],
+      "file": "obj_74.png",
+      "variant_files": [
+        "obj_74.png",
+        "obj_74_p1.png",
+        "obj_74_p2.png",
+        "obj_74_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "117": {
+      "sprite_id": 117,
+      "frames": [
+        153,
+        154,
+        155,
+        156
+      ],
+      "file": "obj_75.png",
+      "variant_files": [
+        "obj_75.png",
+        "obj_75_p1.png",
+        "obj_75_p2.png",
+        "obj_75_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "118": {
+      "sprite_id": 118,
+      "frames": [
+        157,
+        158,
+        159,
+        160
+      ],
+      "file": "obj_76.png",
+      "variant_files": [
+        "obj_76.png",
+        "obj_76_p1.png",
+        "obj_76_p2.png",
+        "obj_76_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "119": {
+      "sprite_id": 119,
+      "frames": [
+        161,
+        162,
+        163,
+        164
+      ],
+      "file": "obj_77.png",
+      "variant_files": [
+        "obj_77.png",
+        "obj_77_p1.png",
+        "obj_77_p2.png",
+        "obj_77_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 0
+    },
+    "120": {
+      "sprite_id": 120,
+      "frames": [
+        165,
+        166,
+        167,
+        168
+      ],
+      "file": "obj_78.png",
+      "variant_files": [
+        "obj_78.png",
+        "obj_78_p1.png",
+        "obj_78_p2.png",
+        "obj_78_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "121": {
+      "sprite_id": 121,
+      "frames": [
+        169,
+        170,
+        171,
+        172
+      ],
+      "file": "obj_79.png",
+      "variant_files": [
+        "obj_79.png",
+        "obj_79_p1.png",
+        "obj_79_p2.png",
+        "obj_79_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "122": {
+      "sprite_id": 122,
+      "frames": [
+        173,
+        174,
+        175,
+        176
+      ],
+      "file": "obj_7A.png",
+      "variant_files": [
+        "obj_7A.png",
+        "obj_7A_p1.png",
+        "obj_7A_p2.png",
+        "obj_7A_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": true,
+      "passable_right": true,
+      "pass_byte": 64
+    },
+    "123": {
+      "sprite_id": 123,
+      "frames": [
+        177,
+        178,
+        179,
+        180
+      ],
+      "file": "obj_7B.png",
+      "variant_files": [
+        "obj_7B.png",
+        "obj_7B_p1.png",
+        "obj_7B_p2.png",
+        "obj_7B_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "124": {
+      "sprite_id": 124,
+      "frames": [
+        181,
+        182,
+        183,
+        184
+      ],
+      "file": "obj_7C.png",
+      "variant_files": [
+        "obj_7C.png",
+        "obj_7C_p1.png",
+        "obj_7C_p2.png",
+        "obj_7C_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "125": {
+      "sprite_id": 125,
+      "frames": [
+        185,
+        186,
+        187,
+        188
+      ],
+      "file": "obj_7D.png",
+      "variant_files": [
+        "obj_7D.png",
+        "obj_7D_p1.png",
+        "obj_7D_p2.png",
+        "obj_7D_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    },
+    "126": {
+      "sprite_id": 126,
+      "frames": [
+        189,
+        190,
+        191,
+        192
+      ],
+      "file": "obj_7E.png",
+      "variant_files": [
+        "obj_7E.png",
+        "obj_7E_p1.png",
+        "obj_7E_p2.png",
+        "obj_7E_p3.png"
+      ],
+      "width": 48,
+      "height": 48,
+      "passable": false,
+      "passable_right": false,
+      "pass_byte": 128
+    }
+  }
+}

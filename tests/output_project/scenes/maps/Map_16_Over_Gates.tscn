@@ -1,0 +1,36 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_16_Over_Gates_events.gd" id="1_mapev"]
+
+[node name="Map_16_Over_Gates" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+
+[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+position = Vector2(480, 528)
+
+[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+position = Vector2(456, 360)
+
+[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+position = Vector2(480, 360)
+
+[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+position = Vector2(504, 480)
+
+[node name="Ev_004_ID004" type="Node2D" parent="Events"]
+position = Vector2(456, 480)
+
+[node name="Ev_005_ID005" type="Node2D" parent="Events"]
+position = Vector2(480, 480)
+
+[node name="Ev_006_ID006" type="Node2D" parent="Events"]
+position = Vector2(480, 384)

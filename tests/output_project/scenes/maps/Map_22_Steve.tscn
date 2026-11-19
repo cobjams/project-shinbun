@@ -1,0 +1,36 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_22_Steve_events.gd" id="1_mapev"]
+
+[node name="Map_22_Steve" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+
+[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+position = Vector2(312, 408)
+
+[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+position = Vector2(288, 264)
+
+[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+position = Vector2(288, 312)
+
+[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+position = Vector2(336, 312)
+
+[node name="Ev_004_ID004" type="Node2D" parent="Events"]
+position = Vector2(312, 336)
+
+[node name="Ev_005_ID005" type="Node2D" parent="Events"]
+position = Vector2(312, 360)
+
+[node name="Ev_006_ID001" type="Node2D" parent="Events"]
+position = Vector2(240, 264)

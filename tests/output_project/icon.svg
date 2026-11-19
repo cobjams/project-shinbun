@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="18" fill="#101828"/>
+  <rect x="10" y="10" width="108" height="108" rx="12" fill="none" stroke="#f0c850" stroke-width="5"/>
+  <rect x="26" y="30" width="76" height="68" rx="6" fill="#1c2a4a" stroke="#58b8f0" stroke-width="3"/>
+  <text x="64" y="68" font-family="monospace" font-size="26" font-weight="bold" fill="#f0c850" text-anchor="middle">RPG4</text>
+  <text x="64" y="88" font-family="monospace" font-size="11" fill="#d8e6ff" text-anchor="middle">SHINBUN</text>
+</svg>

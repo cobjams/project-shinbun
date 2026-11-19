@@ -1,0 +1,129 @@
+[
+  {
+    "id": 0,
+    "name": "Custom Title (NSK)",
+    "file": "background_00_custom_title.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 1,
+    "name": "Built-in Background 1",
+    "comdata_entries": [
+      867,
+      868,
+      869
+    ],
+    "file": "background_01.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 2,
+    "name": "Built-in Background 2",
+    "comdata_entries": [
+      870,
+      871,
+      872
+    ],
+    "file": "background_02.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 3,
+    "name": "Built-in Background 3",
+    "comdata_entries": [
+      873,
+      874,
+      875
+    ],
+    "file": "background_03.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 4,
+    "name": "Built-in Background 4",
+    "comdata_entries": [
+      876,
+      877,
+      878
+    ],
+    "file": "background_04.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 5,
+    "name": "Built-in Background 5",
+    "comdata_entries": [
+      879,
+      880,
+      881
+    ],
+    "file": "background_05.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 6,
+    "name": "Built-in Background 6",
+    "comdata_entries": [
+      882,
+      883,
+      884
+    ],
+    "file": "background_06.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 7,
+    "name": "Built-in Background 7",
+    "comdata_entries": [
+      885,
+      886,
+      887
+    ],
+    "file": "background_07.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 8,
+    "name": "Built-in Background 8",
+    "comdata_entries": [
+      888,
+      889,
+      890
+    ],
+    "file": "background_08.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 9,
+    "name": "Built-in Background 9",
+    "comdata_entries": [
+      891,
+      892,
+      893
+    ],
+    "file": "background_09.png",
+    "width": 288,
+    "height": 208
+  },
+  {
+    "id": 10,
+    "name": "Built-in Background 10",
+    "comdata_entries": [
+      894,
+      895,
+      896
+    ],
+    "file": "background_10.png",
+    "width": 288,
+    "height": 208
+  }
+]

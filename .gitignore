@@ -3,6 +3,7 @@
 .godot/
 /output/godot_project/.godot/
 /runtime/.godot/
+/tests/output_project/.godot/
 *.import
 /build/
 /dist/
@@ -20,10 +21,9 @@ __pycache__/
 *.7z
 /input/unpacked/
 
-# Local test fixtures & test output project (keep .gitkeep only)
+# Local test fixtures (keep .gitkeep only)
 /tests/fixtures/*
 !/tests/fixtures/.gitkeep
-/tests/output_project/
 
 # Extracted copyrighted RTP assets & temporary converter build outputs
 /converter/rtp/

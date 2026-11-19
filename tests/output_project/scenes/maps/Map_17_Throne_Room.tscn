@@ -1,0 +1,54 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_17_Throne_Room_events.gd" id="1_mapev"]
+
+[node name="Map_17_Throne_Room" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+
+[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+position = Vector2(312, 768)
+
+[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+position = Vector2(312, 792)
+
+[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+position = Vector2(312, 816)
+
+[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+position = Vector2(312, 840)
+
+[node name="Ev_004_ID004" type="Node2D" parent="Events"]
+position = Vector2(312, 864)
+
+[node name="Ev_005_ID005" type="Node2D" parent="Events"]
+position = Vector2(312, 888)
+
+[node name="Ev_006_ID006" type="Node2D" parent="Events"]
+position = Vector2(312, 912)
+
+[node name="Ev_007_ID007" type="Node2D" parent="Events"]
+position = Vector2(312, 936)
+
+[node name="Ev_008_ID008" type="Node2D" parent="Events"]
+position = Vector2(408, 408)
+
+[node name="Ev_009_ID009" type="Node2D" parent="Events"]
+position = Vector2(192, 408)
+
+[node name="Ev_010_ID010" type="Node2D" parent="Events"]
+position = Vector2(312, 264)
+
+[node name="Ev_011_ID011" type="Node2D" parent="Events"]
+position = Vector2(312, 744)
+
+[node name="Ev_012_ID012" type="Node2D" parent="Events"]
+position = Vector2(312, 960)

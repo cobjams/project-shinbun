@@ -1,0 +1,81 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_11_Warp_Ducts_events.gd" id="1_mapev"]
+
+[node name="Map_11_Warp_Ducts" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+
+[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+position = Vector2(936, 24)
+
+[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+position = Vector2(1536, 1536)
+
+[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+position = Vector2(792, 1536)
+
+[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+position = Vector2(648, 1152)
+
+[node name="Ev_004_ID004" type="Node2D" parent="Events"]
+position = Vector2(336, 624)
+
+[node name="Ev_005_ID005" type="Node2D" parent="Events"]
+position = Vector2(840, 552)
+
+[node name="Ev_006_ID006" type="Node2D" parent="Events"]
+position = Vector2(144, 48)
+
+[node name="Ev_007_ID007" type="Node2D" parent="Events"]
+position = Vector2(576, 96)
+
+[node name="Ev_008_ID008" type="Node2D" parent="Events"]
+position = Vector2(840, 432)
+
+[node name="Ev_009_ID009" type="Node2D" parent="Events"]
+position = Vector2(960, 1080)
+
+[node name="Ev_010_ID010" type="Node2D" parent="Events"]
+position = Vector2(960, 1536)
+
+[node name="Ev_011_ID011" type="Node2D" parent="Events"]
+position = Vector2(1368, 1536)
+
+[node name="Ev_012_ID012" type="Node2D" parent="Events"]
+position = Vector2(168, 1032)
+
+[node name="Ev_013_ID013" type="Node2D" parent="Events"]
+position = Vector2(0, 96)
+
+[node name="Ev_014_ID014" type="Node2D" parent="Events"]
+position = Vector2(216, 648)
+
+[node name="Ev_015_ID015" type="Node2D" parent="Events"]
+position = Vector2(336, 528)
+
+[node name="Ev_016_ID017" type="Node2D" parent="Events"]
+position = Vector2(840, 240)
+
+[node name="Ev_017_ID018" type="Node2D" parent="Events"]
+position = Vector2(840, 312)
+
+[node name="Ev_018_ID019" type="Node2D" parent="Events"]
+position = Vector2(288, 504)
+
+[node name="Ev_019_ID020" type="Node2D" parent="Events"]
+position = Vector2(1224, 912)
+
+[node name="Ev_020_ID012" type="Node2D" parent="Events"]
+position = Vector2(1536, 0)
+
+[node name="Ev_021_ID012" type="Node2D" parent="Events"]
+position = Vector2(360, 1320)

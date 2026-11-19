@@ -1,0 +1,51 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_15_Ship_Rec_2_events.gd" id="1_mapev"]
+
+[node name="Map_15_Ship_Rec_2" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+
+[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+position = Vector2(912, 120)
+
+[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+position = Vector2(888, 1008)
+
+[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+position = Vector2(696, 744)
+
+[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+position = Vector2(696, 768)
+
+[node name="Ev_004_ID008" type="Node2D" parent="Events"]
+position = Vector2(552, 360)
+
+[node name="Ev_005_ID010" type="Node2D" parent="Events"]
+position = Vector2(864, 48)
+
+[node name="Ev_006_ID011" type="Node2D" parent="Events"]
+position = Vector2(792, 624)
+
+[node name="Ev_007_ID013" type="Node2D" parent="Events"]
+position = Vector2(672, 1008)
+
+[node name="Ev_008_ID014" type="Node2D" parent="Events"]
+position = Vector2(672, 936)
+
+[node name="Ev_009_ID001" type="Node2D" parent="Events"]
+position = Vector2(792, 576)
+
+[node name="Ev_010_ID006" type="Node2D" parent="Events"]
+position = Vector2(912, 144)
+
+[node name="Ev_011_ID006" type="Node2D" parent="Events"]
+position = Vector2(912, 168)
