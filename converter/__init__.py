@@ -1,0 +1,1 @@
+"""Deterministic PS1 RPG Maker (SLUS-00640) to Godot 4 transcoder package."""

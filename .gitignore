@@ -1,10 +1,32 @@
 # Headless engine & build artifacts
 /bin/
+.godot/
 /output/godot_project/.godot/
+/runtime/.godot/
 *.import
+/build/
+/dist/
 
 # Python cache
 __pycache__/
 *.pyc
+*.pyo
 
+# ROMs, disc images, and memory cards
+*.bin
+*.cue
+*.iso
+*.mcr
+*.7z
 /input/unpacked/
+
+# Local test fixtures & test output project (keep .gitkeep only)
+/tests/fixtures/*
+!/tests/fixtures/.gitkeep
+/tests/output_project/
+
+# Extracted copyrighted RTP assets & temporary converter build outputs
+/converter/rtp/
+/converter/extracted_rtp/
+/converter/build/
+/converter/out/

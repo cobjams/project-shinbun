@@ -1,0 +1,29 @@
+; Engine configuration file.
+; Project Shinbun — Standalone Godot 4 Runtime Framework
+config_version=5
+
+[application]
+
+config/name="project-shinbun Runtime Framework"
+config/description="Deterministic PS1 RPG Maker (SLUS-00640) Godot 4 runtime framework: Emulate the Feel, Not the Cage."
+run/main_scene="res://scenes/RuntimeBootstrap.tscn"
+config/features=PackedStringArray("4.2", "Forward Plus")
+
+[autoload]
+
+GameRegistry="*res://autoloads/GameRegistry.gd"
+ScreenFX="*res://autoloads/ScreenFX.gd"
+AudioDirector="*res://autoloads/AudioDirector.gd"
+PartyCaterpillar="*res://autoloads/PartyCaterpillar.gd"
+MenuStack="*res://autoloads/MenuStack.gd"
+EventDirector="*res://autoloads/EventDirector.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=760
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0

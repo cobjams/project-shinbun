@@ -1,0 +1,792 @@
+"""Extract built-in tilesets, monsters, sprites, map objects, backgrounds, and UI from COMDATA.BIN."""
+
+from __future__ import annotations
+
+import json
+import struct
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from PIL import Image, ImageDraw
+
+from converter.binary_structs import (
+    PSX_EXE_HEADER,
+    RPG3_COMDATA_ENTRY_COUNT,
+    RPG3_COMDATA_TABLE_OFFSET,
+    RPG3_GLOBAL_L2_PASS_COUNT,
+    RPG3_GLOBAL_L2_PASS_RAM,
+    RPG3_MONSTER_GFX_TABLE_OFFSET,
+    RPG3_PRIMARY_TILESET_TABLE_OFFSET,
+    RPG3_SUB_TILESET_TABLE_OFFSET,
+    TIM_BLOCK_HEADER,
+    TIM_HEADER,
+    copy_if_changed,
+    save_png_if_changed,
+    write_text_if_changed,
+)
+from converter.mcr_transcoder.mcr_reader import clean_ascii
+
+NEAREST_RESAMPLE = getattr(Image, "Resampling", Image).NEAREST
+DEFAULT_PRIMARY_REC_IDS = [0, 1, 5, 12, 14, 15, 16, 17, 24, 25, 154, 163, 179, 188, 191, 204, 241]
+
+
+def bgr555_to_rgba(val: int, transparent_zero: bool = True) -> Tuple[int, int, int, int]:
+    if val == 0 and transparent_zero:
+        return (0, 0, 0, 0)
+    r = (val & 0x1F) << 3
+    g = ((val >> 5) & 0x1F) << 3
+    b = ((val >> 10) & 0x1F) << 3
+    r |= r >> 5
+    g |= g >> 5
+    b |= b >> 5
+    return (r, g, b, 255)
+
+
+def decode_palette(raw_bytes: bytes, count: int, transparent_zero: bool = True) -> List[Tuple[int, int, int, int]]:
+    vals = struct.unpack_from(f"<{count}H", raw_bytes, 0)
+    return [bgr555_to_rgba(v, transparent_zero and (i == 0)) for i, v in enumerate(vals)]
+
+
+def get_comdata_entry(exe: bytes, com: bytes, idx: int) -> bytes:
+    if idx < 0 or idx >= RPG3_COMDATA_ENTRY_COUNT:
+        return b""
+    off, sz = struct.unpack_from("<II", exe, RPG3_COMDATA_TABLE_OFFSET + idx * 8)
+    return com[off : off + sz]
+
+
+def parse_tim_at(data: bytes, offset: int = 0) -> Tuple[Dict[str, Any], int]:
+    hdr = TIM_HEADER.parse(data, offset)
+    if hdr["magic"] != 0x10:
+        raise ValueError(f"Invalid TIM magic at 0x{offset:X}: 0x{hdr['magic']:X}")
+    pos = offset + 8
+    clut = None
+    if hdr["flag"] & 8:
+        cb = TIM_BLOCK_HEADER.parse(data, pos)
+        clut = {
+            "cx": cb["vram_x"],
+            "cy": cb["vram_y"],
+            "cw": cb["w"],
+            "ch": cb["h"],
+            "raw": data[pos + 12 : pos + cb["byte_len"]],
+        }
+        pos += cb["byte_len"]
+    pix = None
+    if pos + 12 <= len(data):
+        pb = TIM_BLOCK_HEADER.parse(data, pos)
+        pix = {
+            "px": pb["vram_x"],
+            "py": pb["vram_y"],
+            "pw": pb["w"],
+            "ph": pb["h"],
+            "raw": data[pos + 12 : pos + pb["byte_len"]],
+        }
+        pos += pb["byte_len"]
+    return {"flag": hdr["flag"], "bpp": hdr["flag"] & 3, "clut": clut, "pix": pix}, pos
+
+
+def parse_tim(data: bytes) -> Dict[str, Any]:
+    tim, _ = parse_tim_at(data, 0)
+    return tim
+
+
+def parse_tim_stream(data: bytes) -> List[Dict[str, Any]]:
+    tims: List[Dict[str, Any]] = []
+    pos = 0
+    while pos + 8 <= len(data):
+        if struct.unpack_from("<I", data, pos)[0] != 0x10:
+            break
+        tim, pos = parse_tim_at(data, pos)
+        tims.append(tim)
+    return tims
+
+
+def render_4bpp_tile(
+    pix_raw: bytes,
+    stride_bytes: int,
+    tx: int,
+    ty: int,
+    tw: int,
+    th: int,
+    pal: List[Tuple[int, int, int, int]],
+    transparent_zero: bool = True,
+) -> Image.Image:
+    img = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    px = img.load()
+    for y in range(th):
+        row_off = (ty + y) * stride_bytes
+        for x in range(tw):
+            sx = tx + x
+            b = pix_raw[row_off + (sx // 2)]
+            cidx = (b & 0x0F) if (sx % 2 == 0) else (b >> 4)
+            if cidx == 0 and transparent_zero:
+                px[x, y] = (0, 0, 0, 0)
+            else:
+                c = pal[cidx]
+                px[x, y] = (c[0], c[1], c[2], 255)
+    return img
+
+
+def render_8bpp_tim(
+    pix: Dict[str, Any],
+    clut_raw: bytes,
+    transparent_zero: bool = True,
+) -> Image.Image:
+    w, h = pix["pw"] * 2, pix["ph"]
+    pal = decode_palette(clut_raw[:512], min(256, len(clut_raw) // 2), transparent_zero=transparent_zero)
+    while len(pal) < 256:
+        pal.append((0, 0, 0, 0))
+    raw = pix["raw"]
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = img.load()
+    for y in range(h):
+        row_off = y * w
+        for x in range(w):
+            if row_off + x >= len(raw):
+                break
+            cidx = raw[row_off + x]
+            if cidx == 0 and transparent_zero:
+                px[x, y] = (0, 0, 0, 0)
+            else:
+                c = pal[cidx]
+                px[x, y] = (c[0], c[1], c[2], 255)
+    return img
+
+
+def _build_gl2_aligned_coords(num_tiles: int) -> Tuple[List[Tuple[int, int]], int]:
+    coords: List[Tuple[int, int]] = [(0, 0)] * num_tiles
+    for tid in range(min(87, num_tiles)):
+        coords[tid] = (tid % 10, tid // 10)
+    if num_tiles > 144:
+        coords[143] = (8, 8)
+        coords[144] = (9, 8)
+    for i in range(28):
+        f0 = 87 + i * 2
+        col = i % 10
+        row_top = 9 + (i // 10) * 2
+        if f0 + 1 < num_tiles:
+            coords[f0 + 1] = (col, row_top)
+        if f0 < num_tiles:
+            coords[f0] = (col, row_top + 1)
+    for j in range(12):
+        f0 = 145 + j * 4
+        col = (j % 5) * 2
+        row_top = 15 + (j // 5) * 2
+        if f0 + 2 < num_tiles:
+            coords[f0 + 2] = (col, row_top)
+        if f0 + 3 < num_tiles:
+            coords[f0 + 3] = (col + 1, row_top)
+        if f0 < num_tiles:
+            coords[f0] = (col, row_top + 1)
+        if f0 + 1 < num_tiles:
+            coords[f0 + 1] = (col + 1, row_top + 1)
+    rem_idx = 0
+    for tid in range(193, num_tiles):
+        coords[tid] = (4 + (rem_idx % 6), 20 + (rem_idx // 6))
+        rem_idx += 1
+    max_row = max((r for _, r in coords), default=0) + 1
+    return coords, max_row
+
+
+def extract_tilesets(
+    exe: bytes,
+    com: bytes,
+    out_assets_dir: Path,
+    extra_rec_ids: Optional[Iterable[int]] = None,
+) -> Dict[str, Any]:
+    out_ts_dir = out_assets_dir / "tilesets"
+    out_ts_dir.mkdir(parents=True, exist_ok=True)
+
+    rec_ids = set(DEFAULT_PRIMARY_REC_IDS)
+    if extra_rec_ids is not None:
+        rec_ids.update(int(x) for x in extra_rec_ids if 0 <= int(x) < 249)
+
+    manifest: Dict[str, Any] = {"primary_tilesets": {}, "sub_tilesets": {}}
+    rendered_cache: Dict[Tuple[int, int, int, int], str] = {}
+
+    for rec_id in sorted(rec_ids):
+        off = RPG3_PRIMARY_TILESET_TABLE_OFFSET + rec_id * 20
+        dims, c1, c2, t0, t1, t2, pal_idx, l1_idx, l2_idx, pass_idx = struct.unpack_from("<10H", exe, off)
+        w = (dims & 0xFF) if dims else 65
+        h = (dims >> 8) if dims else 65
+
+        pal_meta = list(get_comdata_entry(exe, com, pal_idx))
+        pass_meta = list(get_comdata_entry(exe, com, pass_idx))
+        num_tiles = len(pal_meta)
+
+        key = (t0, t1, t2, pal_idx)
+        if key not in rendered_cache:
+            tim0 = parse_tim(get_comdata_entry(exe, com, t0))
+            clut_raw = tim0["clut"]["raw"]
+            subpals = [
+                decode_palette(clut_raw[i * 32 : (i + 1) * 32], 16, transparent_zero=True)
+                for i in range(len(clut_raw) // 32)
+            ]
+            pages = {0: tim0["pix"]}
+            if t1 != 0xFFFF:
+                pages[1] = parse_tim(get_comdata_entry(exe, com, t1))["pix"]
+            if t2 != 0xFFFF:
+                pages[2] = parse_tim(get_comdata_entry(exe, com, t2))["pix"]
+
+            max_tid = (c2 + (num_tiles - c1) - 1) if num_tiles > c1 else (num_tiles - 1)
+            rows = (max_tid + 10) // 10
+            atlas = Image.new("RGBA", (240, max(1, rows) * 24), (0, 0, 0, 0))
+            for p_i in range(num_tiles):
+                tid = p_i if p_i < c1 else (c2 + (p_i - c1))
+                page_idx = tid // 100
+                pinfo = pages.get(page_idx)
+                if pinfo is None:
+                    continue
+                local_id = tid % 100
+                t_row, t_col = local_id // 10, local_id % 10
+                if (t_row + 1) * 24 > pinfo["ph"]:
+                    continue
+                sub_idx = pal_meta[p_i]
+                pal = subpals[sub_idx] if sub_idx < len(subpals) else subpals[0]
+                timg = render_4bpp_tile(
+                    pinfo["raw"], pinfo["pw"] * 2, t_col * 24, t_row * 24, 24, 24, pal, transparent_zero=True
+                )
+                atlas.paste(timg, (t_col * 24, (tid // 10) * 24))
+
+            fname = f"tileset_rec_{rec_id:03d}.png"
+            save_png_if_changed(atlas, out_ts_dir / fname)
+            rendered_cache[key] = fname
+
+        manifest["primary_tilesets"][str(rec_id)] = {
+            "rec_id": rec_id,
+            "default_width": w,
+            "default_height": h,
+            "c1": c1,
+            "c2": c2,
+            "tim_pages": [t0, t1 if t1 != 0xFFFF else None, t2 if t2 != 0xFFFF else None],
+            "pal_meta_comdata": pal_idx,
+            "l1_comdata": l1_idx if l1_idx != 0xFFFF else None,
+            "l2_comdata": l2_idx if l2_idx != 0xFFFF else None,
+            "pass_meta_comdata": pass_idx,
+            "num_tiles": num_tiles,
+            "atlas_file": rendered_cache[key],
+            "pal_meta": pal_meta,
+            "pass_meta": pass_meta,
+        }
+
+    used_sub_ids = {1, 6, 17, 23}
+    for sub_id in range(1, 27):
+        off = RPG3_SUB_TILESET_TABLE_OFFSET + sub_id * 8
+        dims, tim_idx, pal_idx, map_idx = struct.unpack_from("<4H", exe, off)
+        pal_meta = list(get_comdata_entry(exe, com, pal_idx))
+        tile_map = list(get_comdata_entry(exe, com, map_idx))
+        tim_data = parse_tim(get_comdata_entry(exe, com, tim_idx))
+        clut_raw = tim_data["clut"]["raw"]
+        subpals = [
+            decode_palette(clut_raw[i * 32 : (i + 1) * 32], 16, transparent_zero=True)
+            for i in range(len(clut_raw) // 32)
+        ]
+        pinfo = tim_data["pix"]
+        num_tiles = len(pal_meta)
+        rows = (num_tiles + 9) // 10
+        atlas = Image.new("RGBA", (240, max(1, rows) * 24), (0, 0, 0, 0))
+        for tid in range(num_tiles):
+            t_row, t_col = tid // 10, tid % 10
+            if (t_row + 1) * 24 > pinfo["ph"]:
+                continue
+            sub_idx = pal_meta[tid]
+            pal = subpals[sub_idx] if sub_idx < len(subpals) else subpals[0]
+            timg = render_4bpp_tile(
+                pinfo["raw"], pinfo["pw"] * 2, t_col * 24, t_row * 24, 24, 24, pal, transparent_zero=True
+            )
+            atlas.paste(timg, (t_col * 24, t_row * 24))
+
+        fname = f"sub_tileset_{sub_id:02d}.png"
+        if sub_id in used_sub_ids:
+            save_png_if_changed(atlas, out_ts_dir / fname)
+        manifest["sub_tilesets"][str(sub_id)] = {
+            "sub_id": sub_id,
+            "dims": dims,
+            "tim_comdata": tim_idx,
+            "pal_meta_comdata": pal_idx,
+            "tile_map_comdata": map_idx,
+            "num_tiles": num_tiles,
+            "atlas_file": fname if sub_id in used_sub_ids else None,
+            "pal_meta": pal_meta,
+            "tile_map": tile_map,
+        }
+
+    tim_f0 = parse_tim(get_comdata_entry(exe, com, 674))["pix"]
+    tim_f1 = parse_tim(get_comdata_entry(exe, com, 675))["pix"]
+    tim_f2 = parse_tim(get_comdata_entry(exe, com, 676))["pix"]
+    clut_f = parse_tim(get_comdata_entry(exe, com, 678))["clut"]["raw"]
+    f_subpals = [
+        decode_palette(clut_f[i * 32 : (i + 1) * 32], 16, transparent_zero=True)
+        for i in range(len(clut_f) // 32)
+    ]
+    f_pal_meta = list(get_comdata_entry(exe, com, 672))
+    f_pass_meta = list(get_comdata_entry(exe, com, 673))
+    f_pages = {0: tim_f0, 1: tim_f1, 2: tim_f2}
+    f_atlas = Image.new("RGBA", (240, ((300 + 9) // 10) * 24), (0, 0, 0, 0))
+    for tid in range(min(300, len(f_pal_meta))):
+        pinfo = f_pages[tid // 100]
+        lid = tid % 100
+        sub_idx = f_pal_meta[tid]
+        pal = f_subpals[sub_idx] if sub_idx < len(f_subpals) else f_subpals[0]
+        timg = render_4bpp_tile(
+            pinfo["raw"], pinfo["pw"] * 2, (lid % 10) * 24, (lid // 10) * 24, 24, 24, pal, transparent_zero=True
+        )
+        f_atlas.paste(timg, ((tid % 10) * 24, (tid // 10) * 24))
+    save_png_if_changed(f_atlas, out_ts_dir / "field_tileset.png")
+    manifest["field_tileset"] = {
+        "atlas_file": "field_tileset.png",
+        "num_tiles": len(f_pal_meta),
+        "pal_meta": f_pal_meta,
+        "pass_meta": f_pass_meta,
+    }
+
+    gl2_p0 = parse_tim(get_comdata_entry(exe, com, 683))["pix"]
+    gl2_p1 = parse_tim(get_comdata_entry(exe, com, 684))["pix"]
+    gl2_clut = parse_tim(get_comdata_entry(exe, com, 687))["clut"]["raw"]
+    gl2_pal_meta = list(get_comdata_entry(exe, com, 682))
+    t_addr = PSX_EXE_HEADER.parse(exe, 0)["t_addr"]
+    gl2_pass_off = (RPG3_GLOBAL_L2_PASS_RAM - t_addr) + 0x800
+    gl2_pass_meta = list(exe[gl2_pass_off : gl2_pass_off + RPG3_GLOBAL_L2_PASS_COUNT])
+    gl2_coords, gl2_rows = _build_gl2_aligned_coords(len(gl2_pal_meta))
+    gl2_atlas = Image.new("RGBA", (240, gl2_rows * 24), (0, 0, 0, 0))
+    for tid in range(len(gl2_pal_meta)):
+        pinfo = gl2_p0 if tid < 100 else gl2_p1
+        lid = tid % 100
+        tr, tc = lid // 10, lid % 10
+        if (tr + 1) * 24 > pinfo["ph"]:
+            continue
+        pal_id = gl2_pal_meta[tid]
+        prow, pcol = pal_id // 28, pal_id % 28
+        poff = (prow * 448 + pcol * 16) * 2
+        pal = decode_palette(gl2_clut[poff : poff + 32], 16, transparent_zero=True)
+        timg = render_4bpp_tile(
+            pinfo["raw"], pinfo["pw"] * 2, tc * 24, tr * 24, 24, 24, pal, transparent_zero=True
+        )
+        dc, dr = gl2_coords[tid]
+        gl2_atlas.paste(timg, (dc * 24, dr * 24))
+    save_png_if_changed(gl2_atlas, out_ts_dir / "tileset_global_l2.png")
+    manifest["global_l2"] = {
+        "atlas_file": "tileset_global_l2.png",
+        "num_tiles": len(gl2_pal_meta),
+        "pal_meta": gl2_pal_meta,
+        "pass_meta": gl2_pass_meta,
+        "tile_coords": [[c, r] for c, r in gl2_coords],
+    }
+
+    write_text_if_changed(out_ts_dir / "manifest.json", json.dumps(manifest, indent=2))
+    return manifest
+
+
+def decode_builtin_monster(exe: bytes, com: bytes, gfx_id: int, pal_idx: int = 0) -> Tuple[Image.Image, bool]:
+    if gfx_id <= 0 or gfx_id >= 100:
+        return Image.new("RGBA", (48, 48), (0, 0, 0, 0)), True
+    _, com_idx = struct.unpack_from("<HH", exe, RPG3_MONSTER_GFX_TABLE_OFFSET + gfx_id * 4)
+    if com_idx == 0:
+        return Image.new("RGBA", (48, 48), (0, 0, 0, 0)), True
+    data = get_comdata_entry(exe, com, com_idx)
+    if len(data) < 0x880 + 20:
+        return Image.new("RGBA", (48, 48), (0, 0, 0, 0)), True
+    pal_off = (pal_idx & 3) * 0x220 + 20
+    pal = decode_palette(data[pal_off : pal_off + 128], 64, transparent_zero=True)
+    _, _, _, pw, ph = struct.unpack_from("<IHHHH", data, 0x880 + 8)
+    width, height = pw * 2, ph
+    pix_raw = data[0x880 + 20 : 0x880 + 20 + width * height]
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    px_access = img.load()
+    for y in range(height):
+        row_off = y * width
+        for x in range(width):
+            cidx = pix_raw[row_off + x]
+            px_access[x, y] = (0, 0, 0, 0) if (cidx == 0 or cidx >= 64) else pal[cidx]
+    return img, False
+
+
+def extract_monsters(
+    exe: bytes,
+    com: bytes,
+    out_assets_dir: Path,
+    sys_data: Optional[bytes] = None,
+    anime_monsters_dir: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    out_mon_dir = out_assets_dir / "monsters"
+    out_mon_dir.mkdir(parents=True, exist_ok=True)
+
+    custom_monster_files: Dict[int, Path] = {}
+    if anime_monsters_dir is not None and anime_monsters_dir.exists():
+        mapping = {
+            0x64: "card2_BASLUS-00640M_M_Cut_72x120.png",
+            0x65: "card2_BASLUS-00640M_S_P-3_48x120.png",
+            0x66: "card2_BASLUS-00640M_L_Dean_144x120.png",
+            0x67: "card2_BASLUS-00640M_LLHord_240x120.png",
+        }
+        for gid, fname in mapping.items():
+            p = anime_monsters_dir / fname
+            if p.exists():
+                custom_monster_files[gid] = p
+
+    monsters_meta: List[Dict[str, Any]] = []
+    if sys_data is not None:
+        mon_sz = struct.unpack_from("<I", sys_data, 0x0458)[0]
+        her_sz = struct.unpack_from("<I", sys_data, 0x0420)[0]
+        cls_sz = struct.unpack_from("<I", sys_data, 0x043C)[0]
+        mag_sz = struct.unpack_from("<I", sys_data, 0x0224)[0]
+        itm_sz = struct.unpack_from("<I", sys_data, 0x0318)[0]
+        mon_off = 0x15B4 + mag_sz + itm_sz + her_sz + cls_sz
+        mon_count = mon_sz // 52
+    else:
+        mon_off = 0
+        mon_count = 0
+
+    for m_id in range(mon_count):
+        rec = sys_data[mon_off + m_id * 52 : mon_off + (m_id + 1) * 52]  # type: ignore[index]
+        if rec[0] == 0xDB:
+            continue
+        name = clean_ascii(rec[:12])
+        gfx_id = rec[12]
+        pal_idx = (rec[32] >> 1) & 3
+        hp, mp, atk, df, agi, mdef, exp, gold = struct.unpack_from("<8H", rec, 14)
+
+        is_empty = False
+        if gfx_id in custom_monster_files:
+            img = Image.open(custom_monster_files[gfx_id]).convert("RGBA")
+            px = img.load()
+            bg = px[0, 0]
+            for y in range(img.height):
+                for x in range(img.width):
+                    if px[x, y][:3] == bg[:3]:
+                        px[x, y] = (0, 0, 0, 0)
+            is_custom = True
+        else:
+            img, is_empty = decode_builtin_monster(exe, com, gfx_id, pal_idx)
+            is_custom = False
+
+        safe_name = "".join(c if c.isalnum() else "_" for c in name).strip("_")
+        fname = f"monster_{m_id + 1:02d}_{safe_name}.png"
+        save_png_if_changed(img, out_mon_dir / fname)
+        monsters_meta.append({
+            "id": m_id + 1,
+            "physical_index": m_id,
+            "name": name,
+            "gfx_id": gfx_id,
+            "palette_idx": pal_idx,
+            "is_custom": is_custom,
+            "is_empty": is_empty,
+            "width": img.width,
+            "height": img.height,
+            "sprite_file": fname,
+            "hp": hp,
+            "mp": mp,
+            "atk": atk,
+            "def": df,
+            "agi": agi,
+            "mdef": mdef,
+            "exp": exp,
+            "gold": gold,
+        })
+
+    write_text_if_changed(out_mon_dir / "manifest.json", json.dumps(monsters_meta, indent=2))
+    return monsters_meta
+
+
+def extract_sprites(
+    exe: bytes,
+    com: bytes,
+    out_assets_dir: Path,
+    anime_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    out_spr_dir = out_assets_dir / "sprites"
+    out_spr_dir.mkdir(parents=True, exist_ok=True)
+    manifest: Dict[str, Any] = {"custom_characters": {}, "builtin_characters": {}, "map_objects": {}}
+
+    if anime_dir is not None and anime_dir.exists():
+        custom_slots = [
+            (0x45, "Tim", "card2_BASLUS-00640C_Tim_72x96.png"),
+            (0x46, "James", "card2_BASLUS-00640C_James_72x96.png"),
+            (0x47, "Vend", "card2_BASLUS-00640C_Vend_72x96.png"),
+            (0x48, "740", "card2_BASLUS-00640C_740_72x96.png"),
+            (0x49, "Jim", "card2_BASLUS-00640C_Jim_72x96.png"),
+            (0x4A, "Colby", "card2_BASLUS-00640C_Colby_72x96.png"),
+            (0x4B, "Craig", "card2_BASLUS-00640C_Craig_72x96.png"),
+            (0x4C, "Cart", "card2_BASLUS-00640C_Cart_72x96.png"),
+            (0x4D, "840", "card2_BASLUS-00640C_840_72x96.png"),
+        ]
+        for spr_id, name, src_name in custom_slots:
+            src = anime_dir / src_name
+            dst_name = f"char_custom_{spr_id:02X}_{name}.png"
+            if src.exists():
+                save_png_if_changed(Image.open(src).convert("RGBA"), out_spr_dir / dst_name)
+                manifest["custom_characters"][str(spr_id)] = {
+                    "sprite_id": spr_id,
+                    "name": name,
+                    "file": dst_name,
+                    "width": 72,
+                    "height": 96,
+                }
+
+    sheets_pix = [parse_tim(get_comdata_entry(exe, com, 789 + i))["pix"]["raw"] for i in range(7)]
+    clut_vars = [parse_tim(get_comdata_entry(exe, com, 796 + v))["clut"]["raw"] for v in range(4)]
+
+    def get_char_pal(c_idx: int, pal_var: int = 0) -> List[Tuple[int, int, int, int]]:
+        row, col = c_idx // 17, c_idx % 17
+        off = (row * 272 + col * 16) * 2
+        return decode_palette(clut_vars[pal_var & 3][off : off + 32], 16, transparent_zero=True)
+
+    for c_idx in range(68):
+        spr_id = c_idx + 1
+        variant_files: List[str] = []
+        for pvar in range(4):
+            pal = get_char_pal(c_idx, pvar)
+            char_sheet = Image.new("RGBA", (72, 96), (0, 0, 0, 0))
+            for f in range(9):
+                k = c_idx * 9 + f
+                global_row, col = k // 11, k % 11
+                sheet_idx, row_in_sheet = global_row // 8, global_row % 8
+                frame_img = render_4bpp_tile(
+                    sheets_pix[sheet_idx], 128, col * 23, row_in_sheet * 32, 23, 32, pal, transparent_zero=True
+                )
+                char_sheet.paste(frame_img, ((f % 3) * 24, (f // 3) * 32))
+            vname = f"char_builtin_{spr_id:02X}.png" if pvar == 0 else f"char_builtin_{spr_id:02X}_p{pvar}.png"
+            save_png_if_changed(char_sheet, out_spr_dir / vname)
+            variant_files.append(vname)
+        manifest["builtin_characters"][str(spr_id)] = {
+            "sprite_id": spr_id,
+            "file": variant_files[0],
+            "variant_files": variant_files,
+            "width": 72,
+            "height": 96,
+        }
+
+    pix_683 = parse_tim(get_comdata_entry(exe, com, 683))["pix"]["raw"]
+    pix_684 = parse_tim(get_comdata_entry(exe, com, 684))["pix"]["raw"]
+    pal_map_682 = list(get_comdata_entry(exe, com, 682))
+    pass_tbl_685 = list(get_comdata_entry(exe, com, 685))
+    tims_687 = parse_tim_stream(get_comdata_entry(exe, com, 687))
+    clut_vars_687 = [t["clut"]["raw"] for t in tims_687 if t.get("clut")]
+
+    def render_obj_frame(obj_frame_idx: int, pal_var: int = 0) -> Image.Image:
+        idx = max(0, min(199, obj_frame_idx))
+        raw = pix_683 if idx < 100 else pix_684
+        local = idx if idx < 100 else (idx - 100)
+        row, col = local // 10, local % 10
+        pal_id = pal_map_682[idx] if idx < len(pal_map_682) else 0
+        prow, pcol = pal_id // 28, pal_id % 28
+        poff = (prow * 448 + pcol * 16) * 2
+        craw = clut_vars_687[pal_var % len(clut_vars_687)]
+        pal = decode_palette(craw[poff : poff + 32], 16, transparent_zero=True)
+        return render_4bpp_tile(raw, 120, col * 24, row * 24, 24, 24, pal, transparent_zero=True)
+
+    obj_coords, obj_rows = _build_gl2_aligned_coords(200)
+    obj_atlas = Image.new("RGBA", (240, obj_rows * 24), (0, 0, 0, 0))
+    for idx in range(200):
+        dc, dr = obj_coords[idx]
+        obj_atlas.paste(render_obj_frame(idx, 0), (dc * 24, dr * 24))
+    save_png_if_changed(obj_atlas, out_spr_dir / "map_objects_atlas.png")
+
+    for spr_id in range(0x00, 0x7F):
+        if spr_id < 0x56:
+            frames, w_cells, h_cells = [spr_id + 1], 1, 1
+        elif spr_id < 0x72:
+            f0 = (spr_id - 0x56) * 2 + 87
+            frames, w_cells, h_cells = [f0, f0 + 1], 1, 2
+        elif spr_id == 0x72:
+            frames, w_cells, h_cells = [143, 144], 2, 1
+        else:
+            f0 = (spr_id - 0x73) * 4 + 145
+            frames, w_cells, h_cells = [f0, f0 + 1, f0 + 2, f0 + 3], 2, 2
+
+        variant_files = []
+        for pvar in range(len(clut_vars_687)):
+            obj_img = Image.new("RGBA", (24 * w_cells, 24 * h_cells), (0, 0, 0, 0))
+            if w_cells == 1 and h_cells == 1:
+                if frames[0] < 200:
+                    obj_img.paste(render_obj_frame(frames[0], pvar), (0, 0))
+            elif w_cells == 1 and h_cells == 2:
+                if frames[1] < 200:
+                    obj_img.paste(render_obj_frame(frames[1], pvar), (0, 0))
+                if frames[0] < 200:
+                    obj_img.paste(render_obj_frame(frames[0], pvar), (0, 24))
+            elif w_cells == 2 and h_cells == 1:
+                for cx in range(2):
+                    if frames[cx] < 200:
+                        obj_img.paste(render_obj_frame(frames[cx], pvar), (cx * 24, 0))
+            else:
+                for idx_f, (cx, ry) in zip(frames, [(0, 24), (24, 24), (0, 0), (24, 0)]):
+                    if idx_f < 200:
+                        obj_img.paste(render_obj_frame(idx_f, pvar), (cx, ry))
+            vname = f"obj_{spr_id:02X}.png" if pvar == 0 else f"obj_{spr_id:02X}_p{pvar}.png"
+            save_png_if_changed(obj_img, out_spr_dir / vname)
+            variant_files.append(vname)
+
+        p_left = pass_tbl_685[frames[0]] if frames[0] < len(pass_tbl_685) else 0x80
+        passable_left = (p_left & 0x80) == 0
+        if w_cells == 2 and len(frames) >= 2:
+            p_right = pass_tbl_685[frames[1]] if frames[1] < len(pass_tbl_685) else 0x80
+            passable_right = (p_right & 0x80) == 0
+        else:
+            passable_right = passable_left
+
+        manifest["map_objects"][str(spr_id)] = {
+            "sprite_id": spr_id,
+            "frames": frames,
+            "file": variant_files[0],
+            "variant_files": variant_files,
+            "width": 24 * w_cells,
+            "height": 24 * h_cells,
+            "passable": passable_left,
+            "passable_right": passable_right,
+            "pass_byte": p_left,
+        }
+
+    write_text_if_changed(out_spr_dir / "manifest.json", json.dumps(manifest, indent=2))
+    return manifest
+
+
+def extract_backgrounds_and_ui(
+    exe: bytes,
+    com: bytes,
+    out_assets_dir: Path,
+    anime_dir: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    out_bg_dir = out_assets_dir / "backgrounds"
+    out_ui_dir = out_assets_dir / "ui"
+    out_fx_dir = out_assets_dir / "effects"
+    for d in (out_bg_dir, out_ui_dir, out_fx_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    bgs_meta: List[Dict[str, Any]] = []
+    if anime_dir is not None:
+        custom_title = anime_dir / "card2_BASLUS-00640B_Title_288x208.png"
+        if custom_title.exists():
+            copy_if_changed(custom_title, out_bg_dir / "background_00_custom_title.png")
+            bgs_meta.append({
+                "id": 0,
+                "name": "Custom Title (NSK)",
+                "file": "background_00_custom_title.png",
+                "width": 288,
+                "height": 208,
+            })
+
+    for b in range(10):
+        base = 867 + b * 3
+        clut_raw = get_comdata_entry(exe, com, base)
+        pix = get_comdata_entry(exe, com, base + 1) + get_comdata_entry(exe, com, base + 2)
+        pal = decode_palette(clut_raw[:512], 256, transparent_zero=False)
+        img = Image.new("RGBA", (288, 208))
+        px = img.load()
+        for y in range(208):
+            row_off = y * 288
+            for x in range(288):
+                px[x, y] = pal[pix[row_off + x]]
+        fname = f"background_{b + 1:02d}.png"
+        save_png_if_changed(img, out_bg_dir / fname)
+        bgs_meta.append({
+            "id": b + 1,
+            "name": f"Built-in Background {b + 1}",
+            "comdata_entries": [base, base + 1, base + 2],
+            "file": fname,
+            "width": 288,
+            "height": 208,
+        })
+
+    for idx, name in [(802, "font_large"), (803, "font_small")]:
+        tim = parse_tim(get_comdata_entry(exe, com, idx))
+        pinfo = tim["pix"]
+        craw = tim["clut"]["raw"]
+        for p_idx in range(max(1, len(craw) // 32)):
+            pal = decode_palette(craw[p_idx * 32 : (p_idx + 1) * 32], 16, transparent_zero=True)
+            img = render_4bpp_tile(
+                pinfo["raw"], pinfo["pw"] * 2, 0, 0, pinfo["pw"] * 4, pinfo["ph"], pal, transparent_zero=True
+            )
+            if p_idx == 0:
+                save_png_if_changed(img, out_ui_dir / f"{name}.png")
+            save_png_if_changed(img, out_ui_dir / f"{name}_p{p_idx}.png")
+
+    ui_tims = parse_tim_stream(get_comdata_entry(exe, com, 866))
+    ui_names = [
+        "ui_digits",
+        "ui_badges",
+        "ui_cursors",
+        "ui_window_blue",
+        "ui_window_green",
+        "ui_window_grey",
+        "ui_bg_tex0",
+        "ui_bg_tex1",
+        "ui_buttons",
+    ]
+    for tidx, tim in enumerate(ui_tims):
+        pinfo = tim["pix"]
+        pal = decode_palette(tim["clut"]["raw"][:32], 16, transparent_zero=True)
+        img = render_4bpp_tile(
+            pinfo["raw"], pinfo["pw"] * 2, 0, 0, pinfo["pw"] * 4, pinfo["ph"], pal, transparent_zero=True
+        )
+        uname = ui_names[tidx] if tidx < len(ui_names) else f"ui_extra_{tidx}"
+        save_png_if_changed(img, out_ui_dir / f"{uname}.png")
+
+    fx853_tims = parse_tim_stream(get_comdata_entry(exe, com, 853))
+    fx_manifest: Dict[str, Any] = {"magic_patterns": [], "battle_slashes": None, "event_effects": []}
+
+    if len(fx853_tims) >= 1:
+        t0 = fx853_tims[0]
+        p0, c0 = t0["pix"], t0["clut"]["raw"]
+        w0, h0 = p0["pw"] * 4, p0["ph"]
+        magic_sheet = Image.new("RGBA", (w0, h0), (0, 0, 0, 0))
+        for cell_idx in range(min(len(c0) // 32, (w0 // 32) * (h0 // 32))):
+            cx, cy = (cell_idx % (w0 // 32)) * 32, (cell_idx // (w0 // 32)) * 32
+            pal = decode_palette(c0[cell_idx * 32 : (cell_idx + 1) * 32], 16, transparent_zero=True)
+            cell_img = render_4bpp_tile(p0["raw"], p0["pw"] * 2, cx, cy, 32, 32, pal, transparent_zero=True)
+            magic_sheet.paste(cell_img, (cx, cy))
+            fx_manifest["magic_patterns"].append({"id": cell_idx, "x": cx, "y": cy, "w": 32, "h": 32})
+        save_png_if_changed(magic_sheet, out_fx_dir / "magic_patterns.png")
+
+    if len(fx853_tims) >= 2:
+        t1 = fx853_tims[1]
+        p1, c1 = t1["pix"], t1["clut"]["raw"]
+        w1, h1 = p1["pw"] * 4, p1["ph"]
+        slash_sheet = Image.new("RGBA", (w1, h1), (0, 0, 0, 0))
+        stride_c = t1["clut"]["cw"]
+        for cy_row in range(h1 // 32):
+            pal_off = (cy_row % max(1, t1["clut"]["ch"])) * stride_c * 2
+            pal = decode_palette(c1[pal_off : pal_off + 32], 16, transparent_zero=True)
+            strip = render_4bpp_tile(p1["raw"], p1["pw"] * 2, 0, cy_row * 32, w1, 32, pal, transparent_zero=True)
+            slash_sheet.paste(strip, (0, cy_row * 32))
+        save_png_if_changed(slash_sheet, out_fx_dir / "battle_slashes.png")
+        fx_manifest["battle_slashes"] = {
+            "file": "battle_slashes.png",
+            "width": w1,
+            "height": h1,
+            "cell_w": 32,
+            "cell_h": 32,
+        }
+
+    fx852_tims = parse_tim_stream(get_comdata_entry(exe, com, 852))
+    last_clut_raw = b""
+    for fidx, tim in enumerate(fx852_tims):
+        if tim["clut"] is not None:
+            last_clut_raw = tim["clut"]["raw"]
+        img = render_8bpp_tim(tim["pix"], last_clut_raw, transparent_zero=True)
+        fname = f"event_fx_{fidx:02d}.png"
+        save_png_if_changed(img, out_fx_dir / fname)
+        fx_manifest["event_effects"].append({"index": fidx, "file": fname, "width": img.width, "height": img.height})
+
+    write_text_if_changed(out_fx_dir / "manifest.json", json.dumps(fx_manifest, indent=2))
+    write_text_if_changed(out_bg_dir / "manifest.json", json.dumps(bgs_meta, indent=2))
+    return bgs_meta
+
+
+def extract_all_comdata_assets(
+    exe_data: bytes,
+    com_data: bytes,
+    out_assets_dir: Path,
+    sys_data: Optional[bytes] = None,
+    anime_dir: Optional[Path] = None,
+    extra_rec_ids: Optional[Iterable[int]] = None,
+) -> Dict[str, Any]:
+    ts_manifest = extract_tilesets(exe_data, com_data, out_assets_dir, extra_rec_ids=extra_rec_ids)
+    mon_manifest = extract_monsters(exe_data, com_data, out_assets_dir, sys_data=sys_data, anime_monsters_dir=anime_dir)
+    spr_manifest = extract_sprites(exe_data, com_data, out_assets_dir, anime_dir=anime_dir)
+    bg_manifest = extract_backgrounds_and_ui(exe_data, com_data, out_assets_dir, anime_dir=anime_dir)
+    return {
+        "tilesets": ts_manifest,
+        "monsters": mon_manifest,
+        "sprites": spr_manifest,
+        "backgrounds": bg_manifest,
+    }
