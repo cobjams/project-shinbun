@@ -6,17 +6,19 @@ config_version=5
 
 config/name="project-shinbun Runtime Framework"
 config/description="Deterministic PS1 RPG Maker (SLUS-00640) Godot 4 runtime framework: Emulate the Feel, Not the Cage."
-run/main_scene="res://scenes/RuntimeBootstrap.tscn"
-config/features=PackedStringArray("4.2", "Forward Plus")
+run/main_scene="res://addons/shinbun_runtime/scenes/Main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
 
 [autoload]
 
-GameRegistry="*res://autoloads/GameRegistry.gd"
-ScreenFX="*res://autoloads/ScreenFX.gd"
-AudioDirector="*res://autoloads/AudioDirector.gd"
-PartyCaterpillar="*res://autoloads/PartyCaterpillar.gd"
-MenuStack="*res://autoloads/MenuStack.gd"
-EventDirector="*res://autoloads/EventDirector.gd"
+GameRegistry="*res://addons/shinbun_runtime/autoloads/GameRegistry.gd"
+ScreenFX="*res://addons/shinbun_runtime/autoloads/ScreenFX.gd"
+AudioDirector="*res://addons/shinbun_runtime/autoloads/AudioDirector.gd"
+PartyCaterpillar="*res://addons/shinbun_runtime/autoloads/PartyCaterpillar.gd"
+BattleSystem="*res://addons/shinbun_runtime/autoloads/BattleSystem.gd"
+MenuStack="*res://addons/shinbun_runtime/autoloads/MenuStack.gd"
+EventDirector="*res://addons/shinbun_runtime/autoloads/EventDirector.gd"
+MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
 
 [display]
 
@@ -24,6 +26,12 @@ window/size/viewport_width=1280
 window/size/viewport_height=760
 window/stretch/mode="canvas_items"
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/shinbun_runtime/plugin.cfg")
+
 [rendering]
 
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
 textures/canvas_textures/default_texture_filter=0

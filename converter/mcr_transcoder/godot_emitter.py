@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from converter.binary_structs import copy_if_changed as _copy_if_changed, write_text_if_changed as _write_text_if_changed
 
-TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+RENDERER_PRESETS: Dict[str, Tuple[str, str, str]] = {
+    "compatibility": ("GL Compatibility", "gl_compatibility", "gl_compatibility"),
+    "mobile": ("Mobile", "mobile", "mobile"),
+    "forward_plus": ("Forward Plus", "forward_plus", "mobile"),
+}
 
 ICON_SVG = """\
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
@@ -21,31 +25,20 @@ ICON_SVG = """\
 </svg>
 """
 
-SYSTEM_DB_RESOURCE_GD = """\
-@tool
-class_name SystemDatabaseResource
-extends Resource
-## Editable Godot Inspector representation of decoded PS1 RPG Maker databases.
 
-@export var game_title: String = ""
-@export var engine_source: String = "PS1 RPG Maker (USA) [SLUS-00640]"
-@export var terminology: Dictionary = {}
-@export var title_edit: Dictionary = {}
-@export var gameplay_edit: Dictionary = {}
-@export var engine_formulas: Dictionary = {}
-@export var startup: Dictionary = {}
-@export var credits: Dictionary = {}
-@export var config: Dictionary = {}
-@export var map_objects: Dictionary = {}
-@export var global_l2_coords: Array = []
-@export var map_directory: Array = []
-@export var heroes: Array = []
-@export var classes: Array = []
-@export var items: Array = []
-@export var magics: Array = []
-@export var monsters: Array = []
-@export var encounter_zones: Array = []
-"""
+def _copy_runtime_addon(runtime_dir: Path, out_dir: Path) -> None:
+    """Copy `addons/shinbun_runtime/` deterministically into the generated project."""
+    addon_src = runtime_dir / "addons" / "shinbun_runtime"
+    if not addon_src.exists():
+        raise FileNotFoundError(f"Runtime addon not found at {addon_src}")
+    addon_dst = out_dir / "addons" / "shinbun_runtime"
+    for src_path in sorted(addon_src.rglob("*")):
+        if src_path.is_dir():
+            continue
+        rel = src_path.relative_to(addon_src)
+        if any(part in ("__pycache__", ".godot") for part in rel.parts) or src_path.suffix == ".import":
+            continue
+        _copy_if_changed(src_path, addon_dst / rel)
 
 
 def _gd_str(text: str) -> str:
@@ -316,7 +309,7 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         tx = int(cmd.get("x", 0))
         ty = int(cmd.get("y", 0))
         trans = int(cmd.get("transition", cmd.get("dir", 0)))
-        return [f"{indent}await GameMain.change_map({map_id}, Vector2i({tx}, {ty}), {trans})"]
+        return [f"{indent}await MapDirector.change_map({map_id}, Vector2i({tx}, {ty}), {trans})"]
     if op == "WAIT":
         return [f"{indent}await ScreenFX.wait_psx_frames({int(cmd.get('frames', 0))})"]
     if op == "SET_SWITCH":
@@ -424,7 +417,7 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op in ("BATTLE", "BOSS_BATTLE"):
         mids = ", ".join(str(int(m)) for m in cmd.get("monster_ids", []))
         no_flee = "true" if cmd.get("no_flee") else "false"
-        return [f"{indent}await MenuStack.run_battle([{mids}], {int(cmd.get('bg_id', 1))}, {no_flee})"]
+        return [f"{indent}await BattleSystem.run_battle([{mids}], {int(cmd.get('bg_id', 1))}, {no_flee})"]
     if op == "OPEN_SAVE_MENU":
         return [f"{indent}await MenuStack.open_save_menu()"]
     if op == "DISPLAY_TITLE":
@@ -849,20 +842,23 @@ def emit_godot_project(
     system_json: Dict[str, Any],
     maps_payloads: Dict[int, Dict[str, Any]],
     engine_tables: Dict[str, Any],
+    renderer: str = "compatibility",
 ) -> None:
     """Emit a standalone, directly openable Godot 4.3 project in `out_dir`."""
+    if renderer not in RENDERER_PRESETS:
+        raise ValueError(
+            f"Unsupported renderer {renderer!r}; expected one of {sorted(RENDERER_PRESETS)}"
+        )
+    feature_tag, render_method, mobile_method = RENDERER_PRESETS[renderer]
+
     out_dir.mkdir(parents=True, exist_ok=True)
-    for sub in ("autoloads", "scenes", "scenes/maps", "scripts", "scripts/maps", "resources", "data"):
+    for sub in ("addons", "scenes", "scenes/maps", "scripts", "scripts/maps", "resources", "data"):
         (out_dir / sub).mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy runtime autoload singletons & bootstrap scene into the generated project
-    for gd_file in sorted((runtime_dir / "autoloads").glob("*.gd")):
-        _copy_if_changed(gd_file, out_dir / "autoloads" / gd_file.name)
-    bootstrap_tscn = runtime_dir / "scenes" / "RuntimeBootstrap.tscn"
-    if bootstrap_tscn.exists():
-        _copy_if_changed(bootstrap_tscn, out_dir / "scenes" / "RuntimeBootstrap.tscn")
+    # 1. Copy the self-contained shinbun_runtime Godot 4 addon
+    _copy_runtime_addon(runtime_dir, out_dir)
 
-    # 2. Write icon.svg & project.godot with [autoload] entries wired to res://autoloads/*.gd
+    # 2. Write icon.svg & project.godot wired to addons/shinbun_runtime/
     _write_text_if_changed(out_dir / "icon.svg", ICON_SVG)
     game_title = str(system_json.get("game_title", "Project Shinbun"))
     design = str(system_json.get("credits", {}).get("game_design", "PS1 RPG Maker"))
@@ -874,18 +870,20 @@ config_version=5
 
 config/name={_gd_str(f"{game_title} [Project Shinbun]")}
 config/description={_gd_str(f"Transcoded PS1 RPG Maker (SLUS-00640) project by {design}")}
-run/main_scene="res://scenes/Main.tscn"
-config/features=PackedStringArray("4.3", "Forward Plus")
+run/main_scene="res://addons/shinbun_runtime/scenes/Main.tscn"
+config/features=PackedStringArray("4.3", {json.dumps(feature_tag)})
 config/icon="res://icon.svg"
 
 [autoload]
 
-GameRegistry="*res://autoloads/GameRegistry.gd"
-ScreenFX="*res://autoloads/ScreenFX.gd"
-AudioDirector="*res://autoloads/AudioDirector.gd"
-PartyCaterpillar="*res://autoloads/PartyCaterpillar.gd"
-MenuStack="*res://autoloads/MenuStack.gd"
-EventDirector="*res://autoloads/EventDirector.gd"
+GameRegistry="*res://addons/shinbun_runtime/autoloads/GameRegistry.gd"
+ScreenFX="*res://addons/shinbun_runtime/autoloads/ScreenFX.gd"
+AudioDirector="*res://addons/shinbun_runtime/autoloads/AudioDirector.gd"
+PartyCaterpillar="*res://addons/shinbun_runtime/autoloads/PartyCaterpillar.gd"
+BattleSystem="*res://addons/shinbun_runtime/autoloads/BattleSystem.gd"
+MenuStack="*res://addons/shinbun_runtime/autoloads/MenuStack.gd"
+EventDirector="*res://addons/shinbun_runtime/autoloads/EventDirector.gd"
+MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
 
 [display]
 
@@ -893,25 +891,19 @@ window/size/viewport_width=1280
 window/size/viewport_height=760
 window/stretch/mode="canvas_items"
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/shinbun_runtime/plugin.cfg")
+
 [rendering]
 
+renderer/rendering_method={json.dumps(render_method)}
+renderer/rendering_method.mobile={json.dumps(mobile_method)}
 textures/canvas_textures/default_texture_filter=0
 """
     _write_text_if_changed(out_dir / "project.godot", project_godot)
 
-    # 3. Write Main.tscn & Godot 4.3 verified GameMain.gd
-    main_tscn = """\
-[gd_scene load_steps=2 format=3 uid="uid://cshinbunmain"]
-
-[ext_resource type="Script" path="res://scripts/GameMain.gd" id="1_main"]
-
-[node name="Main" type="Node2D"]
-script = ExtResource("1_main")
-"""
-    _write_text_if_changed(out_dir / "scenes" / "Main.tscn", main_tscn)
-    _copy_if_changed(TEMPLATES_DIR / "GameMain.gd", out_dir / "scripts" / "GameMain.gd")
-
-    # 4. Write editable SystemDatabaseResource (.gd + .tres) exposing PSX formulas & DB arrays
+    # 3. Write editable SystemDatabaseResource (.tres) referencing addon's resource class
     enriched_map_dir: List[Dict[str, Any]] = []
     for entry in system_json.get("map_directory", []):
         mid = int(entry["map_id"])
@@ -922,11 +914,21 @@ script = ExtResource("1_main")
             "script_path": f"res://scripts/maps/map_{mid:02d}_{slug}_events.gd",
         })
 
-    _write_text_if_changed(out_dir / "scripts" / "SystemDatabaseResource.gd", SYSTEM_DB_RESOURCE_GD)
+    audio_tables = engine_tables.get("audio_tables", {})
+    sfx_min_pitch = {
+        str(int(entry["sfx_id"])): int(entry.get("min_pitch", entry.get("max_pitch", 0)))
+        for entry in audio_tables.get("sfx_definitions", [])
+        if "sfx_id" in entry
+    }
+    audio_config = {
+        "pitch_table_semitones": list(audio_tables.get("pitch_table_semitones", [])),
+        "sfx_min_pitch": sfx_min_pitch,
+    }
+
     tres_lines = [
         '[gd_resource type="Resource" script_class="SystemDatabaseResource" load_steps=2 format=3]',
         "",
-        '[ext_resource type="Script" path="res://scripts/SystemDatabaseResource.gd" id="1_sysres"]',
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/SystemDatabaseResource.gd" id="1_sysres"]',
         "",
         "[resource]",
         'script = ExtResource("1_sysres")',
@@ -936,6 +938,7 @@ script = ExtResource("1_main")
         f"title_edit = {_to_tres_variant(system_json.get('title_edit', {}))}",
         f"gameplay_edit = {_to_tres_variant(system_json.get('gameplay_edit', {}))}",
         f"engine_formulas = {_to_tres_variant(engine_tables.get('formulas_and_timings', {}))}",
+        f"audio_config = {_to_tres_variant(audio_config)}",
         f"startup = {_to_tres_variant(system_json.get('startup', {}))}",
         f"credits = {_to_tres_variant(system_json.get('credits', {}))}",
         f"config = {_to_tres_variant(system_json.get('config', {}))}",

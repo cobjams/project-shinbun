@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SystemDatabaseResource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/SystemDatabaseResource.gd" id="1_sysres"]
+
+[resource]
+script = ExtResource("1_sysres")
+game_title = "Shinbun Synthetic Demo"
+engine_source = "Synthetic Runtime Self-Test (No RTP Assets)"
+terminology = {"agi": "AGI", "attack": "Attack", "currency": "Gold", "def": "DEF", "elem_1": "MagicA", "elem_2": "MagicB", "elem_3": "MagicC", "equip": "Equip", "exp": "EXP", "guard": "Guard", "hp": "HP", "int": "INT", "item": "Item", "level": "Level", "luck": "Luck", "m_def": "M DEF", "magic": "Magic", "mp": "MP", "none": "None", "s_atk": "S ATK", "sta": "STA", "str": "STR"}
+title_edit = {"bg_id": 1, "bgm_id": 0, "color": 0, "effect": 0, "font": 0, "place": 0, "text_enabled": true, "title_text": "Shinbun Synthetic Demo"}
+gameplay_edit = {"abilities": false, "m_def": true, "monster_appearance_mode": false, "raw_flags": 4, "special_attacks": false, "use_of_class": false}
+engine_formulas = {"tile_size_px": 24}
+audio_config = {}
+startup = {"facing": 2, "initial_gold": 0, "initial_party_hero_ids": [1], "map_id": 1, "map_name": "Demo", "x": 3, "y": 3}
+credits = {"game_concept": "", "game_design": "project-shinbun", "programmer": "", "thanks": ""}
+config = {"collision_sfx": 0, "cursor_speed": 0, "edit_bgm": 0, "level_up_sfx": 0, "message_sfx": 0, "sound_mode": "stereo"}
+map_objects = {}
+global_l2_coords = []
+map_directory = [{"bgm_id": 0, "event_count": 1, "height": 6, "intro_pages": 0, "map_id": 1, "mode": "custom", "name": "Demo", "sce_index": 0, "scene_path": "res://scenes/maps/Map_01_Demo.tscn", "script_path": "res://scripts/maps/map_01_Demo_events.gd", "sub_id": 0, "sub_mode": 0, "sys_index": 1, "tileset_atlas": "", "tileset_rec_id": 0, "width": 8}]
+heroes = [{"base_stats": {"agi": 5, "def": 10, "hp": 30, "int": 5, "luck": 5, "mdef": 5, "mp": 5, "sta": 30, "str": 10}, "class_id": 1, "class_name": "Default", "growth": [2, 2, 4, 1, 1, 1, 1], "id": 1, "initial_equip_ids": [0, 0, 0, 0, 0, 0], "initial_equip_names": [], "initial_equip_slots": {"acc1": 0, "acc2": 0, "body": 0, "head": 0, "lhand": 0, "rhand": 0}, "initial_level": 1, "initial_magic_ids": [], "learn_table": [], "name": "Hero", "palette_var": 0, "physical_index": 0, "sprite_file": "", "sprite_id": 1}]
+classes = [{"ability_id": 0, "id": 1, "name": "Default", "physical_index": 0, "raw_params": [], "s_atk_learns": [], "stat_mods": [0, 0, 0, 0, 0, 0, 0]}]
+items = [{"equip_mask": 0, "id": 1, "name": "Potion", "physical_index": 0, "power": 25, "price": 10, "raw_params": [], "slot_kind": "consumable", "type": 10}]
+magics = []
+monsters = [{"actions": [], "action_probs": [], "agi": 3, "atk": 4, "def": 2, "drop_item_id": 0, "drop_item_name": "None", "exp": 5, "gfx_id": 1, "gold": 5, "height": 48, "hp": 12, "id": 1, "is_custom": false, "is_empty": true, "mdef": 2, "mp": 0, "name": "Slime", "palette_idx": 0, "physical_index": 0, "sprite_file": "", "width": 48}]
+encounter_zones = [{"battle_bg_id": 1, "map_name": "Demo", "monster_ids": [], "monster_names": [], "rate": 0, "raw": [], "sys_index": 1}]

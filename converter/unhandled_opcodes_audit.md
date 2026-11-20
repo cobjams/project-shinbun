@@ -54,7 +54,7 @@ emitted as `# TODO [UNHANDLED OPCODE: 0xXX]` in generated GDScript.
 | `0x1F` | `4 B` | `0x8004109C` | `CHANGE_STAT (sta)` | `0` | Mapped |
 | `0x20` | `4 B` | `0x8004109C` | `CHANGE_STAT (int)` | `0` | Mapped |
 | `0x21` | `4 B` | `0x8004109C` | `CHANGE_STAT (agi)` | `0` | Mapped |
-| `0x22` | `4 B` | `0x8004109C` | `CHANGE_STAT (mojo)` | `0` | Mapped |
+| `0x22` | `4 B` | `0x8004109C` | `CHANGE_STAT (luck)` | `0` | Mapped |
 | `0x23` | `4 B` | `0x8004109C` | `CHANGE_STAT (mdef)` | `0` | Mapped |
 | `0x24` | `3 B` | `0x800411D0` | `CHANGE_HP` | `28` | Mapped |
 | `0x25` | `3 B` | `0x800411D0` | `CHANGE_MP` | `11` | Mapped |
@@ -126,3 +126,11 @@ emitted as `# TODO [UNHANDLED OPCODE: 0xXX]` in generated GDScript.
 | `0x3E` | `SNAP_CAMERA_TO_HERO` | `1 B` | `0x8003B7E0` | `none` | Reads party leader coordinates (+52, +60) and snaps camera target via 0x800440AC. |
 | `0x4D` | `REMOVE_EQUIP` | `2 B` | `0x800415F8` | `hero_id:u8` | Iterates hero's 6 equipment slots (+14..+19), returns non-zero items via 0x800776C8, and clears slots to 0. |
 | `0x59` | `DISPLAY_TEXT_CARD` | `19 B` | `0x80043304` | `text:ascii_z[18]` | Fades out over 90 frames, loads asset 0x8077C000, and renders an 18-byte text card via 0x80071DBC. |
+
+## 4. Known Engine Approximations
+
+| Component | Approximated Behavior | Status / Next Step |
+| :--- | :--- | :--- |
+| `BattleSystem.gd` | Turn order, player/enemy damage, item/magic power floors, and 1 HP survival floor | Placeholder combat loop until BTL.EXE MIPS battle handlers are disassembled. |
+| `Main.gd` | Random encounter step trigger (step_count % interval using zone.rate) | Approximation of RPG3/FIELD.EXE encounter counter until MIPS RNG/step formula is disassembled. |
+| `exe_tables.py::formulas_and_timings` | wait_frame_sec (0.1), hero_step_sec (0.145), npc_step_sec (0.160), default_fade_sec (0.25) | Empirical timings; not yet extracted directly from RPG3.EXE / FIELD.EXE MIPS instructions. |

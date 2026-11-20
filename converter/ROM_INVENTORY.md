@@ -1,6 +1,7 @@
 # PS1 RPG Maker ROM Inventory (`ROM_INVENTORY.md`)
 
 - **Image File**: `RPG Maker (USA).bin`
+- **Disc Serial**: `SLUS_006.40` (RPG Maker (USA), `RPG3.EXE` SHA-256 match=`True`)
 - **Image Size**: `69,689,760` bytes (`29,630` sectors)
 - **Sector Format**: `Raw 2352-byte CD-ROM (Mode 2 / Form 1)` (`2352` B/sector, payload offset `+24`)
 - **ISO-9660 Volume ID**: ``

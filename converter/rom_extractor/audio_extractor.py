@@ -19,10 +19,10 @@ from converter.binary_structs import (
     RPG3_SFX_TABLE_OFFSET,
     RPG3_SOUND0_TABLE_OFFSET,
     VAB_HEADER,
-    copy_if_changed,
     write_bytes_if_changed,
     write_text_if_changed,
 )
+from converter.rom_extractor.bgm_synth import can_synthesize_bgm, synthesize_bgm_ogg
 
 SPU_FILTERS: List[Tuple[int, int]] = [
     (0, 0),
@@ -434,7 +434,7 @@ def extract_all_audio(
     exe_data: bytes,
     snd_data: bytes,
     out_audio_dir: Path,
-    prebuilt_bgm_dir: Optional[Path] = None,
+    synthesize_bgm: bool = True,
 ) -> Dict[str, Any]:
     midi_dir = out_audio_dir / "midi"
     sfx_dir = out_audio_dir / "sfx"
@@ -442,9 +442,15 @@ def extract_all_audio(
     for d in (midi_dir, sfx_dir, bgm_dir):
         d.mkdir(parents=True, exist_ok=True)
 
+    can_synth, synth_reason = can_synthesize_bgm() if synthesize_bgm else (False, "disabled by option")
+    if synthesize_bgm and not can_synth:
+        print(f"Warning: Skipping BGM .ogg synthesis ({synth_reason}); emitting .mid files only.")
+    synth_status = "synthesized" if can_synth else ("disabled" if not synthesize_bgm else f"skipped: {synth_reason}")
+
     pitch_table = list(struct.unpack_from(f"<{RPG3_SFX_PITCH_COUNT}b", exe_data, RPG3_SFX_PITCH_TABLE_OFFSET))
     manifest: Dict[str, Any] = {
         "pitch_table_semitones": pitch_table,
+        "bgm_synthesis_status": synth_status,
         "bgm_tracks": [],
         "sfx_samples": [],
     }
@@ -462,8 +468,13 @@ def extract_all_audio(
         ogg_fname = f"bgm_{bgm_id:02d}.ogg"
         write_bytes_if_changed(midi_dir / midi_fname, midi_bytes)
 
-        if prebuilt_bgm_dir is not None and (prebuilt_bgm_dir / ogg_fname).exists():
-            copy_if_changed(prebuilt_bgm_dir / ogg_fname, bgm_dir / ogg_fname)
+        dur_rendered = seq_info["duration_sec"]
+        ogg_synthesized = False
+        if can_synth:
+            vb_bytes = get_snd_entry(exe_data, snd_data, vb_idx)
+            vags = extract_vags(vb_bytes, vab_info["vag_sizes"])
+            dur_rendered = synthesize_bgm_ogg(vab_info, vags, seq_info, bgm_dir / ogg_fname)
+            ogg_synthesized = True
 
         bgm_notes[str(bgm_id)] = {
             "ppqn": seq_info["ppqn"],
@@ -474,11 +485,12 @@ def extract_all_audio(
             "bgm_id": bgm_id,
             "hex_id": f"0x{bgm_id:02X}",
             "sound0_indices": {"vh": vh_idx, "vb": vb_idx, "seq": seq_idx},
-            "ogg_file": f"bgm/{ogg_fname}",
+            "ogg_file": f"bgm/{ogg_fname}" if ogg_synthesized else None,
+            "ogg_synthesized": ogg_synthesized,
             "midi_file": f"midi/{midi_fname}",
             "bpm": seq_info["bpm"],
             "ppqn": seq_info["ppqn"],
-            "duration_sec": seq_info["duration_sec"],
+            "duration_sec": dur_rendered,
             "note_count": len(seq_info["voices"]),
             "instruments": vab_info["vags"],
         })

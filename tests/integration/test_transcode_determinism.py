@@ -1,0 +1,98 @@
+"""Integration & determinism tests using local ROM and .mcr inputs when present."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from typing import Dict
+
+from converter.inspect_rom import find_rom_image
+from converter.transcode import DEFAULT_BUILD_DIR, DEFAULT_MCR_DIR, DEFAULT_ROM_DIR, run_transcode
+
+
+def _hash_tree(root_dir: Path) -> Dict[str, str]:
+    hashes: Dict[str, str] = {}
+    for p in sorted(root_dir.rglob("*")):
+        if p.is_dir():
+            continue
+        rel = p.relative_to(root_dir).as_posix()
+        if any(part == ".godot" for part in p.parts) or p.suffix == ".import":
+            continue
+        hashes[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return hashes
+
+
+class TestTranscodeDeterminism(unittest.TestCase):
+    def _resolve_inputs(self):
+        try:
+            rom_path = find_rom_image(None, DEFAULT_ROM_DIR)
+        except FileNotFoundError:
+            self.skipTest(f"No .bin/.iso ROM found in {DEFAULT_ROM_DIR}")
+        mcr_files = sorted(DEFAULT_MCR_DIR.glob("*.mcr"))
+        if not mcr_files:
+            self.skipTest(f"No .mcr files found in {DEFAULT_MCR_DIR}")
+        return rom_path, DEFAULT_MCR_DIR
+
+    def test_deterministic_transcode_and_godot_headless(self) -> None:
+        rom_path, mcr_dir = self._resolve_inputs()
+        out_a = DEFAULT_BUILD_DIR / "_test_det_a"
+        out_b = DEFAULT_BUILD_DIR / "_test_det_b"
+        audit_a = DEFAULT_BUILD_DIR / "_test_audit_a.md"
+        audit_b = DEFAULT_BUILD_DIR / "_test_audit_b.md"
+        for p in (out_a, out_b):
+            if p.exists():
+                shutil.rmtree(p)
+        for p in (audit_a, audit_b):
+            if p.exists():
+                p.unlink()
+
+        try:
+            run_transcode(rom_path=rom_path, mcr_dir=mcr_dir, out_dir=out_a, audit_path=audit_a, synthesize_bgm=False)
+            run_transcode(rom_path=rom_path, mcr_dir=mcr_dir, out_dir=out_b, audit_path=audit_b, synthesize_bgm=False)
+
+            hashes_a = _hash_tree(out_a)
+            hashes_b = _hash_tree(out_b)
+            self.assertEqual(set(hashes_a.keys()), set(hashes_b.keys()))
+            diffs = [k for k in sorted(hashes_a) if hashes_a[k] != hashes_b[k]]
+            self.assertEqual(diffs, [], f"Non-deterministic output files: {diffs}")
+            self.assertEqual(audit_a.read_bytes(), audit_b.read_bytes())
+
+            project_godot_text = (out_a / "project.godot").read_text(encoding="utf-8")
+            self.assertIn('"GL Compatibility"', project_godot_text)
+            self.assertIn('renderer/rendering_method="gl_compatibility"', project_godot_text)
+
+            tres_text = (out_a / "resources" / "system_database.tres").read_text(encoding="utf-8")
+            self.assertIn("audio_config = {", tres_text)
+            self.assertIn('"pitch_table_semitones"', tres_text)
+
+            audit_text = audit_a.read_text(encoding="utf-8")
+            self.assertNotIn("## 5. Known Engine Approximations", audit_text)
+            self.assertIn("## 4. Known Engine Approximations", audit_text)
+
+            godot_bin = shutil.which("godot")
+            if godot_bin is not None:
+                proc = subprocess.run(
+                    [godot_bin, "--headless", "--path", str(out_a), "--quit"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=180,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"Godot headless failed:\n{proc.stdout}")
+                self.assertNotIn("SCRIPT ERROR:", proc.stdout)
+                self.assertNotIn("ERROR:", proc.stdout)
+        finally:
+            for p in (out_a, out_b):
+                if p.exists():
+                    shutil.rmtree(p)
+            for p in (audit_a, audit_b):
+                if p.exists():
+                    p.unlink()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,19 +1,17 @@
-"""Declarative binary struct definitions for PS1 RPG Maker (SLUS-00640).
-
-Uses `construct` if installed; otherwise provides a lightweight, strictly typed
-declarative wrapper around little-endian `struct` formats so all binary layouts
-are defined declaratively in one place without magic inline offsets.
-"""
+"""Declarative binary struct definitions and layout parsers for PS1 RPG Maker (SLUS-00640)."""
 
 from __future__ import annotations
 
 import io
 import struct
+import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import construct as cs  # type: ignore
+
     HAS_CONSTRUCT = True
 except ImportError:
     cs = None
@@ -38,6 +36,93 @@ class StructLayout:
             )
         values = self._compiled.unpack_from(data, offset)
         return dict(zip(self.fields, values))
+
+
+def clean_ascii(raw: bytes) -> str:
+    """Decode RPG Maker PS1 null/0xFF/0xDB-terminated ASCII string (`0xA6` -> `'`)."""
+    out: List[str] = []
+    for b in raw:
+        if b in (0x00, 0xFF, 0xDB):
+            break
+        if b == 0xA6:
+            out.append("'")
+        elif 32 <= b < 127:
+            out.append(chr(b))
+    return "".join(out).strip()
+
+
+_UNICODE_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uff0d"
+
+
+def normalize_anime_name(raw: str) -> str:
+    """Normalize full-width Shift-JIS / ASCII Anime Maker slot names for matching."""
+    norm = unicodedata.normalize("NFKC", raw)
+    for dash in _UNICODE_DASHES:
+        norm = norm.replace(dash, "-")
+    return " ".join(norm.split()).strip()
+
+
+def _decode_sjis_slot(raw: bytes) -> str:
+    head = raw.split(b"\x00")[0].split(b"\xff")[0]
+    if not head or head[0] in (0xDB, 0xFF):
+        return ""
+    try:
+        text = head.decode("shift_jis", "replace")
+    except Exception:
+        return ""
+    return normalize_anime_name(text)
+
+
+# --- Official RPG Maker (USA) Terminology Keys & Defaults (COMDATA.BIN 0x6ED742) ---
+OFFICIAL_TERMINOLOGY_KEYS: Tuple[str, ...] = (
+    "level",
+    "equip",
+    "magic",
+    "s_atk",
+    "item",
+    "str",
+    "def",
+    "sta",
+    "int",
+    "agi",
+    "luck",
+    "hp",
+    "mp",
+    "attack",
+    "guard",
+    "elem_1",
+    "elem_2",
+    "elem_3",
+    "none",
+    "m_def",
+    "currency",
+    "exp",
+)
+
+OFFICIAL_TERMINOLOGY_DEFAULTS: Dict[str, str] = {
+    "level": "Level",
+    "equip": "Equip",
+    "magic": "Magic",
+    "s_atk": "S ATK",
+    "item": "Item",
+    "str": "STR",
+    "def": "DEF",
+    "sta": "STA",
+    "int": "INT",
+    "agi": "AGI",
+    "luck": "Luck",
+    "hp": "HP",
+    "mp": "MP",
+    "attack": "Attack",
+    "guard": "Guard",
+    "elem_1": "MagicA",
+    "elem_2": "MagicB",
+    "elem_3": "MagicC",
+    "none": "None",
+    "m_def": "M DEF",
+    "currency": "Gold",
+    "exp": "EXP",
+}
 
 
 # --- CD-ROM & ISO-9660 ---
@@ -165,29 +250,44 @@ RM_SAVE_COMP_HEADER = StructLayout(
     ("magic", "csize", "usize", "padding_or_meta", "producer", "game_title"),
 )
 
-# --- Decompressed System (RMSYSA.dec) & Scenario (RMSCEA.dec) ---
-RMSYS_OFFSETS = {
+# --- Decompressed System (RMSYS*) & Scenario (RMSCE*) Fixed Header Offsets ---
+RMSYS_CUSTOM_CHAR_OFFSET = 0x0028
+RMSYS_CUSTOM_CHAR_COUNT = 9
+RMSYS_CUSTOM_CHAR_FIRST_ID = 0x45
+RMSYS_CUSTOM_MONSTER_OFFSET = 0x0094
+RMSYS_CUSTOM_MONSTER_COUNT = 15
+RMSYS_CUSTOM_MONSTER_FIRST_ID = 0x64
+RMSYS_CUSTOM_TITLE_BG_OFFSET = 0x0157
+RMSYS_SLOT_STRIDE = 12
+RMSYS_SIGNATURE_OFFSET = 0x0018
+RMSYS_SIGNATURE_LEN = 16
+
+RMSYS_OFFSETS: Dict[str, Tuple[int, Optional[int]]] = {
     "game_title": (0x0006, 18),
-    "custom_chars_table": (0x0028, 9 * 12),
-    "custom_monsters_table": (0x0094, 4 * 12),
-    "title_credits": (0x0157, 0x90),
-    "magic_remap": (0x022A, 63),
-    "item_remap": (0x031E, 144),
-    "hero_remap": (0x0426, 8),
-    "class_remap": (0x0442, 14),
-    "monster_remap": (0x045E, 46),
+    "signature": (RMSYS_SIGNATURE_OFFSET, RMSYS_SIGNATURE_LEN),
+    "custom_chars_table": (RMSYS_CUSTOM_CHAR_OFFSET, RMSYS_CUSTOM_CHAR_COUNT * RMSYS_SLOT_STRIDE),
+    "custom_monsters_table": (RMSYS_CUSTOM_MONSTER_OFFSET, RMSYS_CUSTOM_MONSTER_COUNT * RMSYS_SLOT_STRIDE),
+    "custom_title_bg": (RMSYS_CUSTOM_TITLE_BG_OFFSET, RMSYS_SLOT_STRIDE),
+    "title_text": (0x0163, 18),
+    "title_credits": (0x01A5, 4 * 18),
+    "magic_remap": (0x022A, None),
+    "item_remap": (0x031E, None),
+    "hero_remap": (0x0426, None),
+    "class_remap": (0x0442, None),
+    "monster_remap": (0x045E, None),
     "map_to_sys": (0x0588, 100 * 2),
     "terminology": (0x1530, 22 * 6),
-    "magic_records": (0x15B4, 63 * 40),
-    "item_records": (0x1F8C, 144 * 24),
-    "hero_records": (0x2D88, 8 * 260),
-    "class_records": (0x35A8, 14 * 52),
-    "monster_records": (0x3880, 46 * 52),
-    "sys_maps_start": (0x42EB, None),
-    "encounter_zones": (0x159E5, 33 * 58),
+    "db_records_start": (0x15B4, None),
 }
 
-RMSCE_OFFSETS = {
+RMSCE_SIGNATURE_OFFSET = 0x0004
+RMSCE_TITLE_OFFSET = 0x0014
+RMSCE_BLOCKS_SPAN_OFFSET = 0x002C
+RMSCE_BLOCK_COUNT_OFFSET = 0x0032
+
+RMSCE_OFFSETS: Dict[str, Tuple[int, Optional[int]]] = {
+    "signature": (RMSCE_SIGNATURE_OFFSET, 16),
+    "game_title": (RMSCE_TITLE_OFFSET, 18),
     "map_to_sce": (0x0034, 100 * 2),
     "sce_blocks_start": (0x082C, None),
 }
@@ -207,6 +307,197 @@ SCE_PAGE_HEADER = StructLayout(
     "<HBBBBB",
     ("page_len", "gfx_byte", "move_byte", "trigger_byte", "extra_byte", "cond_header"),
 )
+
+
+@dataclass(frozen=True)
+class RmSysLayout:
+    """Self-describing section offsets and slot tables decoded from a decompressed `RMSYS*` save."""
+
+    game_title: str
+    signature_bytes: bytes
+    custom_char_slots: Tuple[Tuple[int, str], ...]
+    custom_monster_slots: Tuple[Tuple[int, str], ...]
+    custom_title_bg_name: str
+    mag_off: int
+    mag_sz: int
+    mag_slots: int
+    magic_remap: Tuple[int, ...]
+    itm_off: int
+    itm_sz: int
+    itm_slots: int
+    item_remap: Tuple[int, ...]
+    her_off: int
+    her_rec_off: int
+    her_sz: int
+    her_slots: int
+    hero_remap: Tuple[int, ...]
+    cls_off: int
+    cls_sz: int
+    cls_slots: int
+    class_remap: Tuple[int, ...]
+    mon_off: int
+    mon_sz: int
+    mon_slots: int
+    monster_remap: Tuple[int, ...]
+    world_off: int
+    sys_maps_start: int
+    sys_maps_sz: int
+    num_sys_blocks: int
+    sys_map_spans: Tuple[Dict[str, Any], ...]
+    encounter_zones_start: int
+    used_tileset_rec_ids: Tuple[int, ...]
+    used_sub_tileset_ids: Tuple[int, ...]
+
+
+def parse_rmsys_layout(sys_data: bytes) -> RmSysLayout:
+    """Parse section offsets, custom Anime Maker slot references, and SYS map spans from `RMSYS*`."""
+    if len(sys_data) < 0x15B4:
+        raise ValueError(f"RMSYS payload too short ({len(sys_data)} < 0x15B4 bytes)")
+
+    game_title = clean_ascii(sys_data[0x0006:0x0018]) or "RPG Maker Game"
+    signature_bytes = sys_data[RMSYS_SIGNATURE_OFFSET : RMSYS_SIGNATURE_OFFSET + RMSYS_SIGNATURE_LEN]
+
+    custom_chars: List[Tuple[int, str]] = []
+    for i in range(RMSYS_CUSTOM_CHAR_COUNT):
+        off = RMSYS_CUSTOM_CHAR_OFFSET + i * RMSYS_SLOT_STRIDE
+        slot_name = _decode_sjis_slot(sys_data[off : off + RMSYS_SLOT_STRIDE])
+        if slot_name:
+            custom_chars.append((RMSYS_CUSTOM_CHAR_FIRST_ID + i, slot_name))
+
+    custom_monsters: List[Tuple[int, str]] = []
+    for i in range(RMSYS_CUSTOM_MONSTER_COUNT):
+        off = RMSYS_CUSTOM_MONSTER_OFFSET + i * RMSYS_SLOT_STRIDE
+        slot_name = _decode_sjis_slot(sys_data[off : off + RMSYS_SLOT_STRIDE])
+        if slot_name:
+            custom_monsters.append((RMSYS_CUSTOM_MONSTER_FIRST_ID + i, slot_name))
+
+    custom_title_bg_name = _decode_sjis_slot(
+        sys_data[RMSYS_CUSTOM_TITLE_BG_OFFSET : RMSYS_CUSTOM_TITLE_BG_OFFSET + RMSYS_SLOT_STRIDE]
+    )
+
+    mag_sz = struct.unpack_from("<I", sys_data, 0x0224)[0]
+    mag_slots = sys_data[0x0228]
+    itm_sz = struct.unpack_from("<I", sys_data, 0x0318)[0]
+    itm_slots = sys_data[0x031C]
+    her_sz = struct.unpack_from("<I", sys_data, 0x0420)[0]
+    her_slots = sys_data[0x0424]
+    cls_sz = struct.unpack_from("<I", sys_data, 0x043C)[0]
+    cls_slots = sys_data[0x0440]
+    mon_sz = struct.unpack_from("<I", sys_data, 0x0458)[0]
+    mon_slots = sys_data[0x045C]
+    sys_maps_sz = struct.unpack_from("<I", sys_data, 0x0580)[0]
+    num_sys_blocks = struct.unpack_from("<H", sys_data, 0x0584)[0]
+
+    mag_off = 0x15B4
+    itm_off = mag_off + mag_sz
+    her_off = itm_off + itm_sz
+    her_rec_off = her_off + 0x7C
+    cls_off = her_off + her_sz
+    mon_off = cls_off + cls_sz
+    world_off = mon_off + mon_sz
+    sys_maps_start = world_off + 0x113
+
+    magic_remap = tuple(sys_data[0x022A : 0x022A + mag_slots])
+    item_remap = tuple(sys_data[0x031E : 0x031E + itm_slots])
+    hero_remap = tuple(sys_data[0x0426 : 0x0426 + her_slots])
+    class_remap = tuple(sys_data[0x0442 : 0x0442 + cls_slots])
+    monster_remap = tuple(sys_data[0x045E : 0x045E + mon_slots])
+
+    pos = sys_maps_start
+    spans: List[Dict[str, Any]] = []
+    rec_ids = set()
+    sub_ids = set()
+    for idx in range(num_sys_blocks):
+        if pos + 19 > len(sys_data):
+            break
+        mname = clean_ascii(sys_data[pos : pos + 12]) or f"SYS_{idx:02d}"
+        mode = sys_data[pos + 12]
+        rec_id = sys_data[pos + 16]
+        rec_ids.add(rec_id)
+        if mode == 2:
+            sub_mode = sys_data[pos + 17]
+            sub_id = sys_data[pos + 18]
+            rec_sz = 19
+        else:
+            if pos + 32 > len(sys_data):
+                break
+            _, _, w1, h1, s1 = struct.unpack_from("<BBBBH", sys_data, pos + 17)
+            _, _, w2, h2, s2 = struct.unpack_from("<BBBBH", sys_data, pos + 23)
+            sub_mode = sys_data[pos + 29]
+            sub_id = sys_data[pos + 30]
+            flags = sys_data[pos + 31]
+            l1_len = s1 * 3 if (flags & 1) else w1 * h1
+            l2_len = s2 * 3 if (flags & 2) else w2 * h2
+            rec_sz = 32 + l1_len + l2_len
+        if sub_mode == 1 and sub_id > 0:
+            sub_ids.add(sub_id)
+        spans.append({
+            "sys_index": idx,
+            "offset": pos,
+            "size": rec_sz,
+            "mode": mode,
+            "tileset_rec_id": rec_id,
+            "sub_mode": sub_mode,
+            "sub_id": sub_id,
+            "name": mname,
+        })
+        pos += rec_sz
+
+    return RmSysLayout(
+        game_title=game_title,
+        signature_bytes=signature_bytes,
+        custom_char_slots=tuple(custom_chars),
+        custom_monster_slots=tuple(custom_monsters),
+        custom_title_bg_name=custom_title_bg_name,
+        mag_off=mag_off,
+        mag_sz=mag_sz,
+        mag_slots=mag_slots,
+        magic_remap=magic_remap,
+        itm_off=itm_off,
+        itm_sz=itm_sz,
+        itm_slots=itm_slots,
+        item_remap=item_remap,
+        her_off=her_off,
+        her_rec_off=her_rec_off,
+        her_sz=her_sz,
+        her_slots=her_slots,
+        hero_remap=hero_remap,
+        cls_off=cls_off,
+        cls_sz=cls_sz,
+        cls_slots=cls_slots,
+        class_remap=class_remap,
+        mon_off=mon_off,
+        mon_sz=mon_sz,
+        mon_slots=mon_slots,
+        monster_remap=monster_remap,
+        world_off=world_off,
+        sys_maps_start=sys_maps_start,
+        sys_maps_sz=sys_maps_sz,
+        num_sys_blocks=num_sys_blocks,
+        sys_map_spans=tuple(spans),
+        encounter_zones_start=pos,
+        used_tileset_rec_ids=tuple(sorted(rec_ids)),
+        used_sub_tileset_ids=tuple(sorted(sub_ids)),
+    )
+
+
+def parse_rmsce_header(sce_data: bytes) -> Dict[str, Any]:
+    """Parse header fields, map directory, and startup coordinates from decompressed `RMSCE*`."""
+    if len(sce_data) < 0x082C:
+        raise ValueError(f"RMSCE payload too short ({len(sce_data)} < 0x082C bytes)")
+    return {
+        "signature_bytes": sce_data[RMSCE_SIGNATURE_OFFSET : RMSCE_SIGNATURE_OFFSET + 16],
+        "game_title": clean_ascii(sce_data[RMSCE_TITLE_OFFSET : RMSCE_TITLE_OFFSET + 18]),
+        "sce_blocks_span": struct.unpack_from("<I", sce_data, RMSCE_BLOCKS_SPAN_OFFSET)[0],
+        "num_sce_blocks": struct.unpack_from("<H", sce_data, RMSCE_BLOCK_COUNT_OFFSET)[0],
+        "map_to_sce": struct.unpack_from("<100H", sce_data, 0x0034),
+        "start_map_id": struct.unpack_from("<H", sce_data, 0x07F8)[0] or 1,
+        "start_x": sce_data[0x07FB],
+        "start_y": sce_data[0x07FC],
+        "start_facing": sce_data[0x07FD] & 3,
+        "init_party_raw": list(sce_data[0x0807:0x080B]),
+        "sce_blocks_start": 0x082C,
+    }
 
 
 def write_bytes_if_changed(path: Path, data: bytes) -> bool:

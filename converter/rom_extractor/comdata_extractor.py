@@ -7,7 +7,7 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from converter.binary_structs import (
     PSX_EXE_HEADER,
@@ -20,14 +20,14 @@ from converter.binary_structs import (
     RPG3_SUB_TILESET_TABLE_OFFSET,
     TIM_BLOCK_HEADER,
     TIM_HEADER,
+    RmSysLayout,
+    clean_ascii,
     copy_if_changed,
+    normalize_anime_name,
+    parse_rmsys_layout,
     save_png_if_changed,
     write_text_if_changed,
 )
-from converter.mcr_transcoder.mcr_reader import clean_ascii
-
-NEAREST_RESAMPLE = getattr(Image, "Resampling", Image).NEAREST
-DEFAULT_PRIMARY_REC_IDS = [0, 1, 5, 12, 14, 15, 16, 17, 24, 25, 154, 163, 179, 188, 191, 204, 241]
 
 
 def bgr555_to_rgba(val: int, transparent_zero: bool = True) -> Tuple[int, int, int, int]:
@@ -187,18 +187,61 @@ def _build_gl2_aligned_coords(num_tiles: int) -> Tuple[List[Tuple[int, int]], in
     return coords, max_row
 
 
+def _load_anime_lookup(anime_dir: Optional[Path], section: str) -> Dict[str, Path]:
+    """Build normalized slot_key -> PNG path lookup from `anime_maker/manifest.json`."""
+    if anime_dir is None or not anime_dir.exists():
+        return {}
+    manifest_path = anime_dir / "manifest.json"
+    if not manifest_path.exists():
+        return {}
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = list(data.get(section, []))
+    # Process deleted entries first so active saves overwrite them deterministically.
+    ordered = sorted(entries, key=lambda e: (not bool(e.get("deleted", False)), str(e.get("file", ""))))
+    lookup: Dict[str, Path] = {}
+    for entry in ordered:
+        fname = entry.get("file")
+        if not fname:
+            continue
+        p = anime_dir / str(fname)
+        if not p.exists():
+            continue
+        for raw_key in (entry.get("slot_key", ""), entry.get("name", "")):
+            norm = normalize_anime_name(str(raw_key)).lower()
+            if norm:
+                lookup[norm] = p
+                lookup[norm.replace("_", " ")] = p
+                lookup[norm.replace(" ", "")] = p
+    return lookup
+
+
+def _resolve_anime_entry(lookup: Dict[str, Path], slot_name: str) -> Optional[Path]:
+    norm = normalize_anime_name(slot_name).lower()
+    for candidate in (norm, norm.replace("_", " "), norm.replace(" ", "")):
+        if candidate in lookup:
+            return lookup[candidate]
+    return None
+
+
 def extract_tilesets(
     exe: bytes,
     com: bytes,
     out_assets_dir: Path,
     extra_rec_ids: Optional[Iterable[int]] = None,
+    extra_sub_ids: Optional[Iterable[int]] = None,
 ) -> Dict[str, Any]:
     out_ts_dir = out_assets_dir / "tilesets"
     out_ts_dir.mkdir(parents=True, exist_ok=True)
 
-    rec_ids = set(DEFAULT_PRIMARY_REC_IDS)
-    if extra_rec_ids is not None:
-        rec_ids.update(int(x) for x in extra_rec_ids if 0 <= int(x) < 249)
+    rec_ids = set(int(x) for x in extra_rec_ids if 0 <= int(x) < 249) if extra_rec_ids is not None else {0}
+    if not rec_ids:
+        rec_ids = {0}
+
+    used_sub_ids = (
+        set(int(x) for x in extra_sub_ids if 1 <= int(x) <= 26)
+        if extra_sub_ids is not None
+        else set(range(1, 27))
+    )
 
     manifest: Dict[str, Any] = {"primary_tilesets": {}, "sub_tilesets": {}}
     rendered_cache: Dict[Tuple[int, int, int, int], str] = {}
@@ -268,7 +311,6 @@ def extract_tilesets(
             "pass_meta": pass_meta,
         }
 
-    used_sub_ids = {1, 6, 17, 23}
     for sub_id in range(1, 27):
         off = RPG3_SUB_TILESET_TABLE_OFFSET + sub_id * 8
         dims, tim_idx, pal_idx, map_idx = struct.unpack_from("<4H", exe, off)
@@ -406,32 +448,24 @@ def extract_monsters(
     out_assets_dir: Path,
     sys_data: Optional[bytes] = None,
     anime_monsters_dir: Optional[Path] = None,
+    layout: Optional[RmSysLayout] = None,
 ) -> List[Dict[str, Any]]:
     out_mon_dir = out_assets_dir / "monsters"
     out_mon_dir.mkdir(parents=True, exist_ok=True)
 
+    resolved_layout = layout or (parse_rmsys_layout(sys_data) if sys_data is not None else None)
     custom_monster_files: Dict[int, Path] = {}
-    if anime_monsters_dir is not None and anime_monsters_dir.exists():
-        mapping = {
-            0x64: "card2_BASLUS-00640M_M_Cut_72x120.png",
-            0x65: "card2_BASLUS-00640M_S_P-3_48x120.png",
-            0x66: "card2_BASLUS-00640M_L_Dean_144x120.png",
-            0x67: "card2_BASLUS-00640M_LLHord_240x120.png",
-        }
-        for gid, fname in mapping.items():
-            p = anime_monsters_dir / fname
-            if p.exists():
-                custom_monster_files[gid] = p
+    if resolved_layout is not None:
+        anime_lookup = _load_anime_lookup(anime_monsters_dir, "monsters")
+        for gid, slot_name in resolved_layout.custom_monster_slots:
+            matched = _resolve_anime_entry(anime_lookup, slot_name)
+            if matched is not None:
+                custom_monster_files[gid] = matched
 
     monsters_meta: List[Dict[str, Any]] = []
-    if sys_data is not None:
-        mon_sz = struct.unpack_from("<I", sys_data, 0x0458)[0]
-        her_sz = struct.unpack_from("<I", sys_data, 0x0420)[0]
-        cls_sz = struct.unpack_from("<I", sys_data, 0x043C)[0]
-        mag_sz = struct.unpack_from("<I", sys_data, 0x0224)[0]
-        itm_sz = struct.unpack_from("<I", sys_data, 0x0318)[0]
-        mon_off = 0x15B4 + mag_sz + itm_sz + her_sz + cls_sz
-        mon_count = mon_sz // 52
+    if sys_data is not None and resolved_layout is not None:
+        mon_off = resolved_layout.mon_off
+        mon_count = resolved_layout.mon_sz // 52
     else:
         mon_off = 0
         mon_count = 0
@@ -492,35 +526,28 @@ def extract_sprites(
     com: bytes,
     out_assets_dir: Path,
     anime_dir: Optional[Path] = None,
+    layout: Optional[RmSysLayout] = None,
 ) -> Dict[str, Any]:
     out_spr_dir = out_assets_dir / "sprites"
     out_spr_dir.mkdir(parents=True, exist_ok=True)
     manifest: Dict[str, Any] = {"custom_characters": {}, "builtin_characters": {}, "map_objects": {}}
 
-    if anime_dir is not None and anime_dir.exists():
-        custom_slots = [
-            (0x45, "Tim", "card2_BASLUS-00640C_Tim_72x96.png"),
-            (0x46, "James", "card2_BASLUS-00640C_James_72x96.png"),
-            (0x47, "Vend", "card2_BASLUS-00640C_Vend_72x96.png"),
-            (0x48, "740", "card2_BASLUS-00640C_740_72x96.png"),
-            (0x49, "Jim", "card2_BASLUS-00640C_Jim_72x96.png"),
-            (0x4A, "Colby", "card2_BASLUS-00640C_Colby_72x96.png"),
-            (0x4B, "Craig", "card2_BASLUS-00640C_Craig_72x96.png"),
-            (0x4C, "Cart", "card2_BASLUS-00640C_Cart_72x96.png"),
-            (0x4D, "840", "card2_BASLUS-00640C_840_72x96.png"),
-        ]
-        for spr_id, name, src_name in custom_slots:
-            src = anime_dir / src_name
-            dst_name = f"char_custom_{spr_id:02X}_{name}.png"
-            if src.exists():
-                save_png_if_changed(Image.open(src).convert("RGBA"), out_spr_dir / dst_name)
-                manifest["custom_characters"][str(spr_id)] = {
-                    "sprite_id": spr_id,
-                    "name": name,
-                    "file": dst_name,
-                    "width": 72,
-                    "height": 96,
-                }
+    if layout is not None:
+        char_lookup = _load_anime_lookup(anime_dir, "characters")
+        for spr_id, slot_name in layout.custom_char_slots:
+            src = _resolve_anime_entry(char_lookup, slot_name)
+            if src is None or not src.exists():
+                continue
+            safe_slot = "".join(c if c.isalnum() else "_" for c in slot_name).strip("_") or f"slot_{spr_id:02X}"
+            dst_name = f"char_custom_{spr_id:02X}_{safe_slot}.png"
+            save_png_if_changed(Image.open(src).convert("RGBA"), out_spr_dir / dst_name)
+            manifest["custom_characters"][str(spr_id)] = {
+                "sprite_id": spr_id,
+                "name": slot_name,
+                "file": dst_name,
+                "width": 72,
+                "height": 96,
+            }
 
     sheets_pix = [parse_tim(get_comdata_entry(exe, com, 789 + i))["pix"]["raw"] for i in range(7)]
     clut_vars = [parse_tim(get_comdata_entry(exe, com, 796 + v))["clut"]["raw"] for v in range(4)]
@@ -645,6 +672,7 @@ def extract_backgrounds_and_ui(
     com: bytes,
     out_assets_dir: Path,
     anime_dir: Optional[Path] = None,
+    layout: Optional[RmSysLayout] = None,
 ) -> List[Dict[str, Any]]:
     out_bg_dir = out_assets_dir / "backgrounds"
     out_ui_dir = out_assets_dir / "ui"
@@ -653,13 +681,14 @@ def extract_backgrounds_and_ui(
         d.mkdir(parents=True, exist_ok=True)
 
     bgs_meta: List[Dict[str, Any]] = []
-    if anime_dir is not None:
-        custom_title = anime_dir / "card2_BASLUS-00640B_Title_288x208.png"
-        if custom_title.exists():
+    if layout is not None and layout.custom_title_bg_name:
+        bg_lookup = _load_anime_lookup(anime_dir, "backgrounds")
+        custom_title = _resolve_anime_entry(bg_lookup, layout.custom_title_bg_name)
+        if custom_title is not None and custom_title.exists():
             copy_if_changed(custom_title, out_bg_dir / "background_00_custom_title.png")
             bgs_meta.append({
                 "id": 0,
-                "name": "Custom Title (NSK)",
+                "name": f"Custom Title ({layout.custom_title_bg_name})",
                 "file": "background_00_custom_title.png",
                 "width": 288,
                 "height": 208,
@@ -779,11 +808,43 @@ def extract_all_comdata_assets(
     sys_data: Optional[bytes] = None,
     anime_dir: Optional[Path] = None,
     extra_rec_ids: Optional[Iterable[int]] = None,
+    layout: Optional[RmSysLayout] = None,
 ) -> Dict[str, Any]:
-    ts_manifest = extract_tilesets(exe_data, com_data, out_assets_dir, extra_rec_ids=extra_rec_ids)
-    mon_manifest = extract_monsters(exe_data, com_data, out_assets_dir, sys_data=sys_data, anime_monsters_dir=anime_dir)
-    spr_manifest = extract_sprites(exe_data, com_data, out_assets_dir, anime_dir=anime_dir)
-    bg_manifest = extract_backgrounds_and_ui(exe_data, com_data, out_assets_dir, anime_dir=anime_dir)
+    resolved_layout = layout or (parse_rmsys_layout(sys_data) if sys_data is not None else None)
+    rec_ids = extra_rec_ids if extra_rec_ids is not None else (
+        resolved_layout.used_tileset_rec_ids if resolved_layout is not None else None
+    )
+    sub_ids = resolved_layout.used_sub_tileset_ids if resolved_layout is not None else None
+
+    ts_manifest = extract_tilesets(
+        exe_data,
+        com_data,
+        out_assets_dir,
+        extra_rec_ids=rec_ids,
+        extra_sub_ids=sub_ids,
+    )
+    mon_manifest = extract_monsters(
+        exe_data,
+        com_data,
+        out_assets_dir,
+        sys_data=sys_data,
+        anime_monsters_dir=anime_dir,
+        layout=resolved_layout,
+    )
+    spr_manifest = extract_sprites(
+        exe_data,
+        com_data,
+        out_assets_dir,
+        anime_dir=anime_dir,
+        layout=resolved_layout,
+    )
+    bg_manifest = extract_backgrounds_and_ui(
+        exe_data,
+        com_data,
+        out_assets_dir,
+        anime_dir=anime_dir,
+        layout=resolved_layout,
+    )
     return {
         "tilesets": ts_manifest,
         "monsters": mon_manifest,

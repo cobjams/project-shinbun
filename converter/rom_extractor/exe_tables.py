@@ -76,7 +76,7 @@ KNOWN_EVENT_OPCODES: Dict[int, Dict[str, Any]] = {
     0x1F: {"op": "CHANGE_STAT", "stat": "sta", "category": "party"},
     0x20: {"op": "CHANGE_STAT", "stat": "int", "category": "party"},
     0x21: {"op": "CHANGE_STAT", "stat": "agi", "category": "party"},
-    0x22: {"op": "CHANGE_STAT", "stat": "mojo", "category": "party"},
+    0x22: {"op": "CHANGE_STAT", "stat": "luck", "category": "party"},
     0x23: {"op": "CHANGE_STAT", "stat": "mdef", "category": "party"},
     0x24: {"op": "CHANGE_HP", "category": "party"},
     0x25: {"op": "CHANGE_MP", "category": "party"},
@@ -335,6 +335,8 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
             "stat_formula": "min(9999, max(1, clamp(growth[k] + class_mod[k], 0, 99) * level + flat[k]))",
             "stat_flat_offsets": [10, 10, 30, 0, 0, 0, 0],
             "sfx_sample_rate_formula": "44100 * 2 ** ((base_note - (center + shift / 128.0)) / 12.0)",
+            "approximate_fields": ["wait_frame_sec", "hero_step_sec", "npc_step_sec", "default_fade_sec"],
+            "notes": "Timing fields listed in approximate_fields are empirical approximations pending MIPS disassembly.",
         },
     }
 

@@ -1,0 +1,657 @@
+extends Node
+## Central database & unrestricted state registry for PS1 RPG Maker projects.
+## Loads SystemDatabaseResource (.tres) and exposes PSX engine settings as editable
+## Godot Inspector properties without hardcoded party caps, switch limits, or ceilings.
+
+signal switch_changed(switch_id: int, value: bool)
+signal party_changed(party: Array[Dictionary])
+signal inventory_changed(item_id: int, count: int)
+signal currency_changed(amount: int)
+signal system_loaded()
+signal game_saved(slot: int)
+signal game_loaded(slot: int)
+
+@export_group("Unrestricted Engine Settings")
+@export var enforce_ps1_party_cap: bool = false
+@export var max_party_members: int = 999
+@export var max_inventory_stack: int = 9999
+@export var default_currency_name: String = "Gold"
+
+@export_group("Database Registries")
+@export var game_title: String = ""
+@export var engine_source: String = ""
+@export var terminology: Dictionary = {}
+@export var title_edit: Dictionary = {}
+@export var gameplay_edit: Dictionary = {}
+@export var engine_formulas: Dictionary = {}
+@export var audio_config: Dictionary = {}
+@export var startup: Dictionary = {}
+@export var credits: Dictionary = {}
+@export var config: Dictionary = {}
+@export var map_objects: Dictionary = {}
+@export var global_l2_coords: Array = []
+@export var heroes_by_id: Dictionary = {}
+@export var classes_by_id: Dictionary = {}
+@export var items_by_id: Dictionary = {}
+@export var magics_by_id: Dictionary = {}
+@export var monsters_by_id: Dictionary = {}
+@export var map_directory: Dictionary = {}
+@export var encounter_zones_by_sys: Dictionary = {}
+
+var system_db: Resource = null
+var switches: Dictionary = {}
+var variables: Dictionary = {}
+var party: Array[Dictionary] = []
+var inventory: Dictionary = {}
+var currency: int = 0
+var current_map_id: int = 1
+var last_battle_won: bool = true
+var disabled_events: Dictionary = {}
+var step_count: int = 0
+var encounters_enabled: bool = true
+var _tex_cache: Dictionary = {}
+
+
+func _exit_tree() -> void:
+	_tex_cache.clear()
+
+
+func load_system_database(res_path: String = "res://resources/system_database.tres") -> bool:
+	if ResourceLoader.exists(res_path):
+		var loaded := ResourceLoader.load(res_path)
+		if loaded != null:
+			system_db = loaded
+			game_title = String(loaded.get("game_title"))
+			engine_source = String(loaded.get("engine_source"))
+			terminology = _dict_or_empty(loaded.get("terminology"))
+			title_edit = _dict_or_empty(loaded.get("title_edit"))
+			gameplay_edit = _dict_or_empty(loaded.get("gameplay_edit"))
+			engine_formulas = _dict_or_empty(loaded.get("engine_formulas"))
+			audio_config = _dict_or_empty(loaded.get("audio_config"))
+			startup = _dict_or_empty(loaded.get("startup"))
+			credits = _dict_or_empty(loaded.get("credits"))
+			config = _dict_or_empty(loaded.get("config"))
+			map_objects = _dict_or_empty(loaded.get("map_objects"))
+			global_l2_coords = _array_or_empty(loaded.get("global_l2_coords"))
+			_index_records(heroes_by_id, _array_or_empty(loaded.get("heroes")))
+			_index_records(classes_by_id, _array_or_empty(loaded.get("classes")))
+			_index_records(items_by_id, _array_or_empty(loaded.get("items")))
+			_index_records(magics_by_id, _array_or_empty(loaded.get("magics")))
+			_index_records(monsters_by_id, _array_or_empty(loaded.get("monsters")))
+			_index_encounter_zones(_array_or_empty(loaded.get("encounter_zones")))
+			_index_map_directory(_array_or_empty(loaded.get("map_directory")))
+			system_loaded.emit()
+			return true
+	return load_system_json()
+
+
+func load_system_json(res_path: String = "res://data/system.json") -> bool:
+	if not FileAccess.file_exists(res_path):
+		return false
+	var file := FileAccess.open(res_path, FileAccess.READ)
+	if file == null:
+		return false
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return false
+	var data: Dictionary = parsed
+	game_title = String(data.get("game_title", ""))
+	engine_source = String(data.get("engine", ""))
+	terminology = data.get("terminology", {})
+	title_edit = data.get("title_edit", {})
+	gameplay_edit = data.get("gameplay_edit", {})
+	audio_config = _dict_or_empty(data.get("audio_config", {}))
+	startup = data.get("startup", {})
+	credits = data.get("credits", {})
+	config = data.get("config", {})
+	map_objects = data.get("map_objects", {})
+	global_l2_coords = data.get("global_l2_coords", [])
+	_index_records(heroes_by_id, data.get("heroes", []))
+	_index_records(classes_by_id, data.get("classes", []))
+	_index_records(items_by_id, data.get("items", []))
+	_index_records(magics_by_id, data.get("magics", []))
+	_index_records(monsters_by_id, data.get("monsters", []))
+	_index_encounter_zones(data.get("encounter_zones", []))
+	_index_map_directory(data.get("map_directory", []))
+	system_loaded.emit()
+	return true
+
+
+func load_texture(res_path: String) -> Texture2D:
+	if res_path.is_empty():
+		return null
+	if _tex_cache.has(res_path):
+		return _tex_cache[res_path]
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		var loaded := ResourceLoader.load(res_path)
+		if loaded is Texture2D:
+			tex = loaded as Texture2D
+	elif FileAccess.file_exists(res_path):
+		var bytes := FileAccess.get_file_as_bytes(res_path)
+		if not bytes.is_empty():
+			var img := Image.new()
+			if img.load_png_from_buffer(bytes) == OK:
+				tex = ImageTexture.create_from_image(img)
+	_tex_cache[res_path] = tex
+	return tex
+
+
+func _dict_or_empty(val: Variant) -> Dictionary:
+	return val if typeof(val) == TYPE_DICTIONARY else {}
+
+
+func _array_or_empty(val: Variant) -> Array:
+	return val if typeof(val) == TYPE_ARRAY else []
+
+
+func _index_records(target: Dictionary, records: Array) -> void:
+	target.clear()
+	for rec in records:
+		if typeof(rec) == TYPE_DICTIONARY and rec.has("id"):
+			target[int(rec["id"])] = rec
+
+
+func _index_encounter_zones(zones: Array) -> void:
+	encounter_zones_by_sys.clear()
+	for z in zones:
+		if typeof(z) == TYPE_DICTIONARY and z.has("sys_index"):
+			encounter_zones_by_sys[int(z["sys_index"])] = z
+
+
+func _index_map_directory(entries: Array) -> void:
+	map_directory.clear()
+	for entry in entries:
+		if typeof(entry) == TYPE_DICTIONARY and entry.has("map_id"):
+			map_directory[int(entry["map_id"])] = entry
+
+
+func get_map_info(map_id: int) -> Dictionary:
+	return map_directory.get(map_id, {})
+
+
+func get_map_scene_path(map_id: int) -> String:
+	var info: Dictionary = get_map_info(map_id)
+	var explicit := String(info.get("scene_path", ""))
+	if explicit != "" and ResourceLoader.exists(explicit):
+		return explicit
+	var raw_name := String(info.get("name", ""))
+	var slug := _safe_slug(raw_name, "Map_%02d" % map_id)
+	return "res://scenes/maps/Map_%02d_%s.tscn" % [map_id, slug]
+
+
+func _safe_slug(raw_name: String, fallback: String) -> String:
+	var out := ""
+	var prev_us := false
+	for i in range(raw_name.length()):
+		var ch := raw_name[i]
+		var code := raw_name.unicode_at(i)
+		var is_alnum := (code >= 48 and code <= 57) or (code >= 65 and code <= 90) or (code >= 97 and code <= 122)
+		if is_alnum:
+			out += ch
+			prev_us = false
+		elif not prev_us and not out.is_empty():
+			out += "_"
+			prev_us = true
+	out = out.strip_edges()
+	while out.ends_with("_"):
+		out = out.substr(0, out.length() - 1)
+	return out if not out.is_empty() else fallback
+
+
+func get_term(key: String, fallback: String = "") -> String:
+	var value := String(terminology.get(key, "")).strip_edges()
+	if not value.is_empty():
+		return value
+	if key == "currency" and fallback.is_empty():
+		return default_currency_name
+	return fallback
+
+
+func get_switch(switch_id: int) -> bool:
+	return bool(switches.get(switch_id, false))
+
+
+func set_switch(switch_id: int, value: bool) -> void:
+	switches[switch_id] = value
+	switch_changed.emit(switch_id, value)
+
+
+func set_switch_range(start_id: int, end_id: int, value: bool) -> void:
+	for sid in range(start_id, end_id + 1):
+		switches[sid] = value
+		switch_changed.emit(sid, value)
+
+
+func get_item_count(item_id: int) -> int:
+	return int(inventory.get(item_id, 0))
+
+
+func add_item(item_id: int, delta: int = 1) -> void:
+	var next_count := clampi(get_item_count(item_id) + delta, 0, max_inventory_stack)
+	if next_count == 0:
+		inventory.erase(item_id)
+	else:
+		inventory[item_id] = next_count
+	inventory_changed.emit(item_id, next_count)
+
+
+func get_positive_inventory_ids() -> Array[int]:
+	var res: Array[int] = []
+	for k in inventory.keys():
+		var iid := int(k)
+		if int(inventory[k]) > 0:
+			res.append(iid)
+	res.sort()
+	return res
+
+
+func change_currency(delta: int) -> void:
+	currency = maxi(0, currency + delta)
+	currency_changed.emit(currency)
+
+
+func create_hero(hero_id: int) -> Dictionary:
+	var h: Dictionary = heroes_by_id.get(hero_id, {})
+	if h.is_empty() and not heroes_by_id.is_empty():
+		var keys := heroes_by_id.keys()
+		keys.sort()
+		h = heroes_by_id[keys[0]]
+	if not h.is_empty():
+		var bs: Dictionary = h.get("base_stats", {})
+		var slots: Dictionary = h.get("initial_equip_slots", {})
+		var init_eq: Array = h.get("initial_equip_ids", [])
+		var eq := {
+			"head": int(slots.get("head", init_eq[0] if init_eq.size() > 0 else 0)),
+			"body": int(slots.get("body", init_eq[1] if init_eq.size() > 1 else 0)),
+			"rhand": int(slots.get("rhand", init_eq[2] if init_eq.size() > 2 else 0)),
+			"lhand": int(slots.get("lhand", init_eq[3] if init_eq.size() > 3 else 0)),
+			"acc1": int(slots.get("acc1", init_eq[4] if init_eq.size() > 4 else 0)),
+			"acc2": int(slots.get("acc2", init_eq[5] if init_eq.size() > 5 else 0)),
+		}
+		var mgs: Array = []
+		for mid in h.get("initial_magic_ids", []):
+			mgs.append(int(mid))
+		var hp_val := int(bs.get("hp", 30))
+		var mp_val := int(bs.get("mp", 0))
+		return {
+			"id": int(h.get("id", hero_id)),
+			"name": String(h.get("name", "Hero#%d" % hero_id)),
+			"class_id": int(h.get("class_id", 1)),
+			"class_name": String(h.get("class_name", "Default")),
+			"level": int(h.get("initial_level", 1)),
+			"sprite_file": String(h.get("sprite_file", "")),
+			"hp": hp_val,
+			"maxHp": hp_val,
+			"mp": mp_val,
+			"maxMp": mp_val,
+			"str": int(bs.get("str", 10)),
+			"def": int(bs.get("def", 10)),
+			"sta": int(bs.get("sta", hp_val)),
+			"int": int(bs.get("int", mp_val)),
+			"agi": int(bs.get("agi", 5)),
+			"luck": int(bs.get("luck", 5)),
+			"mdef": int(bs.get("mdef", 5)),
+			"growth": h.get("growth", [2, 2, 4, 1, 1, 1, 1]).duplicate(),
+			"learn_table": h.get("learn_table", []).duplicate(true),
+			"exp": 0,
+			"status_flags": 0,
+			"equip": eq,
+			"magics": mgs,
+		}
+	return {
+		"id": hero_id,
+		"name": "Hero#%d" % hero_id,
+		"class_id": 1,
+		"class_name": "Default",
+		"level": 1,
+		"sprite_file": "",
+		"hp": 30,
+		"maxHp": 30,
+		"mp": 5,
+		"maxMp": 5,
+		"str": 10,
+		"def": 10,
+		"sta": 30,
+		"int": 5,
+		"agi": 5,
+		"luck": 5,
+		"mdef": 5,
+		"growth": [2, 2, 4, 1, 1, 1, 1],
+		"learn_table": [],
+		"exp": 0,
+		"status_flags": 0,
+		"equip": {"head": 0, "body": 0, "rhand": 0, "lhand": 0, "acc1": 0, "acc2": 0},
+		"magics": [],
+	}
+
+
+func reset_for_new_game() -> void:
+	switches.clear()
+	variables.clear()
+	inventory.clear()
+	disabled_events.clear()
+	party.clear()
+	currency = int(startup.get("initial_gold", 0))
+	step_count = 0
+	last_battle_won = true
+	for hid in startup.get("initial_party_hero_ids", [1]):
+		add_party_member(create_hero(int(hid)))
+	currency_changed.emit(currency)
+	party_changed.emit(party)
+
+
+func has_hero_in_party(hero_id: int) -> bool:
+	for member in party:
+		if int(member.get("id", -1)) == hero_id:
+			return true
+	return false
+
+
+func add_party_member(hero_data: Dictionary) -> void:
+	var cap := 4 if enforce_ps1_party_cap else max_party_members
+	if party.size() >= cap:
+		return
+	var hid := int(hero_data.get("id", -1))
+	if hid >= 0 and has_hero_in_party(hid):
+		return
+	party.append(hero_data.duplicate(true))
+	party_changed.emit(party)
+
+
+func add_hero_by_id(hero_id: int) -> void:
+	add_party_member(create_hero(hero_id))
+
+
+func remove_party_member(hero_id: int) -> void:
+	if party.size() <= 1:
+		return
+	for idx in range(party.size() - 1, -1, -1):
+		if int(party[idx].get("id", -1)) == hero_id:
+			party.remove_at(idx)
+	party_changed.emit(party)
+
+
+func set_party_by_ids(hero_ids: Array) -> void:
+	var next_party: Array[Dictionary] = []
+	var cap := 4 if enforce_ps1_party_cap else max_party_members
+	for raw_id in hero_ids:
+		var hid := int(raw_id)
+		if hid > 0 and next_party.size() < cap:
+			next_party.append(create_hero(hid))
+	if not next_party.is_empty():
+		party = next_party
+		party_changed.emit(party)
+
+
+func set_leader(hero_id: int) -> void:
+	for idx in range(party.size()):
+		if int(party[idx].get("id", -1)) == hero_id and idx > 0:
+			var chosen := party[idx]
+			party.remove_at(idx)
+			party.push_front(chosen)
+			party_changed.emit(party)
+			return
+
+
+func get_item_slot_kind(it: Dictionary) -> String:
+	if it.is_empty():
+		return "key_item"
+	var sk := String(it.get("slot_kind", ""))
+	if sk != "" and sk != "misc":
+		return sk
+	var lo := int(it.get("type", 0)) & 0x0F
+	if lo == 1:
+		return "rhand"
+	if lo == 2:
+		return "body"
+	if lo == 3:
+		return "lhand"
+	if lo == 4:
+		return "head"
+	if lo == 5:
+		return "acc"
+	if lo == 6 or lo == 7 or lo == 10:
+		return "consumable"
+	return "consumable" if int(it.get("power", 0)) > 0 else "key_item"
+
+
+func is_equippable_slot(kind: String) -> bool:
+	return kind in ["rhand", "body", "lhand", "head", "acc"]
+
+
+func can_hero_equip(hero: Dictionary, item: Dictionary) -> bool:
+	if hero.is_empty() or item.is_empty():
+		return false
+	if not is_equippable_slot(get_item_slot_kind(item)):
+		return false
+	var mask := int(item.get("equip_mask", 0))
+	if mask == 0:
+		return true
+	return (mask & (1 << (int(hero.get("id", 1)) - 1))) != 0
+
+
+func equip_item_on_hero(hero_idx: int, item_id: int) -> bool:
+	if hero_idx < 0 or hero_idx >= party.size():
+		return false
+	var hero := party[hero_idx]
+	var item: Dictionary = items_by_id.get(item_id, {})
+	if not can_hero_equip(hero, item):
+		return false
+	var kind := get_item_slot_kind(item)
+	var eq: Dictionary = hero.get("equip", {})
+	var slot := kind
+	if kind == "acc":
+		slot = "acc2" if (int(eq.get("acc1", 0)) > 0 and int(eq.get("acc2", 0)) == 0) else "acc1"
+	eq[slot] = item_id
+	hero["equip"] = eq
+	party_changed.emit(party)
+	return true
+
+
+func get_hero_atk(hero: Dictionary) -> int:
+	var bonus := 0
+	var eq: Dictionary = hero.get("equip", {})
+	for iid in eq.values():
+		if int(iid) > 0:
+			var it: Dictionary = items_by_id.get(int(iid), {})
+			if not it.is_empty() and (int(it.get("type", 0)) & 0x0F) == 1:
+				bonus += maxi(0, int(it.get("power", 0)))
+	return int(hero.get("str", 10)) + bonus
+
+
+func get_hero_def(hero: Dictionary) -> int:
+	var bonus := 0
+	var eq: Dictionary = hero.get("equip", {})
+	for iid in eq.values():
+		if int(iid) > 0:
+			var it: Dictionary = items_by_id.get(int(iid), {})
+			if not it.is_empty() and (int(it.get("type", 0)) & 0x0F) in [2, 3, 4, 5]:
+				bonus += maxi(0, int(it.get("power", 0)))
+	return int(hero.get("def", 10)) + bonus
+
+
+func apply_hero_level_ups(hero: Dictionary) -> bool:
+	var leveled := false
+	var cid := int(hero.get("class_id", 1))
+	var cls_info: Dictionary = classes_by_id.get(cid, {})
+	var smods: Array = cls_info.get("stat_mods", [0, 0, 0, 0, 0, 0, 0])
+	var gr: Array = hero.get("growth", [2, 2, 4, 1, 1, 1, 1])
+	while int(hero.get("level", 1)) < 99 and int(hero.get("exp", 0)) >= int(hero.get("level", 1)) * int(hero.get("level", 1)) * 20:
+		hero["level"] = int(hero.get("level", 1)) + 1
+		leveled = true
+		var d_str := maxi(0, (int(gr[0]) if gr.size() > 0 else 2) + (int(smods[0]) if smods.size() > 0 else 0))
+		var d_def := maxi(0, (int(gr[1]) if gr.size() > 1 else 2) + (int(smods[1]) if smods.size() > 1 else 0))
+		var d_hp := maxi(1, (int(gr[2]) if gr.size() > 2 else 4) + (int(smods[2]) if smods.size() > 2 else 0))
+		var d_mp := maxi(0, (int(gr[3]) if gr.size() > 3 else 1) + (int(smods[3]) if smods.size() > 3 else 0))
+		var d_agi := maxi(0, (int(gr[4]) if gr.size() > 4 else 1) + (int(smods[4]) if smods.size() > 4 else 0))
+		var d_luck := maxi(0, (int(gr[5]) if gr.size() > 5 else 1) + (int(smods[5]) if smods.size() > 5 else 0))
+		var d_mdef := maxi(0, (int(gr[6]) if gr.size() > 6 else 1) + (int(smods[6]) if smods.size() > 6 else 0))
+		hero["str"] = int(hero.get("str", 10)) + d_str
+		hero["def"] = int(hero.get("def", 10)) + d_def
+		hero["maxHp"] = int(hero.get("maxHp", 30)) + d_hp
+		hero["hp"] = mini(int(hero["maxHp"]), int(hero.get("hp", 30)) + d_hp)
+		hero["maxMp"] = int(hero.get("maxMp", 0)) + d_mp
+		hero["mp"] = mini(int(hero["maxMp"]), int(hero.get("mp", 0)) + d_mp)
+		hero["sta"] = int(hero.get("sta", hero["maxHp"])) + d_hp
+		hero["int"] = int(hero.get("int", hero["maxMp"])) + d_mp
+		hero["agi"] = int(hero.get("agi", 5)) + d_agi
+		hero["luck"] = int(hero.get("luck", 0)) + d_luck
+		hero["mdef"] = int(hero.get("mdef", 0)) + d_mdef
+		for entry in hero.get("learn_table", []):
+			var mid := int(entry.get("magic_id", 0))
+			if int(entry.get("level", 99)) <= int(hero["level"]) and mid > 0:
+				var mgs: Array = hero.get("magics", [])
+				if not mgs.has(mid):
+					mgs.append(mid)
+	if leveled:
+		var lu_sfx := int(config.get("level_up_sfx", 75))
+		AudioDirector.play_sfx(lu_sfx, 10)
+		party_changed.emit(party)
+	return leveled
+
+
+func change_party_hp(amount: int) -> void:
+	for p in party:
+		p["hp"] = clampi(int(p.get("hp", 1)) + amount, 1, int(p.get("maxHp", 30)))
+	party_changed.emit(party)
+
+
+func change_party_mp(amount: int) -> void:
+	for p in party:
+		p["mp"] = clampi(int(p.get("mp", 0)) + amount, 0, int(p.get("maxMp", 0)))
+	party_changed.emit(party)
+
+
+func give_party_exp(amount: int) -> void:
+	for p in party:
+		p["exp"] = int(p.get("exp", 0)) + amount
+		apply_hero_level_ups(p)
+	party_changed.emit(party)
+
+
+func change_hero_stat(hero_id: int, stat_name: String, delta: int) -> void:
+	for p in party:
+		if int(p.get("id", -1)) == hero_id:
+			match stat_name:
+				"str":
+					p["str"] = maxi(1, int(p.get("str", 10)) + delta)
+				"def":
+					p["def"] = maxi(1, int(p.get("def", 10)) + delta)
+				"maxHp", "sta":
+					p["maxHp"] = maxi(1, int(p.get("maxHp", 30)) + delta)
+					p["hp"] = mini(int(p["maxHp"]), int(p.get("hp", 1)) + delta)
+					p["sta"] = int(p["maxHp"])
+				"maxMp", "int":
+					p["maxMp"] = maxi(0, int(p.get("maxMp", 0)) + delta)
+					p["mp"] = mini(int(p["maxMp"]), int(p.get("mp", 0)) + delta)
+					p["int"] = int(p["maxMp"])
+				"agi":
+					p["agi"] = maxi(1, int(p.get("agi", 5)) + delta)
+				"luck":
+					p["luck"] = maxi(0, int(p.get("luck", 0)) + delta)
+				"mdef":
+					p["mdef"] = maxi(0, int(p.get("mdef", 0)) + delta)
+	party_changed.emit(party)
+
+
+func revive_and_restore_party() -> void:
+	for p in party:
+		p["status_flags"] = 0
+		p["hp"] = int(p.get("maxHp", 30))
+		p["mp"] = int(p.get("maxMp", 0))
+	party_changed.emit(party)
+
+
+func cure_party_status() -> void:
+	for p in party:
+		p["status_flags"] = 0
+	party_changed.emit(party)
+
+
+func learn_magic(hero_id: int, magic_id: int) -> void:
+	if magic_id <= 0:
+		return
+	for p in party:
+		if int(p.get("id", -1)) == hero_id:
+			var mgs: Array = p.get("magics", [])
+			if not mgs.has(magic_id):
+				mgs.append(magic_id)
+	party_changed.emit(party)
+
+
+func forget_magic(hero_id: int, magic_id: int) -> void:
+	for p in party:
+		if int(p.get("id", -1)) == hero_id:
+			var mgs: Array = p.get("magics", [])
+			mgs.erase(magic_id)
+	party_changed.emit(party)
+
+
+func get_save_path(slot: int = 0) -> String:
+	return "user://save_slot_%d.json" % slot
+
+
+func has_save_game(slot: int = 0) -> bool:
+	return FileAccess.file_exists(get_save_path(slot))
+
+
+func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int = 2, hero_visible: bool = true) -> bool:
+	var sf := FileAccess.open(get_save_path(slot), FileAccess.WRITE)
+	if sf == null:
+		return false
+	var payload := {
+		"map_id": current_map_id,
+		"x": player_tile.x,
+		"y": player_tile.y,
+		"facing": facing,
+		"hero_visible": hero_visible,
+		"gold": currency,
+		"step_count": step_count,
+		"switches": switches,
+		"inventory": inventory,
+		"disabled_events": disabled_events,
+		"party": party,
+	}
+	sf.store_string(JSON.stringify(payload))
+	game_saved.emit(slot)
+	return true
+
+
+func load_game(slot: int = 0) -> Dictionary:
+	var path := get_save_path(slot)
+	if not FileAccess.file_exists(path):
+		return {}
+	var sf := FileAccess.open(path, FileAccess.READ)
+	if sf == null:
+		return {}
+	var parsed: Variant = JSON.parse_string(sf.get_as_text())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return {}
+	var data: Dictionary = parsed
+	switches.clear()
+	for k in data.get("switches", {}).keys():
+		switches[int(k)] = bool(data["switches"][k])
+	inventory.clear()
+	for k in data.get("inventory", {}).keys():
+		var cnt := int(data["inventory"][k])
+		if cnt > 0:
+			inventory[int(k)] = cnt
+	disabled_events.clear()
+	for k in data.get("disabled_events", {}).keys():
+		disabled_events[int(k)] = bool(data["disabled_events"][k])
+	party.clear()
+	for raw_member in data.get("party", []):
+		if typeof(raw_member) == TYPE_DICTIONARY:
+			party.append(raw_member)
+	currency = int(data.get("gold", 0))
+	step_count = int(data.get("step_count", 0))
+	currency_changed.emit(currency)
+	party_changed.emit(party)
+	game_loaded.emit(slot)
+	return {
+		"map_id": int(data.get("map_id", 1)),
+		"tile": Vector2i(int(data.get("x", 0)), int(data.get("y", 0))),
+		"facing": int(data.get("facing", 2)),
+		"hero_visible": bool(data.get("hero_visible", true)),
+	}

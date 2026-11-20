@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect PS1 Memory Card (.mcr) images and dump RPG Maker PSX block offsets.
-
-Validates `MC` headers and XOR checksums, lists all 15 directory blocks (active
-and recoverable deleted saves), decompresses `RMSYS*` / `RMSCE*` and Anime Maker
-`／Ｐ` payloads, and reports internal database, map, and scenario block offsets.
+"""Inspect PS1 Memory Card (.mcr) images, list paired games, and dump block offsets.
 
 Usage:
     python3 converter/inspect_mcr.py [MCR_PATHS...] [--out PATH]
@@ -14,47 +10,35 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
-import unicodedata
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Iterable, List
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from converter.binary_structs import (
-    RMSCE_OFFSETS,
     RMSYS_OFFSETS,
     RM_SAVE_COMP_HEADER,
     SCE_BLOCK_HEADER,
     SCE_EVENT_HEADER,
+    clean_ascii,
+    parse_rmsce_header,
+    parse_rmsys_layout,
 )
 from converter.mcr_transcoder.mcr_reader import (
     MONSTER_DIMS,
-    clean_ascii,
+    catalog_mcr_cards,
     decompress_rmlz,
     load_mcr_file,
     lzss_decode,
     reconstruct_save_chain,
 )
 
-FIXTURES_DIR = ROOT / "tests" / "fixtures"
+DEFAULT_MCR_DIR = ROOT / "input" / "memory_cards"
 
 
-def _decode_sjis_slots(data: bytes, start: int, count: int, stride: int = 12) -> List[str]:
-    out: List[str] = []
-    for i in range(count):
-        raw = data[start + i * stride : start + (i + 1) * stride].split(b"\x00")[0]
-        if not raw:
-            continue
-        text = unicodedata.normalize("NFKC", raw.decode("shift_jis", "replace")).strip()
-        if text:
-            out.append(text)
-    return out
-
-
-def _count_active_records(data: bytes, remap_off: int, slot_count: int, rec_base: int, rec_stride: int) -> int:
-    remap = data[remap_off : remap_off + slot_count]
+def _count_active_records(data: bytes, remap: tuple, rec_base: int, rec_stride: int) -> int:
     count = 0
     for log_id in range(1, len(remap)):
         phys_id = remap[log_id]
@@ -65,110 +49,73 @@ def _count_active_records(data: bytes, remap_off: int, slot_count: int, rec_base
 
 
 def inspect_rmsys_payload(dec: bytes) -> List[str]:
-    lines: List[str] = []
-    title = clean_ascii(dec[0x06:0x18])
-    lines.append(f"  - Game Title (`0x0006`): `{title}` (`len={len(dec):,}` B / `0x{len(dec):X}`)")
+    layout = parse_rmsys_layout(dec)
+    lines: List[str] = [
+        f"  - Game Title (`0x0006`): `{layout.game_title}` (`len={len(dec):,}` B / `0x{len(dec):X}`)",
+        f"  - Pairing Signature (`0x0018`): `{layout.signature_bytes.hex()}`",
+        f"  - Custom Char Slots (`0x0028`): {[(hex(sid), nm) for sid, nm in layout.custom_char_slots]}",
+        f"  - Custom Monster Slots (`0x0094`): {[(hex(sid), nm) for sid, nm in layout.custom_monster_slots]}",
+        f"  - Custom Title BG Slot (`0x0157`): `{layout.custom_title_bg_name or '—'}`",
+    ]
 
-    char_slots = _decode_sjis_slots(dec, 0x0028, 9, 12)
-    mon_slots = _decode_sjis_slots(dec, 0x0094, 4, 12)
-    lines.append(f"  - Custom Char Slots (`0x0028`): {char_slots}")
-    lines.append(f"  - Custom Monster Slots (`0x0094`): {mon_slots}")
-
-    mag_sz = struct.unpack_from("<I", dec, 0x0224)[0]
-    mag_slots = dec[0x0228]
-    itm_sz = struct.unpack_from("<I", dec, 0x0318)[0]
-    itm_slots = dec[0x031C]
-    her_sz = struct.unpack_from("<I", dec, 0x0420)[0]
-    her_slots = dec[0x0424]
-    cls_sz = struct.unpack_from("<I", dec, 0x043C)[0]
-    cls_slots = dec[0x0440]
-    mon_sz = struct.unpack_from("<I", dec, 0x0458)[0]
-    mon_slots_cnt = dec[0x045C]
-    sys_maps_sz = struct.unpack_from("<I", dec, 0x0580)[0]
-    num_sys_blocks = struct.unpack_from("<H", dec, 0x0584)[0]
-
-    mag_off = 0x15B4
-    itm_off = mag_off + mag_sz
-    her_off = itm_off + itm_sz
-    her_rec_off = her_off + 0x7C
-    cls_off = her_off + her_sz
-    mon_off = cls_off + cls_sz
-    world_off = mon_off + mon_sz
-    sys_start = world_off + 0x113
-
-    n_mag = _count_active_records(dec, RMSYS_OFFSETS["magic_remap"][0], mag_slots, mag_off, 40)
-    n_itm = _count_active_records(dec, RMSYS_OFFSETS["item_remap"][0], itm_slots, itm_off, 24)
-    n_her = _count_active_records(dec, RMSYS_OFFSETS["hero_remap"][0], her_slots, her_rec_off, 260)
-    n_cls = _count_active_records(dec, RMSYS_OFFSETS["class_remap"][0], cls_slots, cls_off, 52)
-    n_mon = _count_active_records(dec, RMSYS_OFFSETS["monster_remap"][0], mon_slots_cnt, mon_off, 52)
+    n_mag = _count_active_records(dec, layout.magic_remap, layout.mag_off, 40)
+    n_itm = _count_active_records(dec, layout.item_remap, layout.itm_off, 24)
+    n_her = _count_active_records(dec, layout.hero_remap, layout.her_rec_off, 260)
+    n_cls = _count_active_records(dec, layout.class_remap, layout.cls_off, 52)
+    n_mon = _count_active_records(dec, layout.monster_remap, layout.mon_off, 52)
     map_to_sys = struct.unpack_from("<100H", dec, RMSYS_OFFSETS["map_to_sys"][0])
     active_maps = sum(1 for m in map_to_sys if m > 0)
 
     lines.append(
-        f"  - Database Counts: `Heroes={n_her}/{her_slots}`, `Classes={n_cls}/{cls_slots}`, "
-        f"`Items={n_itm}/{itm_slots}`, `Magics={n_mag}/{mag_slots}`, `Monsters={n_mon}/{mon_slots_cnt}`, "
+        f"  - Database Counts: `Heroes={n_her}/{layout.her_slots}`, `Classes={n_cls}/{layout.cls_slots}`, "
+        f"`Items={n_itm}/{layout.itm_slots}`, `Magics={n_mag}/{layout.mag_slots}`, `Monsters={n_mon}/{layout.mon_slots}`, "
         f"`Mapped Logical IDs={active_maps}`"
     )
     lines.append(
-        f"  - Table Offsets: `magics=0x{mag_off:04X}`, `items=0x{itm_off:04X}`, "
-        f"`heroes=0x{her_rec_off:04X}`, `classes=0x{cls_off:04X}`, `monsters=0x{mon_off:04X}`, "
+        f"  - Table Offsets: `magics=0x{layout.mag_off:04X}`, `items=0x{layout.itm_off:04X}`, "
+        f"`heroes=0x{layout.her_rec_off:04X}`, `classes=0x{layout.cls_off:04X}`, `monsters=0x{layout.mon_off:04X}`, "
         f"`map_to_sys=0x0588`, `terminology=0x1530`"
     )
 
-    pos = sys_start
     sys_summaries: List[str] = []
-    for idx in range(num_sys_blocks):
-        if pos + 19 > len(dec):
-            break
-        mname = clean_ascii(dec[pos : pos + 12]) or f"SYS_{idx:02d}"
-        mode = dec[pos + 12]
-        start_off = pos
-        if mode == 2:
-            rec_sz = 19
-            mode_str = "template"
-        else:
-            if pos + 32 > len(dec):
-                break
-            _, _, w1, h1, s1 = struct.unpack_from("<BBBBH", dec, pos + 17)
-            _, _, w2, h2, s2 = struct.unpack_from("<BBBBH", dec, pos + 23)
-            flags = dec[pos + 31]
-            l1_len = s1 * 3 if (flags & 1) else w1 * h1
-            l2_len = s2 * 3 if (flags & 2) else w2 * h2
-            rec_sz = 32 + l1_len + l2_len
-            mode_str = "custom"
-        pos += rec_sz
-        sys_summaries.append(f"`SYS[{idx:02d}]@0x{start_off:05X}`({mode_str}:{mname})")
+    for sp in layout.sys_map_spans:
+        mode_str = "template" if sp["mode"] == 2 else "custom"
+        sys_summaries.append(f"`SYS[{sp['sys_index']:02d}]@0x{sp['offset']:05X}`({mode_str}:{sp['name']})")
 
+    end_off = layout.encounter_zones_start
     lines.append(
-        f"  - SYS Map Blocks (`0x{sys_start:04X}..0x{pos:05X}`, expected_end=`0x{sys_start + sys_maps_sz:05X}`, "
-        f"`{len(sys_summaries)}/{num_sys_blocks}` blocks):"
+        f"  - SYS Map Blocks (`0x{layout.sys_maps_start:04X}..0x{end_off:05X}`, "
+        f"expected_end=`0x{layout.sys_maps_start + layout.sys_maps_sz:05X}`, "
+        f"`{len(sys_summaries)}/{layout.num_sys_blocks}` blocks):"
     )
-    lines.append("    - First 6: " + ", ".join(sys_summaries[:6]))
-    lines.append("    - Last 4 : " + ", ".join(sys_summaries[-4:]))
-    if pos + (max(0, num_sys_blocks - 1)) * 58 <= len(dec):
-        ez_cnt = max(0, num_sys_blocks - 1)
-        lines.append(f"  - Encounter Zones (`{ez_cnt} x 58B`): `0x{pos:05X}..0x{pos + ez_cnt * 58:05X}`")
+    if sys_summaries:
+        lines.append("    - First 6: " + ", ".join(sys_summaries[:6]))
+        lines.append("    - Last 4 : " + ", ".join(sys_summaries[-4:]))
+    ez_cnt = max(0, layout.num_sys_blocks - 1)
+    if end_off + ez_cnt * 58 <= len(dec):
+        lines.append(f"  - Encounter Zones (`{ez_cnt} x 58B`): `0x{end_off:05X}..0x{end_off + ez_cnt * 58:05X}`")
     return lines
 
 
 def inspect_rmsce_payload(dec: bytes) -> List[str]:
-    lines: List[str] = []
-    map_to_sce = struct.unpack_from("<100H", dec, RMSCE_OFFSETS["map_to_sce"][0])
-    active_maps = sum(1 for x in map_to_sce if x > 0)
-    lines.append(
+    hdr = parse_rmsce_header(dec)
+    active_maps = sum(1 for x in hdr["map_to_sce"] if x > 0)
+    lines: List[str] = [
         f"  - Scenario Data (`len={len(dec):,}` B / `0x{len(dec):X}`), "
-        f"`map_to_sce@0x0034` active entries=`{active_maps}`"
-    )
-    pos = RMSCE_OFFSETS["sce_blocks_start"][0]
+        f"`map_to_sce@0x0034` active entries=`{active_maps}`, `num_sce_blocks={hdr['num_sce_blocks']}`"
+    ]
+    pos = hdr["sce_blocks_start"]
+    max_blocks = int(hdr["num_sce_blocks"])
     total_events = 0
     total_clones = 0
     total_pages = 0
     sce_summaries: List[str] = []
-    for b_idx in range(32):
-        if pos + 14 > len(dec):
-            break
+    b_idx = 0
+    while pos + 14 <= len(dec) and (max_blocks == 0 or b_idx < max_blocks):
         bh = SCE_BLOCK_HEADER.parse(dec, pos)
         blen = bh["block_total_size"]
+        if blen < 14 or pos + blen > len(dec):
+            break
         ep = pos + 7 + bh["placement_table_size"]
         ev_cnt = 0
         cl_cnt = 0
@@ -189,13 +136,15 @@ def inspect_rmsce_payload(dec: bytes) -> List[str]:
         total_pages += pg_cnt
         sce_summaries.append(f"`SCE[{b_idx:02d}]@0x{pos:05X}`(sz=0x{blen:X},ev={ev_cnt},cl={cl_cnt})")
         pos += blen
+        b_idx += 1
 
     lines.append(
         f"  - SCE Blocks (`0x082C..0x{pos:05X}`, `{len(sce_summaries)}` blocks): "
         f"`unique_events={total_events}`, `cloned_placements={total_clones}`, `pages={total_pages}`"
     )
-    lines.append("    - First 5: " + ", ".join(sce_summaries[:5]))
-    lines.append("    - Last 4 : " + ", ".join(sce_summaries[-4:]))
+    if sce_summaries:
+        lines.append("    - First 5: " + ", ".join(sce_summaries[:5]))
+        lines.append("    - Last 4 : " + ", ".join(sce_summaries[-4:]))
     return lines
 
 
@@ -219,6 +168,42 @@ def inspect_anime_maker_payload(filename: str, title_sjis: str, payload: bytes) 
     if "BASLUS-00640P_" in filename:
         return [f"  - Anime Maker Palette (`16 colors` BGR555): `{lz_note}`, `CLUT@0x100 (32B)`"]
     return [f"  - Anime Maker Asset: `{lz_note}`, `len={len(data)}` B"]
+
+
+def format_save_catalog_summary(mcr_paths: Iterable[Path], include_deleted: bool = False) -> str:
+    """Format a user-friendly summary of paired games and Anime Maker slots across `.mcr` cards."""
+    paths = sorted(mcr_paths)
+    cat = catalog_mcr_cards(paths, include_deleted=include_deleted)
+    lines: List[str] = [f"Scanned {len(paths)} memory card image(s):"]
+
+    pairs = cat["pairs"]
+    lines.append(f"\nPaired RPG Maker Games ({len(pairs)}):")
+    if not pairs:
+        lines.append("  (none)")
+    for idx, p in enumerate(pairs, start=1):
+        lines.append(
+            f"  [{idx}] slot={p.slot_letter or '?'} title={p.game_title!r} producer={p.producer!r} "
+            f"sig={p.signature_hex}\n"
+            f"      RMSYS: {p.sys_info.card_path.name} blk {p.sys_info.block} ({p.sys_info.filename})\n"
+            f"      RMSCE: {p.sce_info.card_path.name} blk {p.sce_info.block} ({p.sce_info.filename})"
+        )
+
+    if cat["unpaired_sys"] or cat["unpaired_sce"]:
+        lines.append("\nUnpaired / Deleted System & Scenario Saves:")
+        for s in cat["unpaired_sys"] + cat["unpaired_sce"]:
+            tag = " [DELETED]" if s.is_deleted else ""
+            lines.append(
+                f"  - {s.kind}{tag}: slot={s.slot_letter or '?'} title={s.game_title!r} "
+                f"({s.card_path.name} blk {s.block})"
+            )
+
+    anime = cat["anime_saves"]
+    lines.append(f"\nAnime Maker Assets ({len(anime)}):")
+    for a in anime:
+        tag = " [DELETED]" if a.is_deleted else ""
+        lines.append(f"  - {a.filename}{tag} ({a.card_path.name} blk {a.block}) — {a.title_sjis}")
+
+    return "\n".join(lines)
 
 
 def inspect_mcr_card(mcr_path: Path) -> str:
@@ -284,9 +269,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=None, help="Optional markdown report output path")
     args = parser.parse_args()
 
-    targets = args.mcr_files if args.mcr_files else sorted(FIXTURES_DIR.glob("*.mcr"))
+    targets = args.mcr_files if args.mcr_files else sorted(DEFAULT_MCR_DIR.glob("*.mcr"))
     if not targets:
-        print(f"No .mcr files found in {FIXTURES_DIR}", file=sys.stderr)
+        print(f"No .mcr files found in {DEFAULT_MCR_DIR}", file=sys.stderr)
         sys.exit(1)
 
     report = "\n".join(inspect_mcr_card(p) for p in targets)

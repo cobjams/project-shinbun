@@ -1,0 +1,376 @@
+"""Synthetic-input unit tests for PS1 RPG Maker binary parsers, layouts, and validators."""
+
+from __future__ import annotations
+
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from typing import List, Tuple
+
+from converter.binary_structs import (
+    MCR_BLOCK_SIZE,
+    MCR_FRAME_SIZE,
+    MCR_TOTAL_SIZE,
+    RPG3_BYTECODE_LEN_COUNT,
+    parse_rmsce_header,
+    parse_rmsys_layout,
+)
+from converter.mcr_transcoder.data_exporter import disassemble_bytecode
+from converter.mcr_transcoder.mcr_reader import (
+    catalog_mcr_cards,
+    decompress_rmlz,
+    lzss_decode,
+    parse_mcr_directory,
+    parse_mcr_header,
+    reconstruct_save_chain,
+    select_game_pair,
+    xor_checksum,
+)
+from converter.rom_extractor.audio_extractor import (
+    decode_spu_adpcm_with_loop,
+    parse_seq,
+    parse_vab_header,
+)
+from converter.rom_extractor.comdata_extractor import parse_tim
+from converter.rom_extractor.iso_reader import (
+    DiscImageReader,
+    UnsupportedRomError,
+    validate_rom_disc,
+)
+
+
+def _compress_rmlz_literal(raw: bytes) -> bytes:
+    """Emit a valid literal-only RMLZ stream terminated by `(0, 0)`."""
+    padded = raw + (b"\x00" if len(raw) % 2 else b"")
+    n_words = len(padded) // 2
+    return struct.pack("<HH", n_words, 0) + padded + struct.pack("<HH", 0, 0)
+
+
+def _make_rm_save_payload(
+    title_sjis: bytes,
+    magic: int,
+    producer: bytes,
+    game_title: bytes,
+    sig16: bytes,
+    dec_body: bytes,
+) -> bytes:
+    comp = _compress_rmlz_literal(dec_body)
+    buf = bytearray(max(MCR_BLOCK_SIZE, ((0x200 + len(comp) + MCR_BLOCK_SIZE - 1) // MCR_BLOCK_SIZE) * MCR_BLOCK_SIZE))
+    buf[0:2] = b"SC"
+    buf[2] = 0x11
+    buf[3] = 1
+    buf[4 : 4 + len(title_sjis[:64])] = title_sjis[:64]
+    meta20 = b"\x01\x00\x00\x00" + sig16.ljust(16, b"\x00")[:16]
+    struct.pack_into("<III20s16s20s", buf, 0x180, magic, len(comp), len(dec_body), meta20, producer.ljust(16, b" ")[:16], game_title.ljust(20, b" ")[:20])
+    buf[0x200 : 0x200 + len(comp)] = comp
+    return bytes(buf)
+
+
+def _build_synthetic_mcr(entries: List[Tuple[int, int, str, bytes]]) -> bytes:
+    """Build a valid 131,072-byte `.mcr` image from `(start_blk, state, filename, payload)` tuples."""
+    card = bytearray(MCR_TOTAL_SIZE)
+    card[0:2] = b"MC"
+    card[127] = xor_checksum(bytes(card[:128]))
+
+    for start_blk, state, filename, payload in entries:
+        n_blocks = max(1, (len(payload) + MCR_BLOCK_SIZE - 1) // MCR_BLOCK_SIZE)
+        for bi in range(n_blocks):
+            blk = start_blk + bi
+            if bi == 0:
+                bstate = state
+            elif bi == n_blocks - 1:
+                bstate = (state & 0xF0) + 3
+            else:
+                bstate = (state & 0xF0) + 2
+            nxt = 0xFFFF if bi == n_blocks - 1 else (start_blk + bi + 1 - 1)
+            fn_bytes = filename.encode("ascii")[:21].ljust(21, b"\x00") if bi == 0 else b"\x00" * 21
+            frame = bytearray(MCR_FRAME_SIZE)
+            struct.pack_into("<IIH21s", frame, 0, bstate, n_blocks * MCR_BLOCK_SIZE if bi == 0 else 0, nxt, fn_bytes)
+            frame[127] = xor_checksum(bytes(frame))
+            card[blk * MCR_FRAME_SIZE : (blk + 1) * MCR_FRAME_SIZE] = frame
+            chunk = payload[bi * MCR_BLOCK_SIZE : (bi + 1) * MCR_BLOCK_SIZE].ljust(MCR_BLOCK_SIZE, b"\x00")
+            card[blk * MCR_BLOCK_SIZE : (blk + 1) * MCR_BLOCK_SIZE] = chunk
+
+    return bytes(card)
+
+
+def _build_synthetic_iso(files: List[Tuple[str, bytes]]) -> bytes:
+    """Build a minimal cooked 2048-byte ISO-9660 disc image containing `/SYSTEM.CNF` and optional `/RPG3/*`."""
+    sector_sz = 2048
+    # LBA 16: PVD, LBA 17: root dir, LBA 18: /RPG3 dir, LBA 19+: file payloads
+    root_entries = [(b"\x00", 17, 2048, 2), (b"\x01", 17, 2048, 2)]
+    rpg3_entries = [(b"\x00", 18, 2048, 2), (b"\x01", 17, 2048, 2)]
+
+    next_lba = 19
+    payload_chunks: List[bytes] = []
+    for fpath, content in files:
+        n_sec = max(1, (len(content) + sector_sz - 1) // sector_sz)
+        padded = content.ljust(n_sec * sector_sz, b"\x00")
+        payload_chunks.append(padded)
+        upper = fpath.lstrip("/").upper()
+        if "/" in upper:
+            _, name = upper.split("/", 1)
+            rpg3_entries.append(((name + ";1").encode("ascii"), next_lba, len(content), 0))
+        else:
+            root_entries.append(((upper + ";1").encode("ascii"), next_lba, len(content), 0))
+        next_lba += n_sec
+
+    if len(rpg3_entries) > 2:
+        root_entries.append((b"RPG3", 18, 2048, 2))
+
+    def pack_dir(recs: List[Tuple[bytes, int, int, int]]) -> bytes:
+        sec = bytearray(sector_sz)
+        off = 0
+        for name_b, lba, sz, flg in recs:
+            rec_len = 33 + len(name_b) + ((33 + len(name_b)) % 2)
+            sec[off] = rec_len
+            struct.pack_into("<II", sec, off + 2, lba, sz)
+            sec[off + 25] = flg
+            sec[off + 32] = len(name_b)
+            sec[off + 33 : off + 33 + len(name_b)] = name_b
+            off += rec_len
+        return bytes(sec)
+
+    pvd = bytearray(sector_sz)
+    pvd[0:7] = b"\x01CD001\x01"
+    pvd[40:72] = b"SYNTH_TEST".ljust(32, b" ")
+    pvd[156] = 34
+    struct.pack_into("<II", pvd, 158, 17, 2048)
+
+    img = bytearray(16 * sector_sz)
+    img.extend(pvd)
+    img.extend(pack_dir(root_entries))
+    img.extend(pack_dir(rpg3_entries))
+    for ch in payload_chunks:
+        img.extend(ch)
+    return bytes(img)
+
+
+class TestBinaryParsers(unittest.TestCase):
+    def test_decompress_rmlz_literal_rle_and_odd_usize(self) -> None:
+        # Literal 4 bytes "ABCD", then overlapping RLE copy of 4 bytes from dist=4, truncated to odd usize=7
+        stream = (
+            struct.pack("<HH", 2, 0)
+            + b"ABCD"
+            + struct.pack("<HH", 3, 1)  # ln=(3-1)*2=4, dist=1*4=4
+            + struct.pack("<HH", 0, 0)
+        )
+        buf = b"\x00" * 0x200 + stream
+        dec, consumed = decompress_rmlz(buf, start=0x200, usize=7)
+        self.assertEqual(dec, b"ABCDABC")
+        self.assertEqual(consumed, len(stream) - 4)  # stops once len(out) >= 7 before terminator
+
+    def test_lzss_decode_literal_and_ring_match(self) -> None:
+        # Flags 0x03 = bits 0,1 literal ('X', 'Y' placed at ring 0xFEE, 0xFEF),
+        # bit 2 = backreference at offset 0xFEE, length = (0 + 3) = 3 ("XYX")
+        # Wait: at r=0xFEE -> X, r=0xFEF -> Y, match copies k=0..2 from 0xFEE..0xFF0:
+        # k=0 -> X (written to 0xFF0), k=1 -> Y (0xFF1), k=2 -> X (0xFF2)
+        b1 = 0xEE
+        b2 = 0xF0  # (0xF << 4) | 0 -> off=0xFEE, ln=3
+        src = bytes([0x03, ord("X"), ord("Y"), b1, b2])
+        self.assertEqual(lzss_decode(src, 0, len(src)), b"XYXYX")
+
+    def test_spu_adpcm_decode_and_loop(self) -> None:
+        # 2 blocks of 16 bytes: block 0 has loop_start flag (0x04), block 1 has loop_end+repeat (0x03)
+        blk0 = bytes([0x0C, 0x04]) + bytes([0x11] * 14)
+        blk1 = bytes([0x0C, 0x03]) + bytes([0x00] * 14)
+        res = decode_spu_adpcm_with_loop(blk0 + blk1)
+        self.assertTrue(res["has_loop"])
+        self.assertEqual(res["loop_start"], 0)
+        self.assertEqual(res["loop_end"], 56)
+        self.assertEqual(len(res["samples"]), 56)
+
+    def test_parse_tim_4bpp_and_8bpp(self) -> None:
+        clut = struct.pack("<IHHHH", 12 + 32, 0, 480, 16, 1) + (b"\x1f\x00" * 16)
+        pix4 = struct.pack("<IHHHH", 12 + 8, 640, 0, 2, 2) + (b"\x10" * 8)
+        tim4 = struct.pack("<II", 0x10, 0x08) + clut + pix4
+        parsed4 = parse_tim(tim4)
+        self.assertEqual(parsed4["bpp"], 0)
+        self.assertIsNotNone(parsed4["clut"])
+        self.assertEqual(parsed4["pix"]["pw"], 2)
+
+        pix8 = struct.pack("<IHHHH", 12 + 16, 640, 0, 2, 4) + bytes(range(16))
+        tim8 = struct.pack("<II", 0x10, 0x01) + pix8
+        parsed8 = parse_tim(tim8)
+        self.assertEqual(parsed8["bpp"], 1)
+        self.assertIsNone(parsed8["clut"])
+
+        with self.assertRaises(ValueError):
+            parse_tim(b"\x00\x00\x00\x00\x00\x00\x00\x00")
+
+    def test_parse_vab_and_seq(self) -> None:
+        vh = bytearray(32 + 128 * 16 + 512 + 512)
+        struct.pack_into("<4sIIIHHHHBBBBI", vh, 0, b"pBAV", 5, 0, 1024, 0, 1, 1, 1, 127, 64, 0, 0, 0)
+        vh[32 : 32 + 5] = bytes([1, 127, 1, 0, 64])  # prog 0
+        toff = 2080
+        vh[toff + 2 : toff + 8] = bytes([127, 64, 60, 0, 0, 127])
+        struct.pack_into("<H", vh, toff + 22, 1)
+        struct.pack_into("<H", vh, 2080 + 512 + 2, 4)  # vag[1] size = 32 bytes
+        vab = parse_vab_header(bytes(vh))
+        self.assertEqual(vab["programs_count"], 1)
+        self.assertEqual(vab["vag_sizes"], [32])
+
+        # pQES SEQ: header 15 bytes + note on (delta=0, 0x90 0x3C 0x64) + delta=240 note off + FF 2F
+        seq = (
+            struct.pack(">4sIH3sBB", b"pQES", 1, 480, b"\x07\xa1\x20", 4, 2)
+            + bytes([0x00, 0x90, 60, 100, 0x81, 0x70, 0x80, 60, 0, 0x00, 0xFF, 0x2F, 0x00])
+        )
+        midi, info = parse_seq(seq)
+        self.assertTrue(midi.startswith(b"MThd"))
+        self.assertIn(b"MTrk", midi)
+        self.assertEqual(info["ppqn"], 480)
+        self.assertEqual(len(info["voices"]), 1)
+
+    def test_mcr_directory_deleted_chain_and_game_pairing(self) -> None:
+        sig_a = bytes(range(1, 17))
+        sig_b = bytes(range(17, 33))
+        dummy_sys = bytearray(0x1600)
+        dummy_sys[6:15] = b"TestGameA"
+        dummy_sce = bytearray(0x0840)
+
+        sys_a = _make_rm_save_payload("ＧａｍｅＡ".encode("shift_jis"), 0x11111111, b"MakerA", b"Game Alpha", sig_a, bytes(dummy_sys))
+        sce_a = _make_rm_save_payload("ＳｃｅＡ".encode("shift_jis"), 0x22222222, b"MakerA", b"Game Alpha", sig_a, bytes(dummy_sce))
+        sys_b = _make_rm_save_payload("ＧａｍｅＢ".encode("shift_jis"), 0x33333333, b"MakerB", b"Game Beta", sig_b, bytes(dummy_sys))
+        sce_b = _make_rm_save_payload("ＳｃｅＢ".encode("shift_jis"), 0x44444444, b"MakerB", b"Game Beta", sig_b, bytes(dummy_sce))
+        deleted_sys = _make_rm_save_payload("Ｄｅｌ".encode("shift_jis"), 0x55555555, b"Old", b"Deleted", b"\x00" * 16, bytes(dummy_sys))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            c1 = tdir / "card1.mcr"
+            c2 = tdir / "card2.mcr"
+            c1.write_bytes(_build_synthetic_mcr([
+                (1, 0x51, "BASLUS-00640RMSYSA", sys_a),
+                (3, 0x51, "BASLUS-00640RMSYSB", sys_b),
+                (5, 0xA1, "BASLUS-00640RMSYSC", deleted_sys),
+            ]))
+            c2.write_bytes(_build_synthetic_mcr([
+                (1, 0x51, "BASLUS-00640RMSCEA", sce_a),
+                (3, 0x51, "BASLUS-00640RMSCEB", sce_b),
+            ]))
+
+            hdr = parse_mcr_header(c1.read_bytes())
+            self.assertTrue(hdr["valid_mc"])
+            self.assertTrue(hdr["checksum_ok"])
+            slots = parse_mcr_directory(c1.read_bytes())
+            chain, _ = reconstruct_save_chain(c1.read_bytes(), slots, 5)
+            self.assertGreaterEqual(len(chain), 1)
+
+            cat = catalog_mcr_cards([c1, c2])
+            self.assertEqual(len(cat["pairs"]), 2)
+            with self.assertRaises(ValueError):
+                select_game_pair(cat["pairs"])
+
+            picked_b = select_game_pair(cat["pairs"], slot="B")
+            self.assertEqual(picked_b.game_title, "Game Beta")
+            picked_a = select_game_pair(cat["pairs"], game_name="alpha")
+            self.assertEqual(picked_a.slot_letter, "A")
+
+    def test_rmsys_and_rmsce_layout_parsers(self) -> None:
+        # Build a synthetic RMSYS with 1 hero, 1 monster, 1 custom char slot, 1 custom monster slot,
+        # 1 template map (rec=5, sub_mode=1, sub_id=2) + 1 custom map (rec=9)
+        mag_sz = 40
+        itm_sz = 24
+        her_sz = 0x7C + 260 * 2
+        cls_sz = 52
+        mon_sz = 52 * 2
+        map0 = bytearray(19)
+        map0[0:5] = b"World"
+        map0[12] = 2
+        map0[16] = 5
+        map0[17] = 1
+        map0[18] = 2
+        map1 = bytearray(32 + 24 * 20 * 2)
+        map1[0:4] = b"Town"
+        map1[12] = 0
+        map1[16] = 9
+        map1[17:23] = struct.pack("<BBBBH", 0, 0, 24, 20, 0)
+        map1[23:29] = struct.pack("<BBBBH", 0, 0, 24, 20, 0)
+
+        sys_buf = bytearray(0x15B4 + mag_sz + itm_sz + her_sz + cls_sz + mon_sz + 0x113 + len(map0) + len(map1) + 58)
+        sys_buf[0x0006:0x0013] = b"Generic Quest"
+        sys_buf[0x0028:0x0034] = "ＨｅｒｏＡ".encode("shift_jis")[:12]
+        sys_buf[0x0094:0x00A0] = "Ｂｏｓｓ１".encode("shift_jis")[:12]
+        sys_buf[0x0157:0x0163] = "Ｔｉｔｌｅ".encode("shift_jis")[:12]
+        struct.pack_into("<I", sys_buf, 0x0224, mag_sz)
+        sys_buf[0x0228] = 1
+        struct.pack_into("<I", sys_buf, 0x0318, itm_sz)
+        sys_buf[0x031C] = 1
+        struct.pack_into("<I", sys_buf, 0x0420, her_sz)
+        sys_buf[0x0424] = 2
+        struct.pack_into("<I", sys_buf, 0x043C, cls_sz)
+        sys_buf[0x0440] = 1
+        struct.pack_into("<I", sys_buf, 0x0458, mon_sz)
+        sys_buf[0x045C] = 2
+        struct.pack_into("<I", sys_buf, 0x0580, len(map0) + len(map1))
+        struct.pack_into("<H", sys_buf, 0x0584, 2)
+
+        sys_start = 0x15B4 + mag_sz + itm_sz + her_sz + cls_sz + mon_sz + 0x113
+        sys_buf[sys_start : sys_start + len(map0)] = map0
+        sys_buf[sys_start + len(map0) : sys_start + len(map0) + len(map1)] = map1
+
+        layout = parse_rmsys_layout(bytes(sys_buf))
+        self.assertEqual(layout.game_title, "Generic Quest")
+        self.assertEqual(layout.custom_char_slots, ((0x45, "HeroA"),))
+        self.assertEqual(layout.custom_monster_slots, ((0x64, "Boss1"),))
+        self.assertEqual(layout.custom_title_bg_name, "Title")
+        self.assertEqual(layout.used_tileset_rec_ids, (5, 9))
+        self.assertEqual(layout.used_sub_tileset_ids, (2,))
+        self.assertEqual(layout.encounter_zones_start, sys_start + len(map0) + len(map1))
+
+        sce_buf = bytearray(0x0830)
+        sce_buf[0x0014:0x0021] = b"Generic Quest"
+        struct.pack_into("<I", sce_buf, 0x002C, 4)
+        struct.pack_into("<H", sce_buf, 0x0032, 1)
+        struct.pack_into("<H", sce_buf, 0x07F8, 2)
+        sce_buf[0x07FB:0x07FE] = bytes([5, 6, 1])
+        sce_hdr = parse_rmsce_header(bytes(sce_buf))
+        self.assertEqual(sce_hdr["start_map_id"], 2)
+        self.assertEqual((sce_hdr["start_x"], sce_hdr["start_y"], sce_hdr["start_facing"]), (5, 6, 1))
+        self.assertEqual(sce_hdr["num_sce_blocks"], 1)
+
+    def test_disassemble_bytecode_and_unhandled_opcode(self) -> None:
+        len_tbl = [1] * RPG3_BYTECODE_LEN_COUNT
+        len_tbl[0x02] = 2
+        len_tbl[0x33] = 1
+        len_tbl[0x39] = 1
+        len_tbl[0x3A] = 1
+
+        code = (
+            bytes([0x10, 0, 1])
+            + b"Hello\x00"
+            + bytes([0x33, 0x02, 5, 0x3A, 0x02, 10, 0x39, 0x5E])
+        )
+        unhandled = []
+        cmds, dlgs = disassemble_bytecode(code, len_tbl, {}, {}, {}, {}, {}, {}, unhandled)
+        self.assertEqual(dlgs, ["Hello"])
+        self.assertEqual(cmds[1]["op"], "CHOICE_YES_NO")
+        self.assertEqual(cmds[1]["branch_indices"], [2, 3])
+        self.assertTrue(cmds[-1]["unhandled"])
+        self.assertEqual(len(unhandled), 1)
+        self.assertEqual(unhandled[0]["opcode"], 0x5E)
+
+    def test_rom_rejects_7z_and_unsupported_serial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            fake_7z = tdir / "disc.7z"
+            fake_7z.write_bytes(b"7z\xbc\xaf\x27\x1c")
+            with self.assertRaises(ValueError):
+                DiscImageReader(fake_7z)
+
+            iso_bad = tdir / "pal.iso"
+            iso_bad.write_bytes(
+                _build_synthetic_iso([
+                    ("/SYSTEM.CNF", b"BOOT = cdrom:\\SLES_000.01;1\r\n"),
+                    ("/RPG3/RPG3.EXE", b"PS-X EXE" + b"\x00" * 0x800),
+                    ("/RPG3/COMDATA.BIN", b"\x00" * 16),
+                    ("/RPG3/SOUND0.BIN", b"\x00" * 16),
+                ])
+            )
+            with DiscImageReader(iso_bad) as reader:
+                with self.assertRaises(UnsupportedRomError):
+                    validate_rom_disc(reader)
+
+
+if __name__ == "__main__":
+    unittest.main()

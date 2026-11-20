@@ -5,27 +5,30 @@ from __future__ import annotations
 import collections
 import json
 import struct
-import unicodedata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from converter.binary_structs import (
+    OFFICIAL_TERMINOLOGY_DEFAULTS,
+    OFFICIAL_TERMINOLOGY_KEYS,
     PSX_EXE_HEADER,
     RMSCE_OFFSETS,
     RMSYS_OFFSETS,
-    RM_SAVE_COMP_HEADER,
     RPG3_BYTECODE_JUMP_TABLE_RAM,
     RPG3_BYTECODE_LEN_COUNT,
     RPG3_BYTECODE_LEN_TABLE_RAM,
     RPG3_GLOBAL_L2_PASS_COUNT,
     RPG3_GLOBAL_L2_PASS_RAM,
+    RmSysLayout,
+    clean_ascii,
+    parse_rmsce_header,
+    parse_rmsys_layout,
     write_text_if_changed,
 )
 from converter.mcr_transcoder.mcr_reader import (
-    clean_ascii,
-    decompress_rmlz,
-    load_mcr_file,
-    reconstruct_save_chain,
+    catalog_mcr_cards,
+    decompress_save_slot,
+    select_game_pair,
 )
 from converter.rom_extractor.comdata_extractor import get_comdata_entry
 from converter.rom_extractor.exe_tables import KNOWN_EVENT_OPCODES, STUBBED_ROM_OPCODES
@@ -36,35 +39,38 @@ CHANGE_STAT_FIELDS = {
     0x1F: "sta",
     0x20: "int",
     0x21: "agi",
-    0x22: "mojo",
+    0x22: "luck",
     0x23: "mdef",
 }
 
+ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = (
+    (
+        "BattleSystem.gd",
+        "Turn order, player/enemy damage, item/magic power floors, and 1 HP survival floor",
+        "Placeholder combat loop until BTL.EXE MIPS battle handlers are disassembled.",
+    ),
+    (
+        "Main.gd",
+        "Random encounter step trigger (step_count % interval using zone.rate)",
+        "Approximation of RPG3/FIELD.EXE encounter counter until MIPS RNG/step formula is disassembled.",
+    ),
+    (
+        "exe_tables.py::formulas_and_timings",
+        "wait_frame_sec (0.1), hero_step_sec (0.145), npc_step_sec (0.160), default_fade_sec (0.25)",
+        "Empirical timings; not yet extracted directly from RPG3.EXE / FIELD.EXE MIPS instructions.",
+    ),
+)
 
-def find_primary_saves(mcr_paths: Iterable[Path]) -> Tuple[bytes, bytes]:
-    """Locate active RMSYS* and RMSCE* decompressed payloads across .mcr cards."""
-    sys_dec: Optional[bytes] = None
-    sce_dec: Optional[bytes] = None
 
-    for mcr_path in sorted(mcr_paths):
-        card = load_mcr_file(mcr_path)
-        raw: bytes = card["raw"]  # type: ignore[assignment]
-        slots = card["slots"]
-        for s in slots:  # type: ignore[attr-defined]
-            if s.state != 0x51:
-                continue
-            if "RMSYS" in s.filename and sys_dec is None:
-                _, payload = reconstruct_save_chain(raw, slots, s.block)  # type: ignore[arg-type]
-                comp = RM_SAVE_COMP_HEADER.parse(payload, 0x180)
-                sys_dec, _ = decompress_rmlz(payload, 0x200, comp["usize"])
-            elif "RMSCE" in s.filename and sce_dec is None:
-                _, payload = reconstruct_save_chain(raw, slots, s.block)  # type: ignore[arg-type]
-                comp = RM_SAVE_COMP_HEADER.parse(payload, 0x180)
-                sce_dec, _ = decompress_rmlz(payload, 0x200, comp["usize"])
-
-    if sys_dec is None or sce_dec is None:
-        raise FileNotFoundError("Could not find both active RMSYS* and RMSCE* saves in input .mcr files.")
-    return sys_dec, sce_dec
+def find_primary_saves(
+    mcr_paths: Iterable[Path],
+    game_name: Optional[str] = None,
+    slot: Optional[str] = None,
+) -> Tuple[bytes, bytes]:
+    """Locate and pair active `RMSYS*` and `RMSCE*` decompressed payloads across `.mcr` cards."""
+    catalog = catalog_mcr_cards(mcr_paths)
+    pair = select_game_pair(catalog["pairs"], game_name=game_name, slot=slot)
+    return decompress_save_slot(pair.sys_info), decompress_save_slot(pair.sce_info)
 
 
 def decode_page_conditions(cond_bytes: bytes, items_by_id: Dict[int, Any], heroes_by_id: Dict[int, Any]) -> List[Dict[str, Any]]:
@@ -79,9 +85,9 @@ def decode_page_conditions(cond_bytes: bytes, items_by_id: Dict[int, Any], heroe
                 break
             amount = (cond_bytes[i + 1] << 8) | cond_bytes[i + 2]
             if kind_nibble == 0x60:
-                conds.append({"type": "gold_gte", "amount": amount, "desc": f"Change >= {amount}"})
+                conds.append({"type": "gold_gte", "amount": amount, "desc": f"Gold >= {amount}"})
             else:
-                conds.append({"type": "gold_lt", "amount": amount, "desc": f"Change < {amount}"})
+                conds.append({"type": "gold_lt", "amount": amount, "desc": f"Gold < {amount}"})
             i += 3
             continue
 
@@ -350,7 +356,7 @@ def disassemble_bytecode(
                 "opcode": op, "hero_id": hid,
                 "hero_name": heroes_by_id.get(hid, {}).get("name", f"Hero#{hid}"),
                 "magic_id": mid,
-                "magic_name": magics_by_id.get(mid, {}).get("name", f"Juke#{mid}"),
+                "magic_name": magics_by_id.get(mid, {}).get("name", f"Magic#{mid}"),
             })
         elif op in (0x2D, 0x2E) and len(args) >= 8:
             shop_ids = [x for x in args[:8] if x > 0]
@@ -582,10 +588,11 @@ def write_unhandled_opcodes_audit(
             status = "**TODO: Disassemble MIPS Handler**"
         lines.append(f"| `0x{op:02X}` | `{len_str}` | {jmp_str} | `{label}` | `{hits}` | {status} |")
 
+    sec_num = 3
     if stubbed_in_rom:
         lines.extend([
             "",
-            "## 3. Stubbed ROM-Only Opcodes (MIPS Disassembly & Safe Fallback Reference)",
+            f"## {sec_num}. Stubbed ROM-Only Opcodes (MIPS Disassembly & Safe Fallback Reference)",
             "",
             "| Opcode | Mnemonic | Byte Len | MIPS Handler | Args Schema | MIPS Disassembly & Safe Fallback Notes |",
             "| :---: | :--- | :---: | :---: | :--- | :--- |",
@@ -597,15 +604,27 @@ def write_unhandled_opcodes_audit(
                 f"| `0x{op:02X}` | `{stub['op']}` | `{stub['byte_length']} B` | `{stub['mips_handler']}` "
                 f"| `{args_str}` | {stub['notes']} |"
             )
+        sec_num += 1
 
     if unhandled_hits:
-        lines.extend(["", "## 4. Unhandled / Stubbed Scenario Instances", ""])
+        lines.extend(["", f"## {sec_num}. Unhandled / Stubbed Scenario Instances", ""])
         for hit in unhandled_hits[:100]:
             kind = f"STUBBED `{hit['op']}`" if hit.get("stubbed") else "UNHANDLED"
             lines.append(
                 f"- `Map {hit['map_id']:02d} Event #{hit['event_id']} Page {hit['page_index']}` ({kind}): "
                 f"`0x{hit['opcode']:02X}` @ `+{hit['offset']}` args=`{hit['args']}`"
             )
+        sec_num += 1
+
+    lines.extend([
+        "",
+        f"## {sec_num}. Known Engine Approximations",
+        "",
+        "| Component | Approximated Behavior | Status / Next Step |",
+        "| :--- | :--- | :--- |",
+    ])
+    for comp, behavior, note in ENGINE_APPROXIMATIONS:
+        lines.append(f"| `{comp}` | {behavior} | {note} |")
 
     lines.append("")
     audit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -619,12 +638,16 @@ def export_game_data(
     sce_data: bytes,
     out_dir: Path,
     audit_path: Optional[Path] = None,
+    layout: Optional[RmSysLayout] = None,
 ) -> Dict[str, Any]:
     assets_dir = out_dir / "assets"
     data_dir = out_dir / "data"
     maps_data_dir = data_dir / "maps"
     data_dir.mkdir(parents=True, exist_ok=True)
     maps_data_dir.mkdir(parents=True, exist_ok=True)
+
+    resolved_layout = layout or parse_rmsys_layout(sys_data)
+    sce_hdr = parse_rmsce_header(sce_data)
 
     ts_manifest = json.loads((assets_dir / "tilesets" / "manifest.json").read_text(encoding="utf-8"))
     spr_manifest = json.loads((assets_dir / "sprites" / "manifest.json").read_text(encoding="utf-8"))
@@ -639,10 +662,10 @@ def export_game_data(
         off_g = (RPG3_GLOBAL_L2_PASS_RAM - t_addr) + 0x800
         global_l2_pass = list(exe_data[off_g : off_g + RPG3_GLOBAL_L2_PASS_COUNT])
 
-    def compute_passability(g_l1, g_l2, g_l2_meta, p_meta):
-        out = []
+    def compute_passability(g_l1: List[List[int]], g_l2: List[List[int]], g_l2_meta: List[List[int]], p_meta: List[int]) -> List[List[int]]:
+        out: List[List[int]] = []
         for yy in range(len(g_l1)):
-            prow = []
+            prow: List[int] = []
             for xx in range(len(g_l1[yy])):
                 t1 = g_l1[yy][xx]
                 p1 = p_meta[t1] if 0 <= t1 < len(p_meta) else 0
@@ -659,10 +682,10 @@ def export_game_data(
             out.append(prow)
         return out
 
-    def compute_overhead(g_l2, g_l2_meta, p_meta):
-        out = []
+    def compute_overhead(g_l2: List[List[int]], g_l2_meta: List[List[int]], p_meta: List[int]) -> List[List[int]]:
+        out: List[List[int]] = []
         for yy in range(len(g_l2)):
-            orow = []
+            orow: List[int] = []
             for xx in range(len(g_l2[yy])):
                 v2 = g_l2[yy][xx]
                 if v2 < 0:
@@ -677,49 +700,18 @@ def export_game_data(
             out.append(orow)
         return out
 
-    term_keys = [
-        "level", "equip", "moves", "s_atk", "stuff", "str", "def", "sta",
-        "int", "agi", "mojo", "hp", "mp", "attack", "juke", "elem_1",
-        "elem_2", "elem_3", "none", "m_def", "currency", "whimsy",
-    ]
-    terminology = {
-        key: clean_ascii(sys_data[0x1530 + idx * 6 : 0x1530 + (idx + 1) * 6])
-        for idx, key in enumerate(term_keys)
-    }
-
-    mag_sz = struct.unpack_from("<I", sys_data, 0x0224)[0]
-    mag_slots = sys_data[0x0228]
-    itm_sz = struct.unpack_from("<I", sys_data, 0x0318)[0]
-    itm_slots = sys_data[0x031C]
-    her_sz = struct.unpack_from("<I", sys_data, 0x0420)[0]
-    her_slots = sys_data[0x0424]
-    cls_sz = struct.unpack_from("<I", sys_data, 0x043C)[0]
-    cls_slots = sys_data[0x0440]
-    mon_sz = struct.unpack_from("<I", sys_data, 0x0458)[0]
-    mon_slots_cnt = sys_data[0x045C]
-    num_sys_blocks = struct.unpack_from("<H", sys_data, 0x0584)[0]
-
-    mag_off = 0x15B4
-    itm_off = mag_off + mag_sz
-    her_off = itm_off + itm_sz
-    her_rec_off = her_off + 0x7C
-    cls_off = her_off + her_sz
-    mon_off = cls_off + cls_sz
-    world_off = mon_off + mon_sz
-    sys_start = world_off + 0x113
-
-    magic_remap = list(sys_data[RMSYS_OFFSETS["magic_remap"][0] : RMSYS_OFFSETS["magic_remap"][0] + mag_slots])
-    item_remap = list(sys_data[RMSYS_OFFSETS["item_remap"][0] : RMSYS_OFFSETS["item_remap"][0] + itm_slots])
-    hero_remap = list(sys_data[RMSYS_OFFSETS["hero_remap"][0] : RMSYS_OFFSETS["hero_remap"][0] + her_slots])
-    class_remap = list(sys_data[RMSYS_OFFSETS["class_remap"][0] : RMSYS_OFFSETS["class_remap"][0] + cls_slots])
-    monster_remap = list(sys_data[RMSYS_OFFSETS["monster_remap"][0] : RMSYS_OFFSETS["monster_remap"][0] + mon_slots_cnt])
+    term_base = RMSYS_OFFSETS["terminology"][0]
+    terminology: Dict[str, str] = {}
+    for idx, key in enumerate(OFFICIAL_TERMINOLOGY_KEYS):
+        raw_val = clean_ascii(sys_data[term_base + idx * 6 : term_base + (idx + 1) * 6])
+        terminology[key] = raw_val or OFFICIAL_TERMINOLOGY_DEFAULTS[key]
 
     classes: List[Dict[str, Any]] = []
     classes_by_id: Dict[int, Dict[str, Any]] = {}
     satk_magic_ids = set()
-    for log_id in range(1, cls_slots):
-        phys_id = class_remap[log_id]
-        off = cls_off + phys_id * 52
+    for log_id in range(1, resolved_layout.cls_slots):
+        phys_id = resolved_layout.class_remap[log_id]
+        off = resolved_layout.cls_off + phys_id * 52
         rec = sys_data[off : off + 52]
         if rec[0] == 0xDB:
             continue
@@ -740,9 +732,9 @@ def export_game_data(
 
     magics: List[Dict[str, Any]] = []
     magics_by_id: Dict[int, Dict[str, Any]] = {}
-    for log_id in range(1, mag_slots):
-        phys_id = magic_remap[log_id]
-        off = mag_off + phys_id * 40
+    for log_id in range(1, resolved_layout.mag_slots):
+        phys_id = resolved_layout.magic_remap[log_id]
+        off = resolved_layout.mag_off + phys_id * 40
         rec = sys_data[off : off + 40]
         if rec[0] == 0xDB:
             continue
@@ -768,9 +760,9 @@ def export_game_data(
     items: List[Dict[str, Any]] = []
     items_by_id: Dict[int, Dict[str, Any]] = {}
     slot_lo_map = {1: "rhand", 2: "body", 3: "lhand", 4: "head", 5: "acc", 6: "tool", 10: "consumable", 11: "key_item"}
-    for log_id in range(1, itm_slots):
-        phys_id = item_remap[log_id]
-        off = itm_off + phys_id * 24
+    for log_id in range(1, resolved_layout.itm_slots):
+        phys_id = resolved_layout.item_remap[log_id]
+        off = resolved_layout.itm_off + phys_id * 24
         rec = sys_data[off : off + 24]
         if rec[0] == 0xDB:
             continue
@@ -791,9 +783,9 @@ def export_game_data(
 
     heroes: List[Dict[str, Any]] = []
     heroes_by_id: Dict[int, Dict[str, Any]] = {}
-    for log_id in range(1, her_slots):
-        phys_id = hero_remap[log_id]
-        off = her_rec_off + phys_id * 260
+    for log_id in range(1, resolved_layout.her_slots):
+        phys_id = resolved_layout.hero_remap[log_id]
+        off = resolved_layout.her_rec_off + phys_id * 260
         rec = sys_data[off : off + 260]
         if rec[0] == 0xDB:
             continue
@@ -809,7 +801,7 @@ def export_game_data(
             spr_file = spr_manifest.get("builtin_characters", {}).get(str(spr_id), {}).get("file", "char_builtin_01.png")
         learn_table = [
             {"magic_id": mid, "magic_name": magics_by_id[mid]["name"], "level": rec[20 + mid]}
-            for mid in range(1, min(63, mag_slots))
+            for mid in range(1, min(63, resolved_layout.mag_slots))
             if rec[20 + mid] > 0 and mid in magics_by_id
         ]
         smods = classes_by_id.get(class_id, {}).get("stat_mods", [0] * 7)
@@ -840,7 +832,7 @@ def export_game_data(
             "base_stats": {
                 "str": calc_stats[0], "def": calc_stats[1], "sta": calc_stats[2], "hp": calc_stats[2],
                 "int": calc_stats[3], "mp": calc_stats[3], "agi": calc_stats[4],
-                "mojo": calc_stats[5], "mdef": calc_stats[6],
+                "luck": calc_stats[5], "mdef": calc_stats[6],
             },
         }
         heroes.append(h_obj)
@@ -849,9 +841,9 @@ def export_game_data(
     monsters: List[Dict[str, Any]] = []
     monsters_by_id: Dict[int, Dict[str, Any]] = {}
     mon_manifest_by_phys = {m.get("physical_index", m["id"] - 1): m for m in mon_manifest}
-    for log_id in range(1, mon_slots_cnt):
-        phys_id = monster_remap[log_id]
-        off = mon_off + phys_id * 52
+    for log_id in range(1, resolved_layout.mon_slots):
+        phys_id = resolved_layout.monster_remap[log_id]
+        off = resolved_layout.mon_off + phys_id * 52
         rec = sys_data[off : off + 52]
         if rec[0] == 0xDB:
             continue
@@ -882,18 +874,21 @@ def export_game_data(
         monsters_by_id[log_id] = m_obj
 
     sys_blocks: Dict[int, Dict[str, Any]] = {}
-    pos = sys_start
-    for idx in range(num_sys_blocks):
-        name = clean_ascii(sys_data[pos : pos + 12])
-        mode = sys_data[pos + 12]
+    for span in resolved_layout.sys_map_spans:
+        idx = span["sys_index"]
+        pos = span["offset"]
+        name = span["name"]
+        mode = span["mode"]
+        rec_id = span["tileset_rec_id"]
+        sub_mode = span["sub_mode"]
+        sub_id = span["sub_id"]
+        tinfo = ts_manifest["primary_tilesets"][str(rec_id)]
+        c1, c2, pass_meta = tinfo["c1"], tinfo["c2"], tinfo["pass_meta"]
         if mode == 2:
-            rec = sys_data[pos : pos + 19]
-            bgm_id, rec_id, sub_mode, sub_id = rec[15], rec[16], rec[17], rec[18]
-            tinfo = ts_manifest["primary_tilesets"][str(rec_id)]
+            bgm_id = sys_data[pos + 15]
             w, h = tinfo["default_width"], tinfo["default_height"]
             l1_raw = get_comdata_entry(exe_data, com_data, tinfo["l1_comdata"])
             l2_raw = get_comdata_entry(exe_data, com_data, tinfo["l2_comdata"]) if tinfo["l2_comdata"] is not None else b""
-            c1, c2, pass_meta = tinfo["c1"], tinfo["c2"], tinfo["pass_meta"]
             grid_l1 = [[0] * w for _ in range(h)]
             grid_l2 = [[-1] * w for _ in range(h)]
             grid_l2_meta = [[-1] * w for _ in range(h)]
@@ -914,15 +909,12 @@ def export_game_data(
                 "layer2_above": compute_overhead(grid_l2, grid_l2_meta, pass_meta),
                 "passable": compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta),
             }
-            pos += 19
         else:
             rec = sys_data[pos : pos + 32]
-            bgm_id, rec_id = rec[15], rec[16]
-            tinfo = ts_manifest["primary_tilesets"][str(rec_id)]
-            c1, c2, pass_meta = tinfo["c1"], tinfo["c2"], tinfo["pass_meta"]
+            bgm_id = rec[15]
             x0, y0, w1, h1, s1 = struct.unpack_from("<BBBBH", sys_data, pos + 17)
             u0, v0, w2, h2, s2 = struct.unpack_from("<BBBBH", sys_data, pos + 23)
-            sub_mode, sub_id, flags = rec[29], rec[30], rec[31]
+            flags = rec[31]
             l1_len = s1 * 3 if (flags & 1) else w1 * h1
             l2_len = s2 * 3 if (flags & 2) else w2 * h2
             l1_raw = sys_data[pos + 32 : pos + 32 + l1_len]
@@ -967,15 +959,15 @@ def export_game_data(
                 "layer2_above": compute_overhead(grid_l2, grid_l2_meta, pass_meta),
                 "passable": compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta),
             }
-            pos += 32 + l1_len + l2_len
 
     encounter_zones: List[Dict[str, Any]] = []
-    for z_idx in range(max(0, num_sys_blocks - 1)):
-        off = pos + z_idx * 58
+    ez_start = resolved_layout.encounter_zones_start
+    for z_idx in range(max(0, resolved_layout.num_sys_blocks - 1)):
+        off = ez_start + z_idx * 58
         if off + 58 > len(sys_data):
             break
         rec = sys_data[off : off + 58]
-        mon_slots = [b for b in rec[4:20] if 1 <= b <= 45]
+        mon_slots = [b for b in rec[4:20] if 1 <= b < resolved_layout.mon_slots]
         seen: List[int] = []
         for m_id in mon_slots:
             if m_id not in seen:
@@ -983,15 +975,15 @@ def export_game_data(
         encounter_zones.append({
             "sys_index": z_idx + 1,
             "map_name": sys_blocks.get(z_idx + 1, {}).get("name", f"Zone#{z_idx + 1}"),
-            "rate": rec[0] if rec[0] > 0 else 12,
+            "rate": rec[0],
             "battle_bg_id": rec[1] if rec[1] <= 10 else 0,
-            "monster_ids": seen if seen else [1, 2, 3],
-            "monster_names": [monsters_by_id[m]["name"] for m in (seen if seen else [1, 2, 3]) if m in monsters_by_id],
+            "monster_ids": seen,
+            "monster_names": [monsters_by_id[m]["name"] for m in seen if m in monsters_by_id],
             "raw": list(rec),
         })
 
     map_to_sys = struct.unpack_from("<100H", sys_data, RMSYS_OFFSETS["map_to_sys"][0])
-    map_to_sce = struct.unpack_from("<100H", sce_data, RMSCE_OFFSETS["map_to_sce"][0])
+    map_to_sce = sce_hdr["map_to_sce"]
     map_names = {
         mid: sys_blocks[map_to_sys[mid]]["name"]
         for mid in range(100)
@@ -1057,11 +1049,12 @@ def export_game_data(
         }
 
     sce_blocks: Dict[int, Dict[str, Any]] = {}
-    pos = RMSCE_OFFSETS["sce_blocks_start"][0]
+    pos = sce_hdr["sce_blocks_start"]
+    max_sce_blocks = int(sce_hdr["num_sce_blocks"])
     b_idx = 0
-    while pos + 14 <= len(sce_data) and b_idx < 32:
+    while pos + 14 <= len(sce_data) and (max_sce_blocks == 0 or b_idx < max_sce_blocks):
         blen = struct.unpack_from("<H", sce_data, pos)[0]
-        if blen < 14:
+        if blen < 14 or pos + blen > len(sce_data):
             break
         hdr_meta = list(sce_data[pos + 2 : pos + 7])
         pt_size = struct.unpack_from("<I", sce_data, pos + 7)[0]
@@ -1081,6 +1074,8 @@ def export_game_data(
         full_events_list: List[Dict[str, Any]] = []
         while ep + 7 <= pos + blen:
             elen = struct.unpack_from("<H", sce_data, ep)[0]
+            if elen < 7:
+                break
             eid, ex, ey, npages, eflags = sce_data[ep + 2 : ep + 7]
             if elen == 7:
                 raw_events.append({
@@ -1172,7 +1167,7 @@ def export_game_data(
             "event_count": len(eblk["events"]), "json_file": json_fname,
         })
 
-    game_title = clean_ascii(sys_data[0x06:0x18]) or "RPG Maker Game"
+    game_title = resolved_layout.game_title
     title_text = clean_ascii(sys_data[0x0163:0x0175]) or game_title
     credit_vals = [clean_ascii(sys_data[0x01A5 + i * 18 : 0x01A5 + (i + 1) * 18]) for i in range(4)]
     title_raw = sys_data[0x1514:0x1524]
@@ -1181,7 +1176,7 @@ def export_game_data(
         "text_enabled": bool(title_raw[2] & 1), "font": (title_raw[2] >> 1) & 3,
         "place": (title_raw[2] >> 3) & 3, "effect": title_raw[3] & 0x0F,
         "color": (title_raw[3] >> 4) & 0x0F, "title_text": title_text,
-        "combined_title": f"NSK {title_text.replace('-', '').replace(' ', '')}" if "W A R R I O R" in title_text else title_text,
+        "combined_title": title_text,
     }
     cfg_raw = sys_data[0x1524:0x152C]
     config_data = {
@@ -1197,11 +1192,11 @@ def export_game_data(
         "monster_appearance_mode": bool(gp_raw & 16), "raw_flags": gp_raw,
     }
 
-    start_map_id = struct.unpack_from("<H", sce_data, 0x07F8)[0] or 1
-    init_party = [b for b in sce_data[0x0807:0x080B] if 1 <= b <= 7] or [1]
+    start_map_id = int(sce_hdr["start_map_id"])
+    init_party = [b for b in sce_hdr["init_party_raw"] if 1 <= b < resolved_layout.her_slots] or [1]
     system_json: Dict[str, Any] = {
         "game_title": game_title,
-        "combined_title": title_edit["combined_title"],
+        "combined_title": title_text,
         "edition": "Transcoded Edition",
         "engine": "PS1 RPG Maker (USA) [SLUS-00640]",
         "credits": {
@@ -1212,9 +1207,12 @@ def export_game_data(
         },
         "startup": {
             "map_id": start_map_id,
-            "map_name": map_names.get(start_map_id, "Map#1"),
-            "x": sce_data[0x07FB], "y": sce_data[0x07FC], "facing": sce_data[0x07FD] & 3,
-            "initial_party_hero_ids": init_party, "initial_gold": 0,
+            "map_name": map_names.get(start_map_id, f"Map#{start_map_id}"),
+            "x": int(sce_hdr["start_x"]),
+            "y": int(sce_hdr["start_y"]),
+            "facing": int(sce_hdr["start_facing"]),
+            "initial_party_hero_ids": init_party,
+            "initial_gold": 0,
         },
         "title_edit": title_edit,
         "config": config_data,

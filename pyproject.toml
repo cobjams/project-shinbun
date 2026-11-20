@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "project-shinbun"
+version = "0.2.0"
+description = "Deterministic PS1 RPG Maker (SLUS-00640) ROM + .mcr to Godot 4 transcoder and runtime framework"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "Pillow>=7.0",
+]
+
+[project.optional-dependencies]
+audio = [
+    "numpy>=1.20",
+]
+binary = [
+    "construct>=2.10",
+]
+dev = [
+    "pytest>=7.0",
+]
+
+[project.scripts]
+shinbun = "converter.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["converter*"]

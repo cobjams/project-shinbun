@@ -1,13 +1,13 @@
-"""Pure-Python CD-ROM (2352-byte Mode 2 / 2048-byte ISO) and 7z archive reader."""
+"""Pure-Python CD-ROM (2352-byte Mode 2 / 2048-byte ISO) reader and disc validator."""
 
 from __future__ import annotations
 
-import lzma
+import hashlib
+import re
 import struct
-import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, List, Optional, Tuple
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 
 from converter.binary_structs import (
     CD_DATA_SECTOR_SIZE,
@@ -20,6 +20,19 @@ from converter.binary_structs import (
 CD_SYNC_MAGIC = b"\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00"
 ISO_PVD_MAGIC = b"\x01CD001\x01"
 
+SUPPORTED_ROMS: Dict[str, Dict[str, str]] = {
+    "SLUS_006.40": {
+        "title": "RPG Maker (USA)",
+        "rpg3_exe_sha256": "c362a00cd5f51e9a9790188adf1e39e1fdec5621bb48de68402d7066db1d42b4",
+    }
+}
+
+REQUIRED_DISC_PATHS = ("/SYSTEM.CNF", "/RPG3/RPG3.EXE", "/RPG3/COMDATA.BIN", "/RPG3/SOUND0.BIN")
+
+
+class UnsupportedRomError(ValueError):
+    """Raised when the provided disc image is not a supported RPG Maker PS1 release."""
+
 
 @dataclass(frozen=True)
 class IsoEntry:
@@ -30,167 +43,46 @@ class IsoEntry:
     is_dir: bool
 
 
-def _read_7z_uint64(buf: bytes, pos: int) -> Tuple[int, int]:
-    first = buf[pos]
-    pos += 1
-    mask = 0x80
-    val = 0
-    for i in range(8):
-        if (first & mask) == 0:
-            val |= (first & (mask - 1)) << (8 * i)
-            return val, pos
-        val |= buf[pos] << (8 * i)
-        pos += 1
-        mask >>= 1
-    return val, pos
+def _parse_boot_serial(system_cnf: str) -> str:
+    m = re.search(r"BOOT\s*=\s*cdrom:\\*([A-Z0-9_.-]+)", system_cnf, flags=re.IGNORECASE)
+    if not m:
+        return ""
+    serial = m.group(1).split(";")[0].strip().upper()
+    return serial
 
 
-def extract_7z_lzma1(archive_path: Path, out_dir: Path) -> List[Path]:
-    """Extract a standard LZMA1 solid .7z archive using Python stdlib `lzma`."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    with archive_path.open("rb") as f:
-        sig, _, _, _, next_off, next_sz, next_crc = struct.unpack("<6sBBIQQI", f.read(32))
-        if sig != b"7z\xbc\xaf\x27\x1c":
-            raise ValueError(f"Not a valid 7z archive: {archive_path}")
-        f.seek(32 + next_off)
-        nh = f.read(next_sz)
-        if zlib.crc32(nh) != next_crc:
-            raise ValueError(f"7z NextHeader CRC mismatch in {archive_path}")
+def validate_rom_disc(reader: "DiscImageReader") -> Dict[str, Any]:
+    """Verify the disc image is a supported RPG Maker PS1 release before reading tables."""
+    _, entries = reader.walk_iso9660()
+    entries_by_path: Dict[str, IsoEntry] = {e.path.upper(): e for e in entries}
 
-        if nh[0] == 0x17:  # EncodedHeader
-            pos = 1
-            assert nh[pos] == 0x06
-            pos += 1
-            hdr_pack_pos, pos = _read_7z_uint64(nh, pos)
-            _, pos = _read_7z_uint64(nh, pos)
-            assert nh[pos] == 0x09
-            pos += 1
-            hdr_pack_sz, pos = _read_7z_uint64(nh, pos)
-            assert nh[pos] == 0x00 and nh[pos + 1] == 0x07 and nh[pos + 2] == 0x0B
-            pos += 3
-            _, pos = _read_7z_uint64(nh, pos)
-            pos += 1  # external
-            _, pos = _read_7z_uint64(nh, pos)
-            coder_flags = nh[pos]
-            pos += 1
-            codec_id_len = coder_flags & 0x0F
-            pos += codec_id_len
-            props_sz, pos = _read_7z_uint64(nh, pos)
-            hdr_props = nh[pos : pos + props_sz]
-            pos += props_sz
-            assert nh[pos] == 0x0C
-            pos += 1
-            hdr_unpack_sz, pos = _read_7z_uint64(nh, pos)
-            f.seek(32 + hdr_pack_pos)
-            comp_hdr = f.read(hdr_pack_sz)
-            filt = lzma._decode_filter_properties(lzma.FILTER_LZMA1, hdr_props)
-            hdr = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[filt]).decompress(
-                comp_hdr, max_length=hdr_unpack_sz
-            )
-        else:
-            hdr = nh
+    missing = [p for p in REQUIRED_DISC_PATHS if p not in entries_by_path]
+    if missing:
+        raise UnsupportedRomError(
+            f"Unsupported disc image '{reader.path.name}': missing required RPG Maker files {missing}."
+        )
 
-        assert hdr[0] == 0x01 and hdr[1] == 0x04
-        pos = 2
-        assert hdr[pos] == 0x06
-        pos += 1
-        data_pack_pos, pos = _read_7z_uint64(hdr, pos)
-        _, pos = _read_7z_uint64(hdr, pos)
-        assert hdr[pos] == 0x09
-        pos += 1
-        data_pack_sz, pos = _read_7z_uint64(hdr, pos)
-        assert hdr[pos] == 0x00 and hdr[pos + 1] == 0x07 and hdr[pos + 2] == 0x0B
-        pos += 3
-        _, pos = _read_7z_uint64(hdr, pos)
-        pos += 1
-        _, pos = _read_7z_uint64(hdr, pos)
-        coder_flags = hdr[pos]
-        pos += 1
-        codec_id_len = coder_flags & 0x0F
-        pos += codec_id_len
-        props_sz, pos = _read_7z_uint64(hdr, pos)
-        data_props = hdr[pos : pos + props_sz]
-        pos += props_sz
-        assert hdr[pos] == 0x0C
-        pos += 1
-        total_unpack_sz, pos = _read_7z_uint64(hdr, pos)
-        assert hdr[pos] == 0x00 and hdr[pos + 1] == 0x08 and hdr[pos + 2] == 0x0D
-        pos += 3
-        num_streams, pos = _read_7z_uint64(hdr, pos)
-        assert hdr[pos] == 0x09
-        pos += 1
-        stream_sizes: List[int] = []
-        running = 0
-        for _ in range(num_streams - 1):
-            sz, pos = _read_7z_uint64(hdr, pos)
-            stream_sizes.append(sz)
-            running += sz
-        stream_sizes.append(total_unpack_sz - running)
-        assert hdr[pos] == 0x0A
-        pos += 2  # skip all_defined byte
-        crcs = [struct.unpack_from("<I", hdr, pos + 4 * i)[0] for i in range(num_streams)]
-        pos += 4 * num_streams + 2  # skip End SubStreamsInfo + End MainStreamsInfo
-        assert hdr[pos] == 0x05
-        pos += 1
-        num_files, pos = _read_7z_uint64(hdr, pos)
-        names: List[str] = []
-        while pos < len(hdr):
-            prop_type = hdr[pos]
-            pos += 1
-            if prop_type == 0x00:
-                break
-            prop_sz, pos = _read_7z_uint64(hdr, pos)
-            prop_data = hdr[pos : pos + prop_sz]
-            pos += prop_sz
-            if prop_type == 0x11:
-                raw_names = prop_data[1:].decode("utf-16le")
-                names = [n for n in raw_names.split("\x00") if n]
+    sys_cnf = reader.read_file(entries_by_path["/SYSTEM.CNF"]).decode("ascii", "replace")
+    serial = _parse_boot_serial(sys_cnf)
+    if serial not in SUPPORTED_ROMS:
+        supported = ", ".join(f"{k} ({v['title']})" for k, v in sorted(SUPPORTED_ROMS.items()))
+        raise UnsupportedRomError(
+            f"Unsupported PlayStation serial '{serial or 'UNKNOWN'}' in {reader.path.name}. "
+            f"Currently supported releases: {supported}."
+        )
 
-        if len(names) != num_files or num_files != num_streams:
-            raise ValueError("Unsupported 7z file table layout")
+    rom_meta = SUPPORTED_ROMS[serial]
+    exe_bytes = reader.read_file(entries_by_path["/RPG3/RPG3.EXE"])
+    exe_sha256 = hashlib.sha256(exe_bytes).hexdigest()
+    exe_hash_matched = exe_sha256 == rom_meta["rpg3_exe_sha256"]
 
-        data_filt = lzma._decode_filter_properties(lzma.FILTER_LZMA1, data_props)
-        decomp = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[data_filt])
-        extracted: List[Path] = []
-        chunk_size = 1024 * 1024
-        f.seek(32 + data_pack_pos)
-        rem_comp = data_pack_sz
-        cur_idx = 0
-        cur_rem = stream_sizes[0]
-        cur_crc = 0
-        out_path = out_dir / Path(names[0]).name
-        cur_out = out_path.open("wb")
-        while cur_idx < num_streams:
-            if rem_comp > 0 and decomp.needs_input:
-                buf = f.read(min(chunk_size, rem_comp))
-                rem_comp -= len(buf)
-            else:
-                buf = b""
-            dec = decomp.decompress(buf, max_length=chunk_size)
-            if not dec and rem_comp == 0:
-                break
-            off = 0
-            while off < len(dec) and cur_idx < num_streams:
-                take = min(len(dec) - off, cur_rem)
-                piece = dec[off : off + take]
-                cur_out.write(piece)
-                cur_crc = zlib.crc32(piece, cur_crc)
-                cur_rem -= take
-                off += take
-                if cur_rem == 0:
-                    cur_out.close()
-                    if cur_crc != crcs[cur_idx]:
-                        raise ValueError(
-                            f"CRC32 mismatch extracting {names[cur_idx]}: {cur_crc:#x} != {crcs[cur_idx]:#x}"
-                        )
-                    extracted.append(out_path)
-                    cur_idx += 1
-                    if cur_idx < num_streams:
-                        cur_rem = stream_sizes[cur_idx]
-                        cur_crc = 0
-                        out_path = out_dir / Path(names[cur_idx]).name
-                        cur_out = out_path.open("wb")
-        return extracted
+    return {
+        "serial": serial,
+        "title": rom_meta["title"],
+        "exe_sha256": exe_sha256,
+        "exe_hash_matched": exe_hash_matched,
+        "entries_by_path": entries_by_path,
+    }
 
 
 class DiscImageReader:
@@ -198,6 +90,11 @@ class DiscImageReader:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        if path.suffix.lower() == ".7z":
+            raise ValueError(
+                "Compressed .7z archives are not supported directly. "
+                "Extract the .bin/.cue or .iso disc image into input/rom/ first."
+            )
         self.file_size = path.stat().st_size
         self._fp: Optional[BinaryIO] = None
         self.sector_size, self.data_offset, self.disc_format = self._detect_format()
@@ -207,7 +104,7 @@ class DiscImageReader:
         self._fp = self.path.open("rb")
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         if self._fp is not None:
             self._fp.close()
             self._fp = None

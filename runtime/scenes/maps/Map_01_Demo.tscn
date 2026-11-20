@@ -1,0 +1,36 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/maps/map_01_Demo_events.gd" id="1_mapev"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_ev24"]
+size = Vector2(24, 24)
+
+[node name="Map_01_Demo" type="Node2D"]
+script = ExtResource("1_mapev")
+
+[node name="GroundLayer1" type="TileMapLayer" parent="."]
+
+[node name="ObjectLayer2" type="TileMapLayer" parent="."]
+
+[node name="OverheadLayer2" type="TileMapLayer" parent="."]
+z_index = 10
+
+[node name="Events" type="Node2D" parent="."]
+z_index = 2
+y_sort_enabled = true
+
+[node name="Ev_000_ID001" type="Area2D" parent="Events"]
+position = Vector2(96, 72)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 0
+metadata/event_id = 1
+metadata/grid_pos = Vector2i(4, 3)
+metadata/is_treasure = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_000_ID001"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_000_ID001"]
+centered = false

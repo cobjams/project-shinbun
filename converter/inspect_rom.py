@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Inspect RPG Maker PSX ROM image (.bin/.iso) and generate converter/ROM_INVENTORY.md.
 
-Scans `tests/fixtures` (or a CLI `--rom` path) for `.bin` / `.iso` disc images,
-auto-extracting `input/RPG Maker (USA).7z` into `tests/fixtures/` if no image
-is present yet. Inspects ISO-9660 files, PS-X EXE headers, `RPG3.EXE` engine
-tables, `COMDATA.BIN` TIM textures/subfiles, and `SOUND0.BIN` VAB/SEQ banks.
+Scans `input/rom/` (or a CLI `--rom` path) for unpacked `.bin` / `.iso` disc
+images, validates the PlayStation boot serial (`SLUS_006.40`), and inventories
+ISO-9660 files, PS-X EXE headers, `RPG3.EXE` engine tables, `COMDATA.BIN` TIM
+textures/subfiles, and `SOUND0.BIN` VAB/SEQ banks.
 
 Usage:
     python3 converter/inspect_rom.py [--rom PATH] [--out PATH]
@@ -29,8 +29,12 @@ from converter.binary_structs import (
     PSX_EXE_HEADER,
     RPG3_BGM_COUNT,
     RPG3_BGM_TABLE_OFFSET,
+    RPG3_BYTECODE_LEN_COUNT,
+    RPG3_BYTECODE_LEN_TABLE_RAM,
     RPG3_COMDATA_ENTRY_COUNT,
     RPG3_COMDATA_TABLE_OFFSET,
+    RPG3_GLOBAL_L2_PASS_COUNT,
+    RPG3_GLOBAL_L2_PASS_RAM,
     RPG3_PRIMARY_TILESET_COUNT,
     RPG3_PRIMARY_TILESET_TABLE_OFFSET,
     RPG3_SFX_COUNT,
@@ -48,34 +52,31 @@ from converter.binary_structs import (
     TIM_HEADER,
     VAB_HEADER,
 )
-from converter.rom_extractor.iso_reader import DiscImageReader, IsoEntry, extract_7z_lzma1
+from converter.rom_extractor.iso_reader import DiscImageReader, IsoEntry, validate_rom_disc
 
-FIXTURES_DIR = ROOT / "tests" / "fixtures"
+DEFAULT_ROM_DIR = ROOT / "input" / "rom"
 DEFAULT_OUT = ROOT / "converter" / "ROM_INVENTORY.md"
-INPUT_ARCHIVE = ROOT / "input" / "RPG Maker (USA).7z"
 
 
-def find_rom_image(explicit: Optional[Path]) -> Path:
+def find_rom_image(explicit: Optional[Path] = None, rom_dir: Path = DEFAULT_ROM_DIR) -> Path:
     if explicit is not None:
         if not explicit.exists():
             raise FileNotFoundError(f"ROM path does not exist: {explicit}")
+        if explicit.suffix.lower() == ".7z":
+            raise ValueError(
+                "Compressed .7z archives are not supported directly. "
+                "Extract the .bin/.cue or .iso disc image into input/rom/ first."
+            )
         return explicit
 
     for ext in ("*.bin", "*.iso"):
-        matches = sorted(FIXTURES_DIR.glob(ext))
+        matches = sorted(rom_dir.glob(ext))
         if matches:
             return matches[0]
 
-    if INPUT_ARCHIVE.exists():
-        print(f"No .bin/.iso in {FIXTURES_DIR}; unpacking {INPUT_ARCHIVE.name} ...")
-        extract_7z_lzma1(INPUT_ARCHIVE, FIXTURES_DIR)
-        for ext in ("*.bin", "*.iso"):
-            matches = sorted(FIXTURES_DIR.glob(ext))
-            if matches:
-                return matches[0]
-
     raise FileNotFoundError(
-        f"No .bin or .iso found in {FIXTURES_DIR} and {INPUT_ARCHIVE} is missing."
+        f"No .bin or .iso disc image found in {rom_dir}. "
+        "Place your unpacked RPG Maker (USA) disc image in input/rom/ or pass --rom PATH."
     )
 
 
@@ -214,6 +215,13 @@ def classify_file(path: str, entry: IsoEntry, reader: DiscImageReader) -> str:
 
 
 def build_inventory_markdown(rom_path: Path, reader: DiscImageReader) -> str:
+    disc_info = validate_rom_disc(reader)
+    if not disc_info["exe_hash_matched"]:
+        print(
+            f"Warning: RPG3.EXE SHA-256 ({disc_info['exe_sha256']}) differs from reference dump; "
+            "continuing because serial matched."
+        )
+
     vol_id, entries = reader.walk_iso9660()
     files = [e for e in entries if not e.is_dir]
     dirs = [e for e in entries if e.is_dir]
@@ -222,6 +230,7 @@ def build_inventory_markdown(rom_path: Path, reader: DiscImageReader) -> str:
         "# PS1 RPG Maker ROM Inventory (`ROM_INVENTORY.md`)",
         "",
         f"- **Image File**: `{rom_path.name}`",
+        f"- **Disc Serial**: `{disc_info['serial']}` ({disc_info['title']}, `RPG3.EXE` SHA-256 match=`{disc_info['exe_hash_matched']}`)",
         f"- **Image Size**: `{reader.file_size:,}` bytes (`{reader.total_sectors:,}` sectors)",
         f"- **Sector Format**: `{reader.disc_format}` (`{reader.sector_size}` B/sector, payload offset `+{reader.data_offset}`)",
         f"- **ISO-9660 Volume ID**: `{vol_id}`",
@@ -274,8 +283,8 @@ def build_inventory_markdown(rom_path: Path, reader: DiscImageReader) -> str:
     if exe_data:
         exe_hdr = parse_psx_exe(exe_data)
         t_addr = exe_hdr["t_addr"] if exe_hdr else 0x80010000
-        bytecode_len_off = (0x80094278 - t_addr) + 0x800
-        gl2_pass_off = (0x800944BC - t_addr) + 0x800
+        bytecode_len_off = (RPG3_BYTECODE_LEN_TABLE_RAM - t_addr) + 0x800
+        gl2_pass_off = (RPG3_GLOBAL_L2_PASS_RAM - t_addr) + 0x800
         sample_ts = TILESET_RECORD.parse(exe_data, RPG3_PRIMARY_TILESET_TABLE_OFFSET)
         lines.extend([
             "",
@@ -287,8 +296,8 @@ def build_inventory_markdown(rom_path: Path, reader: DiscImageReader) -> str:
             f"| `SOUND0.BIN` Directory | `0x{RPG3_SOUND0_TABLE_OFFSET:05X}` | `0x{t_addr + RPG3_SOUND0_TABLE_OFFSET - 0x800:08X}` | `{RPG3_SOUND0_ENTRY_COUNT}` | `8 B` | `<II (offset, size)` |",
             f"| Primary/Template Tilesets | `0x{RPG3_PRIMARY_TILESET_TABLE_OFFSET:05X}` | `0x{t_addr + RPG3_PRIMARY_TILESET_TABLE_OFFSET - 0x800:08X}` | `{RPG3_PRIMARY_TILESET_COUNT}` | `20 B` | `Rec[0]: c1={sample_ts['c1']}, c2={sample_ts['c2']}, l1={sample_ts['l1_comdata']}` |",
             f"| Secondary Sub-Tilesets | `0x{RPG3_SUB_TILESET_TABLE_OFFSET:05X}` | `0x{t_addr + RPG3_SUB_TILESET_TABLE_OFFSET - 0x800:08X}` | `{RPG3_SUB_TILESET_COUNT}` | `10 B` | Object sub-tilesets |",
-            f"| Event Bytecode Length Table | `0x{bytecode_len_off:05X}` | `0x80094278` | `92` | `1 B` | Op `0x00..0x5B` fixed lengths |",
-            f"| Global L2 Passability Table | `0x{gl2_pass_off:05X}` | `0x800944BC` | `194` | `1 B` | Shared L2 flags (`tid < 200`) |",
+            f"| Event Bytecode Length Table | `0x{bytecode_len_off:05X}` | `0x{RPG3_BYTECODE_LEN_TABLE_RAM:08X}` | `{RPG3_BYTECODE_LEN_COUNT}` | `1 B` | Op `0x00..0x5B` fixed lengths |",
+            f"| Global L2 Passability Table | `0x{gl2_pass_off:05X}` | `0x{RPG3_GLOBAL_L2_PASS_RAM:08X}` | `{RPG3_GLOBAL_L2_PASS_COUNT}` | `1 B` | Shared L2 flags (`tid < 200`) |",
             f"| SFX Pitch Semitone Table | `0x{RPG3_SFX_PITCH_TABLE_OFFSET:05X}` | `0x{t_addr + RPG3_SFX_PITCH_TABLE_OFFSET - 0x800:08X}` | `{RPG3_SFX_PITCH_COUNT}` | `1 B` | Signed int8 semitones |",
             f"| BGM Track Table | `0x{RPG3_BGM_TABLE_OFFSET:05X}` | `0x{t_addr + RPG3_BGM_TABLE_OFFSET - 0x800:08X}` | `{RPG3_BGM_COUNT}` | `10 B` | `<5H (vh, vb, seq, ...)` |",
             f"| SFX Definition Table | `0x{RPG3_SFX_TABLE_OFFSET:05X}` | `0x{t_addr + RPG3_SFX_TABLE_OFFSET - 0x800:08X}` | `{RPG3_SFX_COUNT}` | `6 B` | `prog, tone, base_note, unk, vol, max_pitch` |",
@@ -344,18 +353,22 @@ def build_inventory_markdown(rom_path: Path, reader: DiscImageReader) -> str:
     return "\n".join(lines)
 
 
+def run_inspect_rom(rom_path: Optional[Path] = None, out_path: Path = DEFAULT_OUT) -> Path:
+    resolved = find_rom_image(rom_path)
+    with DiscImageReader(resolved) as reader:
+        md = build_inventory_markdown(resolved, reader)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(md, encoding="utf-8")
+    print(f"Wrote ROM inventory to {out_path} ({len(md.splitlines())} lines)")
+    return out_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Inspect PS1 RPG Maker ROM and emit ROM_INVENTORY.md.")
     parser.add_argument("--rom", type=Path, default=None, help="Path to .bin or .iso disc image")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output markdown path")
     args = parser.parse_args()
-
-    rom_path = find_rom_image(args.rom)
-    with DiscImageReader(rom_path) as reader:
-        md = build_inventory_markdown(rom_path, reader)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(md, encoding="utf-8")
-    print(f"Wrote ROM inventory to {args.out} ({len(md.splitlines())} lines)")
+    run_inspect_rom(rom_path=args.rom, out_path=args.out)
 
 
 if __name__ == "__main__":

@@ -1,104 +1,116 @@
 #!/usr/bin/env python3
-"""Deterministic end-to-end ROM + .mcr -> Godot 4 project transcoder.
+"""Deterministic end-to-end PS1 RPG Maker ROM + .mcr -> Godot 4 project transcoder.
 
 Usage:
-    python3 converter/transcode.py [--rom PATH] [--mcr-dir PATH] [--out PATH]
+    python3 converter/transcode.py [--rom PATH] [--mcr-dir PATH] [--out PATH] [--game NAME] [--slot SLOT]
 """
 
 from __future__ import annotations
 
 import argparse
-import struct
 import sys
 from pathlib import Path
-from typing import List, Set
+from typing import List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from converter.binary_structs import RMSYS_OFFSETS
+from converter.binary_structs import parse_rmsys_layout
+from converter.inspect.render_maps import render_maps
 from converter.inspect_rom import find_rom_image
 from converter.mcr_transcoder.anime_extractor import extract_anime_maker_from_mcrs
-from converter.mcr_transcoder.data_exporter import export_game_data, find_primary_saves
+from converter.mcr_transcoder.data_exporter import export_game_data
 from converter.mcr_transcoder.godot_emitter import emit_godot_project
+from converter.mcr_transcoder.mcr_reader import (
+    catalog_mcr_cards,
+    decompress_save_slot,
+    select_game_pair,
+)
 from converter.rom_extractor.audio_extractor import extract_all_audio
 from converter.rom_extractor.comdata_extractor import extract_all_comdata_assets
 from converter.rom_extractor.exe_tables import extract_exe_tables
-from converter.rom_extractor.iso_reader import DiscImageReader
+from converter.rom_extractor.iso_reader import DiscImageReader, validate_rom_disc
 
-DEFAULT_FIXTURES = ROOT / "tests" / "fixtures"
-DEFAULT_OUT = ROOT / "tests" / "output_project"
+DEFAULT_ROM_DIR = ROOT / "input" / "rom"
+DEFAULT_MCR_DIR = ROOT / "input" / "memory_cards"
+DEFAULT_BUILD_DIR = ROOT / "build"
 DEFAULT_RUNTIME = ROOT / "runtime"
 DEFAULT_AUDIT = ROOT / "converter" / "unhandled_opcodes_audit.md"
-PREBUILT_BGM_DIR = ROOT / "output" / "audio" / "bgm"
 
 
-def _collect_used_tileset_rec_ids(sys_data: bytes) -> Set[int]:
-    num_sys_blocks = struct.unpack_from("<H", sys_data, 0x0584)[0]
-    mag_sz = struct.unpack_from("<I", sys_data, 0x0224)[0]
-    itm_sz = struct.unpack_from("<I", sys_data, 0x0318)[0]
-    her_sz = struct.unpack_from("<I", sys_data, 0x0420)[0]
-    cls_sz = struct.unpack_from("<I", sys_data, 0x043C)[0]
-    mon_sz = struct.unpack_from("<I", sys_data, 0x0458)[0]
-    pos = 0x15B4 + mag_sz + itm_sz + her_sz + cls_sz + mon_sz + 0x113
-
-    rec_ids: Set[int] = set()
-    for _ in range(num_sys_blocks):
-        if pos + 19 > len(sys_data):
-            break
-        mode = sys_data[pos + 12]
-        rec_ids.add(sys_data[pos + 16])
-        if mode == 2:
-            pos += 19
-        else:
-            _, _, w1, h1, s1 = struct.unpack_from("<BBBBH", sys_data, pos + 17)
-            _, _, w2, h2, s2 = struct.unpack_from("<BBBBH", sys_data, pos + 23)
-            flags = sys_data[pos + 31]
-            l1_len = s1 * 3 if (flags & 1) else w1 * h1
-            l2_len = s2 * 3 if (flags & 2) else w2 * h2
-            pos += 32 + l1_len + l2_len
-    return rec_ids
+def _safe_slug(name: str, fallback: str = "rpg_maker_game") -> str:
+    cleaned = "".join(c if c.isalnum() else "_" for c in name).strip("_")
+    while "__" in cleaned:
+        cleaned = cleaned.replace("__", "_")
+    return cleaned or fallback
 
 
-def run_transcode(rom_path: Path, mcr_dir: Path, out_dir: Path, audit_path: Path = DEFAULT_AUDIT) -> None:
+def run_transcode(
+    rom_path: Path,
+    mcr_dir: Path,
+    out_dir: Optional[Path] = None,
+    game_name: Optional[str] = None,
+    slot: Optional[str] = None,
+    audit_path: Path = DEFAULT_AUDIT,
+    synthesize_bgm: bool = True,
+    render_map_pngs: bool = False,
+    renderer: str = "compatibility",
+) -> Path:
     mcr_paths: List[Path] = sorted(mcr_dir.glob("*.mcr"))
     if not mcr_paths:
-        raise FileNotFoundError(f"No .mcr files found in {mcr_dir}")
+        raise FileNotFoundError(
+            f"No .mcr files found in {mcr_dir}. Place your PlayStation memory card images in input/memory_cards/."
+        )
 
-    print(f"[1/6] Reading ROM image: {rom_path}")
+    print(f"[1/6] Reading and validating ROM image: {rom_path}")
     with DiscImageReader(rom_path) as reader:
-        _, entries = reader.walk_iso9660()
-        by_path = {e.path.upper(): e for e in entries}
+        disc_info = validate_rom_disc(reader)
+        if not disc_info["exe_hash_matched"]:
+            print(
+                f"Warning: RPG3.EXE SHA-256 ({disc_info['exe_sha256']}) differs from reference; "
+                "continuing because disc serial matched."
+            )
+        by_path = disc_info["entries_by_path"]
         exe_data = reader.read_file(by_path["/RPG3/RPG3.EXE"])
         com_data = reader.read_file(by_path["/RPG3/COMDATA.BIN"])
         snd_data = reader.read_file(by_path["/RPG3/SOUND0.BIN"])
 
-    print(f"[2/6] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...")
-    engine_tables = extract_exe_tables(exe_data, out_json=out_dir / "data" / "engine_tables.json")
+    print(f"[2/6] Discovering and pairing .mcr saves ({len(mcr_paths)} cards)...")
+    catalog = catalog_mcr_cards(mcr_paths)
+    pair = select_game_pair(catalog["pairs"], game_name=game_name, slot=slot)
+    sys_data = decompress_save_slot(pair.sys_info)
+    sce_data = decompress_save_slot(pair.sce_info)
+    layout = parse_rmsys_layout(sys_data)
+    target_out = out_dir if out_dir is not None else (DEFAULT_BUILD_DIR / _safe_slug(layout.game_title))
 
-    print(f"[3/6] Parsing .mcr saves ({len(mcr_paths)} cards) and Anime Maker assets...")
-    anime_dir = out_dir / "assets" / "anime_maker"
+    print(
+        f"Selected game {layout.game_title!r} (slot={pair.slot_letter or '?'}, "
+        f"sig={pair.signature_hex[:8]}...) -> {target_out}"
+    )
+
+    print("[3/6] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...")
+    engine_tables = extract_exe_tables(exe_data, out_json=target_out / "data" / "engine_tables.json")
+
+    print("[4/6] Extracting Anime Maker assets and COMDATA.BIN graphics "
+          f"({len(layout.used_tileset_rec_ids)} referenced tilesets)...")
+    anime_dir = target_out / "assets" / "anime_maker"
     extract_anime_maker_from_mcrs(mcr_paths, anime_dir)
-    sys_data, sce_data = find_primary_saves(mcr_paths)
-    used_rec_ids = _collect_used_tileset_rec_ids(sys_data)
-
-    print(f"[4/6] Extracting COMDATA.BIN graphics ({len(used_rec_ids)} referenced tilesets)...")
     extract_all_comdata_assets(
         exe_data=exe_data,
         com_data=com_data,
-        out_assets_dir=out_dir / "assets",
+        out_assets_dir=target_out / "assets",
         sys_data=sys_data,
         anime_dir=anime_dir,
-        extra_rec_ids=used_rec_ids,
+        layout=layout,
     )
 
     print("[5/6] Extracting SOUND0.BIN SPU ADPCM SFX & pQES MIDI/BGM audio...")
     extract_all_audio(
         exe_data=exe_data,
         snd_data=snd_data,
-        out_audio_dir=out_dir / "audio",
-        prebuilt_bgm_dir=PREBUILT_BGM_DIR if PREBUILT_BGM_DIR.exists() else None,
+        out_audio_dir=target_out / "audio",
+        synthesize_bgm=synthesize_bgm,
     )
 
     print("[6/6] Exporting databases/maps/opcodes & emitting Godot 4 project...")
@@ -107,31 +119,58 @@ def run_transcode(rom_path: Path, mcr_dir: Path, out_dir: Path, audit_path: Path
         com_data=com_data,
         sys_data=sys_data,
         sce_data=sce_data,
-        out_dir=out_dir,
+        out_dir=target_out,
         audit_path=audit_path,
+        layout=layout,
     )
     emit_godot_project(
-        out_dir=out_dir,
+        out_dir=target_out,
         runtime_dir=DEFAULT_RUNTIME,
         system_json=exported["system"],
         maps_payloads=exported["maps"],
         engine_tables=engine_tables,
+        renderer=renderer,
     )
+
+    if render_map_pngs:
+        rendered = render_maps(target_out)
+        print(f"Rendered {len(rendered)} composite map PNG(s) to {target_out / 'maps_rendered'}")
+
     print(
         f"Done! Transcoded {len(exported['maps'])} maps, {len(exported['system']['heroes'])} heroes, "
-        f"{len(exported['system']['monsters'])} monsters -> {out_dir / 'project.godot'}"
+        f"{len(exported['system']['monsters'])} monsters -> {target_out / 'project.godot'}"
     )
+    return target_out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Transcode PS1 RPG Maker ROM + .mcr saves into Godot 4.")
     parser.add_argument("--rom", type=Path, default=None, help="Path to RPG Maker .bin/.iso ROM")
-    parser.add_argument("--mcr-dir", type=Path, default=DEFAULT_FIXTURES, help="Directory containing .mcr files")
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Target Godot 4 output directory")
+    parser.add_argument("--mcr-dir", type=Path, default=DEFAULT_MCR_DIR, help="Directory containing .mcr files")
+    parser.add_argument("--out", type=Path, default=None, help="Target Godot 4 output directory (default: build/<game>)")
+    parser.add_argument("--game", type=str, default=None, help="Game title filter when cards hold multiple games")
+    parser.add_argument("--slot", type=str, default=None, help="Save slot letter (e.g. A) or index when multiple games exist")
+    parser.add_argument("--no-bgm-synth", action="store_true", help="Skip BGM .ogg synthesis and emit .mid only")
+    parser.add_argument("--render-maps", action="store_true", help="Render composite map PNGs into <out>/maps_rendered/")
+    parser.add_argument(
+        "--renderer",
+        choices=("compatibility", "mobile", "forward_plus"),
+        default="compatibility",
+        help="Godot 4 rendering method (default: compatibility for Desktop/Web/Mobile export freedom)",
+    )
     args = parser.parse_args()
 
-    rom_path = find_rom_image(args.rom)
-    run_transcode(rom_path=rom_path, mcr_dir=args.mcr_dir, out_dir=args.out)
+    rom_path = find_rom_image(args.rom, DEFAULT_ROM_DIR)
+    run_transcode(
+        rom_path=rom_path,
+        mcr_dir=args.mcr_dir,
+        out_dir=args.out,
+        game_name=args.game,
+        slot=args.slot,
+        synthesize_bgm=not args.no_bgm_synth,
+        render_map_pngs=args.render_maps,
+        renderer=args.renderer,
+    )
 
 
 if __name__ == "__main__":

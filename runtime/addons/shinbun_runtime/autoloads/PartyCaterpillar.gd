@@ -1,0 +1,294 @@
+extends Node2D
+## PS1 RPG Maker PartyCaterpillar autoload.
+## Manages 24x24 tile movement, configurable step timings, and an unrestricted
+## breadcrumb follower queue supporting arbitrary party sizes with native Sprite2D nodes.
+
+signal step_started(tile_pos: Vector2i, facing: int)
+signal step_completed(tile_pos: Vector2i, facing: int)
+
+const PS1_DIRS: Array[Vector2i] = [
+	Vector2i(0, -1),  # 0: Up
+	Vector2i(1, 0),   # 1: Right
+	Vector2i(0, 1),   # 2: Down
+	Vector2i(-1, 0),  # 3: Left
+]
+
+@export_group("Grid & Movement Timing")
+@export var tile_size: int = 24
+@export var hero_step_duration_sec: float = 0.145
+@export var fast_step_duration_sec: float = 0.095
+@export var hero_repeat_interval_ms: int = 125
+
+var leader_tile: Vector2i = Vector2i.ZERO
+var leader_facing: int = 2
+var walk_frame: int = 1
+var is_stepping: bool = false
+var hero_visible: bool = true
+var hero_ghost: bool = false
+var hero_gfx_override: Dictionary = {}
+
+var breadcrumb_tiles: Array[Vector2i] = []
+var breadcrumb_facings: Array[int] = []
+
+var leader_node: Node2D = null
+var followers_container: Node2D = null
+var follower_nodes: Array[Sprite2D] = []
+
+
+func _ready() -> void:
+	if not GameRegistry.party_changed.is_connected(_on_party_changed):
+		GameRegistry.party_changed.connect(_on_party_changed)
+
+
+func _on_party_changed(_party: Array[Dictionary]) -> void:
+	sync_party_sprites()
+
+
+func bind_actors(leader: Node2D, followers_parent: Node2D) -> void:
+	leader_node = leader
+	followers_container = followers_parent
+	for fn in follower_nodes:
+		if is_instance_valid(fn):
+			fn.queue_free()
+	follower_nodes.clear()
+	sync_party_sprites()
+
+
+func reset_trail(start_tile: Vector2i, facing: int = 2, follower_count: int = -1) -> void:
+	leader_tile = start_tile
+	leader_facing = facing & 3
+	walk_frame = 1
+	breadcrumb_tiles.clear()
+	breadcrumb_facings.clear()
+	var count := follower_count if follower_count >= 0 else maxi(16, GameRegistry.party.size() + 4)
+	var total := maxi(1, count + 1)
+	for _i in range(total):
+		breadcrumb_tiles.append(start_tile)
+		breadcrumb_facings.append(leader_facing)
+	if leader_node != null:
+		leader_node.position = Vector2(leader_tile * tile_size)
+	sync_party_sprites()
+
+
+func get_follower_tile(follower_index: int) -> Vector2i:
+	if follower_index < 0:
+		return leader_tile
+	if follower_index < breadcrumb_tiles.size():
+		return breadcrumb_tiles[follower_index]
+	return breadcrumb_tiles[breadcrumb_tiles.size() - 1] if not breadcrumb_tiles.is_empty() else leader_tile
+
+
+func get_follower_facing(follower_index: int) -> int:
+	if follower_index >= 0 and follower_index < breadcrumb_facings.size():
+		return breadcrumb_facings[follower_index]
+	return leader_facing
+
+
+func set_hero_visible(visible_flag: bool) -> void:
+	hero_visible = visible_flag
+	if hero_visible:
+		hero_ghost = false
+	sync_party_sprites()
+
+
+func toggle_hero_visible() -> void:
+	hero_visible = not hero_visible
+	sync_party_sprites()
+
+
+func set_leader_facing(facing: int) -> void:
+	if facing >= 0 and facing <= 3:
+		leader_facing = facing & 3
+		if not breadcrumb_facings.is_empty():
+			breadcrumb_facings[0] = leader_facing
+	sync_party_sprites()
+
+
+func set_hero_gfx(hero_id: int, sprite_id: int, facing: int = 255) -> void:
+	for h in GameRegistry.heroes_by_id.values():
+		if int(h.get("sprite_id", -1)) == sprite_id:
+			hero_gfx_override[hero_id] = String(h.get("sprite_file", ""))
+			break
+	if facing >= 0 and facing <= 3:
+		leader_facing = facing
+	sync_party_sprites()
+
+
+func apply_hero_effect(arg: int) -> void:
+	if arg == 10:
+		hero_ghost = not hero_ghost
+		sync_party_sprites()
+	elif (arg == 5 or arg == 7) and leader_node != null and is_inside_tree():
+		var spr := leader_node.get_node_or_null("LeaderSprite") as Sprite2D
+		if spr != null:
+			var tw := create_tween()
+			for _i in range(4):
+				tw.tween_property(spr, "modulate:a", 0.25, 0.1)
+				tw.tween_property(spr, "modulate:a", 1.0, 0.1)
+
+
+func sync_party_sprites() -> void:
+	var alpha := 0.55 if hero_ghost else 1.0
+	var z_val := 11 if hero_ghost else 2
+	if leader_node != null:
+		leader_node.z_index = z_val
+		var lspr := leader_node.get_node_or_null("LeaderSprite") as Sprite2D
+		if lspr != null:
+			lspr.visible = hero_visible and not GameRegistry.party.is_empty()
+			lspr.modulate = Color(1.0, 1.0, 1.0, alpha)
+			if not GameRegistry.party.is_empty():
+				var lead := GameRegistry.party[0]
+				var lid := int(lead.get("id", 1))
+				var sfile := String(hero_gfx_override.get(lid, lead.get("sprite_file", "")))
+				var tex := _load_sprite_tex(sfile)
+				apply_char_sprite_frame(lspr, tex, walk_frame, leader_facing)
+
+	if followers_container == null:
+		return
+	var needed := maxi(0, GameRegistry.party.size() - 1)
+	while follower_nodes.size() < needed:
+		var fspr := Sprite2D.new()
+		fspr.name = "FollowerSprite_%d" % follower_nodes.size()
+		fspr.centered = false
+		fspr.offset = Vector2(0.0, -8.0)
+		followers_container.add_child(fspr)
+		follower_nodes.append(fspr)
+	while follower_nodes.size() > needed:
+		var extra: Sprite2D = follower_nodes.pop_back()
+		if is_instance_valid(extra):
+			extra.queue_free()
+
+	for i in range(needed):
+		var fspr := follower_nodes[i]
+		var member := GameRegistry.party[i + 1]
+		var mid := int(member.get("id", i + 2))
+		var mfile := String(hero_gfx_override.get(mid, member.get("sprite_file", "")))
+		var tex := _load_sprite_tex(mfile)
+		var b_idx := i + 1
+		var ftile := get_follower_tile(b_idx)
+		var ffacing := get_follower_facing(b_idx)
+		fspr.visible = hero_visible
+		fspr.z_index = z_val
+		fspr.modulate = Color(1.0, 1.0, 1.0, alpha)
+		fspr.position = Vector2(ftile * tile_size)
+		apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)
+
+
+func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D = null) -> void:
+	var dir_idx := move_dir & 3
+	leader_facing = dir_idx
+	if is_stepping:
+		return
+	var next_tile := leader_tile + PS1_DIRS[dir_idx]
+	var map_bounds := EventDirector.get_map_size()
+	if map_bounds.x > 0 and map_bounds.y > 0:
+		next_tile = Vector2i(
+			clampi(next_tile.x, 0, map_bounds.x - 1),
+			clampi(next_tile.y, 0, map_bounds.y - 1)
+		)
+	if next_tile == leader_tile:
+		sync_party_sprites()
+		return
+
+	is_stepping = true
+	walk_frame = (walk_frame + 1) % 3
+	step_started.emit(next_tile, dir_idx)
+
+	breadcrumb_tiles.push_front(next_tile)
+	breadcrumb_facings.push_front(dir_idx)
+	var max_len := maxi(16, GameRegistry.party.size() + 6)
+	while breadcrumb_tiles.size() > max_len:
+		breadcrumb_tiles.pop_back()
+		breadcrumb_facings.pop_back()
+
+	leader_tile = next_tile
+	var dur := fast_step_duration_sec if fast_mode else hero_step_duration_sec
+	var actor := target_node if target_node != null else leader_node
+
+	if actor != null and is_inside_tree():
+		var tw := create_tween().set_parallel(true)
+		tw.tween_property(actor, "position", Vector2(next_tile * tile_size), dur)
+		for i in range(follower_nodes.size()):
+			var fspr := follower_nodes[i]
+			var ftile := get_follower_tile(i + 1)
+			var ffacing := get_follower_facing(i + 1)
+			var member := GameRegistry.party[i + 1]
+			var mid := int(member.get("id", i + 2))
+			var tex := _load_sprite_tex(String(hero_gfx_override.get(mid, member.get("sprite_file", ""))))
+			apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)
+			tw.tween_property(fspr, "position", Vector2(ftile * tile_size), dur)
+		if actor == leader_node:
+			var lspr := leader_node.get_node_or_null("LeaderSprite") as Sprite2D
+			if lspr != null and not GameRegistry.party.is_empty():
+				var lead := GameRegistry.party[0]
+				var lid := int(lead.get("id", 1))
+				var tex := _load_sprite_tex(String(hero_gfx_override.get(lid, lead.get("sprite_file", ""))))
+				apply_char_sprite_frame(lspr, tex, walk_frame, leader_facing)
+		await tw.finished
+	elif is_inside_tree():
+		await get_tree().create_timer(dur).timeout
+
+	is_stepping = false
+	sync_party_sprites()
+	step_completed.emit(leader_tile, leader_facing)
+
+
+func step_sequence(move_dir: int, steps: int, fast_mode: bool = false, target_node: Node2D = null) -> void:
+	for _i in range(maxi(0, steps)):
+		await step_direction(move_dir, fast_mode, target_node)
+
+
+func move_party_to(target_tile: Vector2i, fast_mode: bool = false) -> void:
+	var map_bounds := EventDirector.get_map_size()
+	var tx := target_tile.x
+	var ty := target_tile.y
+	if map_bounds.x > 0 and map_bounds.y > 0:
+		tx = clampi(tx, 0, map_bounds.x - 1)
+		ty = clampi(ty, 0, map_bounds.y - 1)
+	if not hero_visible:
+		var dist := Vector2(Vector2i(tx, ty) - leader_tile).length()
+		reset_trail(Vector2i(tx, ty), leader_facing)
+		if leader_node != null and dist > 0.01 and is_inside_tree():
+			var dur := clampf(dist * 0.2, 0.22, 2.6)
+			var tw := create_tween()
+			tw.tween_property(leader_node, "position", Vector2(tx * tile_size, ty * tile_size), dur)
+			await tw.finished
+		return
+	while leader_tile.x != tx:
+		var dx_dir := 1 if tx > leader_tile.x else 3
+		await step_direction(dx_dir, fast_mode)
+	while leader_tile.y != ty:
+		var dy_dir := 2 if ty > leader_tile.y else 0
+		await step_direction(dy_dir, fast_mode)
+
+
+static func apply_char_sprite_frame(spr: Sprite2D, tex: Texture2D, frame_col: int, facing: int) -> void:
+	if spr == null:
+		return
+	spr.texture = tex
+	if tex == null:
+		return
+	var fc := posmod(frame_col, 3)
+	var fdir := facing & 3
+	var sy := 0
+	var flip := false
+	match fdir:
+		0:
+			sy = 64
+		1:
+			sy = 32
+			flip = true
+		2:
+			sy = 0
+		3:
+			sy = 32
+	spr.region_enabled = true
+	spr.region_rect = Rect2(float(fc * 24), float(sy), 24.0, 32.0)
+	spr.flip_h = flip
+	spr.offset = Vector2(0.0, -8.0)
+
+
+func _load_sprite_tex(sprite_file: String) -> Texture2D:
+	if sprite_file.is_empty():
+		return null
+	return GameRegistry.load_texture("res://assets/sprites/" + sprite_file)

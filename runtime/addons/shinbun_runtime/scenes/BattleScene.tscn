@@ -1,0 +1,76 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_battlewin"]
+bg_color = Color(0.06, 0.11, 0.28, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.88, 0.9, 0.96, 1)
+content_margin_left = 12.0
+content_margin_top = 12.0
+content_margin_right = 12.0
+content_margin_bottom = 12.0
+
+[node name="BattleUI" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="DimRect" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.03, 0.04, 0.08, 0.92)
+
+[node name="BattleBG" type="TextureRect" parent="."]
+layout_mode = 0
+offset_left = 352.0
+offset_top = 24.0
+offset_right = 928.0
+offset_bottom = 440.0
+expand_mode = 1
+stretch_mode = 5
+
+[node name="EnemiesHBox" type="HBoxContainer" parent="."]
+layout_mode = 0
+offset_left = 120.0
+offset_top = 80.0
+offset_right = 1160.0
+offset_bottom = 400.0
+theme_override_constants/separation = 28
+alignment = 1
+
+[node name="BattleWindow" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 80.0
+offset_top = 440.0
+offset_right = 1200.0
+offset_bottom = 720.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
+
+[node name="VBoxContainer" type="VBoxContainer" parent="BattleWindow"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="InfoLabel" type="Label" parent="BattleWindow/VBoxContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.97, 0.82, 0.28, 1)
+theme_override_font_sizes/font_size = 18
+
+[node name="LogLabel" type="Label" parent="BattleWindow/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 18
+
+[node name="CmdLabel" type="Label" parent="BattleWindow/VBoxContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.91, 0.98, 1)
+theme_override_font_sizes/font_size = 20

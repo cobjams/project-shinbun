@@ -1,11 +1,12 @@
-"""PS1 Memory Card (.mcr) parser and RPG Maker save decompressor."""
+"""PS1 Memory Card (.mcr) parser, save catalog/pairing, and RPG Maker save decompressor."""
 
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from converter.binary_structs import (
     MCR_BLOCK_COUNT,
@@ -15,6 +16,7 @@ from converter.binary_structs import (
     MCR_SC_HEADER,
     MCR_TOTAL_SIZE,
     RM_SAVE_COMP_HEADER,
+    clean_ascii,
 )
 
 STATE_NAMES: Dict[int, str] = {
@@ -35,6 +37,10 @@ MONSTER_DIMS: Dict[int, Tuple[int, int]] = {
     3: (240, 120),
 }
 
+_RMSYS_RE = re.compile(r"RMSYS([A-Z0-9]*)$", re.IGNORECASE)
+_RMSCE_RE = re.compile(r"RMSCE([A-Z0-9]*)$", re.IGNORECASE)
+_ANIME_RE = re.compile(r"BASLUS-00640([CMBP])_(.*)$")
+
 
 @dataclass(frozen=True)
 class McrDirectorySlot:
@@ -52,23 +58,37 @@ class McrDirectorySlot:
     title_sjis: str
 
 
+@dataclass(frozen=True)
+class SaveSlotInfo:
+    card_path: Path
+    block: int
+    state: int
+    is_deleted: bool
+    filename: str
+    slot_letter: str
+    kind: str  # "RMSYS" | "RMSCE" | "ANIME" | "PLAY"
+    game_title: str
+    producer: str
+    signature_hex: str
+    usize: int
+    title_sjis: str
+
+
+@dataclass(frozen=True)
+class GameSavePair:
+    slot_letter: str
+    game_title: str
+    producer: str
+    signature_hex: str
+    sys_info: SaveSlotInfo
+    sce_info: SaveSlotInfo
+
+
 def xor_checksum(frame: bytes) -> int:
     val = 0
     for b in frame[:127]:
         val ^= b
     return val
-
-
-def clean_ascii(raw: bytes) -> str:
-    out: List[str] = []
-    for b in raw:
-        if b in (0x00, 0xFF, 0xDB):
-            break
-        if b == 0xA6:
-            out.append("'")
-        elif 32 <= b < 127:
-            out.append(chr(b))
-    return "".join(out).strip()
 
 
 def decompress_rmlz(data: bytes, start: int = 0x200, usize: int = 0) -> Tuple[bytes, int]:
@@ -210,3 +230,210 @@ def load_mcr_file(path: Path) -> Dict[str, object]:
     header = parse_mcr_header(raw)
     slots = parse_mcr_directory(raw)
     return {"path": path, "raw": raw, "header": header, "slots": slots}
+
+
+def _zero_sig(sig_hex: str) -> bool:
+    return not sig_hex or set(sig_hex) == {"0"}
+
+
+def catalog_mcr_cards(mcr_paths: Iterable[Path], include_deleted: bool = False) -> Dict[str, Any]:
+    """Scan `.mcr` files, classify RPG Maker / Anime Maker saves, and pair `RMSYS*` + `RMSCE*`."""
+    sys_list: List[SaveSlotInfo] = []
+    sce_list: List[SaveSlotInfo] = []
+    anime_saves: List[SaveSlotInfo] = []
+    other_saves: List[SaveSlotInfo] = []
+
+    target_states = (0x51, 0xA1) if include_deleted else (0x51,)
+    for mcr_path in sorted(mcr_paths):
+        card = load_mcr_file(mcr_path)
+        raw: bytes = card["raw"]  # type: ignore[assignment]
+        slots: List[McrDirectorySlot] = card["slots"]  # type: ignore[assignment]
+        for s in slots:
+            if s.state not in target_states:
+                continue
+            is_del = s.state == 0xA1
+            m_sys = _RMSYS_RE.search(s.filename)
+            m_sce = _RMSCE_RE.search(s.filename)
+            m_ani = _ANIME_RE.match(s.filename)
+            if m_sys or m_sce:
+                kind = "RMSYS" if m_sys else "RMSCE"
+                letter = (m_sys or m_sce).group(1).upper()  # type: ignore[union-attr]
+                _, payload = reconstruct_save_chain(raw, slots, s.block)
+                comp = RM_SAVE_COMP_HEADER.parse(payload, 0x180)
+                info = SaveSlotInfo(
+                    card_path=mcr_path,
+                    block=s.block,
+                    state=s.state,
+                    is_deleted=is_del,
+                    filename=s.filename,
+                    slot_letter=letter,
+                    kind=kind,
+                    game_title=clean_ascii(comp["game_title"]),
+                    producer=clean_ascii(comp["producer"]),
+                    signature_hex=comp["padding_or_meta"][4:20].hex(),
+                    usize=int(comp["usize"]),
+                    title_sjis=s.title_sjis,
+                )
+                if kind == "RMSYS":
+                    sys_list.append(info)
+                else:
+                    sce_list.append(info)
+            elif m_ani:
+                anime_saves.append(
+                    SaveSlotInfo(
+                        card_path=mcr_path,
+                        block=s.block,
+                        state=s.state,
+                        is_deleted=is_del,
+                        filename=s.filename,
+                        slot_letter=m_ani.group(1),
+                        kind="ANIME",
+                        game_title=m_ani.group(2),
+                        producer="",
+                        signature_hex="",
+                        usize=s.save_size,
+                        title_sjis=s.title_sjis,
+                    )
+                )
+            elif "BASLUS-00640" in s.filename or "RM" in s.filename:
+                other_saves.append(
+                    SaveSlotInfo(
+                        card_path=mcr_path,
+                        block=s.block,
+                        state=s.state,
+                        is_deleted=is_del,
+                        filename=s.filename,
+                        slot_letter="",
+                        kind="PLAY",
+                        game_title="",
+                        producer="",
+                        signature_hex="",
+                        usize=s.save_size,
+                        title_sjis=s.title_sjis,
+                    )
+                )
+
+    pairs: List[GameSavePair] = []
+    used_sys = set()
+    used_sce = set()
+
+    # Pass 1: exact non-zero signature match (never mixing active with deleted)
+    for si, sy in enumerate(sys_list):
+        if sy.is_deleted or _zero_sig(sy.signature_hex):
+            continue
+        for ci, sc in enumerate(sce_list):
+            if ci in used_sce or sc.is_deleted or _zero_sig(sc.signature_hex):
+                continue
+            if sy.signature_hex == sc.signature_hex and (
+                not sy.slot_letter or not sc.slot_letter or sy.slot_letter == sc.slot_letter
+            ):
+                pairs.append(
+                    GameSavePair(
+                        slot_letter=sy.slot_letter or sc.slot_letter,
+                        game_title=sy.game_title or sc.game_title,
+                        producer=sy.producer or sc.producer,
+                        signature_hex=sy.signature_hex,
+                        sys_info=sy,
+                        sce_info=sc,
+                    )
+                )
+                used_sys.add(si)
+                used_sce.add(ci)
+                break
+
+    # Pass 2: both signatures all-zero -> match on slot_letter + game_title + producer
+    for si, sy in enumerate(sys_list):
+        if si in used_sys or sy.is_deleted:
+            continue
+        for ci, sc in enumerate(sce_list):
+            if ci in used_sce or sc.is_deleted:
+                continue
+            if _zero_sig(sy.signature_hex) and _zero_sig(sc.signature_hex):
+                if (
+                    sy.slot_letter == sc.slot_letter
+                    and sy.game_title == sc.game_title
+                    and sy.producer == sc.producer
+                ):
+                    pairs.append(
+                        GameSavePair(
+                            slot_letter=sy.slot_letter,
+                            game_title=sy.game_title or sc.game_title,
+                            producer=sy.producer or sc.producer,
+                            signature_hex=sy.signature_hex,
+                            sys_info=sy,
+                            sce_info=sc,
+                        )
+                    )
+                    used_sys.add(si)
+                    used_sce.add(ci)
+                    break
+
+    unpaired_sys = [s for idx, s in enumerate(sys_list) if idx not in used_sys]
+    unpaired_sce = [s for idx, s in enumerate(sce_list) if idx not in used_sce]
+    return {
+        "pairs": pairs,
+        "unpaired_sys": unpaired_sys,
+        "unpaired_sce": unpaired_sce,
+        "anime_saves": anime_saves,
+        "other_saves": other_saves,
+    }
+
+
+def select_game_pair(
+    pairs: List[GameSavePair],
+    game_name: Optional[str] = None,
+    slot: Optional[str] = None,
+) -> GameSavePair:
+    """Select one paired `(RMSYS*, RMSCE*)` game, raising clear errors if missing or ambiguous."""
+    if not pairs:
+        raise FileNotFoundError(
+            "Could not find a paired active RMSYS* and RMSCE* game save in the .mcr cards."
+        )
+
+    candidates = list(pairs)
+    if slot is not None and slot.strip():
+        s_clean = slot.strip().upper()
+        if s_clean.isdigit():
+            idx = int(s_clean) - 1
+            if 0 <= idx < len(pairs):
+                candidates = [pairs[idx]]
+            else:
+                candidates = [p for p in candidates if p.slot_letter.upper() == s_clean]
+        else:
+            candidates = [p for p in candidates if p.slot_letter.upper() == s_clean]
+
+    if game_name is not None and game_name.strip():
+        needle = game_name.strip().lower()
+        candidates = [p for p in candidates if needle in p.game_title.lower()]
+
+    if not candidates:
+        available = ", ".join(
+            f"[{i + 1}: slot={p.slot_letter or '?'} title={p.game_title!r}]" for i, p in enumerate(pairs)
+        )
+        raise FileNotFoundError(
+            f"No paired game matched filter (game={game_name!r}, slot={slot!r}). Available: {available}"
+        )
+
+    if len(candidates) > 1:
+        listing = "\n".join(
+            f"  {i + 1}. slot={p.slot_letter or '?'} title={p.game_title!r} "
+            f"({p.sys_info.card_path.name} + {p.sce_info.card_path.name})"
+            for i, p in enumerate(candidates)
+        )
+        raise ValueError(
+            "Multiple RPG Maker games found on memory cards; pass --slot or --game to select one:\n"
+            + listing
+        )
+
+    return candidates[0]
+
+
+def decompress_save_slot(info: SaveSlotInfo) -> bytes:
+    """Reconstruct block chain and decompress an `RMSYS*` or `RMSCE*` save slot."""
+    card = load_mcr_file(info.card_path)
+    raw: bytes = card["raw"]  # type: ignore[assignment]
+    slots: List[McrDirectorySlot] = card["slots"]  # type: ignore[assignment]
+    _, payload = reconstruct_save_chain(raw, slots, info.block)
+    comp = RM_SAVE_COMP_HEADER.parse(payload, 0x180)
+    dec, _ = decompress_rmlz(payload, 0x200, comp["usize"])
+    return dec

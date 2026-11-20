@@ -1,29 +1,31 @@
 # Headless engine & build artifacts
 /bin/
 .godot/
-/output/godot_project/.godot/
-/runtime/.godot/
-/tests/output_project/.godot/
+*.godot/
 *.import
 /build/
 /dist/
+/output/
+/tests/output_project/
+/docs/assets/
 
-# Python cache
+# Python cache & packaging
 __pycache__/
 *.pyc
 *.pyo
+*.egg-info/
 
-# ROMs, disc images, and memory cards
+# User-supplied ROMs, disc images, and memory cards (keep structure & README only)
 *.bin
 *.cue
 *.iso
 *.mcr
 *.7z
 /input/unpacked/
-
-# Local test fixtures (keep .gitkeep only)
-/tests/fixtures/*
-!/tests/fixtures/.gitkeep
+/input/rom/*
+!/input/rom/.gitkeep
+/input/memory_cards/*
+!/input/memory_cards/.gitkeep
 
 # Extracted copyrighted RTP assets & temporary converter build outputs
 /converter/rtp/
