@@ -33,6 +33,12 @@ extends Resource
 @export var title_edit: Dictionary = {}
 @export var gameplay_edit: Dictionary = {}
 @export var engine_formulas: Dictionary = {}
+@export var startup: Dictionary = {}
+@export var credits: Dictionary = {}
+@export var config: Dictionary = {}
+@export var map_objects: Dictionary = {}
+@export var global_l2_coords: Array = []
+@export var map_directory: Array = []
 @export var heroes: Array = []
 @export var classes: Array = []
 @export var items: Array = []
@@ -298,8 +304,19 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
             f"{indent}# TODO [UNHANDLED OPCODE: 0x{opcode:02X}] offset={cmd.get('offset', 0)} args={cmd.get('args', [])}",
             f"{indent}EventDirector.unhandled_opcode_encountered.emit(0x{opcode:02X}, {int(cmd.get('offset', 0))})",
         ]
-    if op == "END" or op == "EXIT_EVENT":
+    if op == "END" or op == "END_BRANCH" or op == "ELSE_BRANCH":
         return [f"{indent}return"]
+    if op == "EXIT_EVENT":
+        return [
+            f"{indent}EventDirector.disable_current_event()",
+            f"{indent}return",
+        ]
+    if op == "TELEPORT":
+        map_id = int(cmd.get("map_id", 1))
+        tx = int(cmd.get("x", 0))
+        ty = int(cmd.get("y", 0))
+        trans = int(cmd.get("transition", cmd.get("dir", 0)))
+        return [f"{indent}await GameMain.change_map({map_id}, Vector2i({tx}, {ty}), {trans})"]
     if op == "WAIT":
         return [f"{indent}await ScreenFX.wait_psx_frames({int(cmd.get('frames', 0))})"]
     if op == "SET_SWITCH":
@@ -320,6 +337,34 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [f"{indent}GameRegistry.add_item({int(cmd.get('item_id', 0))}, -1)"]
     if op == "CHANGE_GOLD":
         return [f"{indent}GameRegistry.change_currency({int(cmd.get('amount', 0))})"]
+    if op == "CHANGE_STAT":
+        return [
+            f"{indent}GameRegistry.change_hero_stat({int(cmd.get('hero_id', 1))}, "
+            f"{_gd_str(str(cmd.get('stat', 'str')))}, {int(cmd.get('amount', 0))})"
+        ]
+    if op == "CHANGE_HP":
+        return [f"{indent}GameRegistry.change_party_hp({int(cmd.get('amount', 0))})"]
+    if op == "CHANGE_MP":
+        return [f"{indent}GameRegistry.change_party_mp({int(cmd.get('amount', 0))})"]
+    if op == "GIVE_EXP":
+        return [f"{indent}GameRegistry.give_party_exp({int(cmd.get('amount', 0))})"]
+    if op in ("REVIVE_ALL", "INN_RESTORE"):
+        return [f"{indent}GameRegistry.revive_and_restore_party()"]
+    if op == "CURE_STATUS":
+        return [f"{indent}GameRegistry.cure_party_status()"]
+    if op == "LEARN_MAGIC":
+        return [f"{indent}GameRegistry.learn_magic({int(cmd.get('hero_id', 1))}, {int(cmd.get('magic_id', 0))})"]
+    if op == "FORGET_MAGIC":
+        return [f"{indent}GameRegistry.forget_magic({int(cmd.get('hero_id', 1))}, {int(cmd.get('magic_id', 0))})"]
+    if op == "ADD_PARTY":
+        return [f"{indent}GameRegistry.add_hero_by_id({int(cmd.get('hero_id', 1))})"]
+    if op == "REMOVE_PARTY":
+        return [f"{indent}GameRegistry.remove_party_member({int(cmd.get('hero_id', 1))})"]
+    if op == "SET_PARTY":
+        hids = ", ".join(str(int(h)) for h in cmd.get("hero_ids", []))
+        return [f"{indent}GameRegistry.set_party_by_ids([{hids}])"]
+    if op == "SET_LEADER":
+        return [f"{indent}GameRegistry.set_leader({int(cmd.get('hero_id', 1))})"]
     if op == "PLAY_BGM":
         return [f"{indent}AudioDirector.play_bgm({int(cmd.get('bgm_id', 0))})"]
     if op == "PLAY_SFX":
@@ -330,6 +375,13 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [f"{indent}AudioDirector.set_bgm_volume_level({int(cmd.get('level', 9))})"]
     if op == "SET_BGM_TEMPO":
         return [f"{indent}AudioDirector.set_bgm_tempo_index({int(cmd.get('tempo_idx', 10))})"]
+    if op == "SET_BGM_REVERB":
+        return [
+            f"{indent}AudioDirector.set_bgm_reverb({int(cmd.get('reverb_type', 0))}, "
+            f"{int(cmd.get('reverb_depth', 0))})"
+        ]
+    if op in ("SPEED_UP", "SLOW_DOWN"):
+        return [f"{indent}AudioDirector.adjust_bgm_speed({int(cmd.get('delta', 0))})"]
     if op == "FADE_OUT":
         return [f"{indent}await ScreenFX.fade_to_black()"]
     if op == "RESTORE_SCREEN":
@@ -339,8 +391,25 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
             f"{indent}await ScreenFX.fade_screen_tint({int(cmd.get('speed', 4))}, "
             f"{int(cmd.get('r', 0))}, {int(cmd.get('g', 0))}, {int(cmd.get('b', 0))})"
         ]
-    if op == "SCREEN_FLASH":
+    if op == "SET_SCREEN_TINT":
+        return [
+            f"{indent}ScreenFX.set_screen_tint({int(cmd.get('mode', 0))}, "
+            f"{int(cmd.get('r', 128))}, {int(cmd.get('g', 128))}, {int(cmd.get('b', 128))})"
+        ]
+    if op in ("SCREEN_FLASH", "FLASH_BRIEF"):
         return [f"{indent}await ScreenFX.flash_screen()"]
+    if op == "SCREEN_SHAKE":
+        return [f"{indent}await ScreenFX.shake_screen()"]
+    if op == "SCREEN_EFFECT":
+        return [
+            f"{indent}await ScreenFX.play_screen_effect({int(cmd.get('sub', 0))}, "
+            f"{int(cmd.get('sfx_id', 0))}, {int(cmd.get('target', 0))}, {int(cmd.get('target2', 0))})"
+        ]
+    if op == "CALL_EVENT":
+        return [
+            f"{indent}await EventDirector.call_map_event({int(cmd.get('event_id', 0))}, "
+            f"{int(cmd.get('page_num', 1))})"
+        ]
     if op == "MESSAGE":
         return [f"{indent}await MenuStack.show_message({_gd_str(str(cmd.get('text', '')))}, {int(cmd.get('style', 0))})"]
     if op in ("CHOICE", "CHOICE_CONT"):
@@ -348,6 +417,77 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [f"{indent}await MenuStack.show_choices([{opts}])"]
     if op == "CHOICE_YES_NO":
         return [f'{indent}await MenuStack.show_choices(["Yes", "No"])']
+    if op in ("SHOP", "EQUIP_SHOP"):
+        item_ids = ", ".join(str(int(x)) for x in cmd.get("item_ids", []))
+        is_eq = "true" if op == "EQUIP_SHOP" else "false"
+        return [f"{indent}await MenuStack.open_shop([{item_ids}], {is_eq})"]
+    if op in ("BATTLE", "BOSS_BATTLE"):
+        mids = ", ".join(str(int(m)) for m in cmd.get("monster_ids", []))
+        no_flee = "true" if cmd.get("no_flee") else "false"
+        return [f"{indent}await MenuStack.run_battle([{mids}], {int(cmd.get('bg_id', 1))}, {no_flee})"]
+    if op == "OPEN_SAVE_MENU":
+        return [f"{indent}await MenuStack.open_save_menu()"]
+    if op == "DISPLAY_TITLE":
+        return [
+            f'{indent}await MenuStack.show_title_card(String(GameRegistry.title_edit.get("title_text", GameRegistry.game_title)))'
+        ]
+    if op == "PLAY_CREDITS":
+        return [f"{indent}await MenuStack.show_credits({int(cmd.get('credits_id', 0))})"]
+    if op == "GAME_OVER":
+        return [f"{indent}await MenuStack.show_game_over()"]
+    if op == "HIDE_HERO":
+        return [f"{indent}PartyCaterpillar.set_hero_visible(false)"]
+    if op == "SHOW_HERO":
+        return [f"{indent}PartyCaterpillar.set_hero_visible(true)"]
+    if op == "TOGGLE_HERO":
+        return [f"{indent}PartyCaterpillar.toggle_hero_visible()"]
+    if op == "SHOW_PORTRAIT":
+        return [f"{indent}PartyCaterpillar.apply_hero_effect({int(cmd.get('arg', 0))})"]
+    if op == "SET_HERO_GFX":
+        return [
+            f"{indent}PartyCaterpillar.set_hero_gfx({int(cmd.get('hero_id', 1))}, "
+            f"{int(cmd.get('sprite_id', 0))}, {int(cmd.get('facing', 255))})"
+        ]
+    if op == "SET_HERO_FACING":
+        return [f"{indent}PartyCaterpillar.set_leader_facing({int(cmd.get('facing', 2))})"]
+    if op == "STEP_HERO":
+        return [
+            f"{indent}await PartyCaterpillar.step_sequence({int(cmd.get('dir', 2))}, {int(cmd.get('steps', 1))})"
+        ]
+    if op == "MOVE_PARTY_TO":
+        return [
+            f"{indent}await PartyCaterpillar.move_party_to(Vector2i({int(cmd.get('x', 0))}, {int(cmd.get('y', 0))}))"
+        ]
+    if op == "RESET_CAMERA":
+        return [f"{indent}EventDirector.reset_camera()"]
+    if op == "SET_EVENT_DIR":
+        return [f"{indent}EventDirector.set_active_event_dir({int(cmd.get('dir', 2))})"]
+    if op == "TURN_RIGHT":
+        return [f"{indent}EventDirector.turn_active_event(1)"]
+    if op == "TURN_LEFT":
+        return [f"{indent}EventDirector.turn_active_event(-1)"]
+    if op == "MOVE_SELF":
+        return [
+            f"{indent}await EventDirector.move_active_event({int(cmd.get('dir', 2))}, "
+            f"{int(cmd.get('steps', 1))}, {int(cmd.get('speed', 0))})"
+        ]
+    if op == "MOVE_EVENT_TO":
+        return [
+            f"{indent}await EventDirector.move_active_event_to(Vector2i({int(cmd.get('x', 0))}, "
+            f"{int(cmd.get('y', 0))}), {int(cmd.get('speed', 0))})"
+        ]
+    if op == "FLASH_EVENT":
+        return [f"{indent}EventDirector.flash_active_event({int(cmd.get('frames', 10))})"]
+    if op == "HIDE_EVENT":
+        return [f"{indent}EventDirector.set_active_event_visible(false)"]
+    if op == "SHOW_EVENT":
+        return [f"{indent}EventDirector.set_active_event_visible(true)"]
+    if op == "SET_EVENT_GFX":
+        return [
+            f"{indent}EventDirector.set_active_event_gfx({_gd_str(str(cmd.get('sprite_type', 'none')))}, "
+            f"{int(cmd.get('sprite_id', 0))}, {_gd_str(str(cmd.get('sprite_file') or ''))}, "
+            f"{int(cmd.get('facing', 255))})"
+        ]
     if op == "CHANGE_CLASS":
         return [
             f"{indent}# TODO [UNHANDLED OPCODE: 0x17] CHANGE_CLASS (stubbed safe fallback)",
@@ -394,64 +534,176 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
             f"{indent}# TODO [UNHANDLED OPCODE: 0x59] DISPLAY_TEXT_CARD (stubbed safe fallback)",
             f"{indent}await EventDirector.stub_display_text_card({_gd_str(str(cmd.get('text', '')))})",
         ]
-    if op == "STEP_HERO":
-        return [
-            f"{indent}await PartyCaterpillar.step_sequence({int(cmd.get('dir', 2))}, {int(cmd.get('steps', 1))})"
-        ]
     return [f"{indent}# {op} (opcode 0x{opcode:02X})"]
 
 
+def _emit_cmd_range(
+    cmds: List[Dict[str, Any]],
+    start: int,
+    end: int,
+    indent: str,
+    branch_seq: List[int],
+) -> List[str]:
+    lines: List[str] = []
+    idx = start
+    while idx < end:
+        cmd = cmds[idx]
+        op = str(cmd.get("op", ""))
+        bi = cmd.get("branch_indices")
+        if isinstance(bi, list) and len(bi) >= 2 and op in (
+            "CHOICE",
+            "CHOICE_CONT",
+            "CHOICE_YES_NO",
+            "CHOICE_KEY",
+            "RAND_BRANCH_2",
+            "RAND_BRANCH_3",
+        ):
+            bvar = f"_branch_{branch_seq[0]}"
+            branch_seq[0] += 1
+            if op in ("CHOICE", "CHOICE_CONT"):
+                opts = ", ".join(_gd_str(str(c)) for c in cmd.get("choices", []))
+                lines.append(f"{indent}var {bvar}: int = await MenuStack.show_choices([{opts}])")
+            elif op == "CHOICE_YES_NO":
+                lines.append(f'{indent}var {bvar}: int = await MenuStack.show_choices(["Yes", "No"])')
+            elif op == "CHOICE_KEY":
+                lines.append(f"{indent}var {bvar}: int = EventDirector.eval_choice_key()")
+            elif op == "RAND_BRANCH_2":
+                lines.append(
+                    f"{indent}var {bvar}: int = EventDirector.eval_rand_branch_2({int(cmd.get('chance', 50))})"
+                )
+            elif op == "RAND_BRANCH_3":
+                lines.append(
+                    f"{indent}var {bvar}: int = EventDirector.eval_rand_branch_3({int(cmd.get('chance1', 33))}, "
+                    f"{int(cmd.get('chance2', 33))})"
+                )
+            lines.append(f"{indent}match {bvar}:")
+            for k in range(len(bi)):
+                arm_start = int(bi[k])
+                arm_end = int(bi[k + 1]) if k + 1 < len(bi) else end
+                arm_label = f"{k}:" if k + 1 < len(bi) else "_:"
+                lines.append(f"{indent}\t{arm_label}")
+                arm_lines = _emit_cmd_range(cmds, arm_start, arm_end, indent + "\t\t", branch_seq)
+                if not any(ln.strip() and not ln.strip().startswith("#") for ln in arm_lines):
+                    arm_lines.append(f"{indent}\t\tpass")
+                lines.extend(arm_lines)
+            return lines
+
+        lines.extend(_emit_cmd_gdscript(cmd, indent))
+        if op in ("END", "END_BRANCH", "ELSE_BRANCH", "EXIT_EVENT"):
+            return lines
+        idx += 1
+    return lines
+
+
 def _emit_command_body(cmds: List[Dict[str, Any]]) -> List[str]:
-    body_lines: List[str] = []
-    for cmd in cmds:
-        body_lines.extend(_emit_cmd_gdscript(cmd, "\t"))
+    body_lines = _emit_cmd_range(cmds, 0, len(cmds), "\t", [0])
     if not any(ln.strip() and not ln.strip().startswith("#") for ln in body_lines):
         body_lines.append("\tpass")
     return body_lines
 
 
+def _compact_conditions(conds: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [{k: v for k, v in c.items() if k != "desc"} for c in conds if isinstance(c, dict)]
+
+
 def _emit_map_script(map_data: Dict[str, Any]) -> str:
     map_id = int(map_data["map_id"])
     map_name = str(map_data.get("name", f"Map_{map_id}"))
+    width = int(map_data.get("width", 24))
+    height = int(map_data.get("height", 20))
     bgm_id = int(map_data.get("bgm_id", 0))
     atlas = str(map_data.get("tileset_atlas", ""))
+    enc_zone = map_data.get("encounter_zone") or {}
+
+    intro_pages = map_data.get("intro_event", [])
+    intro_defs: List[Dict[str, Any]] = []
+    for pg in intro_pages:
+        pidx = int(pg.get("page_index", 0))
+        intro_defs.append({
+            "page_index": pidx,
+            "conditions": _compact_conditions(pg.get("conditions", [])),
+            "func_name": f"run_intro_p{pidx}",
+        })
+
+    event_defs: List[Dict[str, Any]] = []
+    seen_funcs = set()
+    event_funcs: List[Tuple[str, List[Dict[str, Any]]]] = []
+    for ev_idx, ev in enumerate(map_data.get("events", [])):
+        eid = int(ev.get("event_id", ev_idx))
+        pages_meta: List[Dict[str, Any]] = []
+        for pg in ev.get("pages", []):
+            pidx = int(pg.get("page_index", 0))
+            fname = f"run_event_{ev_idx:03d}_id_{eid:03d}_p{pidx}"
+            pages_meta.append({
+                "page_index": pidx,
+                "sprite_type": str(pg.get("sprite_type", "none")),
+                "sprite_id": int(pg.get("sprite_id", 0)),
+                "sprite_file": str(pg.get("sprite_file") or ""),
+                "initial_facing": int(pg.get("initial_facing", 2)),
+                "move_type": int(pg.get("move_type", 0)),
+                "fixed_facing": bool(pg.get("fixed_facing", False)),
+                "trigger_kind": str(pg.get("trigger_kind", "none")),
+                "trigger_byte": int(pg.get("trigger_byte", 0)),
+                "trigger_dir_mask": int(pg.get("trigger_dir_mask", 0)),
+                "is_ghost": bool(pg.get("is_ghost", False)),
+                "required_item_id": int(pg.get("required_item_id", 0)),
+                "conditions": _compact_conditions(pg.get("conditions", [])),
+                "func_name": fname,
+            })
+            if fname not in seen_funcs:
+                seen_funcs.add(fname)
+                event_funcs.append((fname, pg.get("commands", [])))
+        event_defs.append({
+            "event_index": ev_idx,
+            "event_id": eid,
+            "x": int(ev.get("x", 0)),
+            "y": int(ev.get("y", 0)),
+            "is_treasure": bool(ev.get("is_treasure", False)),
+            "is_overlay": bool(ev.get("is_overlay", False)),
+            "pages": pages_meta,
+        })
+
     lines: List[str] = [
         "extends Node2D",
         f"## Generated PS1 RPG Maker map script for Map {map_id:02d}: {map_name}",
         "",
         f"@export var map_id: int = {map_id}",
         f"@export var map_name: String = {_gd_str(map_name)}",
+        f"@export var map_width: int = {width}",
+        f"@export var map_height: int = {height}",
         f"@export var bgm_id: int = {bgm_id}",
         f"@export var tileset_atlas: String = {_gd_str(atlas)}",
+        f"@export var encounter_zone: Dictionary = {_to_tres_variant(enc_zone)}",
+        "",
+        f"const INTRO_DEFS: Array = {_to_tres_variant(intro_defs)}",
+        f"const EVENT_DEFS: Array = {_to_tres_variant(event_defs)}",
         "",
         "func _ready() -> void:",
         "\tGameRegistry.current_map_id = map_id",
         "",
+        "func get_event_defs() -> Array:",
+        "\treturn EVENT_DEFS",
+        "",
+        "func run_intro() -> void:",
+        "\tfor pg in INTRO_DEFS:",
+        "\t\tif EventDirector.eval_page_conditions(pg):",
+        '\t\t\tvar fname := String(pg.get("func_name", ""))',
+        '\t\t\tif fname != "" and has_method(fname):',
+        "\t\t\t\tawait call(fname)",
+        "\t\t\treturn",
+        "",
     ]
 
-    intro_pages = map_data.get("intro_event", [])
-    lines.append("func run_intro() -> void:")
-    if not intro_pages:
-        lines.append("\tpass")
-    else:
-        pg = intro_pages[0]
+    for pg in intro_pages:
         pidx = int(pg.get("page_index", 0))
-        lines.append(f"\t# Intro Page {pidx}")
+        lines.append(f"func run_intro_p{pidx}() -> void:")
         lines.extend(_emit_command_body(pg.get("commands", [])))
-    lines.append("")
+        lines.append("")
 
-    seen_funcs = set()
-    for ev_idx, ev in enumerate(map_data.get("events", [])):
-        eid = int(ev.get("event_id", ev_idx))
-        for pg in ev.get("pages", []):
-            pidx = int(pg.get("page_index", 0))
-            fname = f"run_event_{ev_idx:03d}_id_{eid:03d}_p{pidx}"
-            if fname in seen_funcs:
-                continue
-            seen_funcs.add(fname)
-            lines.append(f"func {fname}() -> void:")
-            lines.extend(_emit_command_body(pg.get("commands", [])))
-            lines.append("")
+    for fname, cmds in event_funcs:
+        lines.append(f"func {fname}() -> void:")
+        lines.extend(_emit_command_body(cmds))
+        lines.append("")
 
     return "\n".join(lines)
 
@@ -513,7 +765,9 @@ def _emit_map_scene(
             else:
                 obj_cells.append(cell)
 
-    load_steps = 3 if tileset_res_path else 2
+    events = map_data.get("events", [])
+    has_events = len(events) > 0
+    load_steps = (3 if tileset_res_path else 2) + (1 if has_events else 0)
     lines: List[str] = [
         f"[gd_scene load_steps={load_steps} format=3]",
         "",
@@ -521,6 +775,12 @@ def _emit_map_scene(
     ]
     if tileset_res_path:
         lines.append(f'[ext_resource type="TileSet" path="{tileset_res_path}" id="2_tileset"]')
+    if has_events:
+        lines.extend([
+            "",
+            '[sub_resource type="RectangleShape2D" id="RectangleShape2D_ev24"]',
+            "size = Vector2(24, 24)",
+        ])
     lines.extend([
         "",
         f'[node name="{node_name}" type="Node2D"]',
@@ -550,15 +810,34 @@ def _emit_map_scene(
 
     lines.extend([
         '[node name="Events" type="Node2D" parent="."]',
+        "z_index = 2",
+        "y_sort_enabled = true",
         "",
     ])
-    for idx, ev in enumerate(map_data.get("events", [])):
+    for idx, ev in enumerate(events):
         eid = int(ev.get("event_id", idx))
-        px = int(ev.get("x", 0)) * 24
-        py = int(ev.get("y", 0)) * 24
+        gx = int(ev.get("x", 0))
+        gy = int(ev.get("y", 0))
+        px = gx * 24
+        py = gy * 24
+        ev_node = f"Ev_{idx:03d}_ID{eid:03d}"
+        is_treasure = "true" if ev.get("is_treasure") else "false"
         lines.extend([
-            f'[node name="Ev_{idx:03d}_ID{eid:03d}" type="Node2D" parent="Events"]',
+            f'[node name="{ev_node}" type="Area2D" parent="Events"]',
             f"position = Vector2({px}, {py})",
+            "collision_layer = 2",
+            "collision_mask = 1",
+            f"metadata/event_index = {idx}",
+            f"metadata/event_id = {eid}",
+            f"metadata/grid_pos = Vector2i({gx}, {gy})",
+            f"metadata/is_treasure = {is_treasure}",
+            "",
+            f'[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/{ev_node}"]',
+            "position = Vector2(12, 12)",
+            'shape = SubResource("RectangleShape2D_ev24")',
+            "",
+            f'[node name="EventSprite" type="Sprite2D" parent="Events/{ev_node}"]',
+            "centered = false",
             "",
         ])
     return "\n".join(lines)
@@ -633,6 +912,16 @@ script = ExtResource("1_main")
     _copy_if_changed(TEMPLATES_DIR / "GameMain.gd", out_dir / "scripts" / "GameMain.gd")
 
     # 4. Write editable SystemDatabaseResource (.gd + .tres) exposing PSX formulas & DB arrays
+    enriched_map_dir: List[Dict[str, Any]] = []
+    for entry in system_json.get("map_directory", []):
+        mid = int(entry["map_id"])
+        slug = _safe_slug(str(entry.get("name", "")), f"Map_{mid:02d}")
+        enriched_map_dir.append({
+            **entry,
+            "scene_path": f"res://scenes/maps/Map_{mid:02d}_{slug}.tscn",
+            "script_path": f"res://scripts/maps/map_{mid:02d}_{slug}_events.gd",
+        })
+
     _write_text_if_changed(out_dir / "scripts" / "SystemDatabaseResource.gd", SYSTEM_DB_RESOURCE_GD)
     tres_lines = [
         '[gd_resource type="Resource" script_class="SystemDatabaseResource" load_steps=2 format=3]',
@@ -647,6 +936,12 @@ script = ExtResource("1_main")
         f"title_edit = {_to_tres_variant(system_json.get('title_edit', {}))}",
         f"gameplay_edit = {_to_tres_variant(system_json.get('gameplay_edit', {}))}",
         f"engine_formulas = {_to_tres_variant(engine_tables.get('formulas_and_timings', {}))}",
+        f"startup = {_to_tres_variant(system_json.get('startup', {}))}",
+        f"credits = {_to_tres_variant(system_json.get('credits', {}))}",
+        f"config = {_to_tres_variant(system_json.get('config', {}))}",
+        f"map_objects = {_to_tres_variant(system_json.get('map_objects', {}))}",
+        f"global_l2_coords = {_to_tres_variant(system_json.get('global_l2_coords', []))}",
+        f"map_directory = {_to_tres_variant(enriched_map_dir)}",
         f"heroes = {_to_tres_variant(system_json.get('heroes', []))}",
         f"classes = {_to_tres_variant(system_json.get('classes', []))}",
         f"items = {_to_tres_variant(system_json.get('items', []))}",

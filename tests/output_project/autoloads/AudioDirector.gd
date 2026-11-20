@@ -1,7 +1,7 @@
 extends Node
 ## PS1 RPG Maker AudioDirector autoload.
-## Manages BGM playback, seamless Title-to-Map BGM carryover, dynamic SFX voice pools,
-## and exact RPG3.EXE pitch-table (0x8468C) / volume / tempo scaling.
+## Manages BGM playback with loop support, volume/tempo ramps, save/recall/restore,
+## dynamic SFX voice pools, and RPG3.EXE pitch-table (0x8468C) scaling.
 
 signal bgm_changed(bgm_id: int)
 signal sfx_played(sfx_id: int, pitch_scale: float)
@@ -28,6 +28,7 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 var _bgm_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _stream_cache: Dictionary = {}
+var _vol_tween: Tween
 var current_bgm_id: int = 0
 var saved_bgm_id: int = 0
 var saved_bgm_volume: float = 1.0
@@ -40,6 +41,7 @@ func _ready() -> void:
 	_bgm_player = AudioStreamPlayer.new()
 	_bgm_player.name = "BGMPlayer"
 	add_child(_bgm_player)
+	_bgm_player.finished.connect(_on_bgm_finished)
 
 	for i in range(maxi(1, sfx_pool_size)):
 		var player := AudioStreamPlayer.new()
@@ -49,6 +51,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _vol_tween != null and _vol_tween.is_valid():
+		_vol_tween.kill()
 	if _bgm_player != null:
 		_bgm_player.stop()
 		_bgm_player.stream = null
@@ -57,6 +61,23 @@ func _exit_tree() -> void:
 			sp.stop()
 			sp.stream = null
 	_stream_cache.clear()
+
+
+func _on_bgm_finished() -> void:
+	if audio_enabled and current_bgm_id > 0 and _bgm_player.stream != null:
+		if DisplayServer.get_name() != "headless":
+			_bgm_player.play()
+
+
+func set_audio_enabled(enabled: bool) -> void:
+	audio_enabled = enabled
+	if not audio_enabled:
+		if _bgm_player != null:
+			_bgm_player.stop()
+	elif current_bgm_id > 0:
+		var resume_id := current_bgm_id
+		current_bgm_id = 0
+		play_bgm(resume_id)
 
 
 func load_audio_manifest(res_path: String = "res://audio/manifest.json") -> bool:
@@ -112,12 +133,16 @@ func play_bgm(bgm_id: int, preserve_if_zero: bool = false) -> void:
 		if preserve_if_zero:
 			return
 		save_bgm()
+		if _vol_tween != null and _vol_tween.is_valid():
+			_vol_tween.kill()
 		_bgm_player.stop()
 		current_bgm_id = 0
 		bgm_changed.emit(0)
 		return
 	if current_bgm_id > 0 and current_bgm_id != bgm_id:
 		save_bgm()
+	if _vol_tween != null and _vol_tween.is_valid():
+		_vol_tween.kill()
 	current_bgm_volume = 1.0
 	current_bgm_rate = 1.0
 	if current_bgm_id == bgm_id and _bgm_player.playing:
@@ -136,9 +161,23 @@ func play_bgm(bgm_id: int, preserve_if_zero: bool = false) -> void:
 			_bgm_player.play()
 
 
-func set_bgm_volume_level(level_index: int) -> void:
-	var idx := clampi(level_index, 0, DEFAULT_BGM_VOL_TABLE.size() - 1)
-	current_bgm_volume = float(DEFAULT_BGM_VOL_TABLE[idx]) / 95.0
+func set_bgm_volume_level(level_index: int, ramp_sec: float = 0.667) -> void:
+	var target := 1.0
+	if level_index < 10:
+		var idx := clampi(level_index, 0, DEFAULT_BGM_VOL_TABLE.size() - 1)
+		target = float(DEFAULT_BGM_VOL_TABLE[idx]) / 95.0
+	if _vol_tween != null and _vol_tween.is_valid():
+		_vol_tween.kill()
+	if ramp_sec <= 0.01 or not is_inside_tree():
+		current_bgm_volume = target
+		_apply_bgm_props()
+		return
+	_vol_tween = create_tween()
+	_vol_tween.tween_method(_set_bgm_vol_scalar, current_bgm_volume, target, ramp_sec)
+
+
+func _set_bgm_vol_scalar(val: float) -> void:
+	current_bgm_volume = val
 	_apply_bgm_props()
 
 
@@ -148,16 +187,26 @@ func set_bgm_tempo_index(tempo_index: int) -> void:
 	_apply_bgm_props()
 
 
+func set_bgm_reverb(reverb_type: int, reverb_depth: int) -> void:
+	current_reverb = {"type": reverb_type, "depth": reverb_depth}
+
+
+func adjust_bgm_speed(delta: int) -> void:
+	current_bgm_rate = clampf(1.0 - float(delta) * 0.02, 0.5, 1.8)
+	_apply_bgm_props()
+
+
 func play_sfx(sfx_id: int, param: int = 10) -> void:
 	if not audio_enabled or sfx_id <= 0:
 		return
-	var min_p := int(sfx_min_pitch.get(sfx_id, 0))
+	var id_clamp := clampi(sfx_id, 1, 78)
+	var min_p := int(sfx_min_pitch.get(id_clamp, 0))
 	var p_idx := clampi(param, min_p, maxi(min_p, pitch_table_semitones.size() - 1))
 	var semitones := 0.0
 	if p_idx >= 0 and p_idx < pitch_table_semitones.size():
 		semitones = float(pitch_table_semitones[p_idx])
 	var pitch_scale := clampf(pow(2.0, semitones / 12.0), 0.125, 4.0)
-	var path := "%s/sfx_%03d.wav" % [sfx_dir, sfx_id]
+	var path := "%s/sfx_%03d.wav" % [sfx_dir, id_clamp]
 	var stream := _load_stream(path)
 	if stream == null:
 		return
@@ -174,6 +223,8 @@ func play_sfx(sfx_id: int, param: int = 10) -> void:
 
 
 func _apply_bgm_props() -> void:
+	if _bgm_player == null:
+		return
 	if current_bgm_volume <= 0.001:
 		_bgm_player.volume_db = -80.0
 	else:
@@ -184,10 +235,14 @@ func _apply_bgm_props() -> void:
 func _load_stream(res_path: String) -> AudioStream:
 	if _stream_cache.has(res_path):
 		return _stream_cache[res_path]
-	if not ResourceLoader.exists(res_path):
-		return null
-	var loaded := ResourceLoader.load(res_path)
-	if loaded is AudioStream:
-		_stream_cache[res_path] = loaded
-		return loaded
+	if ResourceLoader.exists(res_path):
+		var loaded := ResourceLoader.load(res_path)
+		if loaded is AudioStream:
+			_stream_cache[res_path] = loaded
+			return loaded
+	if res_path.ends_with(".ogg") and FileAccess.file_exists(res_path):
+		var ogg := AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(res_path))
+		if ogg != null:
+			_stream_cache[res_path] = ogg
+			return ogg
 	return null

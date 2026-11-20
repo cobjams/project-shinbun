@@ -1,7 +1,10 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/maps/map_23_Nether_NSK_4_events.gd" id="1_mapev"]
 [ext_resource type="TileSet" path="res://resources/tilesets/tileset_rec_005.tres" id="2_tileset"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_ev24"]
+size = Vector2(24, 24)
 
 [node name="Map_23_Nether_NSK_4" type="Node2D"]
 script = ExtResource("1_mapev")
@@ -20,282 +23,1493 @@ tile_map_data = PackedByteArray(0, 0)
 tile_set = ExtResource("2_tileset")
 
 [node name="Events" type="Node2D" parent="."]
+z_index = 2
+y_sort_enabled = true
 
-[node name="Ev_000_ID000" type="Node2D" parent="Events"]
+[node name="Ev_000_ID000" type="Area2D" parent="Events"]
 position = Vector2(528, 1392)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 0
+metadata/event_id = 0
+metadata/grid_pos = Vector2i(22, 58)
+metadata/is_treasure = false
 
-[node name="Ev_001_ID001" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_000_ID000"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_000_ID000"]
+centered = false
+
+[node name="Ev_001_ID001" type="Area2D" parent="Events"]
 position = Vector2(336, 264)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 1
+metadata/event_id = 1
+metadata/grid_pos = Vector2i(14, 11)
+metadata/is_treasure = false
 
-[node name="Ev_002_ID002" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_001_ID001"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_001_ID001"]
+centered = false
+
+[node name="Ev_002_ID002" type="Area2D" parent="Events"]
 position = Vector2(600, 264)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 2
+metadata/event_id = 2
+metadata/grid_pos = Vector2i(25, 11)
+metadata/is_treasure = false
 
-[node name="Ev_003_ID003" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_002_ID002"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_002_ID002"]
+centered = false
+
+[node name="Ev_003_ID003" type="Area2D" parent="Events"]
 position = Vector2(576, 1104)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 3
+metadata/event_id = 3
+metadata/grid_pos = Vector2i(24, 46)
+metadata/is_treasure = false
 
-[node name="Ev_004_ID008" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_003_ID003"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_003_ID003"]
+centered = false
+
+[node name="Ev_004_ID008" type="Area2D" parent="Events"]
 position = Vector2(720, 936)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 4
+metadata/event_id = 8
+metadata/grid_pos = Vector2i(30, 39)
+metadata/is_treasure = false
 
-[node name="Ev_005_ID009" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_004_ID008"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_004_ID008"]
+centered = false
+
+[node name="Ev_005_ID009" type="Area2D" parent="Events"]
 position = Vector2(600, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 5
+metadata/event_id = 9
+metadata/grid_pos = Vector2i(25, 19)
+metadata/is_treasure = false
 
-[node name="Ev_006_ID010" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_005_ID009"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_005_ID009"]
+centered = false
+
+[node name="Ev_006_ID010" type="Area2D" parent="Events"]
 position = Vector2(600, 432)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 6
+metadata/event_id = 10
+metadata/grid_pos = Vector2i(25, 18)
+metadata/is_treasure = false
 
-[node name="Ev_007_ID011" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_006_ID010"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_006_ID010"]
+centered = false
+
+[node name="Ev_007_ID011" type="Area2D" parent="Events"]
 position = Vector2(600, 408)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 7
+metadata/event_id = 11
+metadata/grid_pos = Vector2i(25, 17)
+metadata/is_treasure = false
 
-[node name="Ev_008_ID012" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_007_ID011"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_007_ID011"]
+centered = false
+
+[node name="Ev_008_ID012" type="Area2D" parent="Events"]
 position = Vector2(600, 384)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 8
+metadata/event_id = 12
+metadata/grid_pos = Vector2i(25, 16)
+metadata/is_treasure = false
 
-[node name="Ev_009_ID013" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_008_ID012"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_008_ID012"]
+centered = false
+
+[node name="Ev_009_ID013" type="Area2D" parent="Events"]
 position = Vector2(600, 360)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 9
+metadata/event_id = 13
+metadata/grid_pos = Vector2i(25, 15)
+metadata/is_treasure = false
 
-[node name="Ev_010_ID014" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_009_ID013"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_009_ID013"]
+centered = false
+
+[node name="Ev_010_ID014" type="Area2D" parent="Events"]
 position = Vector2(600, 336)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 10
+metadata/event_id = 14
+metadata/grid_pos = Vector2i(25, 14)
+metadata/is_treasure = false
 
-[node name="Ev_011_ID015" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_010_ID014"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_010_ID014"]
+centered = false
+
+[node name="Ev_011_ID015" type="Area2D" parent="Events"]
 position = Vector2(600, 312)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 11
+metadata/event_id = 15
+metadata/grid_pos = Vector2i(25, 13)
+metadata/is_treasure = false
 
-[node name="Ev_012_ID016" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_011_ID015"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_011_ID015"]
+centered = false
+
+[node name="Ev_012_ID016" type="Area2D" parent="Events"]
 position = Vector2(720, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 12
+metadata/event_id = 16
+metadata/grid_pos = Vector2i(30, 19)
+metadata/is_treasure = false
 
-[node name="Ev_013_ID021" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_012_ID016"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_012_ID016"]
+centered = false
+
+[node name="Ev_013_ID021" type="Area2D" parent="Events"]
 position = Vector2(600, 480)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 13
+metadata/event_id = 21
+metadata/grid_pos = Vector2i(25, 20)
+metadata/is_treasure = false
 
-[node name="Ev_014_ID022" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_013_ID021"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_013_ID021"]
+centered = false
+
+[node name="Ev_014_ID022" type="Area2D" parent="Events"]
 position = Vector2(216, 984)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 14
+metadata/event_id = 22
+metadata/grid_pos = Vector2i(9, 41)
+metadata/is_treasure = false
 
-[node name="Ev_015_ID023" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_014_ID022"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_014_ID022"]
+centered = false
+
+[node name="Ev_015_ID023" type="Area2D" parent="Events"]
 position = Vector2(480, 408)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 15
+metadata/event_id = 23
+metadata/grid_pos = Vector2i(20, 17)
+metadata/is_treasure = false
 
-[node name="Ev_016_ID024" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_015_ID023"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_015_ID023"]
+centered = false
+
+[node name="Ev_016_ID024" type="Area2D" parent="Events"]
 position = Vector2(312, 288)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 16
+metadata/event_id = 24
+metadata/grid_pos = Vector2i(13, 12)
+metadata/is_treasure = false
 
-[node name="Ev_017_ID025" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_016_ID024"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_016_ID024"]
+centered = false
+
+[node name="Ev_017_ID025" type="Area2D" parent="Events"]
 position = Vector2(552, 696)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 17
+metadata/event_id = 25
+metadata/grid_pos = Vector2i(23, 29)
+metadata/is_treasure = false
 
-[node name="Ev_018_ID026" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_017_ID025"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_017_ID025"]
+centered = false
+
+[node name="Ev_018_ID026" type="Area2D" parent="Events"]
 position = Vector2(504, 1008)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 18
+metadata/event_id = 26
+metadata/grid_pos = Vector2i(21, 42)
+metadata/is_treasure = false
 
-[node name="Ev_019_ID027" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_018_ID026"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_018_ID026"]
+centered = false
+
+[node name="Ev_019_ID027" type="Area2D" parent="Events"]
 position = Vector2(336, 1008)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 19
+metadata/event_id = 27
+metadata/grid_pos = Vector2i(14, 42)
+metadata/is_treasure = false
 
-[node name="Ev_020_ID028" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_019_ID027"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_019_ID027"]
+centered = false
+
+[node name="Ev_020_ID028" type="Area2D" parent="Events"]
 position = Vector2(360, 504)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 20
+metadata/event_id = 28
+metadata/grid_pos = Vector2i(15, 21)
+metadata/is_treasure = false
 
-[node name="Ev_021_ID029" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_020_ID028"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_020_ID028"]
+centered = false
+
+[node name="Ev_021_ID029" type="Area2D" parent="Events"]
 position = Vector2(288, 960)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 21
+metadata/event_id = 29
+metadata/grid_pos = Vector2i(12, 40)
+metadata/is_treasure = false
 
-[node name="Ev_022_ID030" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_021_ID029"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_021_ID029"]
+centered = false
+
+[node name="Ev_022_ID030" type="Area2D" parent="Events"]
 position = Vector2(288, 936)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 22
+metadata/event_id = 30
+metadata/grid_pos = Vector2i(12, 39)
+metadata/is_treasure = false
 
-[node name="Ev_023_ID031" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_022_ID030"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_022_ID030"]
+centered = false
+
+[node name="Ev_023_ID031" type="Area2D" parent="Events"]
 position = Vector2(288, 912)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 23
+metadata/event_id = 31
+metadata/grid_pos = Vector2i(12, 38)
+metadata/is_treasure = false
 
-[node name="Ev_024_ID032" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_023_ID031"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_023_ID031"]
+centered = false
+
+[node name="Ev_024_ID032" type="Area2D" parent="Events"]
 position = Vector2(288, 888)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 24
+metadata/event_id = 32
+metadata/grid_pos = Vector2i(12, 37)
+metadata/is_treasure = false
 
-[node name="Ev_025_ID033" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_024_ID032"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_024_ID032"]
+centered = false
+
+[node name="Ev_025_ID033" type="Area2D" parent="Events"]
 position = Vector2(312, 792)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 25
+metadata/event_id = 33
+metadata/grid_pos = Vector2i(13, 33)
+metadata/is_treasure = false
 
-[node name="Ev_026_ID034" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_025_ID033"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_025_ID033"]
+centered = false
+
+[node name="Ev_026_ID034" type="Area2D" parent="Events"]
 position = Vector2(312, 600)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 26
+metadata/event_id = 34
+metadata/grid_pos = Vector2i(13, 25)
+metadata/is_treasure = false
 
-[node name="Ev_027_ID035" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_026_ID034"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_026_ID034"]
+centered = false
+
+[node name="Ev_027_ID035" type="Area2D" parent="Events"]
 position = Vector2(312, 576)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 27
+metadata/event_id = 35
+metadata/grid_pos = Vector2i(13, 24)
+metadata/is_treasure = false
 
-[node name="Ev_028_ID039" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_027_ID035"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_027_ID035"]
+centered = false
+
+[node name="Ev_028_ID039" type="Area2D" parent="Events"]
 position = Vector2(744, 1176)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 28
+metadata/event_id = 39
+metadata/grid_pos = Vector2i(31, 49)
+metadata/is_treasure = false
 
-[node name="Ev_029_ID045" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_028_ID039"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_028_ID039"]
+centered = false
+
+[node name="Ev_029_ID045" type="Area2D" parent="Events"]
 position = Vector2(360, 1104)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 29
+metadata/event_id = 45
+metadata/grid_pos = Vector2i(15, 46)
+metadata/is_treasure = false
 
-[node name="Ev_030_ID048" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_029_ID045"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_029_ID045"]
+centered = false
+
+[node name="Ev_030_ID048" type="Area2D" parent="Events"]
 position = Vector2(600, 504)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 30
+metadata/event_id = 48
+metadata/grid_pos = Vector2i(25, 21)
+metadata/is_treasure = false
 
-[node name="Ev_031_ID050" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_030_ID048"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_030_ID048"]
+centered = false
+
+[node name="Ev_031_ID050" type="Area2D" parent="Events"]
 position = Vector2(264, 984)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 31
+metadata/event_id = 50
+metadata/grid_pos = Vector2i(11, 41)
+metadata/is_treasure = false
 
-[node name="Ev_032_ID051" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_031_ID050"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_031_ID050"]
+centered = false
+
+[node name="Ev_032_ID051" type="Area2D" parent="Events"]
 position = Vector2(240, 984)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 32
+metadata/event_id = 51
+metadata/grid_pos = Vector2i(10, 41)
+metadata/is_treasure = false
 
-[node name="Ev_033_ID056" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_032_ID051"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_032_ID051"]
+centered = false
+
+[node name="Ev_033_ID056" type="Area2D" parent="Events"]
 position = Vector2(336, 1200)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 33
+metadata/event_id = 56
+metadata/grid_pos = Vector2i(14, 50)
+metadata/is_treasure = false
 
-[node name="Ev_034_ID059" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_033_ID056"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_033_ID056"]
+centered = false
+
+[node name="Ev_034_ID059" type="Area2D" parent="Events"]
 position = Vector2(432, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 34
+metadata/event_id = 59
+metadata/grid_pos = Vector2i(18, 19)
+metadata/is_treasure = false
 
-[node name="Ev_035_ID060" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_034_ID059"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_034_ID059"]
+centered = false
+
+[node name="Ev_035_ID060" type="Area2D" parent="Events"]
 position = Vector2(432, 480)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 35
+metadata/event_id = 60
+metadata/grid_pos = Vector2i(18, 20)
+metadata/is_treasure = false
 
-[node name="Ev_036_ID064" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_035_ID060"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_035_ID060"]
+centered = false
+
+[node name="Ev_036_ID064" type="Area2D" parent="Events"]
 position = Vector2(456, 1200)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 36
+metadata/event_id = 64
+metadata/grid_pos = Vector2i(19, 50)
+metadata/is_treasure = false
 
-[node name="Ev_037_ID065" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_036_ID064"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_036_ID064"]
+centered = false
+
+[node name="Ev_037_ID065" type="Area2D" parent="Events"]
 position = Vector2(576, 840)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 37
+metadata/event_id = 65
+metadata/grid_pos = Vector2i(24, 35)
+metadata/is_treasure = false
 
-[node name="Ev_038_ID069" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_037_ID065"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_037_ID065"]
+centered = false
+
+[node name="Ev_038_ID069" type="Area2D" parent="Events"]
 position = Vector2(672, 696)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 38
+metadata/event_id = 69
+metadata/grid_pos = Vector2i(28, 29)
+metadata/is_treasure = false
 
-[node name="Ev_039_ID070" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_038_ID069"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_038_ID069"]
+centered = false
+
+[node name="Ev_039_ID070" type="Area2D" parent="Events"]
 position = Vector2(216, 624)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 39
+metadata/event_id = 70
+metadata/grid_pos = Vector2i(9, 26)
+metadata/is_treasure = false
 
-[node name="Ev_040_ID071" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_039_ID070"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_039_ID070"]
+centered = false
+
+[node name="Ev_040_ID071" type="Area2D" parent="Events"]
 position = Vector2(648, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 40
+metadata/event_id = 71
+metadata/grid_pos = Vector2i(27, 19)
+metadata/is_treasure = false
 
-[node name="Ev_041_ID072" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_040_ID071"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_040_ID071"]
+centered = false
+
+[node name="Ev_041_ID072" type="Area2D" parent="Events"]
 position = Vector2(720, 624)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 41
+metadata/event_id = 72
+metadata/grid_pos = Vector2i(30, 26)
+metadata/is_treasure = false
 
-[node name="Ev_042_ID073" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_041_ID072"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_041_ID072"]
+centered = false
+
+[node name="Ev_042_ID073" type="Area2D" parent="Events"]
 position = Vector2(600, 1176)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 42
+metadata/event_id = 73
+metadata/grid_pos = Vector2i(25, 49)
+metadata/is_treasure = false
 
-[node name="Ev_043_ID074" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_042_ID073"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_042_ID073"]
+centered = false
+
+[node name="Ev_043_ID074" type="Area2D" parent="Events"]
 position = Vector2(576, 1056)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 43
+metadata/event_id = 74
+metadata/grid_pos = Vector2i(24, 44)
+metadata/is_treasure = false
 
-[node name="Ev_044_ID075" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_043_ID074"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_043_ID074"]
+centered = false
+
+[node name="Ev_044_ID075" type="Area2D" parent="Events"]
 position = Vector2(528, 936)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 44
+metadata/event_id = 75
+metadata/grid_pos = Vector2i(22, 39)
+metadata/is_treasure = false
 
-[node name="Ev_045_ID076" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_044_ID075"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_044_ID075"]
+centered = false
+
+[node name="Ev_045_ID076" type="Area2D" parent="Events"]
 position = Vector2(312, 552)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 45
+metadata/event_id = 76
+metadata/grid_pos = Vector2i(13, 23)
+metadata/is_treasure = false
 
-[node name="Ev_046_ID077" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_045_ID076"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_045_ID076"]
+centered = false
+
+[node name="Ev_046_ID077" type="Area2D" parent="Events"]
 position = Vector2(576, 288)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 46
+metadata/event_id = 77
+metadata/grid_pos = Vector2i(24, 12)
+metadata/is_treasure = false
 
-[node name="Ev_047_ID078" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_046_ID077"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_046_ID077"]
+centered = false
+
+[node name="Ev_047_ID078" type="Area2D" parent="Events"]
 position = Vector2(672, 1032)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 47
+metadata/event_id = 78
+metadata/grid_pos = Vector2i(28, 43)
+metadata/is_treasure = false
 
-[node name="Ev_048_ID079" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_047_ID078"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_047_ID078"]
+centered = false
+
+[node name="Ev_048_ID079" type="Area2D" parent="Events"]
 position = Vector2(432, 384)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 48
+metadata/event_id = 79
+metadata/grid_pos = Vector2i(18, 16)
+metadata/is_treasure = false
 
-[node name="Ev_049_ID016" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_048_ID079"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_048_ID079"]
+centered = false
+
+[node name="Ev_049_ID016" type="Area2D" parent="Events"]
 position = Vector2(696, 408)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 49
+metadata/event_id = 16
+metadata/grid_pos = Vector2i(29, 17)
+metadata/is_treasure = true
 
-[node name="Ev_050_ID016" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_049_ID016"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_049_ID016"]
+centered = false
+
+[node name="Ev_050_ID016" type="Area2D" parent="Events"]
 position = Vector2(744, 1152)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 50
+metadata/event_id = 16
+metadata/grid_pos = Vector2i(31, 48)
+metadata/is_treasure = true
 
-[node name="Ev_051_ID057" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_050_ID016"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_050_ID016"]
+centered = false
+
+[node name="Ev_051_ID057" type="Area2D" parent="Events"]
 position = Vector2(744, 576)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 51
+metadata/event_id = 57
+metadata/grid_pos = Vector2i(31, 24)
+metadata/is_treasure = true
 
-[node name="Ev_052_ID009" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_051_ID057"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_051_ID057"]
+centered = false
+
+[node name="Ev_052_ID009" type="Area2D" parent="Events"]
 position = Vector2(264, 648)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 52
+metadata/event_id = 9
+metadata/grid_pos = Vector2i(11, 27)
+metadata/is_treasure = true
 
-[node name="Ev_053_ID009" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_052_ID009"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_052_ID009"]
+centered = false
+
+[node name="Ev_053_ID009" type="Area2D" parent="Events"]
 position = Vector2(216, 408)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 53
+metadata/event_id = 9
+metadata/grid_pos = Vector2i(9, 17)
+metadata/is_treasure = true
 
-[node name="Ev_054_ID009" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_053_ID009"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_053_ID009"]
+centered = false
+
+[node name="Ev_054_ID009" type="Area2D" parent="Events"]
 position = Vector2(240, 408)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 54
+metadata/event_id = 9
+metadata/grid_pos = Vector2i(10, 17)
+metadata/is_treasure = true
 
-[node name="Ev_055_ID009" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_054_ID009"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_054_ID009"]
+centered = false
+
+[node name="Ev_055_ID009" type="Area2D" parent="Events"]
 position = Vector2(192, 648)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 55
+metadata/event_id = 9
+metadata/grid_pos = Vector2i(8, 27)
+metadata/is_treasure = true
 
-[node name="Ev_056_ID009" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_055_ID009"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_055_ID009"]
+centered = false
+
+[node name="Ev_056_ID009" type="Area2D" parent="Events"]
 position = Vector2(528, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 56
+metadata/event_id = 9
+metadata/grid_pos = Vector2i(22, 19)
+metadata/is_treasure = true
 
-[node name="Ev_057_ID057" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_056_ID009"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_056_ID009"]
+centered = false
+
+[node name="Ev_057_ID057" type="Area2D" parent="Events"]
 position = Vector2(720, 576)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 57
+metadata/event_id = 57
+metadata/grid_pos = Vector2i(30, 24)
+metadata/is_treasure = true
 
-[node name="Ev_058_ID009" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_057_ID057"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_057_ID057"]
+centered = false
+
+[node name="Ev_058_ID009" type="Area2D" parent="Events"]
 position = Vector2(192, 720)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 58
+metadata/event_id = 9
+metadata/grid_pos = Vector2i(8, 30)
+metadata/is_treasure = true
 
-[node name="Ev_059_ID050" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_058_ID009"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_058_ID009"]
+centered = false
+
+[node name="Ev_059_ID050" type="Area2D" parent="Events"]
 position = Vector2(240, 1008)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 59
+metadata/event_id = 50
+metadata/grid_pos = Vector2i(10, 42)
+metadata/is_treasure = false
 
-[node name="Ev_060_ID050" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_059_ID050"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_059_ID050"]
+centered = false
+
+[node name="Ev_060_ID050" type="Area2D" parent="Events"]
 position = Vector2(264, 1008)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 60
+metadata/event_id = 50
+metadata/grid_pos = Vector2i(11, 42)
+metadata/is_treasure = false
 
-[node name="Ev_061_ID050" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_060_ID050"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_060_ID050"]
+centered = false
+
+[node name="Ev_061_ID050" type="Area2D" parent="Events"]
 position = Vector2(264, 960)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 61
+metadata/event_id = 50
+metadata/grid_pos = Vector2i(11, 40)
+metadata/is_treasure = false
 
-[node name="Ev_062_ID050" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_061_ID050"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_061_ID050"]
+centered = false
+
+[node name="Ev_062_ID050" type="Area2D" parent="Events"]
 position = Vector2(240, 960)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 62
+metadata/event_id = 50
+metadata/grid_pos = Vector2i(10, 40)
+metadata/is_treasure = false
 
-[node name="Ev_063_ID061" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_062_ID050"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_062_ID050"]
+centered = false
+
+[node name="Ev_063_ID061" type="Area2D" parent="Events"]
 position = Vector2(456, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 63
+metadata/event_id = 61
+metadata/grid_pos = Vector2i(19, 19)
+metadata/is_treasure = false
 
-[node name="Ev_064_ID061" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_063_ID061"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_063_ID061"]
+centered = false
+
+[node name="Ev_064_ID061" type="Area2D" parent="Events"]
 position = Vector2(480, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 64
+metadata/event_id = 61
+metadata/grid_pos = Vector2i(20, 19)
+metadata/is_treasure = false
 
-[node name="Ev_065_ID061" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_064_ID061"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_064_ID061"]
+centered = false
+
+[node name="Ev_065_ID061" type="Area2D" parent="Events"]
 position = Vector2(504, 456)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 65
+metadata/event_id = 61
+metadata/grid_pos = Vector2i(21, 19)
+metadata/is_treasure = false
 
-[node name="Ev_066_ID061" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_065_ID061"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_065_ID061"]
+centered = false
+
+[node name="Ev_066_ID061" type="Area2D" parent="Events"]
 position = Vector2(456, 480)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 66
+metadata/event_id = 61
+metadata/grid_pos = Vector2i(19, 20)
+metadata/is_treasure = false
 
-[node name="Ev_067_ID061" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_066_ID061"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_066_ID061"]
+centered = false
+
+[node name="Ev_067_ID061" type="Area2D" parent="Events"]
 position = Vector2(480, 480)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 67
+metadata/event_id = 61
+metadata/grid_pos = Vector2i(20, 20)
+metadata/is_treasure = false
 
-[node name="Ev_068_ID061" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_067_ID061"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_067_ID061"]
+centered = false
+
+[node name="Ev_068_ID061" type="Area2D" parent="Events"]
 position = Vector2(504, 480)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 68
+metadata/event_id = 61
+metadata/grid_pos = Vector2i(21, 20)
+metadata/is_treasure = false
 
-[node name="Ev_069_ID005" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_068_ID061"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_068_ID061"]
+centered = false
+
+[node name="Ev_069_ID005" type="Area2D" parent="Events"]
 position = Vector2(720, 960)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 69
+metadata/event_id = 5
+metadata/grid_pos = Vector2i(30, 40)
+metadata/is_treasure = false
 
-[node name="Ev_070_ID005" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_069_ID005"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_069_ID005"]
+centered = false
+
+[node name="Ev_070_ID005" type="Area2D" parent="Events"]
 position = Vector2(720, 984)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 70
+metadata/event_id = 5
+metadata/grid_pos = Vector2i(30, 41)
+metadata/is_treasure = false
 
-[node name="Ev_071_ID005" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_070_ID005"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_070_ID005"]
+centered = false
+
+[node name="Ev_071_ID005" type="Area2D" parent="Events"]
 position = Vector2(720, 1008)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 71
+metadata/event_id = 5
+metadata/grid_pos = Vector2i(30, 42)
+metadata/is_treasure = false
 
-[node name="Ev_072_ID040" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_071_ID005"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_071_ID005"]
+centered = false
+
+[node name="Ev_072_ID040" type="Area2D" parent="Events"]
 position = Vector2(720, 1152)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 72
+metadata/event_id = 40
+metadata/grid_pos = Vector2i(30, 48)
+metadata/is_treasure = false
 
-[node name="Ev_073_ID040" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_072_ID040"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_072_ID040"]
+centered = false
+
+[node name="Ev_073_ID040" type="Area2D" parent="Events"]
 position = Vector2(720, 1128)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 73
+metadata/event_id = 40
+metadata/grid_pos = Vector2i(30, 47)
+metadata/is_treasure = false
 
-[node name="Ev_074_ID040" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_073_ID040"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_073_ID040"]
+centered = false
+
+[node name="Ev_074_ID040" type="Area2D" parent="Events"]
 position = Vector2(720, 1104)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 74
+metadata/event_id = 40
+metadata/grid_pos = Vector2i(30, 46)
+metadata/is_treasure = false
 
-[node name="Ev_075_ID040" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_074_ID040"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_074_ID040"]
+centered = false
+
+[node name="Ev_075_ID040" type="Area2D" parent="Events"]
 position = Vector2(720, 1080)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 75
+metadata/event_id = 40
+metadata/grid_pos = Vector2i(30, 45)
+metadata/is_treasure = false
 
-[node name="Ev_076_ID040" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_075_ID040"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_075_ID040"]
+centered = false
+
+[node name="Ev_076_ID040" type="Area2D" parent="Events"]
 position = Vector2(720, 1056)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 76
+metadata/event_id = 40
+metadata/grid_pos = Vector2i(30, 44)
+metadata/is_treasure = false
 
-[node name="Ev_077_ID040" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_076_ID040"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_076_ID040"]
+centered = false
+
+[node name="Ev_077_ID040" type="Area2D" parent="Events"]
 position = Vector2(720, 1032)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 77
+metadata/event_id = 40
+metadata/grid_pos = Vector2i(30, 43)
+metadata/is_treasure = false
 
-[node name="Ev_078_ID004" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_077_ID040"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_077_ID040"]
+centered = false
+
+[node name="Ev_078_ID004" type="Area2D" parent="Events"]
 position = Vector2(576, 1080)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 78
+metadata/event_id = 4
+metadata/grid_pos = Vector2i(24, 45)
+metadata/is_treasure = false
 
-[node name="Ev_079_ID055" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_078_ID004"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_078_ID004"]
+centered = false
+
+[node name="Ev_079_ID055" type="Area2D" parent="Events"]
 position = Vector2(288, 1152)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 79
+metadata/event_id = 55
+metadata/grid_pos = Vector2i(12, 48)
+metadata/is_treasure = false
 
-[node name="Ev_080_ID055" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_079_ID055"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_079_ID055"]
+centered = false
+
+[node name="Ev_080_ID055" type="Area2D" parent="Events"]
 position = Vector2(288, 1128)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 80
+metadata/event_id = 55
+metadata/grid_pos = Vector2i(12, 47)
+metadata/is_treasure = false
 
-[node name="Ev_081_ID055" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_080_ID055"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_080_ID055"]
+centered = false
+
+[node name="Ev_081_ID055" type="Area2D" parent="Events"]
 position = Vector2(288, 1104)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 81
+metadata/event_id = 55
+metadata/grid_pos = Vector2i(12, 46)
+metadata/is_treasure = false
 
-[node name="Ev_082_ID055" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_081_ID055"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_081_ID055"]
+centered = false
+
+[node name="Ev_082_ID055" type="Area2D" parent="Events"]
 position = Vector2(288, 1080)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 82
+metadata/event_id = 55
+metadata/grid_pos = Vector2i(12, 45)
+metadata/is_treasure = false
 
-[node name="Ev_083_ID058" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_082_ID055"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_082_ID055"]
+centered = false
+
+[node name="Ev_083_ID058" type="Area2D" parent="Events"]
 position = Vector2(360, 1200)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 83
+metadata/event_id = 58
+metadata/grid_pos = Vector2i(15, 50)
+metadata/is_treasure = false
 
-[node name="Ev_084_ID058" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_083_ID058"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_083_ID058"]
+centered = false
+
+[node name="Ev_084_ID058" type="Area2D" parent="Events"]
 position = Vector2(384, 1200)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 84
+metadata/event_id = 58
+metadata/grid_pos = Vector2i(16, 50)
+metadata/is_treasure = false
 
-[node name="Ev_085_ID046" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_084_ID058"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_084_ID058"]
+centered = false
+
+[node name="Ev_085_ID046" type="Area2D" parent="Events"]
 position = Vector2(504, 936)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 85
+metadata/event_id = 46
+metadata/grid_pos = Vector2i(21, 39)
+metadata/is_treasure = false
 
-[node name="Ev_086_ID046" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_085_ID046"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_085_ID046"]
+centered = false
+
+[node name="Ev_086_ID046" type="Area2D" parent="Events"]
 position = Vector2(480, 936)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 86
+metadata/event_id = 46
+metadata/grid_pos = Vector2i(20, 39)
+metadata/is_treasure = false
 
-[node name="Ev_087_ID020" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_086_ID046"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_086_ID046"]
+centered = false
+
+[node name="Ev_087_ID020" type="Area2D" parent="Events"]
 position = Vector2(624, 648)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 87
+metadata/event_id = 20
+metadata/grid_pos = Vector2i(26, 27)
+metadata/is_treasure = false
 
-[node name="Ev_088_ID020" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_087_ID020"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_087_ID020"]
+centered = false
+
+[node name="Ev_088_ID020" type="Area2D" parent="Events"]
 position = Vector2(624, 624)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 88
+metadata/event_id = 20
+metadata/grid_pos = Vector2i(26, 26)
+metadata/is_treasure = false
 
-[node name="Ev_089_ID020" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_088_ID020"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_088_ID020"]
+centered = false
+
+[node name="Ev_089_ID020" type="Area2D" parent="Events"]
 position = Vector2(624, 600)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 89
+metadata/event_id = 20
+metadata/grid_pos = Vector2i(26, 25)
+metadata/is_treasure = false
 
-[node name="Ev_090_ID020" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_089_ID020"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_089_ID020"]
+centered = false
+
+[node name="Ev_090_ID020" type="Area2D" parent="Events"]
 position = Vector2(624, 576)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 90
+metadata/event_id = 20
+metadata/grid_pos = Vector2i(26, 24)
+metadata/is_treasure = false
 
-[node name="Ev_091_ID000" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_090_ID020"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_090_ID020"]
+centered = false
+
+[node name="Ev_091_ID000" type="Area2D" parent="Events"]
 position = Vector2(720, 408)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 91
+metadata/event_id = 0
+metadata/grid_pos = Vector2i(30, 17)
+metadata/is_treasure = false
 
-[node name="Ev_092_ID000" type="Node2D" parent="Events"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_091_ID000"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_091_ID000"]
+centered = false
+
+[node name="Ev_092_ID000" type="Area2D" parent="Events"]
 position = Vector2(720, 432)
+collision_layer = 2
+collision_mask = 1
+metadata/event_index = 92
+metadata/event_id = 0
+metadata/grid_pos = Vector2i(30, 18)
+metadata/is_treasure = false
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_092_ID000"]
+position = Vector2(12, 12)
+shape = SubResource("RectangleShape2D_ev24")
+
+[node name="EventSprite" type="Sprite2D" parent="Events/Ev_092_ID000"]
+centered = false
