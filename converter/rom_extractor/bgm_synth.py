@@ -204,6 +204,16 @@ def _resample_bandlimited(sig: Any, orig_sr: float, target_sr: int = 22050) -> A
     return (sig[i0] * (1.0 - frac) + sig[i1] * frac).astype(np.float32)
 
 
+def resample_bandlimited(samples: List[float], orig_sr: float, target_sr: int = 22050) -> List[float]:
+    """Bandlimited FFT resampling wrapper for Python float sample lists (requires numpy)."""
+    if not HAS_NUMPY:
+        raise RuntimeError("resample_bandlimited requires numpy")
+    if len(samples) < 4 or abs(orig_sr - target_sr) < 1.0:
+        return list(samples)
+    arr = np.asarray(samples, dtype=np.float32)
+    return [float(x) for x in _resample_bandlimited(arr, orig_sr, target_sr)]
+
+
 def _find_tone(vab: Dict[str, Any], prog: int, note: int) -> Tuple[Optional[Dict[str, int]], int]:
     ptones = vab["tones_by_prog"].get(prog, [])
     if not ptones and vab["tones_by_prog"]:
@@ -225,6 +235,7 @@ def synthesize_bgm_ogg(
     seq_info: Dict[str, Any],
     out_ogg: Path,
     out_sr: int = 44100,
+    ogg_quality: int = 5,
 ) -> float:
     """Synthesize a PS1 BGM track from pBAV tone tables, SPU ADPCM VAGs, ADSR, and pQES notes."""
     ok, reason = can_synthesize_bgm()
@@ -360,10 +371,12 @@ def synthesize_bgm_ogg(
             "-1",
             "-fflags",
             "+bitexact",
+            "-flags:a",
+            "+bitexact",
             "-c:a",
             "libvorbis",
             "-q:a",
-            "3",
+            str(ogg_quality),
             "-f",
             "ogg",
             "pipe:1",

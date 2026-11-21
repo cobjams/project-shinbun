@@ -10,12 +10,10 @@ readme = "README.md"
 requires-python = ">=3.8"
 dependencies = [
     "Pillow>=7.0",
+    "numpy>=1.17",
 ]
 
 [project.optional-dependencies]
-audio = [
-    "numpy>=1.20",
-]
 binary = [
     "construct>=2.10",
 ]

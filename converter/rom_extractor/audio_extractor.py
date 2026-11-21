@@ -22,7 +22,12 @@ from converter.binary_structs import (
     write_bytes_if_changed,
     write_text_if_changed,
 )
-from converter.rom_extractor.bgm_synth import can_synthesize_bgm, synthesize_bgm_ogg
+from converter.rom_extractor.bgm_synth import (
+    HAS_NUMPY,
+    can_synthesize_bgm,
+    resample_bandlimited,
+    synthesize_bgm_ogg,
+)
 
 SPU_FILTERS: List[Tuple[int, int]] = [
     (0, 0),
@@ -444,13 +449,17 @@ def extract_all_audio(
 
     can_synth, synth_reason = can_synthesize_bgm() if synthesize_bgm else (False, "disabled by option")
     if synthesize_bgm and not can_synth:
-        print(f"Warning: Skipping BGM .ogg synthesis ({synth_reason}); emitting .mid files only.")
+        print(
+            f"Warning: Skipping BGM .ogg synthesis ({synth_reason}); emitting .mid files only. "
+            "Install dependencies via ./scripts/install.sh (or install ffmpeg + `pip install -e .`)."
+        )
     synth_status = "synthesized" if can_synth else ("disabled" if not synthesize_bgm else f"skipped: {synth_reason}")
 
     pitch_table = list(struct.unpack_from(f"<{RPG3_SFX_PITCH_COUNT}b", exe_data, RPG3_SFX_PITCH_TABLE_OFFSET))
     manifest: Dict[str, Any] = {
         "pitch_table_semitones": pitch_table,
         "bgm_synthesis_status": synth_status,
+        "sfx_resampler": "bandlimited_fft" if HAS_NUMPY else "linear",
         "bgm_tracks": [],
         "sfx_samples": [],
     }
@@ -528,7 +537,10 @@ def extract_all_audio(
                     for k in range(fade):
                         arr[tail_start + k] *= 1.0 - (k / float(fade - 1))
 
-        arr = _resample_linear(arr, orig_sr, target_sfx_sr)
+        if HAS_NUMPY:
+            arr = resample_bandlimited(arr, orig_sr, target_sfx_sr)
+        else:
+            arr = _resample_linear(arr, orig_sr, target_sfx_sr)
         gain = max(0.35, min(1.0, (vol / 127.0) * (tone["vol"] / 127.0) * 1.15))
         peak = max((abs(s) for s in arr), default=0.0)
         norm = min(0.95 / peak, gain / max(0.35, peak)) if peak > 1e-4 else 1.0

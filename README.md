@@ -8,10 +8,29 @@ Supply your own legal PS1 RPG Maker disc dump and `.mcr` memory card save files,
 
 ## Requirements
 
-- **Python 3.8+**
-- **Pillow** (`Pillow>=7.0`)
+- **Python 3.8+** (`Pillow>=7.0` and `numpy>=1.17`, installed automatically via `pip install -e .`)
+- **FFmpeg** (`ffmpeg` on `PATH`, required to synthesize PS1 VAB/SEQ BGM tracks into Godot-ready `.ogg` files; when absent, `shinbun` falls back to `.wav` SFX + `.mid` BGM)
 - **Godot 4.3+** (for opening, editing, exporting, and running headless verification)
-- **Optional (for `.ogg` BGM synthesis):** `numpy` and `ffmpeg` on `PATH`. When unavailable, `shinbun` still extracts all SPU ADPCM sound effects (`.wav`) and Standard MIDI music tracks (`.mid`), logging a clear notice.
+
+---
+
+## Installation
+
+**Linux / macOS:**
+```bash
+./scripts/install.sh
+source .venv/bin/activate
+```
+
+**Windows (PowerShell):**
+```powershell
+winget install Gyan.FFmpeg
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e .
+```
+
+**Manual (any OS):** install `ffmpeg` via your package manager, then run `pip install -e .` (or invoke directly without installation via `python3 -m converter ...`).
 
 ---
 
