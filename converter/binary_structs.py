@@ -213,6 +213,17 @@ RPG3_GLOBAL_L2_PASS_RAM = 0x800944BC
 RPG3_GLOBAL_L2_PASS_COUNT = 194
 RPG3_MONSTER_GFX_TABLE_OFFSET = 0x89788
 RPG3_MONSTER_GFX_COUNT = 100
+RPG3_EXP_TABLE_RAM = 0x8009935C
+RPG3_EXP_TABLE_COUNT = 23
+RPG3_EXP_STEP_AFTER_22 = 32768
+RPG3_ENCOUNTER_PROB_TABLE_RAM = 0x80094418
+RPG3_ENCOUNTER_PROB_LEVELS = 9
+RPG3_ENCOUNTER_PROB_STEPS = 18
+RPG3_WALK_VEL_TABLE_RAM = 0x800942D4
+RPG3_CAM_SHIFT_TABLE_RAM = 0x800942F4
+
+MONSTER_DROP_RATE_TABLE: Tuple[int, ...] = (0, 1, 5, 10, 30, 50, 80, 100)
+ITEM_BREAK_RATE_TABLE: Tuple[int, ...] = (0, 5, 10, 20, 30, 50, 80, 100)
 
 COMDATA_INDEX_ENTRY = StructLayout("ComdataIndexEntry", "<II", ("offset", "size"))
 OVERLAY_HEADER = StructLayout(
@@ -269,12 +280,14 @@ RMSYS_OFFSETS: Dict[str, Tuple[int, Optional[int]]] = {
     "custom_monsters_table": (RMSYS_CUSTOM_MONSTER_OFFSET, RMSYS_CUSTOM_MONSTER_COUNT * RMSYS_SLOT_STRIDE),
     "custom_title_bg": (RMSYS_CUSTOM_TITLE_BG_OFFSET, RMSYS_SLOT_STRIDE),
     "title_text": (0x0163, 18),
+    "credit_titles": (0x0175, 4 * 12),
     "title_credits": (0x01A5, 4 * 18),
     "magic_remap": (0x022A, None),
     "item_remap": (0x031E, None),
     "hero_remap": (0x0426, None),
     "class_remap": (0x0442, None),
     "monster_remap": (0x045E, None),
+    "field_header": (0x0560, 6),
     "map_to_sys": (0x0588, 100 * 2),
     "terminology": (0x1530, 22 * 6),
     "db_records_start": (0x15B4, None),
@@ -340,6 +353,10 @@ class RmSysLayout:
     mon_slots: int
     monster_remap: Tuple[int, ...]
     world_off: int
+    field_sz: int
+    field_slots: int
+    field_remap: Tuple[int, ...]
+    field_map_spans: Tuple[Dict[str, Any], ...]
     sys_maps_start: int
     sys_maps_sz: int
     num_sys_blocks: int
@@ -347,6 +364,53 @@ class RmSysLayout:
     encounter_zones_start: int
     used_tileset_rec_ids: Tuple[int, ...]
     used_sub_tileset_ids: Tuple[int, ...]
+
+
+def parse_encounter_zones_section(
+    sys_data: bytes,
+    start_off: int,
+    num_sys_blocks: int,
+) -> List[Dict[str, Any]]:
+    """Parse variable-length per-map encounter zone blocks from `RMSYS*` (RPG3.EXE 0x8001F500 / 0x80054594)."""
+    blocks: List[Dict[str, Any]] = []
+    pos = start_off
+    for sys_index in range(max(0, num_sys_blocks)):
+        if pos + 2 > len(sys_data):
+            break
+        num_zones = sys_data[pos]
+        battle_bgm_id = sys_data[pos + 1]
+        pos += 2
+        zones: List[Dict[str, Any]] = []
+        for _ in range(num_zones):
+            if pos + 13 > len(sys_data):
+                pos = len(sys_data)
+                break
+            z = sys_data[pos : pos + 13]
+            pos += 13
+            zx, zy, zw, zh = z[0], z[1], z[2], z[3]
+            raw_monsters = list(z[4:12])
+            flags = z[12]
+            enabled = bool(flags & 0x01)
+            prob_level = (flags >> 1) & 0x0F
+            zones.append({
+                "x": zx,
+                "y": zy,
+                "w": zw,
+                "h": zh,
+                "is_auto": (zx == 0 and zy == 0 and zw >= 65 and zh >= 65),
+                "raw_monsters": raw_monsters,
+                "monster_ids": [m for m in raw_monsters if m > 0],
+                "enabled": enabled,
+                "prob_level": prob_level,
+                "flags_byte": flags,
+            })
+        blocks.append({
+            "sys_index": sys_index,
+            "num_zones": len(zones),
+            "battle_bgm_id": battle_bgm_id,
+            "zones": zones,
+        })
+    return blocks
 
 
 def parse_rmsys_layout(sys_data: bytes) -> RmSysLayout:
@@ -395,7 +459,40 @@ def parse_rmsys_layout(sys_data: bytes) -> RmSysLayout:
     cls_off = her_off + her_sz
     mon_off = cls_off + cls_sz
     world_off = mon_off + mon_sz
-    sys_maps_start = world_off + 0x113
+
+    raw_field_sz = struct.unpack_from("<I", sys_data, 0x0560)[0]
+    raw_field_slots = struct.unpack_from("<H", sys_data, 0x0564)[0]
+    if raw_field_sz >= 0x113 and world_off + raw_field_sz <= len(sys_data):
+        field_sz = raw_field_sz
+    else:
+        field_sz = 0x113
+    field_slots = raw_field_slots if raw_field_slots > 0 else 1
+    field_remap = tuple(sys_data[0x0566 : min(0x0580, 0x0566 + field_slots)])
+    sys_maps_start = world_off + field_sz
+
+    field_map_spans: List[Dict[str, Any]] = []
+    fpos = world_off
+    fend = min(len(sys_data), world_off + field_sz)
+    fidx = 0
+    while fpos + 275 <= fend:
+        fname = clean_ascii(sys_data[fpos : fpos + 12])
+        fmode = sys_data[fpos + 12]
+        nt = sys_data[fpos + 273]
+        np = sys_data[fpos + 274]
+        rec_sz = 275 + nt * 21 + np * 7
+        if fpos + rec_sz > fend:
+            break
+        field_map_spans.append({
+            "field_index": fidx,
+            "offset": fpos,
+            "size": rec_sz,
+            "name": fname,
+            "mode": fmode,
+            "num_towns": nt,
+            "num_paths": np,
+        })
+        fpos += rec_sz
+        fidx += 1
 
     magic_remap = tuple(sys_data[0x022A : 0x022A + mag_slots])
     item_remap = tuple(sys_data[0x031E : 0x031E + itm_slots])
@@ -412,6 +509,9 @@ def parse_rmsys_layout(sys_data: bytes) -> RmSysLayout:
             break
         mname = clean_ascii(sys_data[pos : pos + 12]) or f"SYS_{idx:02d}"
         mode = sys_data[pos + 12]
+        escape_x = sys_data[pos + 13]
+        escape_y = sys_data[pos + 14]
+        bgm_id = sys_data[pos + 15]
         rec_id = sys_data[pos + 16]
         rec_ids.add(rec_id)
         if mode == 2:
@@ -436,6 +536,9 @@ def parse_rmsys_layout(sys_data: bytes) -> RmSysLayout:
             "offset": pos,
             "size": rec_sz,
             "mode": mode,
+            "escape_x": escape_x,
+            "escape_y": escape_y,
+            "bgm_id": bgm_id,
             "tileset_rec_id": rec_id,
             "sub_mode": sub_mode,
             "sub_id": sub_id,
@@ -471,6 +574,10 @@ def parse_rmsys_layout(sys_data: bytes) -> RmSysLayout:
         mon_slots=mon_slots,
         monster_remap=monster_remap,
         world_off=world_off,
+        field_sz=field_sz,
+        field_slots=field_slots,
+        field_remap=field_remap,
+        field_map_spans=tuple(field_map_spans),
         sys_maps_start=sys_maps_start,
         sys_maps_sz=sys_maps_sz,
         num_sys_blocks=num_sys_blocks,

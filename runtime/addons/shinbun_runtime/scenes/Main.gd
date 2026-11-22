@@ -1,7 +1,19 @@
 extends Node2D
 ## Scene-tree host for Project Shinbun Godot 4 projects.
-## Instantiates Map_*.tscn scenes into MapContainer and delegates gameplay, UI,
-## audio, battles, screen effects, and party movement to shinbun_runtime autoloads.
+## Instantiates Map_*.tscn scenes into MapContainer, manages Field/World Map navigation,
+## executes MIPS-verified random encounters, and delegates systems to shinbun_runtime autoloads.
+
+const DEFAULT_ENCOUNTER_PROB_TABLE: Array = [
+	[0, 0, 0, 0, 1, 1, 1, 1, 4, 4, 4, 4, 4, 8, 8, 8, 8, 16],
+	[0, 0, 0, 0, 2, 2, 2, 2, 8, 8, 8, 8, 8, 16, 16, 16, 16, 32],
+	[0, 0, 0, 1, 4, 4, 4, 4, 16, 16, 16, 16, 16, 32, 32, 32, 32, 64],
+	[0, 0, 0, 2, 8, 8, 8, 8, 32, 32, 32, 32, 32, 64, 64, 64, 64, 128],
+	[0, 0, 0, 2, 9, 9, 9, 9, 36, 36, 36, 36, 36, 72, 72, 72, 72, 144],
+	[0, 0, 0, 2, 10, 10, 10, 10, 40, 40, 40, 40, 40, 80, 80, 80, 80, 160],
+	[0, 0, 0, 5, 11, 11, 11, 11, 44, 44, 44, 44, 44, 88, 88, 88, 88, 176],
+	[0, 0, 0, 6, 12, 12, 12, 12, 48, 48, 48, 48, 48, 96, 96, 96, 96, 192],
+	[0, 0, 0, 6, 13, 13, 13, 13, 52, 52, 52, 52, 52, 104, 104, 104, 104, 208],
+]
 
 @onready var map_container: Node2D = $MapContainer
 @onready var actor_container: Node2D = $ActorContainer
@@ -15,8 +27,17 @@ extends Node2D
 var current_map_node: Node2D = null
 var _title_cursor: int = 0
 var on_title: bool = true
+var in_field_map: bool = false
 var _last_step_ms: int = 0
 var _last_bump_sfx_ms: int = 0
+
+var _field_layer: CanvasLayer = null
+var _field_panel: PanelContainer = null
+var _field_title_lbl: Label = null
+var _field_canvas: Control = null
+var _field_hint_lbl: Label = null
+var _active_field_data: Dictionary = {}
+var _active_town_idx: int = 0
 
 
 func _ready() -> void:
@@ -26,7 +47,12 @@ func _ready() -> void:
 		AudioDirector.load_audio_manifest("res://audio/manifest.json")
 	PartyCaterpillar.bind_actors(player_leader, actor_container)
 	_setup_title_ui()
+	_setup_field_ui()
 	return_to_title()
+
+
+func get_current_map_node() -> Node2D:
+	return current_map_node
 
 
 func _setup_title_ui() -> void:
@@ -64,6 +90,44 @@ func _setup_title_ui() -> void:
 			_title_lbl.visible = false
 
 
+func _setup_field_ui() -> void:
+	_field_layer = CanvasLayer.new()
+	_field_layer.name = "FieldMapLayer"
+	_field_layer.layer = 30
+	_field_layer.visible = false
+	add_child(_field_layer)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.05, 0.08, 0.14, 1.0)
+	_field_layer.add_child(bg)
+
+	_field_panel = PanelContainer.new()
+	_field_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_field_panel.offset_left = 48.0
+	_field_panel.offset_top = 36.0
+	_field_panel.offset_right = -48.0
+	_field_panel.offset_bottom = -36.0
+	_field_layer.add_child(_field_panel)
+
+	var vbox := VBoxContainer.new()
+	_field_panel.add_child(vbox)
+
+	_field_title_lbl = Label.new()
+	_field_title_lbl.add_theme_font_size_override("font_size", 22)
+	_field_title_lbl.add_theme_color_override("font_color", Color(0.97, 0.82, 0.28, 1.0))
+	vbox.add_child(_field_title_lbl)
+
+	_field_canvas = Control.new()
+	_field_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_field_canvas.draw.connect(_on_field_canvas_draw)
+	vbox.add_child(_field_canvas)
+
+	_field_hint_lbl = Label.new()
+	_field_hint_lbl.add_theme_font_size_override("font_size", 18)
+	vbox.add_child(_field_hint_lbl)
+
+
 func _refresh_title_menu() -> void:
 	if _title_menu_lbl == null:
 		return
@@ -75,6 +139,9 @@ func _refresh_title_menu() -> void:
 
 func return_to_title() -> void:
 	on_title = true
+	in_field_map = false
+	if _field_layer != null:
+		_field_layer.visible = false
 	if current_map_node != null:
 		map_container.remove_child(current_map_node)
 		current_map_node.queue_free()
@@ -117,6 +184,151 @@ func load_saved_game(slot: int = 0) -> void:
 	)
 
 
+func enter_field_map(field_id: int, town_idx: int = 0) -> void:
+	var fm: Dictionary = GameRegistry.field_maps_by_id.get(field_id, {})
+	if fm.is_empty():
+		return
+	in_field_map = true
+	on_title = false
+	title_layer.visible = false
+	player_leader.visible = false
+	actor_container.visible = false
+	GameRegistry.active_field_id = field_id
+	_active_field_data = fm
+
+	var visible_towns := _get_visible_field_towns(fm)
+	var chosen := town_idx
+	if not visible_towns.has(chosen) and not visible_towns.is_empty():
+		chosen = visible_towns[0]
+	_active_town_idx = chosen
+	GameRegistry.active_field_town_idx = _active_town_idx
+	if _field_layer != null:
+		_field_layer.visible = true
+	_refresh_field_ui()
+
+
+func _get_visible_field_towns(fm: Dictionary) -> Array[int]:
+	var res: Array[int] = []
+	var towns: Array = fm.get("towns", [])
+	for i in range(towns.size()):
+		var t: Dictionary = towns[i]
+		var sw := int(t.get("appear_switch", 0))
+		if sw == 0 or GameRegistry.get_switch(sw):
+			res.append(int(t.get("town_idx", i)))
+	return res
+
+
+func _is_path_visible(p: Dictionary) -> bool:
+	var sw := int(p.get("appear_switch", 0))
+	return sw == 0 or GameRegistry.get_switch(sw)
+
+
+func _is_path_traversable(p: Dictionary) -> bool:
+	if not _is_path_visible(p):
+		return false
+	var msw := int(p.get("move_switch", 0))
+	return msw == 0 or GameRegistry.get_switch(msw)
+
+
+func _refresh_field_ui() -> void:
+	if _active_field_data.is_empty():
+		return
+	var towns: Array = _active_field_data.get("towns", [])
+	var cur_name := ""
+	if _active_town_idx >= 0 and _active_town_idx < towns.size():
+		cur_name = String((towns[_active_town_idx] as Dictionary).get("name", ""))
+	if _field_title_lbl != null:
+		_field_title_lbl.text = "World Map: %s   |   Location: %s" % [
+			String(_active_field_data.get("name", "Field")),
+			cur_name,
+		]
+	if _field_hint_lbl != null:
+		_field_hint_lbl.text = "[Arrows: Travel Path | Enter: Enter Location | Esc/M: Menu]"
+	if _field_canvas != null:
+		_field_canvas.queue_redraw()
+
+
+func _on_field_canvas_draw() -> void:
+	if _field_canvas == null or _active_field_data.is_empty():
+		return
+	var sz := _field_canvas.size
+	var cols := 20.0
+	var rows := 13.0
+	var cell_w := sz.x / cols
+	var cell_h := sz.y / rows
+	var terrain: Array = _active_field_data.get("terrain_tiles", [])
+	for ty in range(13):
+		for tx in range(20):
+			var idx := ty * 20 + tx
+			var tid := int(terrain[idx]) if idx < terrain.size() else 0
+			var col := Color(0.11, 0.25, 0.48, 1.0)
+			if tid > 0:
+				var tone := float((tid * 37) % 100) / 255.0
+				col = Color(0.18 + tone * 0.4, 0.38 + (float((tid * 19) % 60) / 255.0), 0.16, 1.0)
+			_field_canvas.draw_rect(Rect2(tx * cell_w, ty * cell_h, cell_w - 1.0, cell_h - 1.0), col)
+
+	var towns: Array = _active_field_data.get("towns", [])
+	for raw_p in _active_field_data.get("paths", []):
+		var p: Dictionary = raw_p
+		if not _is_path_visible(p):
+			continue
+		var ta := int(p.get("town_a", 0))
+		var tb := int(p.get("town_b", 0))
+		if ta >= 0 and ta < towns.size() and tb >= 0 and tb < towns.size():
+			var dta: Dictionary = towns[ta]
+			var dtb: Dictionary = towns[tb]
+			var pa := Vector2((float(dta.get("x", 0)) + 0.5) * cell_w, (float(dta.get("y", 0)) + 0.5) * cell_h)
+			var pb := Vector2((float(dtb.get("x", 0)) + 0.5) * cell_w, (float(dtb.get("y", 0)) + 0.5) * cell_h)
+			var pcol := Color(0.95, 0.85, 0.45, 0.95) if _is_path_traversable(p) else Color(0.45, 0.45, 0.5, 0.65)
+			_field_canvas.draw_line(pa, pb, pcol, 4.0)
+
+	var vis_towns := _get_visible_field_towns(_active_field_data)
+	for tidx in vis_towns:
+		if tidx < 0 or tidx >= towns.size():
+			continue
+		var td: Dictionary = towns[tidx]
+		var center := Vector2((float(td.get("x", 0)) + 0.5) * cell_w, (float(td.get("y", 0)) + 0.5) * cell_h)
+		var is_cur := (tidx == _active_town_idx)
+		_field_canvas.draw_circle(center, 11.0 if is_cur else 7.0, Color(1.0, 0.88, 0.25) if is_cur else Color(0.9, 0.92, 0.98))
+
+
+func _try_move_field_town(dir_vec: Vector2) -> void:
+	var towns: Array = _active_field_data.get("towns", [])
+	if _active_town_idx < 0 or _active_town_idx >= towns.size():
+		return
+	var cur_t: Dictionary = towns[_active_town_idx]
+	var cur_pos := Vector2(float(cur_t.get("x", 0)), float(cur_t.get("y", 0)))
+	var best_idx := -1
+	var best_score := -1e9
+	var vis := _get_visible_field_towns(_active_field_data)
+	for raw_p in _active_field_data.get("paths", []):
+		var p: Dictionary = raw_p
+		if not _is_path_traversable(p):
+			continue
+		var ta := int(p.get("town_a", -1))
+		var tb := int(p.get("town_b", -1))
+		var other := -1
+		if ta == _active_town_idx:
+			other = tb
+		elif tb == _active_town_idx:
+			other = ta
+		if other < 0 or other >= towns.size() or not vis.has(other):
+			continue
+		var ot: Dictionary = towns[other]
+		var diff := Vector2(float(ot.get("x", 0)), float(ot.get("y", 0))) - cur_pos
+		if diff.length_squared() < 0.01:
+			continue
+		var dot_val := diff.normalized().dot(dir_vec.normalized())
+		if dot_val > 0.25 and dot_val > best_score:
+			best_score = dot_val
+			best_idx = other
+	if best_idx >= 0:
+		_active_town_idx = best_idx
+		GameRegistry.active_field_town_idx = best_idx
+		AudioDirector.play_sfx(2, 10)
+		_refresh_field_ui()
+
+
 func load_map_scene(
 	map_id: int,
 	spawn_tile: Vector2i,
@@ -124,6 +336,9 @@ func load_map_scene(
 	facing: int = -1,
 	run_intro: bool = true
 ) -> void:
+	in_field_map = false
+	if _field_layer != null:
+		_field_layer.visible = false
 	var scene_path := GameRegistry.get_map_scene_path(map_id)
 	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
 		return
@@ -170,7 +385,6 @@ func load_map_scene(
 		await ScreenFX.restore_screen(0.18)
 	if run_intro:
 		await EventDirector.run_map_intro(current_map_node)
-	# Defer freeing old_map until after map switch finishes so suspended event coroutines unwind safely.
 	if old_map != null and is_instance_valid(old_map):
 		old_map.call_deferred("queue_free")
 
@@ -192,6 +406,27 @@ func _unhandled_input(event: InputEvent) -> void:
 				start_new_game()
 			get_viewport().set_input_as_handled()
 		return
+	if in_field_map:
+		if event.is_action_pressed("ui_up"):
+			_try_move_field_town(Vector2(0, -1))
+		elif event.is_action_pressed("ui_right"):
+			_try_move_field_town(Vector2(1, 0))
+		elif event.is_action_pressed("ui_down"):
+			_try_move_field_town(Vector2(0, 1))
+		elif event.is_action_pressed("ui_left"):
+			_try_move_field_town(Vector2(-1, 0))
+		elif event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+			MenuStack.open_pause_menu()
+		elif event.is_action_pressed("ui_accept"):
+			var towns: Array = _active_field_data.get("towns", [])
+			if _active_town_idx >= 0 and _active_town_idx < towns.size():
+				var td: Dictionary = towns[_active_town_idx]
+				var dest_map := int(td.get("dest_map_id", 0))
+				if dest_map > 0:
+					AudioDirector.play_sfx(1, 10)
+					load_map_scene(dest_map, Vector2i(int(td.get("dest_x", 0)), int(td.get("dest_y", 0))), 0, -1, true)
+		get_viewport().set_input_as_handled()
+		return
 	if current_map_node == null or PartyCaterpillar.is_stepping:
 		return
 	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
@@ -203,7 +438,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
-	if on_title or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping:
+	if on_title or in_field_map or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping:
 		return
 	var now_ms := Time.get_ticks_msec()
 	if now_ms - _last_step_ms < PartyCaterpillar.hero_repeat_interval_ms:
@@ -232,14 +467,71 @@ func _try_step(move_dir: int) -> void:
 		return
 	await PartyCaterpillar.step_direction(move_dir)
 	GameRegistry.step_count += 1
-	# APPROXIMATION: RPG3/FIELD.EXE encounter step/RNG formula is not yet disassembled from MIPS.
-	if GameRegistry.encounters_enabled and current_map_node != null:
-		var ez: Variant = current_map_node.get("encounter_zone")
-		if typeof(ez) == TYPE_DICTIONARY:
-			var rate := int(ez.get("rate", 0))
-			var mids: Array = ez.get("monster_ids", [])
-			if rate > 0 and not mids.is_empty():
-				var interval := maxi(8, 36 - mini(rate, 28))
-				if GameRegistry.step_count % interval == 0:
-					var mid := int(mids[randi() % mids.size()])
-					await BattleSystem.run_battle([mid], int(ez.get("battle_bg_id", 1)), false)
+	GameRegistry.steps_since_battle += 1
+	GameRegistry.tick_overworld_poison()
+	await _check_random_encounter(PartyCaterpillar.leader_tile)
+
+
+func _check_random_encounter(tile_pos: Vector2i) -> void:
+	if not GameRegistry.encounters_enabled or current_map_node == null or EventDirector.is_busy():
+		return
+	var ez_val: Variant = current_map_node.get("encounter_zone")
+	var ez: Dictionary = ez_val if typeof(ez_val) == TYPE_DICTIONARY else {}
+	if ez.is_empty():
+		var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
+		var sy := int(minfo.get("sys_index", 0))
+		if sy > 0:
+			ez = GameRegistry.encounter_zones_by_sys.get(sy, {})
+	if ez.is_empty():
+		return
+
+	var matched_mids: Array = []
+	var prob_lv := 0
+	var battle_bgm_id := int(ez.get("battle_bgm_id", 0))
+	var zones: Array = ez.get("zones", [])
+	for raw_z in zones:
+		var z: Dictionary = raw_z
+		if not bool(z.get("enabled", true)):
+			continue
+		var zmids: Array = z.get("monster_ids", [])
+		if zmids.is_empty():
+			continue
+		var in_zone := bool(z.get("is_auto", false))
+		if not in_zone:
+			var zx := int(z.get("x", 0))
+			var zy := int(z.get("y", 0))
+			var zw := int(z.get("w", 0))
+			var zh := int(z.get("h", 0))
+			in_zone = (tile_pos.x >= zx and tile_pos.x < zx + zw and tile_pos.y >= zy and tile_pos.y < zy + zh)
+		if in_zone:
+			matched_mids = zmids
+			prob_lv = int(z.get("prob_level", 0))
+			break
+
+	if matched_mids.is_empty() and ez.has("rate"):
+		matched_mids = ez.get("monster_ids", [])
+		prob_lv = clampi(int(ez.get("rate", 0)), 0, 9)
+
+	if prob_lv <= 0 or matched_mids.is_empty():
+		return
+
+	var tbl: Array = GameRegistry.engine_formulas.get("encounter_prob_table", DEFAULT_ENCOUNTER_PROB_TABLE)
+	var row: Array = tbl[clampi(prob_lv - 1, 0, tbl.size() - 1)]
+	var step_idx := clampi(GameRegistry.steps_since_battle, 0, row.size() - 1)
+	var threshold := int(row[step_idx])
+	if (randi() & 0xFF) >= threshold:
+		return
+
+	GameRegistry.steps_since_battle = 0
+	var count := clampi(GameRegistry.party.size() + randi_range(0, 2), 1, 6)
+	var distinct := randi_range(1, count)
+	var picked: Array = []
+	for _i in range(distinct):
+		picked.append(int(matched_mids[randi() % matched_mids.size()]))
+	var group: Array = []
+	for k in range(count):
+		if k < picked.size():
+			group.append(picked[k])
+		else:
+			group.append(picked[randi() % picked.size()])
+	await BattleSystem.run_battle(group, battle_bgm_id, false, 0)

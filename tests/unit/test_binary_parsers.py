@@ -13,10 +13,16 @@ from converter.binary_structs import (
     MCR_FRAME_SIZE,
     MCR_TOTAL_SIZE,
     RPG3_BYTECODE_LEN_COUNT,
+    parse_encounter_zones_section,
     parse_rmsce_header,
     parse_rmsys_layout,
 )
-from converter.mcr_transcoder.data_exporter import disassemble_bytecode
+from converter.mcr_transcoder.data_exporter import (
+    decode_page_conditions,
+    disassemble_bytecode,
+)
+from converter.rom_extractor.comdata_extractor import get_comdata_entry
+from converter.rom_extractor.exe_tables import extract_exe_tables
 from converter.mcr_transcoder.mcr_reader import (
     catalog_mcr_cards,
     decompress_rmlz,
@@ -430,6 +436,227 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(len(voice["bend_events"]), 1)
         self.assertAlmostEqual(voice["bend_events"][0][0], 0.1875, places=4)
         self.assertAlmostEqual(voice["bend_events"][0][1], (12288 - 8192) / 8192.0, places=4)
+
+    def test_dynamic_field_maps_and_variable_encounter_zones(self) -> None:
+        world_off = 0x15B4 + 0x7C  # header-only hero section, zero mag/itm/cls/mon bytes
+        f0 = bytearray(275)
+        f0[0:3] = b"F0\x00"
+        f0[12] = 1
+        f1 = bytearray(275 + 2 * 21 + 1 * 7)
+        f1[0:3] = b"F1\x00"
+        f1[12] = 1
+        f1[273] = 2
+        f1[274] = 1
+        field_sz = len(f0) + len(f1)
+        self.assertEqual(field_sz, 599)
+
+        map0 = bytearray(19)
+        map0[0:6] = b"TownA\x00"
+        map0[12] = 2
+        map0[13] = 4  # escape_x
+        map0[14] = 9  # escape_y
+        map0[15] = 3  # bgm_id
+        map1 = bytearray(19)
+        map1[0:6] = b"TownB\x00"
+        map1[12] = 2
+
+        ez_bytes = bytes([1, 7, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0, 0])
+        sys_buf = bytearray(world_off + field_sz + len(map0) + len(map1) + len(ez_bytes))
+        sys_buf[0x0006:0x000B] = b"Field"
+        struct.pack_into("<I", sys_buf, 0x0420, 0x7C)
+        struct.pack_into("<I", sys_buf, 0x0560, field_sz)
+        struct.pack_into("<H", sys_buf, 0x0564, 2)
+        struct.pack_into("<I", sys_buf, 0x0580, len(map0) + len(map1))
+        struct.pack_into("<H", sys_buf, 0x0584, 2)
+
+        sys_buf[world_off : world_off + len(f0)] = f0
+        sys_buf[world_off + len(f0) : world_off + field_sz] = f1
+        sys_start = world_off + field_sz
+        sys_buf[sys_start : sys_start + len(map0)] = map0
+        sys_buf[sys_start + len(map0) : sys_start + len(map0) + len(map1)] = map1
+        ez_start = sys_start + len(map0) + len(map1)
+        sys_buf[ez_start : ez_start + len(ez_bytes)] = ez_bytes
+
+        layout = parse_rmsys_layout(bytes(sys_buf))
+        self.assertEqual(layout.field_sz, 599)
+        self.assertEqual(layout.field_slots, 2)
+        self.assertEqual(len(layout.field_map_spans), 2)
+        self.assertEqual(layout.field_map_spans[1]["num_towns"], 2)
+        self.assertEqual(layout.field_map_spans[1]["num_paths"], 1)
+        self.assertEqual(layout.sys_maps_start, sys_start)
+        self.assertEqual(layout.sys_map_spans[0]["escape_x"], 4)
+        self.assertEqual(layout.sys_map_spans[0]["escape_y"], 9)
+        self.assertEqual(layout.sys_map_spans[0]["bgm_id"], 3)
+        self.assertEqual(layout.encounter_zones_start, ez_start)
+
+        ez = parse_encounter_zones_section(bytes(sys_buf), layout.encounter_zones_start, layout.num_sys_blocks)
+        self.assertEqual(len(ez), 2)
+        self.assertEqual(ez[0]["battle_bgm_id"], 7)
+        self.assertEqual(len(ez[0]["zones"]), 1)
+        self.assertIs(ez[0]["zones"][0]["enabled"], True)
+        self.assertEqual(ez[0]["zones"][0]["prob_level"], 6)
+        self.assertEqual(len(ez[1]["zones"]), 0)
+
+    def test_decode_all_12_page_conditions(self) -> None:
+        cond_bytes = bytes([
+            0x00, 0x05,        # switch_on 5
+            0x10, 0x06,        # switch_off 6
+            0x20, 0x01,        # hero_in_party 1
+            0x30, 0x01,        # hero_not_in_party 1
+            0x40, 0x02,        # has_item 2
+            0x50, 0x02,        # not_has_item 2
+            0x61, 0x23, 0x45,  # gold_gte 0x12345 = 74565
+            0x70, 0x01, 0xF4,  # gold_lt 0x001F4 = 500
+            0x83,              # party_size_eq 3
+            0x92,              # party_size_ne 2
+            0xA4,              # system_flag_on 4
+            0xB5,              # system_flag_off 5
+        ])
+        conds = decode_page_conditions(cond_bytes, {2: {"name": "Herb"}}, {1: {"name": "Hero"}})
+        self.assertEqual(len(conds), 12)
+        self.assertEqual(
+            [c["type"] for c in conds],
+            [
+                "switch_on",
+                "switch_off",
+                "hero_in_party",
+                "hero_not_in_party",
+                "has_item",
+                "not_has_item",
+                "gold_gte",
+                "gold_lt",
+                "party_size_eq",
+                "party_size_ne",
+                "system_flag_on",
+                "system_flag_off",
+            ],
+        )
+        self.assertEqual(conds[0]["switch_id"], 5)
+        self.assertEqual(conds[1]["switch_id"], 6)
+        self.assertEqual(conds[2]["hero_id"], 1)
+        self.assertEqual(conds[4]["item_id"], 2)
+        self.assertEqual(conds[6]["amount"], 74565)
+        self.assertEqual(conds[7]["amount"], 500)
+        self.assertEqual(conds[8]["count"], 3)
+        self.assertEqual(conds[9]["count"], 2)
+        self.assertEqual(conds[10]["flag"], 4)
+        self.assertEqual(conds[11]["flag"], 5)
+
+    def test_disassemble_verified_opcodes(self) -> None:
+        len_tbl = [1] * RPG3_BYTECODE_LEN_COUNT
+        for op, ln in {
+            0x01: 6, 0x07: 3, 0x08: 1, 0x0A: 1, 0x0B: 5, 0x0C: 5, 0x0D: 1, 0x0E: 1,
+            0x17: 3, 0x18: 2, 0x19: 2, 0x27: 1, 0x28: 1, 0x29: 1, 0x2C: 3, 0x2D: 9,
+            0x2E: 9, 0x2F: 9, 0x30: 8, 0x31: 9, 0x34: 1, 0x39: 1, 0x3A: 1, 0x3B: 1,
+            0x3C: 1, 0x3D: 1, 0x3E: 1, 0x3F: 1, 0x40: 1, 0x41: 1, 0x42: 2, 0x43: 4,
+            0x44: 1, 0x4C: 1, 0x4D: 2, 0x55: 1, 0x56: 1, 0x57: 1, 0x58: 1, 0x59: 19,
+            0x5A: 2, 0x5B: 1,
+        }.items():
+            len_tbl[op] = ln
+
+        code = b"".join([
+            bytes([0x01, 0x01, 0x02, 0x80, 3, 4]),         # 0: TELEPORT field map 2
+            bytes([0x01, 0x02, 0x05, 0x00, 6, 7]),         # 1: TELEPORT dungeon map 5
+            bytes([0x07, 1, 2]),                           # 2: SHIFT_SCREEN
+            bytes([0x08]),                                 # 3: DEFAULT_SCREEN
+            bytes([0x0A]),                                 # 4: SWING_SCREEN
+            bytes([0x0B, 1, 2, 3, 4]),                     # 5: CHANGE_COLOR_FADE
+            bytes([0x0C, 1, 5, 6, 7]),                     # 6: CHANGE_COLOR_INSTANT
+            bytes([0x0D]),                                 # 7: DEFAULT_COLOR_FADE
+            bytes([0x0E]),                                 # 8: DEFAULT_COLOR_INSTANT
+            bytes([0x17]) + struct.pack("<H", 250),        # 9: INN cost 250
+            bytes([0x18, 4]),                              # 10: GAME_SYSTEM_ON flag 4
+            bytes([0x19, 4]),                              # 11: GAME_SYSTEM_OFF flag 4
+            bytes([0x27]),                                 # 12: INFLICT_POISON
+            bytes([0x28]),                                 # 13: INFLICT_PARALYSIS
+            bytes([0x29]),                                 # 14: INFLICT_PETRIFY
+            bytes([0x2C, 1, 2]),                           # 15: CHANGE_SKILL
+            bytes([0x2D, 1, 2, 3, 4, 5, 6, 7, 8]),         # 16: ITEM_SHOP
+            bytes([0x2E, 1, 2, 3, 4, 5, 6, 7, 8]),         # 17: SKILL_SHOP
+            bytes([0x2F, 1, 2, 3, 4, 5, 6, 7, 8]),         # 18: TRADE_SHOP
+            bytes([0x30, 3, 1, 2, 0, 0, 0, 0]),            # 19: BATTLE bgm=3 turn_limit=0
+            bytes([0x31, 4, 1, 2, 0, 0, 0, 0, 5]),         # 20: TURN_LIMIT_BATTLE bgm=4 turn_limit=5
+            bytes([0x34, 0x08, 0x39, 0x08, 0x3A]),         # 21..25: CHOICE_WIN_LOSS / DEFAULT_SCREEN / 0x39 sep / DEFAULT_SCREEN / 0x3A end
+            bytes([0x3B, 0x3C, 0x3D, 0x3E, 0x3F]),         # 26..30
+            bytes([0x40, 0x41, 0x42, 3, 0x43, 1, 2, 3, 0x44]),  # 31..35
+            bytes([0x4C, 0x4D, 1]),                        # 36..37
+            bytes([0x55, 0x56, 0x57, 0x58]),               # 38..41
+            bytes([0x59]) + b"PART2".ljust(18, b"\x00"),   # 42: NEXT_SCENARIO
+            bytes([0x5A, 2, 0x5B]),                        # 43..44: ENDING, SNAPSHOT
+        ])
+        unhandled = []
+        cmds, _ = disassemble_bytecode(code, len_tbl, {}, {}, {}, {}, {}, {}, unhandled)
+        self.assertEqual(unhandled, [])
+        self.assertEqual(cmds[0]["op"], "TELEPORT")
+        self.assertIs(cmds[0]["is_field"], True)
+        self.assertEqual(cmds[0]["field_id"], 2)
+        self.assertEqual(cmds[0]["town_idx"], 3)
+        self.assertEqual(cmds[0]["map_id"], 0)
+        self.assertIs(cmds[1]["is_field"], False)
+        self.assertEqual(cmds[1]["map_id"], 5)
+        self.assertEqual(
+            [c["op"] for c in cmds[2:21]],
+            [
+                "SHIFT_SCREEN", "DEFAULT_SCREEN", "SWING_SCREEN",
+                "CHANGE_COLOR_FADE", "CHANGE_COLOR_INSTANT",
+                "DEFAULT_COLOR_FADE", "DEFAULT_COLOR_INSTANT",
+                "INN", "GAME_SYSTEM_ON", "GAME_SYSTEM_OFF",
+                "INFLICT_POISON", "INFLICT_PARALYSIS", "INFLICT_PETRIFY", "CHANGE_SKILL",
+                "ITEM_SHOP", "SKILL_SHOP", "TRADE_SHOP",
+                "BATTLE", "TURN_LIMIT_BATTLE",
+            ],
+        )
+        self.assertEqual(cmds[9]["cost"], 250)
+        self.assertEqual(cmds[10]["flag"], 4)
+        self.assertEqual(cmds[11]["flag"], 4)
+        self.assertEqual(cmds[19]["battle_bgm_id"], 3)
+        self.assertEqual(cmds[19]["turn_limit"], 0)
+        self.assertEqual(cmds[20]["battle_bgm_id"], 4)
+        self.assertEqual(cmds[20]["turn_limit"], 5)
+        self.assertEqual(cmds[21]["op"], "CHOICE_WIN_LOSS")
+        self.assertEqual(cmds[21]["branch_indices"], [22, 24])
+        self.assertEqual(
+            [c["op"] for c in cmds[26:]],
+            [
+                "RESTORE_MAP_BGM", "FADE_SCREEN", "RECALL_BGM", "LOOP_EVENT", "SAVE_POINT",
+                "PARTY_DISAPPEAR", "PARTY_DEFAULT", "FLASH_PARTY", "SET_HERO_GFX", "PARTY_GHOST",
+                "GATHER_PARTY", "REMOVE_EQUIP",
+                "UNABLE_TO_EXECUTE", "GAME_OVER", "DISPLAY_TITLE", "PROHIBIT_ESCAPE",
+                "NEXT_SCENARIO", "ENDING", "SNAPSHOT",
+            ],
+        )
+        self.assertEqual(cmds[42]["scenario_name"], "PART2")
+
+    def test_optional_rom_tables_and_com801_field_parser(self) -> None:
+        rom_path = Path("input/rom/RPG Maker (USA).bin")
+        if not rom_path.exists():
+            self.skipTest("Local ROM image not present")
+        with DiscImageReader(rom_path) as reader:
+            info = validate_rom_disc(reader)
+            by_name = {Path(k).name.upper(): v for k, v in info["entries_by_path"].items()}
+            exe = reader.read_file(by_name["RPG3.EXE"])
+            comdata = reader.read_file(by_name["COMDATA.BIN"])
+
+        tbl = extract_exe_tables(exe)
+        bt = tbl["bytecode_table"]
+        self.assertEqual(len(bt), 92)
+        self.assertTrue(all(row["mapped"] and not row["stubbed"] for row in bt))
+        ft = tbl["formulas_and_timings"]
+        self.assertEqual(len(ft["exp_table_0_22"]), 23)
+        self.assertEqual(ft["exp_table_0_22"][-1], 94846)
+        self.assertEqual(len(ft["encounter_prob_table"]), 9)
+
+        sys801 = get_comdata_entry(exe, comdata, 801)[0x200:]
+        layout = parse_rmsys_layout(sys801)
+        ez = parse_encounter_zones_section(sys801, layout.encounter_zones_start, layout.num_sys_blocks)
+        self.assertEqual(layout.field_sz, 0x45F)
+        self.assertEqual(layout.field_slots, 3)
+        self.assertEqual(len(layout.field_map_spans), 3)
+        self.assertEqual(layout.field_map_spans[1]["num_towns"], 8)
+        self.assertEqual(layout.field_map_spans[1]["num_paths"], 7)
+        self.assertEqual(layout.num_sys_blocks, 75)
+        self.assertEqual(len(ez), 75)
+        self.assertEqual(sum(len(b["zones"]) for b in ez), 35)
 
 
 if __name__ == "__main__":

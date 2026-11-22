@@ -91,16 +91,46 @@ func get_follower_facing(follower_index: int) -> int:
 	return leader_facing
 
 
-func set_hero_visible(visible_flag: bool) -> void:
-	hero_visible = visible_flag
-	if hero_visible:
-		hero_ghost = false
+func set_party_display_mode(mode: int) -> void:
+	match mode:
+		1:
+			hero_visible = false
+			hero_ghost = false
+		2:
+			hero_visible = true
+			hero_ghost = true
+		_:
+			hero_visible = true
+			hero_ghost = false
 	sync_party_sprites()
+
+
+func set_hero_visible(visible_flag: bool) -> void:
+	set_party_display_mode(0 if visible_flag else 1)
 
 
 func toggle_hero_visible() -> void:
-	hero_visible = not hero_visible
+	set_party_display_mode(1 if hero_visible else 0)
+
+
+func flash_party(duration_tenths: int = 10) -> void:
+	var total_sec := maxf(0.1, float(duration_tenths) * 0.1)
+	var steps := maxi(2, int(round(total_sec / 0.1)))
+	var prev_vis := hero_visible
+	var prev_ghost := hero_ghost
+	for i in range(steps):
+		var show_tick := (i % 2) == 0
+		hero_visible = show_tick
+		sync_party_sprites()
+		if is_inside_tree():
+			await get_tree().create_timer(0.1).timeout
+	hero_visible = prev_vis
+	hero_ghost = prev_ghost
 	sync_party_sprites()
+
+
+func gather_party() -> void:
+	reset_trail(leader_tile, leader_facing)
 
 
 func set_leader_facing(facing: int) -> void:
@@ -111,13 +141,20 @@ func set_leader_facing(facing: int) -> void:
 	sync_party_sprites()
 
 
-func set_hero_gfx(hero_id: int, sprite_id: int, facing: int = 255) -> void:
+func set_hero_gfx(hero_id: int, gfx_id: int, pal_var: int = 0) -> void:
 	for h in GameRegistry.heroes_by_id.values():
-		if int(h.get("sprite_id", -1)) == sprite_id:
-			hero_gfx_override[hero_id] = String(h.get("sprite_file", ""))
+		if int(h.get("sprite_id", -1)) == gfx_id:
+			var chosen := String(h.get("sprite_file", ""))
+			if chosen.ends_with(".png") and gfx_id < 0x45:
+				var pvar := pal_var & 3
+				var cand := "res://assets/sprites/char_%02d_p%d.png" % [gfx_id, pvar]
+				if FileAccess.file_exists(cand) or ResourceLoader.exists(cand):
+					chosen = "char_%02d_p%d.png" % [gfx_id, pvar]
+			hero_gfx_override[hero_id] = chosen
 			break
-	if facing >= 0 and facing <= 3:
-		leader_facing = facing
+	for member in GameRegistry.party:
+		if int(member.get("id", -1)) == hero_id and hero_gfx_override.has(hero_id):
+			member["sprite_file"] = hero_gfx_override[hero_id]
 	sync_party_sprites()
 
 

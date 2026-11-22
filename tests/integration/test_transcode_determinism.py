@@ -69,10 +69,12 @@ class TestTranscodeDeterminism(unittest.TestCase):
             self.assertIn('"pitch_table_semitones"', tres_text)
             self.assertIn('"bgm_loop_offsets"', tres_text)
             self.assertIn('"1": 3.829', tres_text)
+            self.assertIn('"exp_table_0_22"', tres_text)
+            self.assertIn("field_maps = [", tres_text)
 
             audit_text = audit_a.read_text(encoding="utf-8")
-            self.assertNotIn("## 5. Known Engine Approximations", audit_text)
-            self.assertIn("## 4. Known Engine Approximations", audit_text)
+            self.assertNotIn("## 4. Known Engine Approximations", audit_text)
+            self.assertIn("## 3. Known Engine Approximations", audit_text)
 
             godot_bin = shutil.which("godot")
             if godot_bin is not None:

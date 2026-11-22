@@ -1,8 +1,8 @@
 extends CanvasLayer
 ## PS1 RPG Maker MenuStack autoload.
 ## Stack-based native Godot 4 Control UI for typewriter dialogue boxes,
-## choice prompts, Pause Menu (Item/Magic/Equip/Status/System), Shop, Save,
-## Title Card, and Credits. Battle UI is delegated to BattleSystem.
+## choice prompts, Pause Menu (Item/Magic/S ATK/Equip/Status/System),
+## Inn, Item/Skill/Trade Shops, Save, Title Card, and Credits + Snapshots.
 
 signal message_dismissed()
 signal choice_selected(index: int)
@@ -21,7 +21,7 @@ signal load_save_requested(slot: int)
 @export var cursor_move_sfx: int = 2
 
 var _stack: Array[String] = []
-var _mode: String = "" # "" | "dialogue" | "message1" | "choice" | "pause" | "shop" | "save" | "modal"
+var _mode: String = ""
 
 var _dialogue_open: bool = false
 var _typewriter_tween: Tween = null
@@ -42,15 +42,21 @@ var _choice_label: Label
 
 var _overlay_root: Control
 
-# Interactive panel states
+# Pause / Inn / Shop state
 var _pause_tab: String = "main"
 var _pause_main_cur: int = 0
 var _pause_sub_cur: int = 0
 var _pause_hero_idx: int = 0
 var _pause_msg: String = ""
 
+var _inn_cost: int = 0
+var _inn_cursor: int = 0
+
 var _shop_items: Array[int] = []
-var _shop_is_sell: bool = false
+var _shop_mode: String = "item" # "item" | "skill" | "trade"
+var _shop_sell_tab: bool = false
+var _shop_hero_idx: int = 0
+var _shop_trade_offer_idx: int = 0
 var _shop_cursor: int = 0
 var _shop_msg: String = ""
 
@@ -172,7 +178,7 @@ func _build_overlay_panels() -> void:
 	_modal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_modal_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_modal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_modal_label.add_theme_font_size_override("font_size", 26)
+	_modal_label.add_theme_font_size_override("font_size", 24)
 	_modal_rect.add_child(_modal_label)
 
 
@@ -322,6 +328,18 @@ func _refresh_choice_label() -> void:
 	_choice_label.text = "\n".join(lines)
 
 
+func _get_pause_tabs() -> Array:
+	var tabs := [["item", GameRegistry.get_term("item", "Item")]]
+	if GameRegistry.is_game_system_enabled(0):
+		tabs.append(["magic", GameRegistry.get_term("magic", "Magic")])
+	if GameRegistry.is_game_system_enabled(10):
+		tabs.append(["satk", GameRegistry.get_term("s_atk", "S ATK")])
+	tabs.append(["equip", GameRegistry.get_term("equip", "Equip")])
+	tabs.append(["status", "Status"])
+	tabs.append(["system", "System"])
+	return tabs
+
+
 func open_pause_menu() -> void:
 	if has_active_menu():
 		return
@@ -341,28 +359,20 @@ func open_pause_menu() -> void:
 
 func _render_pause_menu() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(96.0, 72.0)
-	_panel_box.size = Vector2(vp.x - 192.0, vp.y - 144.0)
+	_panel_box.position = Vector2(88.0, 64.0)
+	_panel_box.size = Vector2(vp.x - 176.0, vp.y - 128.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
 
 	var hdr := Label.new()
-	var cur_name := GameRegistry.get_term("currency", "Gold")
-	hdr.text = "MENU   |   %s: %d   |   Map #%02d   (Esc / M = Close)" % [
-		cur_name, GameRegistry.currency, GameRegistry.current_map_id
-	]
+	var gold_part := "%s: %d   |   " % [GameRegistry.get_term("currency", "Gold"), GameRegistry.currency] if GameRegistry.is_game_system_enabled(9) else ""
+	hdr.text = "MENU   |   %sMap #%02d   (Esc / M = Close)" % [gold_part, GameRegistry.current_map_id]
 	hdr.add_theme_font_size_override("font_size", 20)
 	hdr.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(hdr)
 
-	var tabs := [
-		["item", GameRegistry.get_term("item", "Item")],
-		["magic", GameRegistry.get_term("magic", "Magic")],
-		["equip", GameRegistry.get_term("equip", "Equip")],
-		["status", "Status"],
-		["system", "System"],
-	]
+	var tabs := _get_pause_tabs()
 	var tab_line := PackedStringArray()
 	for i in range(tabs.size()):
 		var active: bool = (_pause_tab == String(tabs[i][0])) or (_pause_tab == "main" and _pause_main_cur == i)
@@ -387,6 +397,14 @@ func _render_pause_menu() -> void:
 	_panel_vbox.add_child(msg_lbl)
 
 
+func _status_badges(flags: int) -> String:
+	var b := PackedStringArray()
+	if (flags & 0x01) != 0: b.append("PSN")
+	if (flags & 0x02) != 0: b.append("PAR")
+	if (flags & 0x04) != 0: b.append("PET")
+	return "[%s]" % "/".join(b) if not b.is_empty() else ""
+
+
 func _build_pause_body_text() -> String:
 	var lines := PackedStringArray()
 	var hp_term := GameRegistry.get_term("hp", "HP")
@@ -396,14 +414,16 @@ func _build_pause_body_text() -> String:
 	if _pause_tab == "main":
 		lines.append("Party (%d members):" % GameRegistry.party.size())
 		for p in GameRegistry.party:
-			lines.append("  %s (%s)  %s.%d   %s %d/%d   %s %d/%d   ATK %d  DEF %d" % [
+			var badge := _status_badges(int(p.get("status_flags", 0)))
+			lines.append("  %s (%s)  %s.%d   %s %d/%d   %s %d/%d   %s" % [
 				String(p.get("name", "")), String(p.get("class_name", "")),
 				lv_term, int(p.get("level", 1)),
 				hp_term, int(p.get("hp", 0)), int(p.get("maxHp", 0)),
 				mp_term, int(p.get("mp", 0)), int(p.get("maxMp", 0)),
-				GameRegistry.get_hero_atk(p), GameRegistry.get_hero_def(p),
+				badge,
 			])
 	elif _pause_tab == "item":
+		lines.append("[Enter = Use, X/Del = Drop, S/Tab = Sort]")
 		var ids := GameRegistry.get_positive_inventory_ids()
 		if ids.is_empty():
 			lines.append("(Inventory is empty)")
@@ -412,27 +432,33 @@ func _build_pause_body_text() -> String:
 				var iid := ids[i]
 				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
 				var pre := "▶ " if i == _pause_sub_cur else "   "
-				lines.append("%s%s  x%d" % [pre, String(it.get("name", "Item#%d" % iid)), GameRegistry.get_item_count(iid)])
-	elif _pause_tab == "magic":
+				var flag_note := "" if bool(it.get("can_drop", true)) else " [Key]"
+				lines.append("%s%s  x%d%s" % [pre, String(it.get("name", "Item#%d" % iid)), GameRegistry.get_item_count(iid), flag_note])
+	elif _pause_tab in ["magic", "satk"]:
 		var hero: Dictionary = _selected_pause_hero()
+		var satk_only := (_pause_tab == "satk")
 		lines.append("< %s >" % String(hero.get("name", "Hero")))
-		var mgs: Array = hero.get("magics", [])
+		var mgs := _get_pause_spell_ids(hero, satk_only)
 		if mgs.is_empty():
-			lines.append("(No %s learned)" % GameRegistry.get_term("magic", "Magic"))
+			lines.append("(None learned)")
 		else:
 			for i in range(mgs.size()):
-				var mid := int(mgs[i])
+				var mid := mgs[i]
 				var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
 				var pre := "▶ " if i == _pause_sub_cur else "   "
-				lines.append("%s%s  (%s %d)" % [pre, String(mg.get("name", "Magic#%d" % mid)), mp_term, int(mg.get("mp_cost", 0))])
+				var cost_lbl := hp_term if bool(mg.get("is_special_attack", false)) else mp_term
+				lines.append("%s%s  (%s %d)" % [pre, String(mg.get("name", "Magic#%d" % mid)), cost_lbl, int(mg.get("mp_cost", 0))])
 	elif _pause_tab == "equip":
 		var hero: Dictionary = _selected_pause_hero()
 		lines.append("< %s >" % String(hero.get("name", "Hero")))
 		var eq: Dictionary = hero.get("equip", {})
-		for slot_k in ["head", "body", "rhand", "lhand", "acc1", "acc2"]:
-			var eiid := int(eq.get(slot_k, 0))
-			var ename := String(GameRegistry.items_by_id.get(eiid, {}).get("name", "-")) if eiid > 0 else "-"
-			lines.append("  %s: %s" % [slot_k.to_upper(), ename])
+		var slot_flags := [["head", 2], ["body", 3], ["rhand", 4], ["lhand", 5], ["acc1", 6], ["acc2", 7]]
+		for sp in slot_flags:
+			var sk := String(sp[0])
+			var enabled := GameRegistry.is_game_system_enabled(int(sp[1]))
+			var eiid := int(eq.get(sk, 0))
+			var ename := "(Disabled)" if not enabled else (String(GameRegistry.items_by_id.get(eiid, {}).get("name", "-")) if eiid > 0 else "-")
+			lines.append("  %s: %s" % [sk.to_upper(), ename])
 		lines.append("")
 		lines.append("Equippable Gear (Enter to equip):")
 		var gears := _get_equippable_inventory_ids()
@@ -446,21 +472,27 @@ func _build_pause_body_text() -> String:
 				lines.append("%s%s (Pwr %d)" % [pre, String(git.get("name", "Gear#%d" % giid)), int(git.get("power", 0))])
 	elif _pause_tab == "status":
 		var hero: Dictionary = _selected_pause_hero()
-		lines.append("< %s >  (%s %s.%d)" % [
-			String(hero.get("name", "")), String(hero.get("class_name", "")),
-			lv_term, int(hero.get("level", 1))
+		var cstats := GameRegistry.get_hero_combat_stats(hero)
+		var cid := int(hero.get("class_id", 1))
+		var sk_lv := int(hero.get("skill_levels", {}).get(str(cid), 1))
+		var lv := int(hero.get("level", 1))
+		var next_exp := maxi(0, GameRegistry.get_exp_for_level(lv + 1) - int(hero.get("exp", 0))) if lv < 99 else 0
+		lines.append("< %s >  (%s Lv.%d | %s.%d)  %s" % [
+			String(hero.get("name", "")), String(hero.get("class_name", "")), sk_lv,
+			lv_term, lv, _status_badges(int(hero.get("status_flags", 0))),
 		])
 		lines.append("  %s: %d/%d   %s: %d/%d" % [
 			hp_term, int(hero.get("hp", 0)), int(hero.get("maxHp", 0)),
-			mp_term, int(hero.get("mp", 0)), int(hero.get("maxMp", 0))
+			mp_term, int(hero.get("mp", 0)), int(hero.get("maxMp", 0)),
 		])
-		lines.append("  %s: %d   %s: %d   %s: %d   %s: %d" % [
-			GameRegistry.get_term("str", "STR"), GameRegistry.get_hero_atk(hero),
-			GameRegistry.get_term("def", "DEF"), GameRegistry.get_hero_def(hero),
-			GameRegistry.get_term("agi", "AGI"), int(hero.get("agi", 0)),
-			GameRegistry.get_term("m_def", "M DEF"), int(hero.get("mdef", 0)),
+		lines.append("  %s(R/L): %d/%d   %s: %d   %s: %d   %s: %d   %s: %d" % [
+			GameRegistry.get_term("str", "STR"), int(cstats["atk_r"]), int(cstats["atk_l"]),
+			GameRegistry.get_term("def", "DEF"), int(cstats["guard"]),
+			GameRegistry.get_term("agi", "AGI"), int(cstats["agi"]),
+			GameRegistry.get_term("luck", "Luck"), int(cstats["luck"]),
+			GameRegistry.get_term("m_def", "M DEF"), int(cstats["mdef"]),
 		])
-		lines.append("  %s: %d" % [GameRegistry.get_term("exp", "EXP"), int(hero.get("exp", 0))])
+		lines.append("  %s: %d   Next Lv: %d" % [GameRegistry.get_term("exp", "EXP"), int(hero.get("exp", 0)), next_exp])
 	elif _pause_tab == "system":
 		var opts := [
 			"Save Game (Slot 0)",
@@ -471,6 +503,19 @@ func _build_pause_body_text() -> String:
 		for i in range(opts.size()):
 			lines.append(("▶ " if i == _pause_sub_cur else "   ") + opts[i])
 	return "\n".join(lines)
+
+
+func _get_pause_spell_ids(hero: Dictionary, satk_only: bool) -> Array[int]:
+	var res: Array[int] = []
+	for raw_id in hero.get("magics", []):
+		var mid := int(raw_id)
+		var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
+		if mg.is_empty():
+			continue
+		var is_sa := bool(mg.get("is_special_attack", false)) or bool(mg.get("is_satk", false))
+		if is_sa == satk_only:
+			res.append(mid)
+	return res
 
 
 func _selected_pause_hero() -> Dictionary:
@@ -488,13 +533,50 @@ func _get_equippable_inventory_ids() -> Array[int]:
 	return res
 
 
-func open_shop(item_ids: Array, _is_equip_shop: bool = false, is_sell_shop: bool = false) -> void:
+func open_inn(cost: int) -> void:
+	push_menu("inn")
+	_mode = "inn"
+	_inn_cost = 0 if not GameRegistry.is_game_system_enabled(9) else maxi(0, cost)
+	_inn_cursor = 0
+	_render_inn()
+	await modal_closed
+	pop_menu()
+	_mode = ""
+
+
+func _render_inn() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	_panel_box.position = Vector2(240.0, 210.0)
+	_panel_box.size = Vector2(maxf(300.0, vp.x - 480.0), 220.0)
+	_panel_box.visible = true
+	for ch in _panel_vbox.get_children():
+		ch.queue_free()
+
+	var lbl := Label.new()
+	lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 22)
+	var cost_txt := "Free Rest" if _inn_cost <= 0 else ("%d %s" % [_inn_cost, GameRegistry.get_term("currency", "Gold")])
+	var y_pre := "▶ Yes" if _inn_cursor == 0 else "  Yes"
+	var n_pre := "▶ No" if _inn_cursor == 1 else "  No"
+	lbl.text = "Welcome to the Inn!\nStay for %s?\n\n%s     |     %s" % [cost_txt, y_pre, n_pre]
+	_panel_vbox.add_child(lbl)
+
+
+func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell: bool = false) -> void:
 	push_menu("shop")
 	_mode = "shop"
 	_shop_items.clear()
-	for raw_id in item_ids:
+	for raw_id in entries:
 		_shop_items.append(int(raw_id))
-	_shop_is_sell = is_sell_shop
+	if typeof(shop_mode_or_flag) == TYPE_STRING:
+		_shop_mode = String(shop_mode_or_flag)
+	else:
+		_shop_mode = "trade" if legacy_sell else "item"
+	_shop_sell_tab = false
+	_shop_hero_idx = 0
+	_shop_trade_offer_idx = 0
 	_shop_cursor = 0
 	_shop_msg = ""
 	_render_shop()
@@ -503,21 +585,34 @@ func open_shop(item_ids: Array, _is_equip_shop: bool = false, is_sell_shop: bool
 	_mode = ""
 
 
+func _get_sellable_inventory_ids() -> Array[int]:
+	var res: Array[int] = []
+	for iid in GameRegistry.get_positive_inventory_ids():
+		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+		if not it.is_empty() and bool(it.get("can_sell", true)):
+			res.append(iid)
+	return res
+
+
 func _render_shop() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(140.0, 96.0)
-	_panel_box.size = Vector2(vp.x - 280.0, vp.y - 192.0)
+	_panel_box.position = Vector2(120.0, 84.0)
+	_panel_box.size = Vector2(vp.x - 240.0, vp.y - 168.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
 
 	var hdr := Label.new()
-	var title := "PAWN SHOP" if _shop_is_sell else "SHOP"
-	hdr.text = "%s   |   %s: %d   (Enter = %s, Esc = Exit)" % [
-		title, GameRegistry.get_term("currency", "Gold"), GameRegistry.currency,
-		"Sell" if _shop_is_sell else "Buy"
-	]
-	hdr.add_theme_font_size_override("font_size", 20)
+	var gname := GameRegistry.get_term("currency", "Gold")
+	if _shop_mode == "skill":
+		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
+		hdr.text = "SKILL GUILD  |  Hero: < %s >  (L/R Hero, Enter Learn, Esc Exit)" % String(hero.get("name", ""))
+	elif _shop_mode == "trade":
+		hdr.text = "TRADE SHOP  |  %s: %d  (L/R Offer Item, Enter Barter, Esc Exit)" % [gname, GameRegistry.currency]
+	else:
+		var mode_lbl := "[BUY]  Sell " if not _shop_sell_tab else " Buy  [SELL]"
+		hdr.text = "ITEM SHOP  |  %s  |  %s: %d  (L/R Mode, Enter Confirm, Esc Exit)" % [mode_lbl, gname, GameRegistry.currency]
+	hdr.add_theme_font_size_override("font_size", 19)
 	hdr.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(hdr)
 
@@ -525,16 +620,41 @@ func _render_shop() -> void:
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_font_size_override("font_size", 18)
 	var lines := PackedStringArray()
-	if _shop_items.is_empty():
-		lines.append("(No items)")
+
+	if _shop_mode == "skill":
+		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
+		for i in range(_shop_items.size()):
+			var sid := _shop_items[i]
+			var sk: Dictionary = GameRegistry.classes_by_id.get(sid, {})
+			var ok := GameRegistry.can_hero_change_skill(hero, sid)
+			var pre := "▶ " if i == _shop_cursor else "   "
+			lines.append("%s%s   [%s]" % [pre, String(sk.get("name", "Skill#%d" % sid)), "Available" if ok else "Req Unmet"])
+	elif _shop_mode == "item" and _shop_sell_tab:
+		var sids := _get_sellable_inventory_ids()
+		if sids.is_empty():
+			lines.append("(No sellable items)")
+		else:
+			for i in range(sids.size()):
+				var iid := sids[i]
+				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+				var pre := "▶ " if i == _shop_cursor else "   "
+				lines.append("%s%s (x%d)  —  +%d" % [pre, String(it.get("name", "")), GameRegistry.get_item_count(iid), int(it.get("price", 0)) / 2])
 	else:
+		if _shop_mode == "trade":
+			var offers := _get_sellable_inventory_ids()
+			if offers.is_empty():
+				lines.append("Trade-In Offer: < None >")
+			else:
+				var oid := offers[clampi(_shop_trade_offer_idx, 0, offers.size() - 1)]
+				var oit: Dictionary = GameRegistry.items_by_id.get(oid, {})
+				lines.append("Trade-In Offer: < %s (+%d value) >" % [String(oit.get("name", "")), int(oit.get("price", 0)) / 2])
+			lines.append("")
 		for i in range(_shop_items.size()):
 			var iid := _shop_items[i]
 			var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-			var price := int(it.get("price", 0)) / 2 if _shop_is_sell else int(it.get("price", 0))
 			var pre := "▶ " if i == _shop_cursor else "   "
-			var extra := " (x%d)" % GameRegistry.get_item_count(iid) if _shop_is_sell else ""
-			lines.append("%s%s%s  —  %d" % [pre, String(it.get("name", "Item#%d" % iid)), extra, price])
+			lines.append("%s%s  —  %d" % [pre, String(it.get("name", "Item#%d" % iid)), int(it.get("price", 0))])
+
 	body.text = "\n".join(lines)
 	_panel_vbox.add_child(body)
 
@@ -571,7 +691,7 @@ func open_save_menu() -> void:
 
 
 func run_battle(monster_ids: Array, bg_id: int = 1, no_flee: bool = false) -> bool:
-	return await BattleSystem.run_battle(monster_ids, bg_id, no_flee)
+	return await BattleSystem.run_battle(monster_ids, bg_id, no_flee, 0)
 
 
 func show_title_card(text: String) -> void:
@@ -586,20 +706,33 @@ func show_title_card(text: String) -> void:
 	_mode = ""
 
 
-func show_credits(_credits_id: int = 0) -> void:
+func show_credits(bgm_id: int = 255) -> void:
 	push_menu("credits")
 	_mode = "modal"
+	if bgm_id > 0 and bgm_id != 255:
+		AudioDirector.play_bgm(bgm_id)
 	var cr := GameRegistry.credits
-	var lines := PackedStringArray([
-		GameRegistry.game_title,
-		"",
-		String(cr.get("game_design", "")),
-		String(cr.get("game_concept", "")),
-		String(cr.get("programmer", "")),
-		String(cr.get("thanks", "")),
-		"",
-		"[Press Enter / Space]",
-	])
+	var lines := PackedStringArray([GameRegistry.game_title, ""])
+	var entries: Array = cr.get("entries", [])
+	if not entries.is_empty():
+		for raw_e in entries:
+			var e: Dictionary = raw_e
+			var r := String(e.get("role", "")).strip_edges()
+			var a := String(e.get("author", "")).strip_edges()
+			if not r.is_empty() or not a.is_empty():
+				lines.append("%s: %s" % [r, a] if not r.is_empty() else a)
+	else:
+		lines.append(String(cr.get("game_design", "")))
+		lines.append(String(cr.get("game_concept", "")))
+		lines.append(String(cr.get("programmer", "")))
+		lines.append(String(cr.get("thanks", "")))
+	if not GameRegistry.snapshots.is_empty():
+		lines.append("")
+		lines.append("Adventure Snapshots (%d):" % GameRegistry.snapshots.size())
+		for sn in GameRegistry.snapshots:
+			lines.append("  • %s (%d, %d)" % [String(sn.get("map_name", "")), int(sn.get("tile_x", 0)), int(sn.get("tile_y", 0))])
+	lines.append("")
+	lines.append("[Press Enter / Space]")
 	_modal_rect.color = Color(0.02, 0.02, 0.04, 1.0)
 	_modal_label.text = "\n".join(lines)
 	_modal_rect.visible = true
@@ -666,6 +799,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 
+	if _mode == "inn":
+		_handle_inn_input(event)
+		get_viewport().set_input_as_handled()
+		return
+
 	if _mode == "pause":
 		_handle_pause_input(event)
 		get_viewport().set_input_as_handled()
@@ -699,6 +837,31 @@ func _is_left_click(event: InputEvent) -> bool:
 	return event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT
 
 
+func _handle_inn_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		_inn_cursor = 1 - _inn_cursor
+		AudioDirector.play_sfx(cursor_move_sfx)
+		_render_inn()
+	elif event.is_action_pressed("ui_cancel"):
+		AudioDirector.play_sfx(cursor_move_sfx)
+		_panel_box.visible = false
+		modal_closed.emit()
+	elif event.is_action_pressed("ui_accept"):
+		if _inn_cursor == 0 and GameRegistry.currency >= _inn_cost:
+			if _inn_cost > 0:
+				GameRegistry.change_currency(-_inn_cost)
+			GameRegistry.revive_and_restore_party()
+			AudioDirector.play_sfx(10, 10)
+			_panel_box.visible = false
+			modal_closed.emit()
+		elif _inn_cursor == 1:
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_panel_box.visible = false
+			modal_closed.emit()
+		else:
+			AudioDirector.play_sfx(3, 8)
+
+
 func _handle_pause_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
 		if _pause_tab != "main":
@@ -712,10 +875,35 @@ func _handle_pause_input(event: InputEvent) -> void:
 			modal_closed.emit()
 		return
 
+	if _pause_tab == "item" and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_X or event.keycode == KEY_DELETE:
+			var ids := GameRegistry.get_positive_inventory_ids()
+			if not ids.is_empty():
+				var iid := ids[clampi(_pause_sub_cur, 0, ids.size() - 1)]
+				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+				if bool(it.get("can_drop", true)):
+					GameRegistry.add_item(iid, -1)
+					_pause_msg = "Dropped %s." % String(it.get("name", ""))
+				else:
+					_pause_msg = "Cannot drop this item!"
+				_render_pause_menu()
+			return
+		elif event.keycode == KEY_S or event.keycode == KEY_TAB:
+			_pause_sub_cur = 0
+			_pause_msg = "Inventory sorted."
+			_render_pause_menu()
+			return
+
 	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
 		var dx := 1 if event.is_action_pressed("ui_right") else -1
-		if _pause_tab in ["magic", "equip", "status"] and not GameRegistry.party.is_empty():
+		if _pause_tab in ["magic", "satk", "equip", "status"] and not GameRegistry.party.is_empty():
 			_pause_hero_idx = (_pause_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
+			_pause_sub_cur = 0
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+		elif _pause_tab == "main":
+			var tlen := _get_pause_tabs().size()
+			_pause_main_cur = (_pause_main_cur + dx + tlen) % tlen
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_pause_menu()
 		return
@@ -740,12 +928,13 @@ func _handle_pause_input(event: InputEvent) -> void:
 func _pause_list_len() -> int:
 	match _pause_tab:
 		"main":
-			return 5
+			return _get_pause_tabs().size()
 		"item":
 			return maxi(1, GameRegistry.get_positive_inventory_ids().size())
 		"magic":
-			var h := _selected_pause_hero()
-			return maxi(1, h.get("magics", []).size())
+			return maxi(1, _get_pause_spell_ids(_selected_pause_hero(), false).size())
+		"satk":
+			return maxi(1, _get_pause_spell_ids(_selected_pause_hero(), true).size())
 		"equip":
 			return maxi(1, _get_equippable_inventory_ids().size())
 		"system":
@@ -755,8 +944,8 @@ func _pause_list_len() -> int:
 
 func _confirm_pause_action() -> void:
 	if _pause_tab == "main":
-		var tabs := ["item", "magic", "equip", "status", "system"]
-		_pause_tab = tabs[_pause_main_cur % 5]
+		var tabs := _get_pause_tabs()
+		_pause_tab = String(tabs[_pause_main_cur % tabs.size()][0])
 		_pause_sub_cur = 0
 		_pause_msg = ""
 		AudioDirector.play_sfx(choice_confirm_sfx)
@@ -771,38 +960,87 @@ func _confirm_pause_action() -> void:
 			_panel_box.visible = false
 			modal_closed.emit()
 			return
-		var kind := GameRegistry.get_item_slot_kind(it)
-		if kind == "consumable" or kind == "tool":
-			if kind == "consumable":
+		var itype := int(it.get("item_type", 0))
+		var h := _selected_pause_hero()
+		if itype == 10:
+			var s_idx := int(it.get("sub_type", 0))
+			var skeys: Array[String] = ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef"]
+			var sname: String = skeys[clampi(s_idx, 0, skeys.size() - 1)]
+			var boost := maxi(1, int(it.get("power", 1)))
+			GameRegistry.change_hero_stat(int(h.get("id", 1)), sname, boost)
+			GameRegistry.add_item(iid, -1)
+			_pause_msg = "Used %s: %s +%d!" % [String(it.get("name", "")), sname.to_upper(), boost]
+			AudioDirector.play_sfx(10, 10)
+		elif itype == 7:
+			var brk := int(it.get("break_rate_pct", 100))
+			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
 				GameRegistry.add_item(iid, -1)
-			var heal := maxi(15, absi(int(it.get("power", 25))))
-			GameRegistry.change_party_hp(heal)
-			_pause_msg = "Used %s: +%d HP!" % [String(it.get("name", "")), heal]
+			var pwr := absi(int(it.get("power", 25)))
+			var sub := int(it.get("sub_type", 0))
+			if sub == 1:
+				GameRegistry.change_party_mp(pwr)
+				_pause_msg = "Used %s: +%d MP!" % [String(it.get("name", "")), pwr]
+			elif sub in [2, 3, 4, 5, 6, 7, 9]:
+				GameRegistry.cure_party_status()
+				_pause_msg = "Used %s: Status cured!" % String(it.get("name", ""))
+			elif sub == 8:
+				GameRegistry.revive_and_restore_party()
+				_pause_msg = "Used %s: Revived!" % String(it.get("name", ""))
+			else:
+				GameRegistry.change_party_hp(pwr)
+				_pause_msg = "Used %s: +%d HP!" % [String(it.get("name", "")), pwr]
 			AudioDirector.play_sfx(10, 10)
 		else:
 			_pause_msg = "Used %s, nothing happened." % String(it.get("name", ""))
-	elif _pause_tab == "magic":
+	elif _pause_tab in ["magic", "satk"]:
 		var h := _selected_pause_hero()
-		var mgs: Array = h.get("magics", [])
+		var mgs := _get_pause_spell_ids(h, _pause_tab == "satk")
 		if mgs.is_empty():
 			return
-		var mid := int(mgs[clampi(_pause_sub_cur, 0, mgs.size() - 1)])
+		var mid := mgs[clampi(_pause_sub_cur, 0, mgs.size() - 1)]
 		var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
-		if not mg.is_empty() and String(mg.get("magic_mode", "")) == "heal" and int(h.get("mp", 0)) >= int(mg.get("mp_cost", 0)):
-			h["mp"] = int(h["mp"]) - int(mg["mp_cost"])
-			GameRegistry.change_party_hp(maxi(10, int(mg.get("power", 25))))
+		var eff := int(mg.get("effect_id", 0))
+		var cost := int(mg.get("mp_cost", 0))
+		if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(h, 1):
+			cost = maxi(1, cost / 2) if cost > 0 else 0
+		if eff == 31 and not GameRegistry.prohibit_escape:
+			var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
+			var ex := int(minfo.get("escape_x", -1))
+			var ey := int(minfo.get("escape_y", -1))
+			if ex >= 0 and ey >= 0:
+				_panel_box.visible = false
+				modal_closed.emit()
+				await MapDirector.change_map(GameRegistry.current_map_id, Vector2i(ex, ey), 0)
+				return
+		if eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 36] and int(h.get("mp", 0)) >= cost:
+			h["mp"] = int(h["mp"]) - cost
+			if eff in [3, 4, 5, 6, 7, 8, 11]:
+				GameRegistry.cure_party_status()
+			if eff in [10, 11]:
+				GameRegistry.revive_and_restore_party()
+			elif eff == 36:
+				GameRegistry.change_party_mp(maxi(1, int(mg.get("power", 10))))
+			elif eff == 2:
+				GameRegistry.change_party_hp(maxi(10, int(mg.get("power", 25))))
 			_pause_msg = "Cast %s!" % String(mg.get("name", ""))
 			AudioDirector.play_sfx(10, 10)
 		else:
-			_pause_msg = "Cannot use out of battle."
+			_pause_msg = "Cannot use right now."
 			AudioDirector.play_sfx(3, 10)
 	elif _pause_tab == "equip":
 		var gears := _get_equippable_inventory_ids()
 		if gears.is_empty():
 			return
 		var giid := gears[clampi(_pause_sub_cur, 0, gears.size() - 1)]
+		var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
+		var sk := GameRegistry.get_item_slot_kind(git)
+		var gsf_map := {"head": 2, "body": 3, "rhand": 4, "lhand": 5, "acc": 6}
+		if not GameRegistry.is_game_system_enabled(int(gsf_map.get(sk, 4))):
+			_pause_msg = "Equipment slot disabled!"
+			AudioDirector.play_sfx(3, 10)
+			return
 		if GameRegistry.equip_item_on_hero(_pause_hero_idx, giid):
-			_pause_msg = "Equipped %s!" % String(GameRegistry.items_by_id.get(giid, {}).get("name", ""))
+			_pause_msg = "Equipped %s!" % String(git.get("name", ""))
 			AudioDirector.play_sfx(1, 12)
 		else:
 			_pause_msg = "Cannot equip that item!"
@@ -831,33 +1069,100 @@ func _handle_shop_input(event: InputEvent) -> void:
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_panel_box.visible = false
 		modal_closed.emit()
-	elif event.is_action_pressed("ui_up") and not _shop_items.is_empty():
-		_shop_cursor = (_shop_cursor - 1 + _shop_items.size()) % _shop_items.size()
+		return
+
+	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		var dx := 1 if event.is_action_pressed("ui_right") else -1
+		if _shop_mode == "item":
+			_shop_sell_tab = not _shop_sell_tab
+			_shop_cursor = 0
+		elif _shop_mode == "skill" and not GameRegistry.party.is_empty():
+			_shop_hero_idx = (_shop_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
+		elif _shop_mode == "trade":
+			var offers := _get_sellable_inventory_ids()
+			if not offers.is_empty():
+				_shop_trade_offer_idx = (_shop_trade_offer_idx + dx + offers.size()) % offers.size()
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_shop()
-	elif event.is_action_pressed("ui_down") and not _shop_items.is_empty():
-		_shop_cursor = (_shop_cursor + 1) % _shop_items.size()
+		return
+
+	var list_len := _get_sellable_inventory_ids().size() if (_shop_mode == "item" and _shop_sell_tab) else _shop_items.size()
+	if list_len <= 0:
+		return
+
+	if event.is_action_pressed("ui_up"):
+		_shop_cursor = (_shop_cursor - 1 + list_len) % list_len
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_shop()
-	elif event.is_action_pressed("ui_accept") and not _shop_items.is_empty():
-		var iid := _shop_items[_shop_cursor]
+	elif event.is_action_pressed("ui_down"):
+		_shop_cursor = (_shop_cursor + 1) % list_len
+		AudioDirector.play_sfx(cursor_move_sfx)
+		_render_shop()
+	elif event.is_action_pressed("ui_accept"):
+		_confirm_shop_action()
+		_render_shop()
+
+
+func _confirm_shop_action() -> void:
+	if _shop_mode == "skill":
+		var sid := _shop_items[clampi(_shop_cursor, 0, _shop_items.size() - 1)]
+		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
+		if GameRegistry.can_hero_change_skill(hero, sid):
+			var sk: Dictionary = GameRegistry.classes_by_id.get(sid, {})
+			var req_item := int(sk.get("req_item_id", 0))
+			if req_item > 0:
+				GameRegistry.add_item(req_item, -1)
+			GameRegistry.change_hero_skill(int(hero.get("id", 1)), sid)
+			_shop_msg = "%s learned %s!" % [String(hero.get("name", "")), String(sk.get("name", ""))]
+			AudioDirector.play_sfx(11, 10)
+		else:
+			_shop_msg = "Requirements not met."
+			AudioDirector.play_sfx(3, 8)
+		return
+
+	if _shop_mode == "item" and _shop_sell_tab:
+		var sids := _get_sellable_inventory_ids()
+		if sids.is_empty():
+			return
+		var iid := sids[clampi(_shop_cursor, 0, sids.size() - 1)]
 		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-		var price := int(it.get("price", 0))
-		if _shop_is_sell:
-			if GameRegistry.get_item_count(iid) > 0:
-				GameRegistry.add_item(iid, -1)
-				GameRegistry.change_currency(price / 2)
-				_shop_msg = "Sold %s!" % String(it.get("name", ""))
-				AudioDirector.play_sfx(11, 10)
-			else:
-				_shop_msg = "None in inventory."
-				AudioDirector.play_sfx(3, 8)
-		elif GameRegistry.currency >= price:
-			GameRegistry.change_currency(-price)
-			GameRegistry.add_item(iid, 1)
-			_shop_msg = "Bought %s!" % String(it.get("name", ""))
+		GameRegistry.add_item(iid, -1)
+		GameRegistry.change_currency(int(it.get("price", 0)) / 2)
+		_shop_msg = "Sold %s!" % String(it.get("name", ""))
+		AudioDirector.play_sfx(11, 10)
+		return
+
+	var buy_iid := _shop_items[clampi(_shop_cursor, 0, _shop_items.size() - 1)]
+	var bit: Dictionary = GameRegistry.items_by_id.get(buy_iid, {})
+	var bprice := int(bit.get("price", 0))
+
+	if _shop_mode == "trade":
+		var offers := _get_sellable_inventory_ids()
+		if offers.is_empty():
+			_shop_msg = "No item to trade."
+			AudioDirector.play_sfx(3, 8)
+			return
+		var oid := offers[clampi(_shop_trade_offer_idx, 0, offers.size() - 1)]
+		var oit: Dictionary = GameRegistry.items_by_id.get(oid, {})
+		var trade_val := int(oit.get("price", 0)) / 2
+		var diff := maxi(0, bprice - trade_val)
+		if GameRegistry.currency >= diff:
+			GameRegistry.add_item(oid, -1)
+			if diff > 0:
+				GameRegistry.change_currency(-diff)
+			GameRegistry.add_item(buy_iid, 1)
+			_shop_msg = "Traded for %s!" % String(bit.get("name", ""))
 			AudioDirector.play_sfx(11, 10)
 		else:
 			_shop_msg = "Not enough %s!" % GameRegistry.get_term("currency", "Gold")
 			AudioDirector.play_sfx(3, 8)
-		_render_shop()
+		return
+
+	if GameRegistry.currency >= bprice:
+		GameRegistry.change_currency(-bprice)
+		GameRegistry.add_item(buy_iid, 1)
+		_shop_msg = "Bought %s!" % String(bit.get("name", ""))
+		AudioDirector.play_sfx(11, 10)
+	else:
+		_shop_msg = "Not enough %s!" % GameRegistry.get_term("currency", "Gold")
+		AudioDirector.play_sfx(3, 8)

@@ -299,12 +299,31 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         ]
     if op == "END" or op == "END_BRANCH" or op == "ELSE_BRANCH":
         return [f"{indent}return"]
-    if op == "EXIT_EVENT":
+    if op == "UNABLE_TO_EXECUTE":
         return [
             f"{indent}EventDirector.disable_current_event()",
             f"{indent}return",
         ]
+    if op == "PROHIBIT_ESCAPE":
+        return [f"{indent}GameRegistry.set_prohibit_escape(true)"]
+    if op == "LOOP_EVENT":
+        return [
+            f"{indent}EventDirector.request_page_loop()",
+            f"{indent}return",
+        ]
+    if op == "GAME_OVER":
+        return [
+            f"{indent}await EventDirector.trigger_game_over()",
+            f"{indent}return",
+        ]
     if op == "TELEPORT":
+        if bool(cmd.get("is_field", False)):
+            fid = int(cmd.get("field_id", 1))
+            tidx = int(cmd.get("town_idx", 0))
+            return [
+                f"{indent}await MapDirector.enter_field_map({fid}, {tidx})",
+                f"{indent}return",
+            ]
         map_id = int(cmd.get("map_id", 1))
         tx = int(cmd.get("x", 0))
         ty = int(cmd.get("y", 0))
@@ -327,6 +346,10 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [
             f"{indent}GameRegistry.set_switch_range({int(cmd.get('start_id', 0))}, {int(cmd.get('end_id', 0))}, false)"
         ]
+    if op == "GAME_SYSTEM_ON":
+        return [f"{indent}GameRegistry.set_game_system_flag({int(cmd.get('flag', 0))}, true)"]
+    if op == "GAME_SYSTEM_OFF":
+        return [f"{indent}GameRegistry.set_game_system_flag({int(cmd.get('flag', 0))}, false)"]
     if op == "GIVE_ITEM":
         return [f"{indent}GameRegistry.add_item({int(cmd.get('item_id', 0))}, 1)"]
     if op == "TAKE_ITEM":
@@ -344,14 +367,18 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [f"{indent}GameRegistry.change_party_mp({int(cmd.get('amount', 0))})"]
     if op == "GIVE_EXP":
         return [f"{indent}GameRegistry.give_party_exp({int(cmd.get('amount', 0))})"]
-    if op in ("REVIVE_ALL", "INN_RESTORE"):
-        return [f"{indent}GameRegistry.revive_and_restore_party()"]
-    if op == "CURE_STATUS":
+    if op == "INFLICT_POISON":
+        return [f'{indent}GameRegistry.inflict_party_status("poison")']
+    if op == "INFLICT_PARALYSIS":
+        return [f'{indent}GameRegistry.inflict_party_status("paralyze")']
+    if op == "INFLICT_PETRIFY":
+        return [f'{indent}GameRegistry.inflict_party_status("petrify")']
+    if op == "RESTORE_STATUS":
         return [f"{indent}GameRegistry.cure_party_status()"]
     if op == "LEARN_MAGIC":
         return [f"{indent}GameRegistry.learn_magic({int(cmd.get('hero_id', 1))}, {int(cmd.get('magic_id', 0))})"]
-    if op == "FORGET_MAGIC":
-        return [f"{indent}GameRegistry.forget_magic({int(cmd.get('hero_id', 1))}, {int(cmd.get('magic_id', 0))})"]
+    if op == "CHANGE_SKILL":
+        return [f"{indent}GameRegistry.change_hero_skill({int(cmd.get('hero_id', 1))}, {int(cmd.get('skill_id', 1))})"]
     if op == "ADD_PARTY":
         return [f"{indent}GameRegistry.add_hero_by_id({int(cmd.get('hero_id', 1))})"]
     if op == "REMOVE_PARTY":
@@ -364,9 +391,13 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op == "PLAY_BGM":
         return [f"{indent}AudioDirector.play_bgm({int(cmd.get('bgm_id', 0))})"]
     if op == "PLAY_SFX":
-        return [f"{indent}AudioDirector.play_sfx({int(cmd.get('sfx_id', 0))}, {int(cmd.get('param', 10))})"]
-    if op == "SFX_TRIGGER":
+        return [f"{indent}AudioDirector.play_sfx({int(cmd.get('sfx_id', 0))}, {int(cmd.get('pitch_idx', cmd.get('param', 10)))})"]
+    if op == "PLAY_SFX_DEFAULT":
         return [f"{indent}AudioDirector.play_sfx({int(cmd.get('sfx_id', 0))}, 10)"]
+    if op == "RESTORE_MAP_BGM":
+        return [f"{indent}AudioDirector.restore_map_bgm()"]
+    if op == "RECALL_BGM":
+        return [f"{indent}AudioDirector.recall_bgm()"]
     if op == "SET_BGM_VOLUME":
         return [f"{indent}AudioDirector.set_bgm_volume_level({int(cmd.get('level', 9))})"]
     if op == "SET_BGM_TEMPO":
@@ -376,26 +407,30 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
             f"{indent}AudioDirector.set_bgm_reverb({int(cmd.get('reverb_type', 0))}, "
             f"{int(cmd.get('reverb_depth', 0))})"
         ]
-    if op in ("SPEED_UP", "SLOW_DOWN"):
-        return [f"{indent}AudioDirector.adjust_bgm_speed({int(cmd.get('delta', 0))})"]
-    if op == "FADE_OUT":
-        return [f"{indent}await ScreenFX.fade_to_black()"]
-    if op == "RESTORE_SCREEN":
-        return [f"{indent}await ScreenFX.restore_screen()"]
-    if op == "FADE_SCREEN_TINT":
-        return [
-            f"{indent}await ScreenFX.fade_screen_tint({int(cmd.get('speed', 4))}, "
-            f"{int(cmd.get('r', 0))}, {int(cmd.get('g', 0))}, {int(cmd.get('b', 0))})"
-        ]
-    if op == "SET_SCREEN_TINT":
-        return [
-            f"{indent}ScreenFX.set_screen_tint({int(cmd.get('mode', 0))}, "
-            f"{int(cmd.get('r', 128))}, {int(cmd.get('g', 128))}, {int(cmd.get('b', 128))})"
-        ]
-    if op in ("SCREEN_FLASH", "FLASH_BRIEF"):
+    if op == "SHIFT_SCREEN":
+        return [f"{indent}await ScreenFX.shift_camera({int(cmd.get('dir', 0))}, {int(cmd.get('spaces', 0))})"]
+    if op == "DEFAULT_SCREEN":
+        return [f"{indent}await ScreenFX.reset_camera_shift()"]
+    if op == "FLASH_SCREEN":
         return [f"{indent}await ScreenFX.flash_screen()"]
-    if op == "SCREEN_SHAKE":
-        return [f"{indent}await ScreenFX.shake_screen()"]
+    if op == "SWING_SCREEN":
+        return [f"{indent}await ScreenFX.swing_screen()"]
+    if op == "FADE_SCREEN":
+        return [f"{indent}await ScreenFX.fade_to_black(80.0 / 60.0)"]
+    if op == "CHANGE_COLOR_FADE":
+        return [
+            f"{indent}await ScreenFX.change_color({int(cmd.get('target_mask', 7))}, "
+            f"{int(cmd.get('r', 128))}, {int(cmd.get('g', 128))}, {int(cmd.get('b', 128))}, true)"
+        ]
+    if op == "CHANGE_COLOR_INSTANT":
+        return [
+            f"{indent}await ScreenFX.change_color({int(cmd.get('target_mask', 7))}, "
+            f"{int(cmd.get('r', 128))}, {int(cmd.get('g', 128))}, {int(cmd.get('b', 128))}, false)"
+        ]
+    if op == "DEFAULT_COLOR_FADE":
+        return [f"{indent}await ScreenFX.default_color(true)"]
+    if op == "DEFAULT_COLOR_INSTANT":
+        return [f"{indent}await ScreenFX.default_color(false)"]
     if op == "SCREEN_EFFECT":
         return [
             f"{indent}await ScreenFX.play_screen_effect({int(cmd.get('sub', 0))}, "
@@ -413,36 +448,44 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [f"{indent}await MenuStack.show_choices([{opts}])"]
     if op == "CHOICE_YES_NO":
         return [f'{indent}await MenuStack.show_choices(["Yes", "No"])']
-    if op in ("SHOP", "EQUIP_SHOP"):
+    if op == "INN":
+        return [f"{indent}await MenuStack.open_inn({int(cmd.get('cost', 0))})"]
+    if op == "ITEM_SHOP":
         item_ids = ", ".join(str(int(x)) for x in cmd.get("item_ids", []))
-        is_eq = "true" if op == "EQUIP_SHOP" else "false"
-        return [f"{indent}await MenuStack.open_shop([{item_ids}], {is_eq})"]
-    if op in ("BATTLE", "BOSS_BATTLE"):
+        return [f'{indent}await MenuStack.open_shop([{item_ids}], "item")']
+    if op == "SKILL_SHOP":
+        skill_ids = ", ".join(str(int(x)) for x in cmd.get("skill_ids", []))
+        return [f'{indent}await MenuStack.open_shop([{skill_ids}], "skill")']
+    if op == "TRADE_SHOP":
+        item_ids = ", ".join(str(int(x)) for x in cmd.get("item_ids", []))
+        return [f'{indent}await MenuStack.open_shop([{item_ids}], "trade")']
+    if op in ("BATTLE", "TURN_LIMIT_BATTLE"):
         mids = ", ".join(str(int(m)) for m in cmd.get("monster_ids", []))
-        no_flee = "true" if cmd.get("no_flee") else "false"
-        return [f"{indent}await BattleSystem.run_battle([{mids}], {int(cmd.get('bg_id', 1))}, {no_flee})"]
-    if op == "OPEN_SAVE_MENU":
+        bgm_id = int(cmd.get("battle_bgm_id", 0))
+        tlimit = int(cmd.get("turn_limit", 0))
+        return [f"{indent}var _won: bool = await BattleSystem.run_battle([{mids}], {bgm_id}, true, {tlimit})"]
+    if op == "SAVE_POINT":
         return [f"{indent}await MenuStack.open_save_menu()"]
     if op == "DISPLAY_TITLE":
-        return [
-            f'{indent}await MenuStack.show_title_card(String(GameRegistry.title_edit.get("title_text", GameRegistry.game_title)))'
-        ]
-    if op == "PLAY_CREDITS":
-        return [f"{indent}await MenuStack.show_credits({int(cmd.get('credits_id', 0))})"]
-    if op == "GAME_OVER":
-        return [f"{indent}await MenuStack.show_game_over()"]
-    if op == "HIDE_HERO":
-        return [f"{indent}PartyCaterpillar.set_hero_visible(false)"]
-    if op == "SHOW_HERO":
-        return [f"{indent}PartyCaterpillar.set_hero_visible(true)"]
-    if op == "TOGGLE_HERO":
-        return [f"{indent}PartyCaterpillar.toggle_hero_visible()"]
-    if op == "SHOW_PORTRAIT":
-        return [f"{indent}PartyCaterpillar.apply_hero_effect({int(cmd.get('arg', 0))})"]
+        return [f"{indent}await EventDirector.display_title_screen()"]
+    if op == "NEXT_SCENARIO":
+        return [f"{indent}await EventDirector.transition_next_scenario({_gd_str(str(cmd.get('scenario_name', '')))})"]
+    if op == "ENDING":
+        return [f"{indent}await MenuStack.show_credits({int(cmd.get('bgm_id', 255))})"]
+    if op == "SNAPSHOT":
+        return [f"{indent}GameRegistry.capture_snapshot()"]
+    if op == "PARTY_DISAPPEAR":
+        return [f"{indent}PartyCaterpillar.set_party_display_mode(1)"]
+    if op == "PARTY_DEFAULT":
+        return [f"{indent}PartyCaterpillar.set_party_display_mode(0)"]
+    if op == "PARTY_GHOST":
+        return [f"{indent}PartyCaterpillar.set_party_display_mode(2)"]
+    if op == "FLASH_PARTY":
+        return [f"{indent}await PartyCaterpillar.flash_party({int(cmd.get('duration_tenths', 10))})"]
     if op == "SET_HERO_GFX":
         return [
             f"{indent}PartyCaterpillar.set_hero_gfx({int(cmd.get('hero_id', 1))}, "
-            f"{int(cmd.get('sprite_id', 0))}, {int(cmd.get('facing', 255))})"
+            f"{int(cmd.get('gfx_id', 0))}, {int(cmd.get('pal_var', 0))})"
         ]
     if op == "SET_HERO_FACING":
         return [f"{indent}PartyCaterpillar.set_leader_facing({int(cmd.get('facing', 2))})"]
@@ -454,8 +497,10 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [
             f"{indent}await PartyCaterpillar.move_party_to(Vector2i({int(cmd.get('x', 0))}, {int(cmd.get('y', 0))}))"
         ]
-    if op == "RESET_CAMERA":
-        return [f"{indent}EventDirector.reset_camera()"]
+    if op == "GATHER_PARTY":
+        return [f"{indent}await PartyCaterpillar.gather_party()"]
+    if op == "REMOVE_EQUIP":
+        return [f"{indent}GameRegistry.remove_hero_equip({int(cmd.get('hero_id', 1))})"]
     if op == "SET_EVENT_DIR":
         return [f"{indent}EventDirector.set_active_event_dir({int(cmd.get('dir', 2))})"]
     if op == "TURN_RIGHT":
@@ -474,61 +519,11 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         ]
     if op == "FLASH_EVENT":
         return [f"{indent}EventDirector.flash_active_event({int(cmd.get('frames', 10))})"]
-    if op == "HIDE_EVENT":
-        return [f"{indent}EventDirector.set_active_event_visible(false)"]
-    if op == "SHOW_EVENT":
-        return [f"{indent}EventDirector.set_active_event_visible(true)"]
     if op == "SET_EVENT_GFX":
         return [
             f"{indent}EventDirector.set_active_event_gfx({_gd_str(str(cmd.get('sprite_type', 'none')))}, "
             f"{int(cmd.get('sprite_id', 0))}, {_gd_str(str(cmd.get('sprite_file') or ''))}, "
             f"{int(cmd.get('facing', 255))})"
-        ]
-    if op == "CHANGE_CLASS":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x17] CHANGE_CLASS (stubbed safe fallback)",
-            f"{indent}EventDirector.stub_change_class({int(cmd.get('hero_id', 1))}, {int(cmd.get('class_id', 1))})",
-        ]
-    if op == "INFLICT_PARALYSIS":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x28] INFLICT_PARALYSIS (stubbed safe fallback)",
-            f"{indent}EventDirector.stub_inflict_status(0x02)",
-        ]
-    if op == "INFLICT_KO":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x29] INFLICT_KO (stubbed safe fallback)",
-            f"{indent}EventDirector.stub_inflict_status(0x04)",
-        ]
-    if op == "SELL_SHOP":
-        item_ids = ", ".join(str(int(x)) for x in cmd.get("item_ids", []))
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x2F] SELL_SHOP (stubbed safe fallback)",
-            f"{indent}await EventDirector.stub_sell_shop([{item_ids}])",
-        ]
-    if op == "RESTORE_MAP_BGM":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x3B] RESTORE_MAP_BGM (stubbed safe fallback)",
-            f"{indent}EventDirector.stub_restore_map_bgm()",
-        ]
-    if op == "RECALL_BGM":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x3D] RECALL_BGM (stubbed safe fallback)",
-            f"{indent}EventDirector.stub_recall_bgm()",
-        ]
-    if op == "SNAP_CAMERA_TO_HERO":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x3E] SNAP_CAMERA_TO_HERO (stubbed safe fallback)",
-            f"{indent}EventDirector.stub_snap_camera_to_hero()",
-        ]
-    if op == "REMOVE_EQUIP":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x4D] REMOVE_EQUIP (stubbed safe fallback)",
-            f"{indent}EventDirector.stub_remove_equip({int(cmd.get('hero_id', 1))})",
-        ]
-    if op == "DISPLAY_TEXT_CARD":
-        return [
-            f"{indent}# TODO [UNHANDLED OPCODE: 0x59] DISPLAY_TEXT_CARD (stubbed safe fallback)",
-            f"{indent}await EventDirector.stub_display_text_card({_gd_str(str(cmd.get('text', '')))})",
         ]
     return [f"{indent}# {op} (opcode 0x{opcode:02X})"]
 
@@ -550,7 +545,7 @@ def _emit_cmd_range(
             "CHOICE",
             "CHOICE_CONT",
             "CHOICE_YES_NO",
-            "CHOICE_KEY",
+            "CHOICE_WIN_LOSS",
             "RAND_BRANCH_2",
             "RAND_BRANCH_3",
         ):
@@ -561,8 +556,8 @@ def _emit_cmd_range(
                 lines.append(f"{indent}var {bvar}: int = await MenuStack.show_choices([{opts}])")
             elif op == "CHOICE_YES_NO":
                 lines.append(f'{indent}var {bvar}: int = await MenuStack.show_choices(["Yes", "No"])')
-            elif op == "CHOICE_KEY":
-                lines.append(f"{indent}var {bvar}: int = EventDirector.eval_choice_key()")
+            elif op == "CHOICE_WIN_LOSS":
+                lines.append(f"{indent}var {bvar}: int = EventDirector.eval_choice_win_loss()")
             elif op == "RAND_BRANCH_2":
                 lines.append(
                     f"{indent}var {bvar}: int = EventDirector.eval_rand_branch_2({int(cmd.get('chance', 50))})"
@@ -585,7 +580,7 @@ def _emit_cmd_range(
             return lines
 
         lines.extend(_emit_cmd_gdscript(cmd, indent))
-        if op in ("END", "END_BRANCH", "ELSE_BRANCH", "EXIT_EVENT", "TELEPORT"):
+        if op in ("END", "END_BRANCH", "ELSE_BRANCH", "UNABLE_TO_EXECUTE", "LOOP_EVENT", "GAME_OVER", "TELEPORT"):
             return lines
         idx += 1
     return lines
@@ -965,6 +960,7 @@ textures/canvas_textures/default_texture_filter=0
         f"items = {_to_tres_variant(system_json.get('items', []))}",
         f"magics = {_to_tres_variant(system_json.get('magics', []))}",
         f"monsters = {_to_tres_variant(system_json.get('monsters', []))}",
+        f"field_maps = {_to_tres_variant(system_json.get('field_maps', []))}",
         f"encounter_zones = {_to_tres_variant(system_json.get('encounter_zones', []))}",
         "",
     ]

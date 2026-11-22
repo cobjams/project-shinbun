@@ -23,6 +23,7 @@ from converter.binary_structs import (
     SCE_BLOCK_HEADER,
     SCE_EVENT_HEADER,
     clean_ascii,
+    parse_encounter_zones_section,
     parse_rmsce_header,
     parse_rmsys_layout,
 )
@@ -91,9 +92,13 @@ def inspect_rmsys_payload(dec: bytes) -> List[str]:
     if sys_summaries:
         lines.append("    - First 6: " + ", ".join(sys_summaries[:6]))
         lines.append("    - Last 4 : " + ", ".join(sys_summaries[-4:]))
-    ez_cnt = max(0, layout.num_sys_blocks - 1)
-    if end_off + ez_cnt * 58 <= len(dec):
-        lines.append(f"  - Encounter Zones (`{ez_cnt} x 58B`): `0x{end_off:05X}..0x{end_off + ez_cnt * 58:05X}`")
+    ez_blocks = parse_encounter_zones_section(dec, end_off, layout.num_sys_blocks)
+    total_zones = sum(len(b["zones"]) for b in ez_blocks)
+    lines.append(
+        f"  - Field Section: `0x{layout.world_off:05X}..0x{layout.sys_maps_start:05X}` "
+        f"(`sz=0x{layout.field_sz:X}`, `slots={layout.field_slots}`)"
+    )
+    lines.append(f"  - Encounter Zones: `{len(ez_blocks)}` map blocks, `{total_zones}` zones starting @ `0x{end_off:05X}`")
     return lines
 
 

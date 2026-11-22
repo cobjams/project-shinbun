@@ -13,6 +13,17 @@ func register_host(host: Node) -> void:
 	_host = host
 
 
+func get_current_map_node() -> Node2D:
+	if _host != null and _host.has_method("get_current_map_node"):
+		return _host.get_current_map_node()
+	return null
+
+
+func enter_field_map(field_id: int, town_idx: int = 0) -> void:
+	if _host != null and _host.has_method("enter_field_map"):
+		await _host.enter_field_map(field_id, town_idx)
+
+
 func change_map(
 	map_id: int,
 	spawn_tile: Vector2i,

@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from converter.binary_structs import (
+    ITEM_BREAK_RATE_TABLE,
+    MONSTER_DROP_RATE_TABLE,
     OFFICIAL_TERMINOLOGY_DEFAULTS,
     OFFICIAL_TERMINOLOGY_KEYS,
     PSX_EXE_HEADER,
@@ -17,10 +19,17 @@ from converter.binary_structs import (
     RPG3_BYTECODE_JUMP_TABLE_RAM,
     RPG3_BYTECODE_LEN_COUNT,
     RPG3_BYTECODE_LEN_TABLE_RAM,
+    RPG3_ENCOUNTER_PROB_LEVELS,
+    RPG3_ENCOUNTER_PROB_STEPS,
+    RPG3_ENCOUNTER_PROB_TABLE_RAM,
+    RPG3_EXP_STEP_AFTER_22,
+    RPG3_EXP_TABLE_COUNT,
+    RPG3_EXP_TABLE_RAM,
     RPG3_GLOBAL_L2_PASS_COUNT,
     RPG3_GLOBAL_L2_PASS_RAM,
     RmSysLayout,
     clean_ascii,
+    parse_encounter_zones_section,
     parse_rmsce_header,
     parse_rmsys_layout,
     write_text_if_changed,
@@ -43,21 +52,72 @@ CHANGE_STAT_FIELDS = {
     0x23: "mdef",
 }
 
+SCREEN_EFFECT_NAMES: Tuple[str, ...] = (
+    "Explosion",
+    "Multi Explosions",
+    "Big Explosion",
+    "Light",
+    "Light Ball",
+    "Spotlight",
+    "Skeleton",
+    "Bird",
+    "Warp",
+    "Lightning",
+    "Gas",
+    "Dragon",
+)
+
+MAGIC_EFFECT_NAMES: Dict[int, str] = {
+    0: "none",
+    1: "damage",
+    2: "hp_heal",
+    3: "cure_poison",
+    4: "cure_silence",
+    5: "cure_confuse",
+    6: "cure_sleep",
+    7: "cure_paralyze",
+    8: "cure_petrify",
+    9: "none",
+    10: "revive",
+    11: "cure_all",
+    12: "atk_down",
+    13: "def_down",
+    14: "agi_down",
+    15: "inflict_poison",
+    16: "inflict_silence",
+    17: "inflict_confuse",
+    18: "inflict_sleep",
+    19: "inflict_paralyze",
+    20: "inflict_petrify",
+    21: "inflict_death",
+    22: "atk_up",
+    23: "def_up",
+    24: "agi_up",
+    25: "hp_drain",
+    26: "magic_reflect",
+    27: "magic_resist",
+    28: "magic_half_res",
+    29: "phys_half_res",
+    30: "scan",
+    31: "escape",
+    36: "mp_restore",
+}
+
 ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = (
     (
-        "BattleSystem.gd",
-        "Turn order, player/enemy damage, item/magic power floors, and 1 HP survival floor",
-        "Placeholder combat loop until BTL.EXE MIPS battle handlers are disassembled.",
-    ),
-    (
-        "Main.gd",
-        "Random encounter step trigger (step_count % interval using zone.rate)",
-        "Approximation of RPG3/FIELD.EXE encounter counter until MIPS RNG/step formula is disassembled.",
-    ),
-    (
         "exe_tables.py::formulas_and_timings",
-        "wait_frame_sec (0.1), hero_step_sec (0.145), npc_step_sec (0.160), default_fade_sec (0.25)",
-        "Empirical timings; not yet extracted directly from RPG3.EXE / FIELD.EXE MIPS instructions.",
+        "hero_step_sec (0.145), npc_step_sec (0.160), default_fade_sec (0.25)",
+        "Overworld walk speeds and fade curve; wait, event step velocity, color fade, screen swing, EXP curve, encounter table, and OVL[15] combat formulas are MIPS-verified.",
+    ),
+    (
+        "ScreenFX.gd::play_screen_effect",
+        "Simplified alpha fade overlay for opcode 0x32 (12 screen effects)",
+        "Visual particle/sprite positioning pending full OVL[04]/RPG3.EXE 0x8004193C particle layout replication.",
+    ),
+    (
+        "BattleSystem.gd::magic_animations",
+        "3-stage magic animation parameters (rec[18..39]) stored in system data",
+        "Native Godot UI feedback used while 3-stage TIM sprite animation sequencing is being built.",
     ),
 )
 
@@ -74,6 +134,7 @@ def find_primary_saves(
 
 
 def decode_page_conditions(cond_bytes: bytes, items_by_id: Dict[int, Any], heroes_by_id: Dict[int, Any]) -> List[Dict[str, Any]]:
+    """Decode RMSCE page conditions (12 condition modes verified against RPG3.EXE 0x8001B7E0)."""
     conds: List[Dict[str, Any]] = []
     i = 0
     n = len(cond_bytes)
@@ -83,12 +144,25 @@ def decode_page_conditions(cond_bytes: bytes, items_by_id: Dict[int, Any], heroe
         if kind_nibble in (0x60, 0x70):
             if i + 2 >= n:
                 break
-            amount = (cond_bytes[i + 1] << 8) | cond_bytes[i + 2]
+            amount = ((hi & 0x0F) << 16) | (cond_bytes[i + 1] << 8) | cond_bytes[i + 2]
             if kind_nibble == 0x60:
                 conds.append({"type": "gold_gte", "amount": amount, "desc": f"Gold >= {amount}"})
             else:
                 conds.append({"type": "gold_lt", "amount": amount, "desc": f"Gold < {amount}"})
             i += 3
+            continue
+
+        if kind_nibble in (0x80, 0x90, 0xA0, 0xB0):
+            low_val = hi & 0x0F
+            if kind_nibble == 0x80:
+                conds.append({"type": "party_size_eq", "count": low_val, "desc": f"Party Size == {low_val}"})
+            elif kind_nibble == 0x90:
+                conds.append({"type": "party_size_ne", "count": low_val, "desc": f"Party Size != {low_val}"})
+            elif kind_nibble == 0xA0:
+                conds.append({"type": "system_flag_on", "flag": low_val, "desc": f"System Flag[{low_val}] is ON"})
+            else:
+                conds.append({"type": "system_flag_off", "flag": low_val, "desc": f"System Flag[{low_val}] is OFF"})
+            i += 1
             continue
 
         if i + 1 >= n:
@@ -213,6 +287,7 @@ def disassemble_bytecode(
                 "op": "SCREEN_EFFECT",
                 "opcode": 0x32,
                 "sub": sub,
+                "effect_name": SCREEN_EFFECT_NAMES[sub] if 0 <= sub < len(SCREEN_EFFECT_NAMES) else f"Effect#{sub}",
                 "sfx_id": fx_args[0] if len(fx_args) >= 1 else 0,
                 "target": fx_args[1] if len(fx_args) >= 2 else 0,
                 "target2": fx_args[2] if len(fx_args) >= 3 else 0,
@@ -229,18 +304,37 @@ def disassemble_bytecode(
             cmds.append({"offset": start, "op": "END", "opcode": 0x00})
         elif op == 0x01 and len(args) == 5:
             tdir = args[0]
-            mid = args[1] | (args[2] << 8)
-            cmds.append({
-                "offset": start,
-                "op": "TELEPORT",
-                "opcode": 0x01,
-                "dir": tdir,
-                "transition": tdir,
-                "map_id": mid,
-                "map_name": map_names.get(mid, f"Map#{mid}"),
-                "x": args[3],
-                "y": args[4],
-            })
+            raw_map = args[1] | (args[2] << 8)
+            is_field = bool(raw_map & 0x8000)
+            if is_field:
+                field_id = raw_map & 0x7FFF
+                town_idx = args[3]
+                cmds.append({
+                    "offset": start,
+                    "op": "TELEPORT",
+                    "opcode": 0x01,
+                    "is_field": True,
+                    "field_id": field_id,
+                    "town_idx": town_idx,
+                    "dir": tdir,
+                    "transition": tdir,
+                    "map_id": 0,
+                    "x": 0,
+                    "y": 0,
+                })
+            else:
+                cmds.append({
+                    "offset": start,
+                    "op": "TELEPORT",
+                    "opcode": 0x01,
+                    "is_field": False,
+                    "dir": tdir,
+                    "transition": tdir,
+                    "map_id": raw_map,
+                    "map_name": map_names.get(raw_map, f"Map#{raw_map}"),
+                    "x": args[3],
+                    "y": args[4],
+                })
         elif op == 0x02 and len(args) >= 1:
             cmds.append({"offset": start, "op": "WAIT", "opcode": 0x02, "frames": args[0]})
         elif op in (0x03, 0x04) and len(args) >= 2:
@@ -264,31 +358,35 @@ def disassemble_bytecode(
                 "value": 1 if op == 0x05 else 0,
             })
         elif op == 0x07 and len(args) >= 2:
-            cmds.append({"offset": start, "op": "SCREEN_FLASH", "opcode": 0x07, "color": args[0], "speed": args[1]})
+            cmds.append({"offset": start, "op": "SHIFT_SCREEN", "opcode": 0x07, "dir": args[0], "spaces": args[1]})
         elif op == 0x08:
-            cmds.append({"offset": start, "op": "SCREEN_SHAKE", "opcode": 0x08})
+            cmds.append({"offset": start, "op": "DEFAULT_SCREEN", "opcode": 0x08})
         elif op == 0x09:
-            cmds.append({"offset": start, "op": "FLASH_BRIEF", "opcode": 0x09})
+            cmds.append({"offset": start, "op": "FLASH_SCREEN", "opcode": 0x09})
         elif op == 0x0A:
-            cmds.append({"offset": start, "op": "FADE_OUT", "opcode": 0x0A})
-        elif op == 0x0B and len(args) >= 4:
+            cmds.append({"offset": start, "op": "SWING_SCREEN", "opcode": 0x0A})
+        elif op in (0x0B, 0x0C) and len(args) >= 4:
             cmds.append({
-                "offset": start, "op": "FADE_SCREEN_TINT", "opcode": 0x0B,
-                "speed": args[0], "r": args[1], "g": args[2], "b": args[3],
-            })
-        elif op == 0x0C and len(args) >= 4:
-            cmds.append({
-                "offset": start, "op": "SET_SCREEN_TINT", "opcode": 0x0C,
-                "mode": args[0], "r": args[1], "g": args[2], "b": args[3],
+                "offset": start,
+                "op": "CHANGE_COLOR_FADE" if op == 0x0B else "CHANGE_COLOR_INSTANT",
+                "opcode": op,
+                "target_mask": args[0],
+                "r": args[1],
+                "g": args[2],
+                "b": args[3],
             })
         elif op in (0x0D, 0x0E):
-            cmds.append({"offset": start, "op": "RESTORE_SCREEN", "opcode": op})
+            cmds.append({
+                "offset": start,
+                "op": "DEFAULT_COLOR_FADE" if op == 0x0D else "DEFAULT_COLOR_INSTANT",
+                "opcode": op,
+            })
         elif op == 0x0F and len(args) >= 2:
             cmds.append({"offset": start, "op": "CALL_EVENT", "opcode": 0x0F, "event_id": args[0], "page_num": args[1]})
         elif op == 0x11 and len(args) >= 1:
             cmds.append({"offset": start, "op": "PLAY_BGM", "opcode": 0x11, "bgm_id": args[0]})
         elif op == 0x12 and len(args) >= 1:
-            cmds.append({"offset": start, "op": "SFX_TRIGGER", "opcode": 0x12, "sfx_id": args[0]})
+            cmds.append({"offset": start, "op": "PLAY_SFX_DEFAULT", "opcode": 0x12, "sfx_id": args[0]})
         elif op == 0x13 and len(args) >= 1:
             cmds.append({"offset": start, "op": "SET_BGM_VOLUME", "opcode": 0x13, "level": args[0], "track_id": args[0]})
         elif op == 0x14 and len(args) >= 1:
@@ -299,20 +397,16 @@ def disassemble_bytecode(
                 "reverb_type": args[0], "reverb_depth": args[1], "tempo": args[0], "reverb": args[1],
             })
         elif op == 0x16 and len(args) >= 2:
-            cmds.append({"offset": start, "op": "PLAY_SFX", "opcode": 0x16, "sfx_id": args[0], "param": args[1]})
+            cmds.append({"offset": start, "op": "PLAY_SFX", "opcode": 0x16, "sfx_id": args[0], "pitch_idx": args[1], "param": args[1]})
         elif op == 0x17 and len(args) >= 2:
-            hid, clid = args[0], args[1]
-            cmds.append({
-                "offset": start, "op": "CHANGE_CLASS", "opcode": 0x17, "stubbed": True,
-                "hero_id": hid, "hero_name": heroes_by_id.get(hid, {}).get("name", f"Hero#{hid}"),
-                "class_id": clid, "class_name": (classes_by_id or {}).get(clid, {}).get("name", f"Class#{clid}"),
-            })
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x17, "op": "CHANGE_CLASS", "stubbed": True, "offset": start, "args": args})
+            cost = struct.unpack_from("<H", bytes(args[:2]), 0)[0]
+            cmds.append({"offset": start, "op": "INN", "opcode": 0x17, "cost": cost})
         elif op in (0x18, 0x19) and len(args) >= 1:
             cmds.append({
-                "offset": start, "op": "SPEED_UP" if op == 0x18 else "SLOW_DOWN",
-                "opcode": op, "value": args[0], "delta": -args[0] if op == 0x18 else args[0],
+                "offset": start,
+                "op": "GAME_SYSTEM_ON" if op == 0x18 else "GAME_SYSTEM_OFF",
+                "opcode": op,
+                "flag": args[0],
             })
         elif op in (0x1A, 0x1B) and len(args) >= 1:
             iid = args[0]
@@ -338,56 +432,74 @@ def disassemble_bytecode(
             amt = args[0] | (args[1] << 8) | (args[2] << 16)
             cmds.append({"offset": start, "op": "GIVE_EXP", "opcode": 0x26, "amount": amt})
         elif op == 0x27:
-            cmds.append({"offset": start, "op": "REVIVE_ALL", "opcode": 0x27})
+            cmds.append({"offset": start, "op": "INFLICT_POISON", "opcode": 0x27, "status": "poison", "status_mask": 0x01})
         elif op == 0x28:
-            cmds.append({"offset": start, "op": "INFLICT_PARALYSIS", "opcode": 0x28, "stubbed": True, "status": "paralysis", "status_mask": 0x02})
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x28, "op": "INFLICT_PARALYSIS", "stubbed": True, "offset": start, "args": args})
+            cmds.append({"offset": start, "op": "INFLICT_PARALYSIS", "opcode": 0x28, "status": "paralyze", "status_mask": 0x02})
         elif op == 0x29:
-            cmds.append({"offset": start, "op": "INFLICT_KO", "opcode": 0x29, "stubbed": True, "status": "ko", "status_mask": 0x04})
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x29, "op": "INFLICT_KO", "stubbed": True, "offset": start, "args": args})
+            cmds.append({"offset": start, "op": "INFLICT_PETRIFY", "opcode": 0x29, "status": "petrify", "status_mask": 0x04})
         elif op == 0x2A:
-            cmds.append({"offset": start, "op": "CURE_STATUS", "opcode": 0x2A})
-        elif op in (0x2B, 0x2C) and len(args) >= 2:
+            cmds.append({"offset": start, "op": "RESTORE_STATUS", "opcode": 0x2A})
+        elif op == 0x2B and len(args) >= 2:
             hid, mid = args[0], args[1]
             cmds.append({
-                "offset": start, "op": "LEARN_MAGIC" if op == 0x2B else "FORGET_MAGIC",
-                "opcode": op, "hero_id": hid,
+                "offset": start,
+                "op": "LEARN_MAGIC",
+                "opcode": 0x2B,
+                "hero_id": hid,
                 "hero_name": heroes_by_id.get(hid, {}).get("name", f"Hero#{hid}"),
                 "magic_id": mid,
                 "magic_name": magics_by_id.get(mid, {}).get("name", f"Magic#{mid}"),
             })
-        elif op in (0x2D, 0x2E) and len(args) >= 8:
+        elif op == 0x2C and len(args) >= 2:
+            hid, clid = args[0], args[1]
+            cmds.append({
+                "offset": start,
+                "op": "CHANGE_SKILL",
+                "opcode": 0x2C,
+                "hero_id": hid,
+                "hero_name": heroes_by_id.get(hid, {}).get("name", f"Hero#{hid}"),
+                "skill_id": clid,
+                "skill_name": (classes_by_id or {}).get(clid, {}).get("name", f"Skill#{clid}"),
+            })
+        elif op == 0x2D and len(args) >= 8:
             shop_ids = [x for x in args[:8] if x > 0]
             cmds.append({
-                "offset": start, "op": "SHOP" if op == 0x2D else "EQUIP_SHOP", "opcode": op,
+                "offset": start, "op": "ITEM_SHOP", "opcode": 0x2D,
                 "item_ids": shop_ids,
                 "item_names": [items_by_id.get(x, {}).get("name", f"Item#{x}") for x in shop_ids],
             })
-        elif op == 0x2F and len(args) >= 8:
-            sell_ids = [x for x in args[:8] if x > 0]
+        elif op == 0x2E and len(args) >= 8:
+            skill_ids = [x for x in args[:8] if x > 0]
             cmds.append({
-                "offset": start, "op": "SELL_SHOP", "opcode": 0x2F, "stubbed": True,
-                "item_ids": sell_ids,
-                "item_names": [items_by_id.get(x, {}).get("name", f"Item#{x}") for x in sell_ids],
+                "offset": start, "op": "SKILL_SHOP", "opcode": 0x2E,
+                "skill_ids": skill_ids,
+                "skill_names": [(classes_by_id or {}).get(x, {}).get("name", f"Skill#{x}") for x in skill_ids],
             })
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x2F, "op": "SELL_SHOP", "stubbed": True, "offset": start, "args": args})
-        elif op in (0x30, 0x31) and len(args) >= 7:
-            bg_id = args[0]
-            mids = [x for x in args[1:7] if x > 0]
-            no_flee = bool(args[7]) if (op == 0x31 and len(args) >= 8) else False
+        elif op == 0x2F and len(args) >= 8:
+            trade_ids = [x for x in args[:8] if x > 0]
             cmds.append({
-                "offset": start, "op": "BATTLE" if op == 0x30 else "BOSS_BATTLE", "opcode": op,
-                "bg_id": bg_id, "monster_ids": mids,
+                "offset": start, "op": "TRADE_SHOP", "opcode": 0x2F,
+                "item_ids": trade_ids,
+                "item_names": [items_by_id.get(x, {}).get("name", f"Item#{x}") for x in trade_ids],
+            })
+        elif op in (0x30, 0x31) and len(args) >= 7:
+            battle_bgm_id = args[0]
+            mids = [x for x in args[1:7] if x > 0]
+            turn_limit = args[7] if (op == 0x31 and len(args) >= 8) else 0
+            cmds.append({
+                "offset": start,
+                "op": "BATTLE" if op == 0x30 else "TURN_LIMIT_BATTLE",
+                "opcode": op,
+                "battle_bgm_id": battle_bgm_id,
+                "monster_ids": mids,
                 "monster_names": [monsters_by_id.get(m, {}).get("name", f"Monster#{m}") for m in mids],
-                "no_flee": no_flee,
+                "turn_limit": turn_limit,
+                "is_event_battle": True,
             })
         elif op == 0x33:
             cmds.append({"offset": start, "op": "CHOICE_YES_NO", "opcode": 0x33})
         elif op == 0x34:
-            cmds.append({"offset": start, "op": "CHOICE_KEY", "opcode": 0x34})
+            cmds.append({"offset": start, "op": "CHOICE_WIN_LOSS", "opcode": 0x34})
         elif op == 0x37 and len(args) >= 1:
             cmds.append({"offset": start, "op": "RAND_BRANCH_2", "opcode": 0x37, "chance": args[0]})
         elif op == 0x38 and len(args) >= 2:
@@ -397,29 +509,25 @@ def disassemble_bytecode(
         elif op == 0x3A:
             cmds.append({"offset": start, "op": "ELSE_BRANCH", "opcode": 0x3A})
         elif op == 0x3B:
-            cmds.append({"offset": start, "op": "RESTORE_MAP_BGM", "opcode": 0x3B, "stubbed": True})
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x3B, "op": "RESTORE_MAP_BGM", "stubbed": True, "offset": start, "args": args})
-        elif op in (0x3C, 0x3F):
-            cmds.append({"offset": start, "op": "OPEN_SAVE_MENU", "opcode": op})
+            cmds.append({"offset": start, "op": "RESTORE_MAP_BGM", "opcode": 0x3B})
+        elif op == 0x3C:
+            cmds.append({"offset": start, "op": "FADE_SCREEN", "opcode": 0x3C})
         elif op == 0x3D:
-            cmds.append({"offset": start, "op": "RECALL_BGM", "opcode": 0x3D, "stubbed": True})
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x3D, "op": "RECALL_BGM", "stubbed": True, "offset": start, "args": args})
+            cmds.append({"offset": start, "op": "RECALL_BGM", "opcode": 0x3D})
         elif op == 0x3E:
-            cmds.append({"offset": start, "op": "SNAP_CAMERA_TO_HERO", "opcode": 0x3E, "stubbed": True})
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x3E, "op": "SNAP_CAMERA_TO_HERO", "stubbed": True, "offset": start, "args": args})
+            cmds.append({"offset": start, "op": "LOOP_EVENT", "opcode": 0x3E})
+        elif op == 0x3F:
+            cmds.append({"offset": start, "op": "SAVE_POINT", "opcode": 0x3F})
         elif op == 0x40:
-            cmds.append({"offset": start, "op": "HIDE_HERO", "opcode": 0x40})
+            cmds.append({"offset": start, "op": "PARTY_DISAPPEAR", "opcode": 0x40})
         elif op == 0x41:
-            cmds.append({"offset": start, "op": "SHOW_HERO", "opcode": 0x41})
+            cmds.append({"offset": start, "op": "PARTY_DEFAULT", "opcode": 0x41})
         elif op == 0x42 and len(args) >= 1:
-            cmds.append({"offset": start, "op": "SHOW_PORTRAIT", "opcode": 0x42, "arg": args[0]})
+            cmds.append({"offset": start, "op": "FLASH_PARTY", "opcode": 0x42, "duration_tenths": args[0]})
         elif op == 0x43 and len(args) >= 3:
-            cmds.append({"offset": start, "op": "SET_HERO_GFX", "opcode": 0x43, "hero_id": args[0], "sprite_id": args[1], "facing": args[2]})
+            cmds.append({"offset": start, "op": "SET_HERO_GFX", "opcode": 0x43, "hero_id": args[0], "gfx_id": args[1], "pal_var": args[2]})
         elif op == 0x44:
-            cmds.append({"offset": start, "op": "TOGGLE_HERO", "opcode": 0x44})
+            cmds.append({"offset": start, "op": "PARTY_GHOST", "opcode": 0x44})
         elif op in (0x45, 0x46) and len(args) >= 1:
             hid = args[0]
             cmds.append({
@@ -437,15 +545,13 @@ def disassemble_bytecode(
         elif op == 0x4B and len(args) >= 2:
             cmds.append({"offset": start, "op": "MOVE_PARTY_TO", "opcode": 0x4B, "x": args[0], "y": args[1]})
         elif op == 0x4C:
-            cmds.append({"offset": start, "op": "RESET_CAMERA", "opcode": 0x4C})
+            cmds.append({"offset": start, "op": "GATHER_PARTY", "opcode": 0x4C})
         elif op == 0x4D and len(args) >= 1:
             hid = args[0]
             cmds.append({
-                "offset": start, "op": "REMOVE_EQUIP", "opcode": 0x4D, "stubbed": True,
+                "offset": start, "op": "REMOVE_EQUIP", "opcode": 0x4D,
                 "hero_id": hid, "hero_name": heroes_by_id.get(hid, {}).get("name", f"Hero#{hid}"),
             })
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x4D, "op": "REMOVE_EQUIP", "stubbed": True, "offset": start, "args": args})
         elif op == 0x4E and len(args) >= 1:
             cmds.append({"offset": start, "op": "SET_EVENT_DIR", "opcode": 0x4E, "dir": args[0]})
         elif op == 0x4F and len(args) >= 3:
@@ -467,22 +573,20 @@ def disassemble_bytecode(
                 "sprite_type": stype, "sprite_id": sid, "sprite_file": sfile,
             })
         elif op == 0x55:
-            cmds.append({"offset": start, "op": "HIDE_EVENT", "opcode": 0x55})
+            cmds.append({"offset": start, "op": "UNABLE_TO_EXECUTE", "opcode": 0x55})
         elif op == 0x56:
-            cmds.append({"offset": start, "op": "SHOW_EVENT", "opcode": 0x56})
+            cmds.append({"offset": start, "op": "GAME_OVER", "opcode": 0x56})
         elif op == 0x57:
             cmds.append({"offset": start, "op": "DISPLAY_TITLE", "opcode": 0x57})
         elif op == 0x58:
-            cmds.append({"offset": start, "op": "EXIT_EVENT", "opcode": 0x58})
+            cmds.append({"offset": start, "op": "PROHIBIT_ESCAPE", "opcode": 0x58})
         elif op == 0x59 and len(args) >= 1:
-            card_text = clean_ascii(bytes(args[:18]))
-            cmds.append({"offset": start, "op": "DISPLAY_TEXT_CARD", "opcode": 0x59, "stubbed": True, "text": card_text})
-            if unhandled_hits is not None:
-                unhandled_hits.append({"opcode": 0x59, "op": "DISPLAY_TEXT_CARD", "stubbed": True, "offset": start, "args": args})
+            scenario_name = clean_ascii(bytes(args[:18]))
+            cmds.append({"offset": start, "op": "NEXT_SCENARIO", "opcode": 0x59, "scenario_name": scenario_name})
         elif op == 0x5A and len(args) >= 1:
-            cmds.append({"offset": start, "op": "PLAY_CREDITS", "opcode": 0x5A, "credits_id": args[0]})
+            cmds.append({"offset": start, "op": "ENDING", "opcode": 0x5A, "bgm_id": args[0]})
         elif op == 0x5B:
-            cmds.append({"offset": start, "op": "INN_RESTORE", "opcode": 0x5B})
+            cmds.append({"offset": start, "op": "SNAPSHOT", "opcode": 0x5B})
         else:
             cmds.append({"offset": start, "op": f"OP_0x{op:02X}", "opcode": op, "args": args, "unhandled": True})
             if unhandled_hits is not None:
@@ -716,8 +820,15 @@ def export_game_data(
         if rec[0] == 0xDB:
             continue
         stat_mods = [struct.unpack_from("<b", rec, 12 + i)[0] for i in range(7)]
-        s_atk_learns = [b for b in rec[20:28] if b > 0]
+        s_atk_learns_by_lv = list(rec[20:28])
+        s_atk_learns = [b for b in s_atk_learns_by_lv if b > 0]
         satk_magic_ids.update(s_atk_learns)
+        req_level = rec[28]
+        req_stats = list(struct.unpack_from("<7H", rec, 30))
+        req_item_id = rec[44]
+        req_prev_skill_id = rec[45]
+        req_switch_id = struct.unpack_from("<H", rec, 46)[0]
+        eligible_hero_mask = struct.unpack_from("<H", rec, 48)[0]
         c_obj = {
             "id": log_id,
             "physical_index": phys_id,
@@ -725,6 +836,13 @@ def export_game_data(
             "stat_mods": stat_mods,
             "ability_id": rec[19],
             "s_atk_learns": s_atk_learns,
+            "s_atk_learns_by_lv": s_atk_learns_by_lv,
+            "req_level": req_level,
+            "req_stats": req_stats,
+            "req_item_id": req_item_id,
+            "req_prev_skill_id": req_prev_skill_id,
+            "req_switch_id": req_switch_id,
+            "eligible_hero_mask": eligible_hero_mask,
             "raw_params": list(rec[12:52]),
         }
         classes.append(c_obj)
@@ -732,6 +850,7 @@ def export_game_data(
 
     magics: List[Dict[str, Any]] = []
     magics_by_id: Dict[int, Dict[str, Any]] = {}
+    heal_effect_ids = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 36)
     for log_id in range(1, resolved_layout.mag_slots):
         phys_id = resolved_layout.magic_remap[log_id]
         off = resolved_layout.mag_off + phys_id * 40
@@ -739,19 +858,35 @@ def export_game_data(
         if rec[0] == 0xDB:
             continue
         power = struct.unpack_from("<H", rec, 12)[0]
+        mp_cost = rec[14]
         effect_byte = rec[15]
-        magic_mode = "heal" if effect_byte == 8 else ("attack" if (effect_byte & 3) in (0, 1) and power > 0 else "status")
+        effect_id = effect_byte >> 2
+        is_special_attack = bool(effect_byte & 0x01)
+        range_val = rec[16] & 0x03
+        magic_class = (rec[16] >> 2) & 0x03
+        verb_id = rec[17]
+        effect_name = MAGIC_EFFECT_NAMES.get(effect_id, f"effect_{effect_id}")
+        is_heal = effect_id in heal_effect_ids
+        magic_mode = "heal" if is_heal else ("attack" if effect_id in (1, 25) else "status")
         m_obj = {
             "id": log_id,
             "physical_index": phys_id,
             "name": clean_ascii(rec[:12]),
-            "mp_cost": rec[14],
+            "mp_cost": mp_cost,
             "power": power,
-            "target_flags": rec[14],
+            "target_flags": rec[16],
             "effect_type": effect_byte,
+            "effect_id": effect_id,
+            "effect_name": effect_name,
+            "is_special_attack": is_special_attack,
+            "is_heal": is_heal,
+            "range": range_val,
+            "magic_class": magic_class,
+            "verb_id": verb_id,
             "magic_mode": magic_mode,
-            "element": rec[18],
-            "is_satk": log_id in satk_magic_ids,
+            "element": magic_class,
+            "is_satk": is_special_attack or (log_id in satk_magic_ids),
+            "anim_stages_hex": rec[18:40].hex(),
             "raw_params": list(rec[12:40]),
         }
         magics.append(m_obj)
@@ -759,23 +894,43 @@ def export_game_data(
 
     items: List[Dict[str, Any]] = []
     items_by_id: Dict[int, Dict[str, Any]] = {}
-    slot_lo_map = {1: "rhand", 2: "body", 3: "lhand", 4: "head", 5: "acc", 6: "tool", 10: "consumable", 11: "key_item"}
+    slot_lo_map = {1: "rhand", 2: "body", 3: "lhand", 4: "head", 5: "acc", 6: "tool", 7: "consumable", 8: "tool", 9: "key_item", 10: "consumable", 11: "key_item"}
     for log_id in range(1, resolved_layout.itm_slots):
         phys_id = resolved_layout.item_remap[log_id]
         off = resolved_layout.itm_off + phys_id * 24
         rec = sys_data[off : off + 24]
         if rec[0] == 0xDB:
             continue
-        item_type = rec[18]
+        item_byte = rec[18]
+        item_type = item_byte & 0x0F
+        break_rate_idx = (item_byte >> 4) & 0x0F
+        break_rate_pct = ITEM_BREAK_RATE_TABLE[min(break_rate_idx, len(ITEM_BREAK_RATE_TABLE) - 1)]
+        equip_mask = struct.unpack_from("<H", rec, 19)[0]
+        flags_b21 = rec[21]
+        sub_type = flags_b21 & 0x0F
+        extra_b22 = rec[22]
+        attached_magic_id = rec[23]
         it_obj = {
             "id": log_id,
             "physical_index": phys_id,
             "name": clean_ascii(rec[:12]),
             "price": struct.unpack_from("<I", rec, 12)[0],
             "power": struct.unpack_from("<h", rec, 16)[0],
-            "type": item_type,
-            "slot_kind": slot_lo_map.get(item_type & 0x0F, "misc"),
-            "equip_mask": rec[19],
+            "type": item_byte,
+            "item_type": item_type,
+            "slot_kind": slot_lo_map.get(item_type, "misc"),
+            "break_rate_idx": break_rate_idx,
+            "break_rate_pct": break_rate_pct,
+            "equip_mask": equip_mask,
+            "sub_type": sub_type,
+            "can_drop": not bool(flags_b21 & 0x10),
+            "can_sell": not bool(flags_b21 & 0x20),
+            "show_stats": bool(flags_b21 & 0x40),
+            "cursed": bool(flags_b21 & 0x80),
+            "attack_hits": 2 if (extra_b22 & 0x01) else 1,
+            "attack_range": (extra_b22 >> 1) & 0x03,
+            "magic_class": (extra_b22 >> 3) & 0x03,
+            "attached_magic_id": attached_magic_id,
             "raw_params": list(rec[12:24]),
         }
         items.append(it_obj)
@@ -798,11 +953,17 @@ def export_game_data(
         if str(spr_id) in spr_manifest.get("custom_characters", {}):
             spr_file = spr_manifest["custom_characters"][str(spr_id)]["file"]
         else:
-            spr_file = spr_manifest.get("builtin_characters", {}).get(str(spr_id), {}).get("file", "char_builtin_01.png")
+            binfo = spr_manifest.get("builtin_characters", {}).get(str(spr_id), {})
+            vfiles = binfo.get("variant_files")
+            if vfiles and 0 <= pal_var < len(vfiles):
+                spr_file = vfiles[pal_var]
+            else:
+                spr_file = binfo.get("file", "char_builtin_01.png")
+        max_learn_mid = min(230, resolved_layout.mag_slots - 1)
         learn_table = [
             {"magic_id": mid, "magic_name": magics_by_id[mid]["name"], "level": rec[20 + mid]}
-            for mid in range(1, min(63, resolved_layout.mag_slots))
-            if rec[20 + mid] > 0 and mid in magics_by_id
+            for mid in range(1, max_learn_mid + 1)
+            if (20 + mid) < 251 and rec[20 + mid] > 0 and mid in magics_by_id
         ]
         smods = classes_by_id.get(class_id, {}).get("stat_mods", [0] * 7)
         calc_stats = []
@@ -848,9 +1009,25 @@ def export_game_data(
         if rec[0] == 0xDB:
             continue
         gfx_id = rec[12]
-        pal_idx = (rec[32] >> 1) & 3
-        hp, mp, atk, df, agi, mdef, exp, gold = struct.unpack_from("<8H", rec, 14)
+        hp, mp, atk, df, agi, mdef, exp, gold_lo = struct.unpack_from("<8H", rec, 14)
+        gold_hi = struct.unpack_from("<b", rec, 30)[0]
+        gold = max(0, gold_lo + (gold_hi << 16))
         drop_item_id = rec[31]
+        flags16 = struct.unpack_from("<H", rec, 32)[0]
+        pal_idx = (flags16 >> 1) & 3
+        reverse_180 = bool(flags16 & 0x08)
+        magic_class = (flags16 >> 4) & 3
+        magic_resist = [
+            100 if (flags16 & 0x40) else 0,
+            100 if (flags16 & 0x80) else 0,
+            100 if (flags16 & 0x100) else 0,
+            100 if (flags16 & 0x200) else 0,
+        ]
+        drop_rate_idx = (flags16 >> 10) & 7
+        drop_rate_pct = MONSTER_DROP_RATE_TABLE[min(drop_rate_idx, len(MONSTER_DROP_RATE_TABLE) - 1)]
+        abilities_mask = rec[34]
+        raw_actions = list(rec[35:43])
+        raw_probs = list(rec[43:51])
         m_art = mon_manifest_by_phys.get(phys_id, {})
         m_obj = {
             "id": log_id,
@@ -858,6 +1035,12 @@ def export_game_data(
             "name": clean_ascii(rec[:12]),
             "gfx_id": gfx_id,
             "palette_idx": pal_idx,
+            "reverse_180": reverse_180,
+            "magic_class": magic_class,
+            "magic_resist": magic_resist,
+            "drop_rate_idx": drop_rate_idx,
+            "drop_rate_pct": drop_rate_pct,
+            "abilities_mask": abilities_mask,
             "is_custom": gfx_id >= 0x64,
             "is_empty": m_art.get("is_empty", False),
             "sprite_file": m_art.get("sprite_file", ""),
@@ -867,8 +1050,13 @@ def export_game_data(
             "exp": exp, "gold": gold,
             "drop_item_id": drop_item_id,
             "drop_item_name": items_by_id.get(drop_item_id, {}).get("name", "None") if drop_item_id else "None",
-            "actions": list(rec[35:43]),
-            "action_probs": list(rec[43:51]),
+            "actions": raw_actions,
+            "action_probs": raw_probs,
+            "action_entries": [
+                {"action_id": raw_actions[k], "prob": raw_probs[k]}
+                for k in range(8)
+                if raw_probs[k] > 0
+            ],
         }
         monsters.append(m_obj)
         monsters_by_id[log_id] = m_obj
@@ -960,26 +1148,82 @@ def export_game_data(
                 "passable": compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta),
             }
 
+    raw_ez_blocks = parse_encounter_zones_section(
+        sys_data,
+        resolved_layout.encounter_zones_start,
+        resolved_layout.num_sys_blocks,
+    )
     encounter_zones: List[Dict[str, Any]] = []
-    ez_start = resolved_layout.encounter_zones_start
-    for z_idx in range(max(0, resolved_layout.num_sys_blocks - 1)):
-        off = ez_start + z_idx * 58
-        if off + 58 > len(sys_data):
-            break
-        rec = sys_data[off : off + 58]
-        mon_slots = [b for b in rec[4:20] if 1 <= b < resolved_layout.mon_slots]
-        seen: List[int] = []
-        for m_id in mon_slots:
-            if m_id not in seen:
-                seen.append(m_id)
-        encounter_zones.append({
-            "sys_index": z_idx + 1,
-            "map_name": sys_blocks.get(z_idx + 1, {}).get("name", f"Zone#{z_idx + 1}"),
-            "rate": rec[0],
-            "battle_bg_id": rec[1] if rec[1] <= 10 else 0,
-            "monster_ids": seen,
-            "monster_names": [monsters_by_id[m]["name"] for m in seen if m in monsters_by_id],
-            "raw": list(rec),
+    encounter_by_sys: Dict[int, Dict[str, Any]] = {}
+    for blk in raw_ez_blocks:
+        sy = int(blk["sys_index"])
+        zones_out: List[Dict[str, Any]] = []
+        for z in blk["zones"]:
+            valid_mids = [m for m in z["monster_ids"] if 1 <= m < resolved_layout.mon_slots]
+            zones_out.append({
+                "x": z["x"],
+                "y": z["y"],
+                "w": z["w"],
+                "h": z["h"],
+                "is_auto": z["is_auto"],
+                "monster_ids": valid_mids,
+                "monster_names": [monsters_by_id[m]["name"] for m in valid_mids if m in monsters_by_id],
+                "enabled": z["enabled"],
+                "prob_level": z["prob_level"],
+            })
+        ez_entry = {
+            "sys_index": sy,
+            "map_name": sys_blocks.get(sy, {}).get("name", f"Zone#{sy}"),
+            "battle_bgm_id": blk["battle_bgm_id"],
+            "zones": zones_out,
+        }
+        encounter_zones.append(ez_entry)
+        encounter_by_sys[sy] = ez_entry
+
+    field_maps: List[Dict[str, Any]] = []
+    for fspan in resolved_layout.field_map_spans:
+        fpos = int(fspan["offset"])
+        fname = str(fspan["name"])
+        nt = int(fspan["num_towns"])
+        np = int(fspan["num_paths"])
+        if not fname and nt == 0 and np == 0:
+            continue
+        fidx = int(fspan["field_index"])
+        terrain_tiles = list(sys_data[fpos + 13 : fpos + 273])
+        tp = fpos + 275
+        towns: List[Dict[str, Any]] = []
+        for t_i in range(nt):
+            tb = sys_data[tp + t_i * 21 : tp + (t_i + 1) * 21]
+            towns.append({
+                "town_idx": t_i,
+                "name": clean_ascii(tb[:12]) or f"Location_{t_i}",
+                "x": tb[12],
+                "y": tb[13],
+                "appear_switch": struct.unpack_from("<H", tb, 14)[0],
+                "flags": tb[16],
+                "dest_map_id": struct.unpack_from("<H", tb, 17)[0],
+                "dest_x": tb[19],
+                "dest_y": tb[20],
+            })
+        pp = tp + nt * 21
+        paths: List[Dict[str, Any]] = []
+        for _p_i in range(np):
+            pb = sys_data[pp + _p_i * 7 : pp + (_p_i + 1) * 7]
+            sw_app, sw_mov = struct.unpack_from("<HH", pb, 0)
+            paths.append({
+                "appear_switch": sw_app,
+                "move_switch": sw_mov,
+                "town_a": pb[4],
+                "town_b": pb[5],
+                "flags": pb[6],
+            })
+        field_maps.append({
+            "field_id": fidx,
+            "name": fname or f"Field_{fidx}",
+            "tile_style": sys_data[fpos + 272],
+            "terrain_tiles": terrain_tiles,
+            "towns": towns,
+            "paths": paths,
         })
 
     map_to_sys = struct.unpack_from("<100H", sys_data, RMSYS_OFFSETS["map_to_sys"][0])
@@ -989,6 +1233,8 @@ def export_game_data(
         for mid in range(100)
         if map_to_sys[mid] > 0 and map_to_sys[mid] in sys_blocks
     }
+
+    sys_span_by_idx = {int(sp["sys_index"]): sp for sp in resolved_layout.sys_map_spans}
 
     len_tbl_off = (RPG3_BYTECODE_LEN_TABLE_RAM - t_addr) + 0x800
     len_tbl = list(exe_data[len_tbl_off : len_tbl_off + RPG3_BYTECODE_LEN_COUNT])
@@ -1141,9 +1387,12 @@ def export_game_data(
 
         safe_name = "".join(c if c.isalnum() else "_" for c in sblk["name"]).strip("_")
         json_fname = f"map_{map_id:02d}_{safe_name}.json"
+        sp_meta = sys_span_by_idx.get(sy, {})
         map_json = {
             "map_id": map_id, "name": sblk["name"], "sys_index": sy, "sce_index": sc,
             "mode": sblk["mode"], "width": sblk["width"], "height": sblk["height"],
+            "escape_x": int(sp_meta.get("escape_x", 0)),
+            "escape_y": int(sp_meta.get("escape_y", 0)),
             "bgm_id": sblk["bgm_id"],
             "bgm_file": f"bgm_{sblk['bgm_id']:02d}.mid" if sblk["bgm_id"] > 0 else None,
             "bgm_ogg": f"bgm_{sblk['bgm_id']:02d}.ogg" if sblk["bgm_id"] > 0 else None,
@@ -1152,7 +1401,7 @@ def export_game_data(
             "sub_tileset_file": sub_tileset_file, "sub_tile_map": sub_tile_map,
             "border_tile": sblk["border_tile"], "pass_meta": tinfo["pass_meta"],
             "passable": sblk["passable"], "layer2_above": sblk["layer2_above"],
-            "encounter_zone": encounter_zones[sy - 1] if 1 <= sy <= len(encounter_zones) else None,
+            "encounter_zone": encounter_by_sys.get(sy),
             "layer1": sblk["layer1"], "layer2": sblk["layer2"],
             "intro_event": eblk.get("intro_event", []), "events": eblk["events"],
         }
@@ -1161,6 +1410,8 @@ def export_game_data(
         map_directory.append({
             "map_id": map_id, "name": sblk["name"], "sys_index": sy, "sce_index": sc,
             "mode": sblk["mode"], "width": sblk["width"], "height": sblk["height"],
+            "escape_x": int(sp_meta.get("escape_x", 0)),
+            "escape_y": int(sp_meta.get("escape_y", 0)),
             "bgm_id": sblk["bgm_id"], "tileset_rec_id": rec_id, "tileset_atlas": atlas_fname,
             "sub_mode": sub_mode, "sub_id": sub_id,
             "intro_pages": len(eblk.get("intro_event", [])),
@@ -1169,7 +1420,9 @@ def export_game_data(
 
     game_title = resolved_layout.game_title
     title_text = clean_ascii(sys_data[0x0163:0x0175]) or game_title
+    credit_roles = [clean_ascii(sys_data[0x0175 + i * 12 : 0x0175 + (i + 1) * 12]) for i in range(4)]
     credit_vals = [clean_ascii(sys_data[0x01A5 + i * 18 : 0x01A5 + (i + 1) * 18]) for i in range(4)]
+    credit_entries = [{"role": credit_roles[i], "author": credit_vals[i]} for i in range(4)]
     title_raw = sys_data[0x1514:0x1524]
     title_edit = {
         "bg_id": title_raw[0], "bgm_id": title_raw[1],
@@ -1193,7 +1446,12 @@ def export_game_data(
     }
 
     start_map_id = int(sce_hdr["start_map_id"])
-    init_party = [b for b in sce_hdr["init_party_raw"] if 1 <= b < resolved_layout.her_slots] or [1]
+    her_hdr_cnt = sys_data[resolved_layout.her_off + 7] if resolved_layout.her_off + 12 <= len(sys_data) else 0
+    her_hdr_party = [
+        b for b in sys_data[resolved_layout.her_off + 8 : resolved_layout.her_off + 8 + min(4, her_hdr_cnt)]
+        if 1 <= b < resolved_layout.her_slots
+    ]
+    init_party = [b for b in sce_hdr["init_party_raw"] if 1 <= b < resolved_layout.her_slots] or her_hdr_party or [1]
     system_json: Dict[str, Any] = {
         "game_title": game_title,
         "combined_title": title_text,
@@ -1204,6 +1462,7 @@ def export_game_data(
             "game_concept": credit_vals[1],
             "programmer": credit_vals[2],
             "thanks": credit_vals[3],
+            "entries": credit_entries,
         },
         "startup": {
             "map_id": start_map_id,
@@ -1223,6 +1482,7 @@ def export_game_data(
         "map_objects": spr_manifest.get("map_objects", {}),
         "terminology": terminology,
         "heroes": heroes, "classes": classes, "items": items, "magics": magics, "monsters": monsters,
+        "field_maps": field_maps,
         "encounter_zones": encounter_zones,
         "map_directory": map_directory,
     }

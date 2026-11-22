@@ -8,9 +8,21 @@ signal flash_completed()
 signal shake_completed()
 signal banner_closed()
 
+const PS1_CAM_DIRS: Array[Vector2] = [
+	Vector2(0.0, -1.0),
+	Vector2(1.0, 0.0),
+	Vector2(0.0, 1.0),
+	Vector2(-1.0, 0.0),
+]
+
 @export_group("PS1 Timing & Curves")
 @export var frame_duration_sec: float = 0.1
 @export var default_fade_sec: float = 0.25
+@export var color_fade_sec: float = 80.0 / 60.0
+@export var swing_screen_frames: int = 16
+@export var swing_screen_min_px: int = -3
+@export var swing_screen_max_px: int = 4
+@export var camera_shift_sec: float = 0.35
 @export var banner_height_ratio: float = 0.33
 @export var banner_close_sec: float = 0.24
 @export var use_ps1_stepped_fade: bool = true
@@ -103,17 +115,94 @@ func _resolve_psx_tint_color(r_byte: int, g_byte: int, b_byte: int) -> Color:
 	)
 
 
-func set_screen_tint(_mode: int, r_byte: int, g_byte: int, b_byte: int) -> void:
-	_current_tint = _resolve_psx_tint_color(r_byte, g_byte, b_byte)
+func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade: bool) -> void:
+	var dur := color_fade_sec if fade else 0.0
+	var mod_col := Color(
+		clampf(float(r_byte) / 128.0, 0.0, 2.0),
+		clampf(float(g_byte) / 128.0, 0.0, 2.0),
+		clampf(float(b_byte) / 128.0, 0.0, 2.0),
+		1.0
+	)
+	var applied_to_node := false
+	var cur_map := MapDirector.get_current_map_node()
+	if cur_map != null:
+		if (target_mask & 0x01) != 0:
+			for lname in ["SubGroundLayer0", "GroundLayer1", "ObjectLayer2", "OverheadLayer2"]:
+				var lyr := cur_map.get_node_or_null(lname) as CanvasItem
+				if lyr != null:
+					applied_to_node = true
+					_apply_canvas_modulate(lyr, mod_col, dur)
+		if (target_mask & 0x02) != 0:
+			var ev_root := cur_map.get_node_or_null("Events") as CanvasItem
+			if ev_root != null:
+				applied_to_node = true
+				_apply_canvas_modulate(ev_root, mod_col, dur)
+	if (target_mask & 0x04) != 0:
+		if PartyCaterpillar.leader_node != null:
+			applied_to_node = true
+			_apply_canvas_modulate(PartyCaterpillar.leader_node, mod_col, dur)
+		if PartyCaterpillar.followers_container != null:
+			applied_to_node = true
+			_apply_canvas_modulate(PartyCaterpillar.followers_container, mod_col, dur)
+	if (target_mask & 0x01) != 0 and not applied_to_node:
+		_current_tint = _resolve_psx_tint_color(r_byte, g_byte, b_byte)
+		if dur > 0.0:
+			await _tween_overlay_color(_tint_rect, _current_tint, dur)
+		else:
+			_tint_rect.color = _current_tint
+	elif dur > 0.0 and is_inside_tree():
+		await get_tree().create_timer(dur).timeout
+	fade_completed.emit()
+
+
+func default_color(fade: bool) -> void:
+	await change_color(0x07, 128, 128, 128, fade)
+	_current_tint = Color(0.0, 0.0, 0.0, 0.0)
 	_tint_rect.color = _current_tint
-	fade_completed.emit()
 
 
-func fade_screen_tint(speed: int, r_byte: int, g_byte: int, b_byte: int) -> void:
-	var dur := clampf(float(maxi(1, speed)) * 0.09, 0.25, 1.40)
-	_current_tint = _resolve_psx_tint_color(r_byte, g_byte, b_byte)
-	await _tween_overlay_color(_tint_rect, _current_tint, dur)
-	fade_completed.emit()
+func _apply_canvas_modulate(node: CanvasItem, target_col: Color, dur: float) -> void:
+	if dur <= 0.01 or not is_inside_tree():
+		node.modulate = target_col
+		return
+	var tw := create_tween()
+	tw.tween_property(node, "modulate", target_col, dur)
+
+
+func set_screen_tint(_mode: int, r_byte: int, g_byte: int, b_byte: int) -> void:
+	await change_color(_mode if _mode > 0 else 0x07, r_byte, g_byte, b_byte, false)
+
+
+func fade_screen_tint(_speed: int, r_byte: int, g_byte: int, b_byte: int) -> void:
+	await change_color(0x07, r_byte, g_byte, b_byte, true)
+
+
+func shift_camera(dir_val: int, spaces: int) -> void:
+	var vp := get_viewport()
+	var cam := vp.get_camera_2d() if vp != null else null
+	if cam == null:
+		return
+	var dir_vec := PS1_CAM_DIRS[dir_val & 3]
+	var target_offset := dir_vec * float(spaces * PartyCaterpillar.tile_size)
+	if is_inside_tree():
+		var tw := create_tween()
+		tw.tween_property(cam, "offset", target_offset, camera_shift_sec)
+		await tw.finished
+	else:
+		cam.offset = target_offset
+
+
+func reset_camera_shift() -> void:
+	var vp := get_viewport()
+	var cam := vp.get_camera_2d() if vp != null else null
+	if cam == null:
+		return
+	if is_inside_tree():
+		var tw := create_tween()
+		tw.tween_property(cam, "offset", Vector2.ZERO, camera_shift_sec)
+		await tw.finished
+	else:
+		cam.offset = Vector2.ZERO
 
 
 func flash_screen(flash_color: Color = Color.WHITE, duration_sec: float = 0.2) -> void:
@@ -122,6 +211,27 @@ func flash_screen(flash_color: Color = Color.WHITE, duration_sec: float = 0.2) -
 	tw.tween_property(_flash_rect, "color:a", 0.0, maxf(0.02, duration_sec))
 	await tw.finished
 	flash_completed.emit()
+
+
+func swing_screen() -> void:
+	var vp := get_viewport()
+	var cam := vp.get_camera_2d() if vp != null else null
+	if cam == null:
+		await get_tree().create_timer(float(swing_screen_frames) / 60.0).timeout
+		shake_completed.emit()
+		return
+	if _active_shake_tween != null and _active_shake_tween.is_valid():
+		_active_shake_tween.kill()
+	var origin := cam.offset
+	var frame_dt := 1.0 / 60.0
+	for _i in range(maxi(1, swing_screen_frames)):
+		cam.offset = origin + Vector2(
+			float(randi_range(swing_screen_min_px, swing_screen_max_px)),
+			float(randi_range(swing_screen_min_px, swing_screen_max_px))
+		)
+		await get_tree().create_timer(frame_dt).timeout
+	cam.offset = origin
+	shake_completed.emit()
 
 
 func shake_screen(intensity_px: float = 6.0, duration_sec: float = 0.55) -> void:

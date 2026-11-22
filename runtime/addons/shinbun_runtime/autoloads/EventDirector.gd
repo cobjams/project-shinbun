@@ -20,6 +20,7 @@ const PS1_DIRS: Array[Vector2i] = [
 @export var wide_object_sprite_threshold: int = 0x72
 @export var npc_step_duration_sec: float = 0.160
 @export var npc_fast_step_duration_sec: float = 0.095
+@export var max_page_loops: int = 64
 
 var _active_map: Node2D = null
 var _map_size: Vector2i = Vector2i(24, 20)
@@ -35,6 +36,7 @@ var _speaking_event_id: int = -1
 var _cutscene_depth: int = 0
 var _last_touch_step_token: String = ""
 var _map_generation: int = 0
+var _page_loop_requested: bool = false
 
 
 func _ready() -> void:
@@ -83,7 +85,9 @@ func bind_map(map_node: Node2D) -> void:
 	_active_event_stack.clear()
 	_speaking_event_id = -1
 	_last_touch_step_token = ""
+	_page_loop_requested = false
 	GameRegistry.disabled_events.clear()
+	GameRegistry.prohibit_escape = false
 
 	if map_node == null:
 		_event_defs = []
@@ -199,13 +203,22 @@ func eval_page_conditions(page: Dictionary) -> bool:
 				if GameRegistry.has_hero_in_party(int(cond.get("hero_id", 0))):
 					return false
 			"gold_gte":
-				if GameRegistry.currency < int(cond.get("amount", 0)):
+				if GameRegistry.is_game_system_enabled(9) and GameRegistry.currency < int(cond.get("amount", 0)):
 					return false
 			"gold_lt":
-				if GameRegistry.currency >= int(cond.get("amount", 0)):
+				if GameRegistry.is_game_system_enabled(9) and GameRegistry.currency >= int(cond.get("amount", 0)):
 					return false
 			"party_size_eq":
-				if GameRegistry.party.size() != int(cond.get("amount", 1)):
+				if GameRegistry.party.size() != int(cond.get("count", cond.get("amount", 1))):
+					return false
+			"party_size_ne":
+				if GameRegistry.party.size() == int(cond.get("count", cond.get("amount", 1))):
+					return false
+			"system_flag_on":
+				if not GameRegistry.is_game_system_enabled(int(cond.get("flag", 0))):
+					return false
+			"system_flag_off":
+				if GameRegistry.is_game_system_enabled(int(cond.get("flag", 0))):
 					return false
 	return true
 
@@ -495,8 +508,16 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 	_active_event_stack.append(ev_idx)
 	_speaking_event_id = event_id
 	event_started.emit(event_id, page_index)
-	if _active_map != null and _active_map.has_method(fname):
+	var iter_count := 0
+	while _active_map != null and _active_map.has_method(fname) and gen == _map_generation:
+		_page_loop_requested = false
 		await _active_map.call(fname)
+		iter_count += 1
+		if not _page_loop_requested or iter_count >= max_page_loops:
+			break
+		if is_inside_tree():
+			await get_tree().process_frame
+	_page_loop_requested = false
 	_cutscene_depth = maxi(0, _cutscene_depth - 1)
 	if gen == _map_generation:
 		if not _active_event_stack.is_empty():
@@ -504,6 +525,10 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 		_speaking_event_id = -1
 		refresh_all_event_sprites()
 		event_finished.emit(event_id)
+
+
+func request_page_loop() -> void:
+	_page_loop_requested = true
 
 
 func get_active_event_screen_pos() -> Vector2:
@@ -681,8 +706,32 @@ func shift_camera(delta_tiles: Vector2) -> void:
 			cam.offset = delta_tiles * float(PartyCaterpillar.tile_size)
 
 
-func eval_choice_key() -> int:
+func eval_choice_win_loss() -> int:
 	return 0 if GameRegistry.last_battle_won else 1
+
+
+func eval_choice_key() -> int:
+	return eval_choice_win_loss()
+
+
+func trigger_game_over() -> void:
+	await MenuStack.show_game_over()
+
+
+func display_title_screen() -> void:
+	await ScreenFX.fade_to_black(1.0)
+	var title_txt := String(GameRegistry.title_edit.get("title_text", GameRegistry.game_title))
+	await MenuStack.show_title_card(title_txt)
+	await ScreenFX.restore_screen(1.0)
+	AudioDirector.restore_map_bgm()
+
+
+func transition_next_scenario(scenario_name: String) -> void:
+	await ScreenFX.fade_to_black(1.5)
+	var label := "Proceeding to next scenario:\n%s" % (scenario_name if not scenario_name.is_empty() else "Chapter Next")
+	await MenuStack.show_title_card(label)
+	await ScreenFX.restore_screen(0.5)
+	MapDirector.return_to_title()
 
 
 func eval_rand_branch_2(chance: int) -> int:
@@ -771,34 +820,24 @@ func _load_sprite_tex(sprite_file: String) -> Texture2D:
 	return GameRegistry.load_texture("res://assets/sprites/" + sprite_file)
 
 
-# --- STUBBED ROM OPCODE FALLBACKS ---
+# --- LEGACY FALLBACK ALIASES ---
 
 func stub_change_class(hero_id: int, class_id: int) -> void:
-	var cls_info: Dictionary = GameRegistry.classes_by_id.get(class_id, {})
-	var cls_name := String(cls_info.get("name", "Class#%d" % class_id))
-	var updated := false
-	for member in GameRegistry.party:
-		if int(member.get("id", -1)) == hero_id:
-			member["class_id"] = class_id
-			member["class_name"] = cls_name
-			updated = true
-	if updated:
-		GameRegistry.party_changed.emit(GameRegistry.party)
+	GameRegistry.change_hero_skill(hero_id, class_id)
 
 
 func stub_inflict_status(status_mask: int) -> void:
-	for member in GameRegistry.party:
-		var cur := int(member.get("status_flags", 0))
-		if status_mask == 0x04:
-			member["status_flags"] = (cur | 0x04) & ~0x02
-			member["hp"] = 0
-		else:
-			member["status_flags"] = cur | status_mask
-	GameRegistry.party_changed.emit(GameRegistry.party)
+	match status_mask:
+		0x01:
+			GameRegistry.inflict_party_status("poison")
+		0x02:
+			GameRegistry.inflict_party_status("paralyze")
+		_:
+			GameRegistry.inflict_party_status("petrify")
 
 
 func stub_sell_shop(item_ids: Array) -> void:
-	await MenuStack.open_shop(item_ids, false, true)
+	await MenuStack.open_shop(item_ids, "trade")
 
 
 func stub_restore_map_bgm() -> void:
@@ -814,22 +853,8 @@ func stub_snap_camera_to_hero() -> void:
 
 
 func stub_remove_equip(hero_id: int) -> void:
-	var updated := false
-	for member in GameRegistry.party:
-		if int(member.get("id", -1)) == hero_id:
-			var equip_dict: Variant = member.get("equip", {})
-			if typeof(equip_dict) == TYPE_DICTIONARY:
-				for slot in equip_dict.keys():
-					var iid := int(equip_dict[slot])
-					if iid > 0:
-						GameRegistry.add_item(iid, 1)
-					equip_dict[slot] = 0
-			updated = true
-	if updated:
-		GameRegistry.party_changed.emit(GameRegistry.party)
+	GameRegistry.remove_hero_equip(hero_id)
 
 
 func stub_display_text_card(text: String) -> void:
-	await ScreenFX.fade_to_black(0.6)
-	await MenuStack.show_message(text, 4)
-	await ScreenFX.restore_screen(0.6)
+	await transition_next_scenario(text)

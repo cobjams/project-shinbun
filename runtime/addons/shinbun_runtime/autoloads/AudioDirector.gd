@@ -151,6 +151,16 @@ func restore_map_bgm() -> void:
 		play_bgm(map_bgm_id)
 
 
+func push_battle_bgm(battle_bgm_id: int) -> void:
+	if battle_bgm_id > 0:
+		save_bgm()
+		play_bgm(battle_bgm_id)
+
+
+func pop_battle_bgm() -> void:
+	recall_bgm()
+
+
 func play_bgm(bgm_id: int, preserve_if_zero: bool = false) -> void:
 	if bgm_id <= 0:
 		if preserve_if_zero:

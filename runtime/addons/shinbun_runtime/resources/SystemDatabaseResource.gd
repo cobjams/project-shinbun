@@ -21,4 +21,5 @@ extends Resource
 @export var items: Array = []
 @export var magics: Array = []
 @export var monsters: Array = []
+@export var field_maps: Array = []
 @export var encounter_zones: Array = []
