@@ -16,6 +16,7 @@ var current_map_node: Node2D = null
 var _title_cursor: int = 0
 var on_title: bool = true
 var _last_step_ms: int = 0
+var _last_bump_sfx_ms: int = 0
 
 
 func _ready() -> void:
@@ -42,6 +43,23 @@ func _setup_title_ui() -> void:
 		if bool(te.get("text_enabled", true)) and not title_text.is_empty():
 			_title_lbl.visible = true
 			_title_lbl.text = title_text
+			var top_y := 260.0
+			match int(te.get("place", 1)):
+				0:
+					top_y = 84.0
+				1:
+					top_y = 260.0
+				2:
+					top_y = 460.0
+			_title_lbl.offset_top = top_y
+			_title_lbl.offset_bottom = top_y + 64.0
+			var title_col := Color(0.97, 0.82, 0.28, 1.0)
+			match int(te.get("color", 0)):
+				1:
+					title_col = Color(0.86, 0.90, 0.96, 1.0)
+				2:
+					title_col = Color(0.38, 0.68, 1.0, 1.0)
+			_title_lbl.add_theme_color_override("font_color", title_col)
 		else:
 			_title_lbl.visible = false
 
@@ -62,6 +80,8 @@ func return_to_title() -> void:
 		current_map_node.queue_free()
 		current_map_node = null
 	EventDirector.bind_map(null)
+	EventDirector.reset_runtime_state()
+	PartyCaterpillar.is_stepping = false
 	player_leader.visible = false
 	actor_container.visible = false
 	title_layer.visible = true
@@ -110,19 +130,23 @@ func load_map_scene(
 	var packed := ResourceLoader.load(scene_path)
 	if not (packed is PackedScene):
 		return
-	var had_map := current_map_node != null
+	var old_map := current_map_node
+	var had_map := old_map != null
 	on_title = false
 	title_layer.visible = false
 	player_leader.visible = true
 	actor_container.visible = true
 	if had_map and transition >= 0:
 		await ScreenFX.fade_to_black(0.18)
-	if current_map_node != null:
-		map_container.remove_child(current_map_node)
-		current_map_node.queue_free()
+	if old_map != null and is_instance_valid(old_map):
+		if old_map.get_parent() == map_container:
+			map_container.remove_child(old_map)
+		old_map.visible = false
 		current_map_node = null
 	current_map_node = (packed as PackedScene).instantiate() as Node2D
 	if current_map_node == null:
+		if old_map != null and is_instance_valid(old_map):
+			old_map.call_deferred("queue_free")
 		return
 	map_container.add_child(current_map_node)
 	GameRegistry.current_map_id = map_id
@@ -146,6 +170,9 @@ func load_map_scene(
 		await ScreenFX.restore_screen(0.18)
 	if run_intro:
 		await EventDirector.run_map_intro(current_map_node)
+	# Defer freeing old_map until after map switch finishes so suspended event coroutines unwind safely.
+	if old_map != null and is_instance_valid(old_map):
+		old_map.call_deferred("queue_free")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -197,6 +224,11 @@ func _try_step(move_dir: int) -> void:
 	if EventDirector.check_blocking_touch_at(next_tile, move_dir):
 		return
 	if not EventDirector.is_tile_passable(next_tile):
+		var col_sfx := int(GameRegistry.config.get("collision_sfx", 0))
+		var now_ms := Time.get_ticks_msec()
+		if col_sfx > 0 and now_ms - _last_bump_sfx_ms >= 320:
+			_last_bump_sfx_ms = now_ms
+			AudioDirector.play_sfx(col_sfx, 10)
 		return
 	await PartyCaterpillar.step_direction(move_dir)
 	GameRegistry.step_count += 1

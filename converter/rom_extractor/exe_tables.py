@@ -334,7 +334,7 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
             "default_fade_sec": 0.25,
             "stat_formula": "min(9999, max(1, clamp(growth[k] + class_mod[k], 0, 99) * level + flat[k]))",
             "stat_flat_offsets": [10, 10, 30, 0, 0, 0, 0],
-            "sfx_sample_rate_formula": "44100 * 2 ** ((base_note - (center + shift / 128.0)) / 12.0)",
+            "sfx_sample_rate_formula": "44100 * 2 ** (((base_note - center) + shift / 128.0) / 12.0)",
             "approximate_fields": ["wait_frame_sec", "hero_step_sec", "npc_step_sec", "default_fade_sec"],
             "notes": "Timing fields listed in approximate_fields are empirical approximations pending MIPS disassembly.",
         },

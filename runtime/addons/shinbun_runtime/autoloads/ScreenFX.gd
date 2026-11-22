@@ -52,7 +52,7 @@ func _ready() -> void:
 	_banner_panel.name = "Message2Banner"
 	_banner_panel.visible = false
 	_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_banner_panel.color = Color(0.04, 0.04, 0.08, 0.78)
+	_banner_panel.color = Color(0.0, 0.0, 0.0, 0.92)
 	add_child(_banner_panel)
 
 	_banner_label = Label.new()
@@ -60,6 +60,9 @@ func _ready() -> void:
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_banner_label.add_theme_font_size_override("font_size", 28)
+	_banner_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
+	_banner_label.add_theme_constant_override("outline_size", 4)
 	_banner_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_banner_panel.add_child(_banner_label)
 

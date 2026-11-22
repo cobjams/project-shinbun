@@ -57,35 +57,42 @@ def parse_vab_header(vh: bytes) -> Dict[str, Any]:
         if ntones > 0:
             programs[p] = {"tones_count": ntones, "vol": pvol, "pan": ppan}
 
+    active_progs = sorted(programs.keys())
     tone_off = 2080
     tones_by_prog: Dict[int, List[Dict[str, int]]] = {}
-    for pid in range(ps):
-        ptones: List[Dict[str, int]] = []
+    for blk in range(ps):
+        default_prog = active_progs[blk] if blk < len(active_progs) else blk
+        tones_by_prog.setdefault(default_prog, [])
         for ti in range(16):
-            toff = tone_off + (pid * 16 + ti) * 32
+            toff = tone_off + (blk * 16 + ti) * 32
             if toff + 32 > len(vh):
                 break
             t = vh[toff : toff + 32]
-            tvol, tpan, tcenter = t[2], t[3], t[4]
-            tshift = struct.unpack_from("<b", t, 5)[0]
+            tmode, tvol, tpan, tcenter = t[1], t[2], t[3], t[4]
+            tshift = t[5]  # Unsigned u8 (0..127); added to (note - center) per RPG3.EXE 0x8008E168
             tmin, tmax = t[6], t[7]
+            pbmin, pbmax = t[12], t[13]
             adsr1, adsr2 = struct.unpack_from("<HH", t, 16)
-            tvag = struct.unpack_from("<H", t, 22)[0]
+            tprog, tvag = struct.unpack_from("<HH", t, 20)
             if tvag == 0 and tvol == 0 and tmax == 0:
                 continue
-            ptones.append({
+            prog_key = tprog if tprog in programs else default_prog
+            tones_by_prog.setdefault(prog_key, []).append({
                 "tone_idx": ti,
+                "mode": tmode,
                 "vol": tvol,
                 "pan": tpan,
                 "center": tcenter,
                 "shift": tshift,
                 "min": tmin,
                 "max": tmax,
+                "pbmin": pbmin,
+                "pbmax": pbmax,
                 "adsr1": adsr1,
                 "adsr2": adsr2,
+                "prog": prog_key,
                 "vag": tvag,
             })
-        tones_by_prog[pid] = ptones
 
     vag_table_off = tone_off + ps * 512
     vag_sizes: List[int] = []
@@ -208,10 +215,8 @@ def _pqes_body_to_smf(body: bytes) -> bytes:
                     pos += 1
                 break
             if meta_type == 0x51:
-                if pos + 4 <= n and body[pos] == 3:
-                    out.extend(body[pos : pos + 4])
-                    pos += 4
-                elif pos + 3 <= n:
+                # Sony pQES stores raw 3-byte BE tempo with no SMF length byte.
+                if pos + 3 <= n:
                     out.append(0x03)
                     out.extend(body[pos : pos + 3])
                     pos += 3
@@ -282,6 +287,8 @@ def parse_seq(seq_bytes: bytes, max_notes_export: int = 4000) -> Tuple[bytes, Di
     ch_bend = {c: 0.0 for c in range(16)}
     active_notes: Dict[Tuple[int, int], Dict[str, Any]] = {}
     voices: List[Dict[str, Any]] = []
+    loop_start_sec: Optional[float] = None
+    loop_end_sec: Optional[float] = None
 
     while pos < n:
         delta = 0
@@ -312,14 +319,11 @@ def parse_seq(seq_bytes: bytes, max_notes_export: int = 4000) -> Tuple[bytes, Di
             if meta_type == 0x2F:
                 break
             if meta_type == 0x51:
-                if pos + 4 <= n and body[pos] == 3:
-                    cur_tempo = (body[pos + 1] << 16) | (body[pos + 2] << 8) | body[pos + 3]
-                    pos += 4
-                    continue
+                # Sony pQES stores raw 3-byte BE tempo with no SMF length byte.
                 if pos + 3 <= n:
                     cur_tempo = (body[pos] << 16) | (body[pos + 1] << 8) | body[pos + 2]
                     pos += 3
-                    continue
+                continue
             if pos < n:
                 mlen = body[pos]
                 pos += 1 + mlen
@@ -347,6 +351,7 @@ def parse_seq(seq_bytes: bytes, max_notes_export: int = 4000) -> Tuple[bytes, Di
                     "expr": ch_expr[ch],
                     "pan": ch_pan[ch],
                     "bend": ch_bend[ch],
+                    "bend_events": [],
                 }
             elif high == 0x80 or (high == 0x90 and d2 == 0):
                 if (ch, d1) in active_notes:
@@ -360,6 +365,11 @@ def parse_seq(seq_bytes: bytes, max_notes_export: int = 4000) -> Tuple[bytes, Di
                     ch_pan[ch] = d2
                 elif d1 == 11:
                     ch_expr[ch] = d2
+                elif d1 == 99:
+                    if d2 == 20 and loop_start_sec is None:
+                        loop_start_sec = cur_sec
+                    elif d2 == 30:
+                        loop_end_sec = cur_sec
                 elif d1 == 121:
                     ch_vol[ch] = 100
                     ch_expr[ch] = 127
@@ -372,7 +382,10 @@ def parse_seq(seq_bytes: bytes, max_notes_export: int = 4000) -> Tuple[bytes, Di
                         voices.append(ev)
             elif high == 0xE0:
                 val14 = d1 | (d2 << 7)
-                ch_bend[ch] = ((val14 - 8192) / 8192.0) * 2.0
+                ch_bend[ch] = (val14 - 8192) / 8192.0
+                for (ac, _an), ev in active_notes.items():
+                    if ac == ch:
+                        ev["bend_events"].append((max(0.0, cur_sec - ev["t"]), ch_bend[ch]))
         elif high in (0xC0, 0xD0):
             if pos + 1 > n:
                 break
@@ -397,6 +410,8 @@ def parse_seq(seq_bytes: bytes, max_notes_export: int = 4000) -> Tuple[bytes, Di
         "ppqn": ppqn,
         "bpm": bpm,
         "duration_sec": round(total_sec, 3),
+        "loop_start_sec": round(loop_start_sec, 3) if loop_start_sec is not None else None,
+        "loop_end_sec": round(loop_end_sec, 3) if loop_end_sec is not None else None,
         "voices": voices,
         "notes": compact_notes,
     }
@@ -500,6 +515,8 @@ def extract_all_audio(
             "bpm": seq_info["bpm"],
             "ppqn": seq_info["ppqn"],
             "duration_sec": dur_rendered,
+            "loop_start_sec": seq_info.get("loop_start_sec"),
+            "loop_end_sec": seq_info.get("loop_end_sec"),
             "note_count": len(seq_info["voices"]),
             "instruments": vab_info["vags"],
         })
@@ -519,7 +536,8 @@ def extract_all_audio(
             continue
         vag = sfx_vags[tone["vag"]]
         arr = list(vag["samples"])
-        orig_sr = 44100.0 * (2.0 ** ((base_note - (tone["center"] + tone["shift"] / 128.0)) / 12.0))
+        # MIPS RPG3.EXE 0x8008E168 (note2pitch): shift is unsigned u8 and ADDED (+shift/128)
+        orig_sr = 44100.0 * (2.0 ** (((base_note - tone["center"]) + (tone["shift"] / 128.0)) / 12.0))
         orig_sr = max(500.0, min(96000.0, orig_sr))
 
         if vag["has_loop"] and vag["loop_end"] > vag["loop_start"]:

@@ -67,6 +67,8 @@ class TestTranscodeDeterminism(unittest.TestCase):
             tres_text = (out_a / "resources" / "system_database.tres").read_text(encoding="utf-8")
             self.assertIn("audio_config = {", tres_text)
             self.assertIn('"pitch_table_semitones"', tres_text)
+            self.assertIn('"bgm_loop_offsets"', tres_text)
+            self.assertIn('"1": 3.829', tres_text)
 
             audit_text = audit_a.read_text(encoding="utf-8")
             self.assertNotIn("## 5. Known Engine Approximations", audit_text)

@@ -214,19 +214,34 @@ def resample_bandlimited(samples: List[float], orig_sr: float, target_sr: int = 
     return [float(x) for x in _resample_bandlimited(arr, orig_sr, target_sr)]
 
 
-def _find_tone(vab: Dict[str, Any], prog: int, note: int) -> Tuple[Optional[Dict[str, int]], int]:
+SPU_MAX_PITCH_STEP = 0x3FFF / 4096.0  # PS1 SPU hardware pitch ceiling (~4.0x / +24 semitones)
+
+
+def psx_pitch_semitones(note: float, center: int, shift: int, bend_semitones: float = 0.0) -> float:
+    """Compute PS1 libsnd note2pitch semitone offset (RPG3.EXE 0x8008E168).
+
+    Hardware adds unsigned VagAtr.shift (+shift/128) to (note - center).
+    """
+    return (float(note) - float(center & 0xFF)) + ((shift & 0xFF) / 128.0) + float(bend_semitones)
+
+
+def psx_pitch_step(
+    note: float,
+    center: int,
+    shift: int,
+    bend_semitones: float = 0.0,
+    out_sr: int = 44100,
+) -> float:
+    """Compute sample-index step per output sample matching RPG3.EXE 0x8008E168."""
+    semis = max(-60.0, min(24.0, psx_pitch_semitones(note, center, shift, bend_semitones)))
+    hw_rate = min(SPU_MAX_PITCH_STEP, 2.0 ** (semis / 12.0))
+    return (44100.0 / float(out_sr)) * hw_rate
+
+
+def _find_tones(vab: Dict[str, Any], prog: int, note: int) -> Tuple[List[Dict[str, int]], int]:
     ptones = vab["tones_by_prog"].get(prog, [])
-    if not ptones and vab["tones_by_prog"]:
-        first_k = next(iter(vab["tones_by_prog"]))
-        ptones = vab["tones_by_prog"][first_k]
     pvol = vab["programs"].get(prog, {}).get("vol", 127)
-    for t in ptones:
-        if t["min"] <= note <= t["max"]:
-            return t, pvol
-    if ptones:
-        best = min(ptones, key=lambda t: min(abs(note - t["min"]), abs(note - t["max"])))
-        return best, pvol
-    return None, pvol
+    return [t for t in ptones if t["min"] <= note <= t["max"]], pvol
 
 
 def synthesize_bgm_ogg(
@@ -243,8 +258,20 @@ def synthesize_bgm_ogg(
         raise RuntimeError(f"Cannot synthesize BGM Ogg ({reason})")
 
     voices = seq_info["voices"]
-    dur_sec = max(float(seq_info["duration_sec"]) + 0.5, 1.0)
-    total_samples = int(math.ceil(dur_sec * out_sr))
+    loop_start_sec = seq_info.get("loop_start_sec")
+    loop_end_sec = seq_info.get("loop_end_sec")
+    if loop_end_sec is not None and float(loop_end_sec) > 0.25:
+        total_samples = max(1, int(round(float(loop_end_sec) * out_sr)))
+        loop_start_samp = min(max(0, int(round(float(loop_start_sec or 0.0) * out_sr))), max(0, total_samples - 1))
+        loop_len = total_samples - loop_start_samp
+        loop_wrap = loop_len > 0
+    else:
+        dur_sec = max(float(seq_info["duration_sec"]) + 0.5, 1.0)
+        total_samples = int(math.ceil(dur_sec * out_sr))
+        loop_start_samp = 0
+        loop_len = 0
+        loop_wrap = False
+
     mix_l = np.zeros(total_samples, dtype=np.float32)
     mix_r = np.zeros(total_samples, dtype=np.float32)
 
@@ -252,89 +279,138 @@ def synthesize_bgm_ogg(
     adsr_cache: Dict[Tuple[int, int, int], Any] = {}
 
     for ev in voices:
-        tone, pvol = _find_tone(vab, ev["p"], ev["n"])
-        if tone is None:
+        matched_tones, pvol = _find_tones(vab, ev["p"], ev["n"])
+        if not matched_tones:
             continue
-        vm = vag_mips.get(tone["vag"])
-        if vm is None:
-            continue
-
-        arr0 = vm["mips"][0]
-        arr_len = len(arr0)
-        center_semi = tone["center"] + (tone["shift"] / 128.0)
-        semitones = max(-48.0, min(48.0, (ev["n"] - center_semi) + ev.get("bend", 0.0)))
-        step = (44100.0 / out_sr) * (2.0 ** (semitones / 12.0))
-
         start_idx = int(round(ev["t"] * out_sr))
         if start_idx >= total_samples:
             continue
-
         note_on_samps = max(8, int(round(ev["dur"] * out_sr)))
-        max_avail = total_samples - start_idx
+        max_avail = (total_samples - start_idx) + loop_len if loop_wrap else (total_samples - start_idx)
         max_env_samps = min(max_avail, note_on_samps + int(1.5 * out_sr))
-        ckey = (tone["adsr1"], tone["adsr2"], min(note_on_samps, max_env_samps))
-        if ckey not in adsr_cache:
-            adsr_cache[ckey] = _compute_adsr_envelope(tone["adsr1"], tone["adsr2"], note_on_samps, max_env_samps)
-        env = adsr_cache[ckey]
-        play_len = min(max_avail, len(env))
+        bend_events = ev.get("bend_events") or []
 
-        if not vm["has_loop"]:
-            max_one_shot = int(math.floor((arr_len - 1) / max(1e-4, step))) + 1
-            play_len = min(play_len, max_one_shot)
-        if play_len <= 1:
-            continue
-
-        mip_idx = 0 if step <= 1.0 else min(8, int(math.ceil(math.log2(step) * 2.0)))
-        arr = vm["mips"][mip_idx]
-        arr_len_m = len(arr)
-
-        src_pos = np.arange(play_len, dtype=np.float64) * step
-        if vm["has_loop"]:
-            ls = float(vm["loop_start"])
-            le = float(min(vm["loop_end"], arr_len_m))
-            span = max(1.0, le - ls)
-            over = src_pos >= ls
-            src_pos[over] = ls + np.mod(src_pos[over] - ls, span)
-            i0 = np.floor(src_pos).astype(np.int32)
-            i1 = i0 + 1
-            wrap_mask = (i0 >= int(ls)) & (i1 >= int(le))
-            i1[wrap_mask] = int(ls)
-            i1 = np.minimum(i1, arr_len_m - 1)
-        else:
-            valid_mask = src_pos < (arr_len_m - 1)
-            valid_len = int(np.count_nonzero(valid_mask))
-            if valid_len <= 1:
+        for tone in matched_tones:
+            vm = vag_mips.get(tone["vag"])
+            if vm is None:
                 continue
-            src_pos = src_pos[:valid_len]
-            play_len = valid_len
-            i0 = np.floor(src_pos).astype(np.int32)
-            i1 = np.minimum(i0 + 1, arr_len_m - 1)
 
-        frac = (src_pos - i0).astype(np.float32)
-        wav = arr[i0] * (1.0 - frac) + arr[i1] * frac
-        env_slice = env[:play_len]
+            arr0 = vm["mips"][0]
+            arr_len = len(arr0)
+            pbmin = int(tone.get("pbmin", 0))
+            pbmax = int(tone.get("pbmax", 0))
 
-        if not vm["has_loop"] and play_len > 16 and play_len < len(env):
-            fade_n = min(64, play_len // 4)
-            env_slice = env_slice.copy()
-            env_slice[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+            def _bend_semi(b_norm: float) -> float:
+                return b_norm * pbmax if b_norm >= 0.0 else b_norm * pbmin
 
-        gain = (
-            (ev["v"] / 127.0)
-            * (pvol / 127.0)
-            * (tone["vol"] / 127.0)
-            * (ev["vol"] / 127.0)
-            * (ev["expr"] / 127.0)
-            * 0.42
-        )
-        pan_val = max(0.0, min(127.0, (ev["pan"] + tone["pan"]) * 0.5))
-        pan_norm = pan_val / 127.0
-        gl = gain * math.cos(pan_norm * (math.pi * 0.5))
-        gr = gain * math.sin(pan_norm * (math.pi * 0.5))
+            step0 = psx_pitch_step(
+                ev["n"], tone["center"], tone["shift"], _bend_semi(float(ev.get("bend", 0.0))), out_sr
+            )
 
-        sig = wav * env_slice
-        mix_l[start_idx : start_idx + play_len] += sig * gl
-        mix_r[start_idx : start_idx + play_len] += sig * gr
+            ckey = (tone["adsr1"], tone["adsr2"], min(note_on_samps, max_env_samps))
+            if ckey not in adsr_cache:
+                adsr_cache[ckey] = _compute_adsr_envelope(tone["adsr1"], tone["adsr2"], note_on_samps, max_env_samps)
+            env = adsr_cache[ckey]
+            play_len = min(max_avail, len(env))
+            if play_len <= 1:
+                continue
+
+            use_bend_curve = bool((pbmin > 0 or pbmax > 0) and bend_events)
+            if use_bend_curve:
+                step_arr = np.full(play_len, step0, dtype=np.float64)
+                for dt_sec, b_norm in bend_events:
+                    b_idx = max(0, int(round(float(dt_sec) * out_sr)))
+                    if b_idx < play_len:
+                        step_arr[b_idx:] = psx_pitch_step(
+                            ev["n"], tone["center"], tone["shift"], _bend_semi(float(b_norm)), out_sr
+                        )
+                min_step = float(np.min(step_arr))
+                mip_step = float(np.max(step_arr))
+            else:
+                step_arr = None
+                min_step = step0
+                mip_step = step0
+
+            if not vm["has_loop"]:
+                max_one_shot = int(math.floor((arr_len - 1) / max(1e-4, min_step))) + 1
+                play_len = min(play_len, max_one_shot)
+            if play_len <= 1:
+                continue
+
+            mip_idx = 0 if mip_step <= 1.0 else min(8, int(math.ceil(math.log2(mip_step) * 2.0)))
+            arr = vm["mips"][mip_idx]
+            arr_len_m = len(arr)
+
+            if step_arr is not None:
+                step_slice = step_arr[:play_len]
+                src_pos = np.cumsum(step_slice) - step_slice[0]
+            else:
+                src_pos = np.arange(play_len, dtype=np.float64) * step0
+
+            if vm["has_loop"]:
+                ls = float(vm["loop_start"])
+                le = float(min(vm["loop_end"], arr_len_m))
+                span = max(1.0, le - ls)
+                over = src_pos >= ls
+                src_pos[over] = ls + np.mod(src_pos[over] - ls, span)
+                i0 = np.floor(src_pos).astype(np.int32)
+                i1 = i0 + 1
+                wrap_mask = (i0 >= int(ls)) & (i1 >= int(le))
+                i1[wrap_mask] = int(ls)
+                i1 = np.minimum(i1, arr_len_m - 1)
+            else:
+                valid_mask = src_pos < (arr_len_m - 1)
+                valid_len = int(np.count_nonzero(valid_mask))
+                if valid_len <= 1:
+                    continue
+                src_pos = src_pos[:valid_len]
+                play_len = valid_len
+                i0 = np.floor(src_pos).astype(np.int32)
+                i1 = np.minimum(i0 + 1, arr_len_m - 1)
+
+            frac = (src_pos - i0).astype(np.float32)
+            wav = arr[i0] * (1.0 - frac) + arr[i1] * frac
+            env_slice = env[:play_len]
+
+            if not vm["has_loop"] and play_len > 16 and play_len < len(env):
+                fade_n = min(64, play_len // 4)
+                env_slice = env_slice.copy()
+                env_slice[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+
+            gain = (
+                (ev["v"] / 127.0)
+                * (pvol / 127.0)
+                * (tone["vol"] / 127.0)
+                * (ev["vol"] / 127.0)
+                * (ev["expr"] / 127.0)
+                * 0.42
+            )
+            pan_val = max(0.0, min(127.0, (ev["pan"] + tone["pan"]) * 0.5))
+            pan_norm = pan_val / 127.0
+            gl = gain * math.cos(pan_norm * (math.pi * 0.5))
+            gr = gain * math.sin(pan_norm * (math.pi * 0.5))
+
+            sig = wav * env_slice
+            sig_l = sig * gl
+            sig_r = sig * gr
+            end_idx = start_idx + play_len
+            if end_idx <= total_samples:
+                mix_l[start_idx:end_idx] += sig_l
+                mix_r[start_idx:end_idx] += sig_r
+            elif loop_wrap:
+                first_n = total_samples - start_idx
+                mix_l[start_idx:total_samples] += sig_l[:first_n]
+                mix_r[start_idx:total_samples] += sig_r[:first_n]
+                rem_pos = first_n
+                while rem_pos < play_len:
+                    take = min(loop_len, play_len - rem_pos)
+                    mix_l[loop_start_samp : loop_start_samp + take] += sig_l[rem_pos : rem_pos + take]
+                    mix_r[loop_start_samp : loop_start_samp + take] += sig_r[rem_pos : rem_pos + take]
+                    rem_pos += take
+            else:
+                avail_n = total_samples - start_idx
+                mix_l[start_idx:total_samples] += sig_l[:avail_n]
+                mix_r[start_idx:total_samples] += sig_r[:avail_n]
 
     if total_samples > 0:
         mix_l -= float(np.mean(mix_l))

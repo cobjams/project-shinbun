@@ -16,14 +16,16 @@ signal load_save_requested(slot: int)
 @export var window_border_color: Color = Color(0.88, 0.90, 0.96, 1.0)
 @export var highlight_color: Color = Color(0.97, 0.82, 0.28, 1.0)
 @export var typewriter_cps: float = 55.0
+@export var message1_scroll_px_per_sec: float = 52.0
 @export var choice_confirm_sfx: int = 1
 @export var cursor_move_sfx: int = 2
 
 var _stack: Array[String] = []
-var _mode: String = "" # "" | "dialogue" | "choice" | "pause" | "shop" | "save" | "modal"
+var _mode: String = "" # "" | "dialogue" | "message1" | "choice" | "pause" | "shop" | "save" | "modal"
 
 var _dialogue_open: bool = false
 var _typewriter_tween: Tween = null
+var _scroll_tween: Tween = null
 var _waiting_choice: bool = false
 var _choice_index: int = 0
 var _choice_options: Array[String] = []
@@ -31,6 +33,10 @@ var _choice_options: Array[String] = []
 var _dialogue_box: PanelContainer
 var _dialogue_label: Label
 var _dialogue_hint: Label
+var _balloon_box: PanelContainer
+var _balloon_label: Label
+var _scroll_clip: Control
+var _scroll_label: Label
 var _choice_box: PanelContainer
 var _choice_label: Label
 
@@ -103,6 +109,40 @@ func _build_dialogue_and_choice_ui() -> void:
 	_choice_label.add_theme_font_size_override("font_size", 20)
 	_choice_box.add_child(_choice_label)
 
+	var balloon_style := _make_window_style(false)
+	balloon_style.set_corner_radius_all(6)
+	balloon_style.set_content_margin_all(8)
+	_balloon_box = PanelContainer.new()
+	_balloon_box.name = "PSXSpeechBalloon"
+	_balloon_box.visible = false
+	_balloon_box.add_theme_stylebox_override("panel", balloon_style)
+	add_child(_balloon_box)
+
+	_balloon_label = Label.new()
+	_balloon_label.name = "BalloonText"
+	_balloon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_balloon_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_balloon_label.add_theme_font_size_override("font_size", 18)
+	_balloon_box.add_child(_balloon_label)
+
+	_scroll_clip = Control.new()
+	_scroll_clip.name = "Message1ScrollClip"
+	_scroll_clip.visible = false
+	_scroll_clip.clip_contents = true
+	_scroll_clip.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_scroll_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_scroll_clip)
+
+	_scroll_label = Label.new()
+	_scroll_label.name = "Message1ScrollText"
+	_scroll_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_scroll_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_scroll_label.add_theme_font_size_override("font_size", 24)
+	_scroll_label.add_theme_color_override("font_color", Color(0.96, 0.97, 1.0, 1.0))
+	_scroll_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
+	_scroll_label.add_theme_constant_override("outline_size", 4)
+	_scroll_clip.add_child(_scroll_label)
+
 
 func _build_overlay_panels() -> void:
 	_overlay_root = Control.new()
@@ -154,6 +194,10 @@ func has_active_menu() -> bool:
 
 
 func show_message(text: String, style: int = 0) -> void:
+	var msg_sfx := int(GameRegistry.config.get("message_sfx", 0))
+	if msg_sfx > 0 and style in [0, 1, 2]:
+		AudioDirector.play_sfx(msg_sfx, 10)
+
 	if style == 4:
 		ScreenFX.show_message_banner(text)
 		_dialogue_open = true
@@ -164,40 +208,89 @@ func show_message(text: String, style: int = 0) -> void:
 		await ScreenFX.hide_message_banner()
 		return
 
-	var lines := text.split("\n")
 	var vp := get_viewport().get_visible_rect().size
 	if style == 3:
-		_dialogue_box.position = Vector2(96.0, 72.0)
-		_dialogue_box.size = Vector2(vp.x - 192.0, vp.y - 144.0)
+		_scroll_label.text = text
+		_scroll_label.size = Vector2(maxf(200.0, vp.x - 192.0), 0.0)
+		var est_lines := maxi(1, text.split("\n").size())
+		var label_h := maxf(float(est_lines) * 32.0 + 16.0, _scroll_label.get_combined_minimum_size().y)
+		_scroll_label.size = Vector2(maxf(200.0, vp.x - 192.0), label_h)
+		_scroll_label.position = Vector2(96.0, vp.y + 16.0)
+		_scroll_clip.visible = true
+		_dialogue_open = true
+		_mode = "message1"
+		if _scroll_tween != null and _scroll_tween.is_valid():
+			_scroll_tween.kill()
+		if DisplayServer.get_name() != "headless" and is_inside_tree():
+			var target_y := -label_h - 24.0
+			var travel := (vp.y + 16.0) - target_y
+			var dur := maxf(2.0, travel / maxf(12.0, message1_scroll_px_per_sec))
+			_scroll_tween = create_tween()
+			_scroll_tween.tween_property(_scroll_label, "position:y", target_y, dur)
+			_scroll_tween.finished.connect(_on_scroll_finished, CONNECT_ONE_SHOT)
+			await message_dismissed
+		if _scroll_tween != null and _scroll_tween.is_valid():
+			_scroll_tween.kill()
+		_scroll_clip.visible = false
+		_dialogue_open = false
+		_mode = ""
+		return
+
+	var anchor := Vector2(-1.0, -1.0)
+	if style == 1:
+		anchor = PartyCaterpillar.get_leader_screen_pos()
+	elif style == 2:
+		anchor = EventDirector.get_active_event_screen_pos()
+
+	var use_balloon := (style == 1 or style == 2) and anchor.x >= 0.0 and anchor.y >= 0.0
+	var lines := text.split("\n")
+	if use_balloon:
+		var max_chars := 12
+		for ln in lines:
+			max_chars = maxi(max_chars, ln.length())
+		var bw := clampf(float(max_chars) * 12.0 + 36.0, 140.0, 440.0)
+		var bh := clampf(float(mini(3, maxi(1, lines.size()))) * 26.0 + 24.0, 56.0, 140.0)
+		var bx := clampf(anchor.x - bw * 0.5, 16.0, maxf(16.0, vp.x - bw - 16.0))
+		var by := clampf(anchor.y - bh - 20.0, 16.0, maxf(16.0, vp.y - bh - 16.0))
+		_balloon_box.position = Vector2(bx, by)
+		_balloon_box.size = Vector2(bw, bh)
+		_balloon_box.visible = true
 	else:
 		_dialogue_box.position = Vector2(64.0, vp.y - 210.0)
 		_dialogue_box.size = Vector2(vp.x - 128.0, 176.0)
+		_dialogue_box.visible = true
 
-	_dialogue_box.visible = true
+	var target_lbl := _balloon_label if use_balloon else _dialogue_label
 	_dialogue_open = true
 	_mode = "dialogue"
 
-	var step := 10 if style == 3 else 4
+	var step := 3 if use_balloon else 4
 	for i in range(0, maxi(1, lines.size()), step):
 		var chunk := "\n".join(lines.slice(i, mini(lines.size(), i + step)))
-		_dialogue_label.text = chunk
-		_dialogue_label.visible_characters = 0
+		target_lbl.text = chunk
+		target_lbl.visible_characters = 0
 		var total_chars := chunk.length()
 		if _typewriter_tween != null and _typewriter_tween.is_valid():
 			_typewriter_tween.kill()
 		if total_chars > 0 and is_inside_tree():
 			var dur := clampf(float(total_chars) / maxf(10.0, typewriter_cps), 0.08, 2.2)
 			_typewriter_tween = create_tween()
-			_typewriter_tween.tween_property(_dialogue_label, "visible_characters", total_chars, dur)
+			_typewriter_tween.tween_property(target_lbl, "visible_characters", total_chars, dur)
 		else:
-			_dialogue_label.visible_characters = -1
+			target_lbl.visible_characters = -1
 		await message_dismissed
 
 	if _typewriter_tween != null and _typewriter_tween.is_valid():
 		_typewriter_tween.kill()
 	_dialogue_box.visible = false
+	_balloon_box.visible = false
 	_dialogue_open = false
 	_mode = ""
+
+
+func _on_scroll_finished() -> void:
+	if _mode == "message1":
+		message_dismissed.emit()
 
 
 func show_choices(options: Array) -> int:
@@ -551,11 +644,22 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 
+	if _mode == "message1" and _dialogue_open:
+		if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") or _is_left_click(event):
+			if _scroll_tween != null and _scroll_tween.is_valid():
+				_scroll_tween.kill()
+			AudioDirector.play_sfx(choice_confirm_sfx)
+			message_dismissed.emit()
+			get_viewport().set_input_as_handled()
+		return
+
 	if _mode == "dialogue" and _dialogue_open:
 		if event.is_action_pressed("ui_accept") or _is_left_click(event):
 			if _typewriter_tween != null and _typewriter_tween.is_valid() and _typewriter_tween.is_running():
 				_typewriter_tween.kill()
 				_dialogue_label.visible_characters = -1
+				if _balloon_label != null:
+					_balloon_label.visible_characters = -1
 			else:
 				AudioDirector.play_sfx(choice_confirm_sfx)
 				message_dismissed.emit()

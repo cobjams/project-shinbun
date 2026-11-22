@@ -48,6 +48,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
 - **`0x8468C`**: `24`-entry signed semitone SFX pitch table (`int8[24]`)
 - **`0x846A4`**: `35`-entry BGM table (`<5H`: `vh_snd_idx, vb_snd_idx, seq_snd_idx, ...`)
 - **`0x84804`**: `78`-entry SFX table (`6` bytes/entry: `prog, tone, base_note, unk, vol, max_pitch`)
+- **`0x7E968` (`0x8008E168` RAM) / `0x8C1A4` (`0x8009BA24`) / `0x8C1BC` (`0x8009BA3C`)**: Sony `libsnd` `note2pitch` routine + `12`-entry `u16` semitone table (`0x8000..0xF1A1`) + `128`-entry `u16` fine pitch table (`0x8000..0x878C`). Adds unsigned `VagAtr.shift` (`0..127`) as `(note - center) + (shift + fine) / 128` and clamps pitch at `0x3FFF` (`+24` semitones / `4.0x`).
 - **`0x849F8` (`0x80094278` RAM)**: Event bytecode command length table (`92` entries = `0x5C` bytes; `0` = variable length `0x10, 0x32, 0x35, 0x36`)
 - **`0x84C3C` (`0x800944BC` RAM)**: Global L2 passability metadata (`194` entries)
 - **`0x859E8` (`0x80095268` RAM)**: Event opcode MIPS jump table (`92` `uint32` handler pointers `0x800365A4..0x80043B8C`, including `0x1D..0x23` `CHANGE_STAT` @ `0x8004109C`)
@@ -82,9 +83,9 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `u32` magic (`0x10`), `u32` flag (`bpp_bits = flag & 3`, `has_clut = bool(flag & 8)`).
   - Optional CLUT block (`u32 len, u16 vx, vy, w, h` + BGR555 pixels) followed by Pixel block (`u32 len, u16 vx, vy, w, h`).
 - **Sony VAB Header (`pBAV`)**:
-  - `32`-byte header (`magic="pBAV"`, `programs_count`, `tones_count`, `vags_count`), `128 × 16`-byte program table, `ps × 512`-byte tone table, and `256 × u16` VAG size table (`size_bytes = val * 8`).
+  - `32`-byte header (`magic="pBAV"`, `programs_count`, `tones_count`, `vags_count`), `128 × 16`-byte program table, `ps × 512`-byte tone table (sparse active program blocks indexed via active `programs` order and `VagAtr.prog` at `+20`; each `32`-byte `VagAtr` carries `center` `+4`, unsigned `u8 shift` `+5`, `min`/`max` `+6..+7`, `pbmin`/`pbmax` `+12..+13`, `adsr1`/`adsr2` `+16..+19`, `prog` `+20..+21`, `vag` `+22..+23`; multiple matching tones layer simultaneously), and `256 × u16` VAG size table (`size_bytes = val * 8`).
 - **Sony SEQ (`pQES`)**:
-  - `16`-byte header (`magic="pQES"`, `version`, `ppqn`, `24-bit BE tempo`, `rhythm`) followed by standard MIDI delta-time event stream.
+  - `16`-byte header (`magic="pQES"`, `version`, `ppqn`, `24-bit BE tempo`, `rhythm`) followed by delta-time event stream (`0xFF 0x51` always stores 3 raw BE tempo bytes with no length prefix; `CC 99` values `20`/`30` mark sequence loop start/end).
 - **SPU ADPCM (`.vb`)**:
   - `16`-byte blocks (`[shift_filter, flags, 14B nibbles]`); `flags & 4` = loop start, `flags & 2` = repeat flag, `flags & 1` = loop end.
 

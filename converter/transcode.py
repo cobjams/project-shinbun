@@ -106,7 +106,7 @@ def run_transcode(
     )
 
     print("[5/6] Extracting SOUND0.BIN SPU ADPCM SFX & pQES MIDI/BGM audio...")
-    extract_all_audio(
+    audio_manifest = extract_all_audio(
         exe_data=exe_data,
         snd_data=snd_data,
         out_audio_dir=target_out / "audio",
@@ -130,6 +130,7 @@ def run_transcode(
         maps_payloads=exported["maps"],
         engine_tables=engine_tables,
         renderer=renderer,
+        audio_manifest=audio_manifest,
     )
 
     if render_map_pngs:

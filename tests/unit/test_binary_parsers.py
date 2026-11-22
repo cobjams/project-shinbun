@@ -32,6 +32,7 @@ from converter.rom_extractor.audio_extractor import (
     parse_seq,
     parse_vab_header,
 )
+from converter.rom_extractor.bgm_synth import psx_pitch_semitones, psx_pitch_step
 from converter.rom_extractor.comdata_extractor import parse_tim
 from converter.rom_extractor.iso_reader import (
     DiscImageReader,
@@ -370,6 +371,65 @@ class TestBinaryParsers(unittest.TestCase):
             with DiscImageReader(iso_bad) as reader:
                 with self.assertRaises(UnsupportedRomError):
                     validate_rom_disc(reader)
+
+    def test_vab_sparse_programs_unsigned_shift_and_psx_pitch(self) -> None:
+        # 2 active programs in sparse slots: prog 0 and prog 112 (matching SOUND0 BGM 11/20 pattern)
+        vh = bytearray(32 + 128 * 16 + 2 * 512 + 512)
+        struct.pack_into("<4sIIIHHHHBBBBI", vh, 0, b"pBAV", 5, 0, 2048, 0, 2, 2, 2, 127, 64, 0, 0, 0)
+        vh[32 : 32 + 5] = bytes([1, 127, 1, 0, 64])  # prog 0
+        vh[32 + 112 * 16 : 32 + 112 * 16 + 5] = bytes([1, 110, 1, 0, 64])  # prog 112
+
+        # Block 0 -> prog 0, shift=123, pbmin=2, pbmax=3
+        t0 = 2080
+        vh[t0 + 2 : t0 + 8] = bytes([127, 64, 67, 123, 0, 120])
+        vh[t0 + 12 : t0 + 14] = bytes([2, 3])
+        struct.pack_into("<HH", vh, t0 + 20, 0, 1)
+
+        # Block 1 -> prog 112, shift=200 (tests unsigned u8 preservation)
+        t1 = 2080 + 512
+        vh[t1 + 2 : t1 + 8] = bytes([100, 64, 60, 200, 36, 84])
+        struct.pack_into("<HH", vh, t1 + 20, 112, 2)
+
+        vab = parse_vab_header(bytes(vh))
+        self.assertIn(0, vab["tones_by_prog"])
+        self.assertIn(112, vab["tones_by_prog"])
+        self.assertEqual(vab["tones_by_prog"][0][0]["shift"], 123)
+        self.assertEqual(vab["tones_by_prog"][0][0]["pbmin"], 2)
+        self.assertEqual(vab["tones_by_prog"][0][0]["pbmax"], 3)
+        self.assertEqual(vab["tones_by_prog"][112][0]["shift"], 200)
+
+        # MIPS RPG3.EXE 0x8008E168 note2pitch checks
+        self.assertAlmostEqual(psx_pitch_semitones(66, 67, 123), -1.0 + 123.0 / 128.0)
+        self.assertAlmostEqual(psx_pitch_step(66, 66, 0), 1.0)
+        self.assertLessEqual(psx_pitch_step(127, 0, 127), 0x3FFF / 4096.0)
+
+        # pQES SEQ with:
+        # - CC99=20 loop start at tick 0
+        # - Note-On ch 0 note 60 at tick 0
+        # - Raw 3-byte 0xFF 0x51 tempo whose first byte is 0x03 (250,000 us = 240 BPM) at tick 120
+        # - Mid-note pitch bend 0xE0 val=12288 (+0.5 normalized) at tick 240
+        # - Note-Off + CC99=30 loop end at tick 480
+        body = bytes([
+            0x00, 0xB0, 99, 20,
+            0x00, 0x90, 60, 100,
+            0x78, 0xFF, 0x51, 0x03, 0xD0, 0x90,
+            0x78, 0xE0, 0x00, 0x60,
+            0x81, 0x70, 0x80, 60, 0,
+            0x00, 0xB0, 99, 30,
+            0x00, 0xFF, 0x2F, 0x00,
+        ])
+        seq = struct.pack(">4sIH3sBB", b"pQES", 1, 480, b"\x07\xa1\x20", 4, 2) + body
+        midi, info = parse_seq(seq)
+        self.assertIn(b"\xFF\x51\x03\x03\xD0\x90", midi)
+        self.assertEqual(info["loop_start_sec"], 0.0)
+        self.assertIsNotNone(info["loop_end_sec"])
+        self.assertEqual(len(info["voices"]), 1)
+        voice = info["voices"][0]
+        # 120 ticks @ 500000 us/480 = 0.125s; remaining 360 ticks @ 250000 us/480 = 0.1875s -> 0.3125s
+        self.assertAlmostEqual(voice["dur"], 0.3125, places=4)
+        self.assertEqual(len(voice["bend_events"]), 1)
+        self.assertAlmostEqual(voice["bend_events"][0][0], 0.1875, places=4)
+        self.assertAlmostEqual(voice["bend_events"][0][1], (12288 - 8192) / 8192.0, places=4)
 
 
 if __name__ == "__main__":

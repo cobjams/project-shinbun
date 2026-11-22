@@ -24,6 +24,7 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 	0.0, 2.0, 3.0, 5.0, 7.0, 8.0, 10.0, 12.0, 14.0, 0.0, 19.0, 0.0, 0.0, 0.0
 ])
 @export var sfx_min_pitch: Dictionary = {}
+@export var bgm_loop_offsets: Dictionary = {}
 
 var _bgm_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
@@ -101,6 +102,16 @@ func apply_audio_config(cfg: Dictionary) -> bool:
 		for entry in cfg["sfx_samples"]:
 			if typeof(entry) == TYPE_DICTIONARY and entry.has("sfx_id"):
 				sfx_min_pitch[int(entry["sfx_id"])] = int(entry.get("min_pitch", 0))
+	if cfg.has("bgm_loop_offsets") and typeof(cfg["bgm_loop_offsets"]) == TYPE_DICTIONARY:
+		bgm_loop_offsets.clear()
+		var raw_loops: Dictionary = cfg["bgm_loop_offsets"]
+		for k in raw_loops.keys():
+			bgm_loop_offsets[int(k)] = float(raw_loops[k])
+	elif cfg.has("bgm_tracks") and typeof(cfg["bgm_tracks"]) == TYPE_ARRAY:
+		bgm_loop_offsets.clear()
+		for tr in cfg["bgm_tracks"]:
+			if typeof(tr) == TYPE_DICTIONARY and tr.has("bgm_id") and tr.get("loop_start_sec", null) != null:
+				bgm_loop_offsets[int(tr["bgm_id"])] = float(tr["loop_start_sec"])
 	return true
 
 
@@ -167,6 +178,15 @@ func play_bgm(bgm_id: int, preserve_if_zero: bool = false) -> void:
 	var path := "%s/bgm_%02d.ogg" % [bgm_dir, bgm_id]
 	var stream := _load_stream(path)
 	if stream != null:
+		if stream is AudioStreamOggVorbis:
+			var ogg := stream as AudioStreamOggVorbis
+			ogg.loop = true
+			var loop_off := float(bgm_loop_offsets.get(bgm_id, 0.0))
+			var stream_len := ogg.get_length()
+			if loop_off > 0.0 and (stream_len <= 0.0 or loop_off < stream_len - 0.05):
+				ogg.loop_offset = loop_off
+			else:
+				ogg.loop_offset = 0.0
 		_bgm_player.stream = stream
 		_apply_bgm_props()
 		if DisplayServer.get_name() != "headless":

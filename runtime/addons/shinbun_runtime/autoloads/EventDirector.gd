@@ -34,6 +34,7 @@ var _active_event_stack: Array[int] = []
 var _speaking_event_id: int = -1
 var _cutscene_depth: int = 0
 var _last_touch_step_token: String = ""
+var _map_generation: int = 0
 
 
 func _ready() -> void:
@@ -63,14 +64,23 @@ func is_busy() -> bool:
 	return _cutscene_depth > 0
 
 
+func reset_runtime_state() -> void:
+	_cutscene_depth = 0
+	_active_event_stack.clear()
+	_speaking_event_id = -1
+	_last_touch_step_token = ""
+
+
 func get_map_size() -> Vector2i:
 	return _map_size if _active_map != null else Vector2i.ZERO
 
 
 func bind_map(map_node: Node2D) -> void:
+	_map_generation += 1
 	_active_map = map_node
 	_event_states.clear()
 	_event_facings.clear()
+	_active_event_stack.clear()
 	_speaking_event_id = -1
 	_last_touch_step_token = ""
 	GameRegistry.disabled_events.clear()
@@ -480,18 +490,32 @@ func execute_event_index(ev_idx: int) -> void:
 
 
 func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: String) -> void:
+	var gen := _map_generation
 	_cutscene_depth += 1
 	_active_event_stack.append(ev_idx)
 	_speaking_event_id = event_id
 	event_started.emit(event_id, page_index)
 	if _active_map != null and _active_map.has_method(fname):
 		await _active_map.call(fname)
-	if not _active_event_stack.is_empty():
-		_active_event_stack.pop_back()
-	_speaking_event_id = -1
 	_cutscene_depth = maxi(0, _cutscene_depth - 1)
-	refresh_all_event_sprites()
-	event_finished.emit(event_id)
+	if gen == _map_generation:
+		if not _active_event_stack.is_empty():
+			_active_event_stack.pop_back()
+		_speaking_event_id = -1
+		refresh_all_event_sprites()
+		event_finished.emit(event_id)
+
+
+func get_active_event_screen_pos() -> Vector2:
+	if _active_event_stack.is_empty():
+		return Vector2(-1.0, -1.0)
+	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
+	if not _event_states.has(ev_idx):
+		return Vector2(-1.0, -1.0)
+	var ev_area := _event_states[ev_idx].get("node") as Node2D
+	if ev_area == null or not is_instance_valid(ev_area) or not ev_area.is_inside_tree():
+		return Vector2(-1.0, -1.0)
+	return ev_area.get_global_transform_with_canvas() * Vector2(12.0, 0.0)
 
 
 func call_map_event(event_id: int, page_num: int = 1) -> void:

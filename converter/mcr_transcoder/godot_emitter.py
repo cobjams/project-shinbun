@@ -309,7 +309,10 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         tx = int(cmd.get("x", 0))
         ty = int(cmd.get("y", 0))
         trans = int(cmd.get("transition", cmd.get("dir", 0)))
-        return [f"{indent}await MapDirector.change_map({map_id}, Vector2i({tx}, {ty}), {trans})"]
+        return [
+            f"{indent}await MapDirector.change_map({map_id}, Vector2i({tx}, {ty}), {trans})",
+            f"{indent}return",
+        ]
     if op == "WAIT":
         return [f"{indent}await ScreenFX.wait_psx_frames({int(cmd.get('frames', 0))})"]
     if op == "SET_SWITCH":
@@ -582,7 +585,7 @@ def _emit_cmd_range(
             return lines
 
         lines.extend(_emit_cmd_gdscript(cmd, indent))
-        if op in ("END", "END_BRANCH", "ELSE_BRANCH", "EXIT_EVENT"):
+        if op in ("END", "END_BRANCH", "ELSE_BRANCH", "EXIT_EVENT", "TELEPORT"):
             return lines
         idx += 1
     return lines
@@ -843,6 +846,7 @@ def emit_godot_project(
     maps_payloads: Dict[int, Dict[str, Any]],
     engine_tables: Dict[str, Any],
     renderer: str = "compatibility",
+    audio_manifest: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Emit a standalone, directly openable Godot 4.3 project in `out_dir`."""
     if renderer not in RENDERER_PRESETS:
@@ -914,15 +918,26 @@ textures/canvas_textures/default_texture_filter=0
             "script_path": f"res://scripts/maps/map_{mid:02d}_{slug}_events.gd",
         })
 
+    if audio_manifest is None:
+        audio_manifest_path = out_dir / "audio" / "manifest.json"
+        if audio_manifest_path.exists():
+            audio_manifest = json.loads(audio_manifest_path.read_text(encoding="utf-8"))
+
     audio_tables = engine_tables.get("audio_tables", {})
     sfx_min_pitch = {
         str(int(entry["sfx_id"])): int(entry.get("min_pitch", entry.get("max_pitch", 0)))
         for entry in audio_tables.get("sfx_definitions", [])
         if "sfx_id" in entry
     }
+    bgm_loop_offsets = {
+        str(int(tr["bgm_id"])): float(tr["loop_start_sec"])
+        for tr in (audio_manifest or {}).get("bgm_tracks", [])
+        if "bgm_id" in tr and tr.get("loop_start_sec") is not None
+    }
     audio_config = {
         "pitch_table_semitones": list(audio_tables.get("pitch_table_semitones", [])),
         "sfx_min_pitch": sfx_min_pitch,
+        "bgm_loop_offsets": bgm_loop_offsets,
     }
 
     tres_lines = [
