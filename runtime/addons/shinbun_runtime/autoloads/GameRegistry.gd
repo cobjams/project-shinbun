@@ -253,6 +253,20 @@ func get_item_count(item_id: int) -> int:
 	return int(inventory.get(item_id, 0))
 
 
+func has_item_including_equipped(item_id: int) -> bool:
+	if item_id <= 0:
+		return false
+	if get_item_count(item_id) > 0:
+		return true
+	for member in party:
+		var eq: Variant = member.get("equip", {})
+		if typeof(eq) == TYPE_DICTIONARY:
+			for slot in (eq as Dictionary).keys():
+				if int(eq[slot]) == item_id:
+					return true
+	return false
+
+
 func add_item(item_id: int, delta: int = 1) -> void:
 	var next_count := clampi(get_item_count(item_id) + delta, 0, max_inventory_stack)
 	if next_count == 0:

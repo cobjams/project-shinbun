@@ -787,11 +787,14 @@ def extract_backgrounds_and_ui(
         }
 
     fx852_tims = parse_tim_stream(get_comdata_entry(exe, com, 852))
-    last_clut_raw = b""
+    base_clut_raw = fx852_tims[0]["clut"]["raw"] if (fx852_tims and fx852_tims[0]["clut"] is not None) else b""
+    last_clut_raw = base_clut_raw
     for fidx, tim in enumerate(fx852_tims):
         if tim["clut"] is not None:
             last_clut_raw = tim["clut"]["raw"]
-        img = render_8bpp_tim(tim["pix"], last_clut_raw, transparent_zero=True)
+        # Skeleton TIM[16] omits its own CLUT and reuses TIM[0]'s VRAM CLUT (y=483), not TIM[15] Gas (y=489).
+        clut_raw = base_clut_raw if (fidx == 16 and tim["clut"] is None) else last_clut_raw
+        img = render_8bpp_tim(tim["pix"], clut_raw, transparent_zero=True)
         fname = f"event_fx_{fidx:02d}.png"
         save_png_if_changed(img, out_fx_dir / fname)
         fx_manifest["event_effects"].append({"index": fidx, "file": fname, "width": img.width, "height": img.height})

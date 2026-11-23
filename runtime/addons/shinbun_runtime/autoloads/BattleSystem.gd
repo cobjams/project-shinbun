@@ -25,12 +25,15 @@ const MAGIC_CLASS_MULT := {
 @export var cursor_move_sfx: int = 2
 
 var _active: bool = false
+var _resolving_round: bool = false
 var _battle_state: Dictionary = {}
 var _battle_finished_won: bool = true
 
 var _battle_root: Control
 var _battle_bg: TextureRect
 var _battle_enemies_hbox: HBoxContainer
+var _battle_fx_layer: Control
+var _enemy_rect_by_idx: Dictionary = {}
 var _battle_window: PanelContainer
 var _battle_info_label: Label
 var _battle_log_label: Label
@@ -53,6 +56,7 @@ func _build_battle_ui() -> void:
 	add_child(_battle_root)
 	_battle_bg = _battle_root.get_node_or_null("BattleBG") as TextureRect
 	_battle_enemies_hbox = _battle_root.get_node_or_null("EnemiesHBox") as HBoxContainer
+	_battle_fx_layer = _battle_root.get_node_or_null("BattleFXLayer") as Control
 	_battle_window = _battle_root.get_node_or_null("BattleWindow") as PanelContainer
 	_battle_info_label = _battle_root.get_node_or_null("BattleWindow/VBoxContainer/InfoLabel") as Label
 	_battle_log_label = _battle_root.get_node_or_null("BattleWindow/VBoxContainer/LogLabel") as Label
@@ -86,6 +90,7 @@ func run_battle(
 		return true
 
 	_active = true
+	_resolving_round = false
 	_battle_finished_won = false
 	battle_started.emit(monster_ids)
 	AudioDirector.push_battle_bgm(battle_bgm_id)
@@ -116,11 +121,16 @@ func run_battle(
 		"log": "%s appear!" % ", ".join(names),
 	}
 	AudioDirector.play_sfx(battle_start_sfx, 10)
-	_advance_to_next_controllable_hero(0)
 	if _battle_root != null and is_inside_tree():
 		_render_battle()
-		await _modal_closed
+		await _advance_to_next_controllable_hero(0)
+		if _active and not bool(_battle_state.get("fled", false)):
+			_render_battle()
+			await _modal_closed
 		_battle_root.visible = false
+	else:
+		await _advance_to_next_controllable_hero(0)
+	_resolving_round = false
 	AudioDirector.pop_battle_bgm()
 	_active = false
 	GameRegistry.last_battle_won = _battle_finished_won
@@ -212,7 +222,7 @@ func _advance_to_next_controllable_hero(start_idx: int) -> void:
 			return
 		elif _is_hero_alive(h) and idx < hstates.size():
 			hstates[idx]["queued"] = {"kind": "auto"}
-	_resolve_battle_round()
+	await _resolve_battle_round()
 
 
 func _render_battle() -> void:
@@ -221,16 +231,17 @@ func _render_battle() -> void:
 	_battle_root.visible = true
 	var vp := get_viewport().get_visible_rect().size
 	if _battle_bg != null:
-		_battle_bg.position = Vector2((vp.x - 576.0) * 0.5, 24.0)
-		_battle_bg.size = Vector2(576.0, 416.0)
+		_battle_bg.position = Vector2(16.0, 4.0)
+		_battle_bg.size = Vector2(maxf(160.0, vp.x - 32.0), 144.0)
 		var bg_file := "res://assets/backgrounds/background_%02d.png" % clampi(int(_battle_state.get("bg_id", 1)), 1, 10)
 		_battle_bg.texture = _load_tex(bg_file)
 	if _battle_window != null:
-		_battle_window.position = Vector2(80.0, maxf(300.0, vp.y - 320.0))
-		_battle_window.size = Vector2(maxf(320.0, vp.x - 160.0), 280.0)
+		_battle_window.position = Vector2(6.0, maxf(138.0, vp.y - 94.0))
+		_battle_window.size = Vector2(maxf(200.0, vp.x - 12.0), 90.0)
+	_enemy_rect_by_idx.clear()
 	if _battle_enemies_hbox != null:
-		_battle_enemies_hbox.position = Vector2(120.0, 80.0)
-		_battle_enemies_hbox.size = Vector2(maxf(200.0, vp.x - 240.0), 320.0)
+		_battle_enemies_hbox.position = Vector2(16.0, 12.0)
+		_battle_enemies_hbox.size = Vector2(maxf(160.0, vp.x - 32.0), 130.0)
 		for ch in _battle_enemies_hbox.get_children():
 			ch.queue_free()
 
@@ -246,13 +257,15 @@ func _render_battle() -> void:
 		alive_names.append("%s%s (%d/%d)" % [mark, String(mon.get("name", "")), int(en["hp"]), int(en["maxHp"])])
 		if _battle_enemies_hbox != null:
 			var tr := TextureRect.new()
-			tr.custom_minimum_size = Vector2(120.0, 180.0)
+			tr.custom_minimum_size = Vector2(40.0, 72.0)
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tr.flip_h = bool(mon.get("reverse_180", false))
 			tr.texture = _load_tex("res://assets/monsters/" + String(mon.get("sprite_file", "")))
 			if i == tgt_idx:
 				tr.modulate = Color(1.15, 1.1, 0.9, 1.0)
 			_battle_enemies_hbox.add_child(tr)
+			_enemy_rect_by_idx[i] = tr
 
 	var party_parts := PackedStringArray()
 	var cur_hi := int(_battle_state.get("cmd_hero_idx", 0))
@@ -264,13 +277,17 @@ func _render_battle() -> void:
 			ptr, String(p.get("name", "")),
 			int(p.get("hp", 0)), int(p.get("maxHp", 0)),
 			GameRegistry.get_term("mp", "MP"), int(p.get("mp", 0)),
-			(" [" + st_str + "]") if not st_str.is_empty() else "",
+			("[" + st_str + "]") if not st_str.is_empty() else "",
 		])
 	if _battle_info_label != null:
 		var enemy_txt := ", ".join(alive_names) if not alive_names.is_empty() else ("Victory!" if bool(_battle_state.get("victory", false)) else "Defeat")
-		_battle_info_label.text = "%s\n%s" % [enemy_txt, "  |  ".join(party_parts)]
+		_battle_info_label.text = "%s\n%s" % [enemy_txt, " | ".join(party_parts)]
 	if _battle_log_label != null:
-		_battle_log_label.text = String(_battle_state.get("log", ""))
+		var raw_log := String(_battle_state.get("log", ""))
+		var log_lines := raw_log.split("\n")
+		if log_lines.size() > 3:
+			log_lines = log_lines.slice(log_lines.size() - 3)
+		_battle_log_label.text = "\n".join(log_lines)
 
 	if _battle_cmd_label == null:
 		return
@@ -378,6 +395,8 @@ func _cycle_enemy_target(step: int) -> void:
 
 
 func _handle_battle_input(event: InputEvent) -> void:
+	if _resolving_round:
+		return
 	var mb := event as InputEventMouseButton
 	var is_left_click: bool = (mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT)
 	if bool(_battle_state.get("victory", false)):
@@ -398,7 +417,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 		else:
-			_attempt_flee()
+			await _attempt_flee()
 		return
 
 	var cur_hi := clampi(int(_battle_state.get("cmd_hero_idx", 0)), 0, maxi(0, GameRegistry.party.size() - 1))
@@ -421,7 +440,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 			_cycle_enemy_target(1)
 		elif event.is_action_pressed("ui_accept") and not list_ids.is_empty():
 			var picked_id := list_ids[clampi(int(_battle_state.get("sub_cursor", 0)), 0, list_ids.size() - 1)]
-			_queue_hero_action(cur_hi, "cast_magic" if subm in ["magic", "satk"] else "use_item", picked_id)
+			await _queue_hero_action(cur_hi, "cast_magic" if subm in ["magic", "satk"] else "use_item", picked_id)
 		return
 
 	var opts := _get_cmd_options(hero)
@@ -453,9 +472,9 @@ func _handle_battle_input(event: InputEvent) -> void:
 				_battle_state["sub_cursor"] = 0
 				_render_battle()
 			"flee":
-				_attempt_flee()
+				await _attempt_flee()
 			_:
-				_queue_hero_action(cur_hi, key, 0)
+				await _queue_hero_action(cur_hi, key, 0)
 
 
 func _queue_hero_action(hero_idx: int, kind: String, param_id: int) -> void:
@@ -467,7 +486,7 @@ func _queue_hero_action(hero_idx: int, kind: String, param_id: int) -> void:
 			"target_idx": int(_battle_state.get("target_idx", 0)),
 		}
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
-	_advance_to_next_controllable_hero(hero_idx + 1)
+	await _advance_to_next_controllable_hero(hero_idx + 1)
 	if _active and not bool(_battle_state.get("fled", false)):
 		_render_battle()
 
@@ -500,12 +519,13 @@ func _attempt_flee() -> void:
 	var hstates: Array = _battle_state.get("hero_states", [])
 	for hs in hstates:
 		hs["queued"] = {"kind": "none"}
-	_resolve_battle_round()
+	await _resolve_battle_round()
 	if _active:
 		_render_battle()
 
 
 func _resolve_battle_round() -> void:
+	_resolving_round = true
 	var enemies: Array = _battle_state.get("enemies", [])
 	var hstates: Array = _battle_state.get("hero_states", [])
 	var log_lines := PackedStringArray()
@@ -539,9 +559,10 @@ func _resolve_battle_round() -> void:
 		if _count_alive_enemies() == 0 or _count_alive_heroes() == 0:
 			break
 		if bool(act["is_hero"]):
-			_run_hero_turn(int(act["idx"]), log_lines)
+			await _run_hero_turn(int(act["idx"]), log_lines)
 		else:
-			_run_enemy_turn(int(act["idx"]), log_lines)
+			await _run_enemy_turn(int(act["idx"]), log_lines)
+	_resolving_round = false
 
 	# Poison turn tick (4 HP per turn per PSX manual/MIPS)
 	for hi in range(GameRegistry.party.size()):
@@ -630,7 +651,7 @@ func _run_hero_turn(hi: int, log_lines: PackedStringArray) -> void:
 			if mag_id > 0:
 				var mg: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
 				if not mg.is_empty():
-					_execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, false)
+					await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, false)
 		return
 
 	if kind == "cast_magic":
@@ -641,7 +662,7 @@ func _run_hero_turn(hi: int, log_lines: PackedStringArray) -> void:
 		if (st & 0x08) != 0 and not bool(mg.get("is_special_attack", false)):
 			log_lines.append("%s is silenced!" % String(h.get("name", "")))
 			return
-		_execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, true)
+		await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, true)
 		return
 
 	# Physical attack (with R hand + L hand + multi-hits + weapon range)
@@ -686,9 +707,10 @@ func _run_hero_turn(hi: int, log_lines: PackedStringArray) -> void:
 				if dmg < 0:
 					log_lines.append("%s misses %s!" % [String(h.get("name", "")), String(en["mon"].get("name", ""))])
 				else:
+					AudioDirector.play_sfx(25, 10)
+					await _play_battle_slash_anim(_get_enemy_fx_pos(en_i), mini(2, _h_i))
 					en["hp"] = maxi(0, int(en["hp"]) - dmg)
 					log_lines.append("%s strikes %s for %d!" % [String(h.get("name", "")), String(en["mon"].get("name", "")), dmg])
-					AudioDirector.play_sfx(25, 10)
 					if GameRegistry.hero_has_ability(h, 4) and dmg > 0:
 						var drain := maxi(1, dmg / 4)
 						h["hp"] = mini(int(h.get("maxHp", 20)), int(h["hp"]) + drain)
@@ -747,7 +769,7 @@ func _run_enemy_turn(ei: int, log_lines: PackedStringArray) -> void:
 			var alive_hs := _get_alive_hero_indices()
 			if not alive_hs.is_empty():
 				var th := alive_hs[randi() % alive_hs.size()]
-				_execute_magic_action(false, ei, mg, th, log_lines, false)
+				await _execute_magic_action(false, ei, mg, th, log_lines, false)
 			return
 
 	# Physical enemy action (231..237)
@@ -878,6 +900,133 @@ func _get_class_multiplier(atk_c: int, def_c: int) -> float:
 	return MAGIC_CLASS_MULT["weak"]
 
 
+func _get_enemy_fx_pos(en_idx: int) -> Vector2:
+	if _enemy_rect_by_idx.has(en_idx):
+		var tr := _enemy_rect_by_idx[en_idx] as TextureRect
+		if tr != null and is_instance_valid(tr):
+			return tr.global_position + tr.size * 0.5
+	return Vector2(80.0 + float(en_idx % 4) * 52.0, 76.0)
+
+
+func _get_hero_fx_pos(hero_idx: int) -> Vector2:
+	var n := maxi(1, GameRegistry.party.size())
+	return Vector2(320.0 * float(hero_idx + 1) / float(n + 1), 160.0)
+
+
+func _clear_battle_fx() -> void:
+	if _battle_fx_layer == null:
+		return
+	for ch in _battle_fx_layer.get_children():
+		ch.queue_free()
+
+
+func _parse_magic_stages(mg: Dictionary) -> Array:
+	var raw_stages: Variant = mg.get("anim_stages", [])
+	if typeof(raw_stages) == TYPE_ARRAY and not (raw_stages as Array).is_empty():
+		return raw_stages as Array
+	var hex_str := String(mg.get("anim_stages_hex", ""))
+	var parsed: Array = []
+	if hex_str.length() >= 42:
+		for s_i in range(3):
+			var b := PackedByteArray()
+			for k in range(7):
+				var off := (s_i * 7 + k) * 2
+				b.append(hex_str.substr(off, 2).hex_to_int())
+			parsed.append({
+				"sfx_id": int(b[0]),
+				"arrange": int(b[1]),
+				"pattern_id": int(b[2]),
+				"move_mode": int(b[3]),
+				"size_byte": int(b[4]),
+				"pos_byte": int(b[5]),
+				"rot_shake": int(b[6]),
+			})
+	return parsed
+
+
+func _play_battle_slash_anim(target_pos: Vector2, row: int = 0) -> void:
+	_clear_battle_fx()
+	if DisplayServer.get_name() == "headless" or not is_inside_tree() or _battle_fx_layer == null:
+		return
+	var tex := _load_tex("res://assets/effects/battle_slashes.png")
+	if tex == null:
+		return
+	var frames := clampi(tex.get_width() / 32, 1, 8)
+	var slash_row := clampi(row, 0, maxi(0, tex.get_height() / 32 - 1))
+	for f_i in range(frames):
+		_clear_battle_fx()
+		var rect := TextureRect.new()
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		var at := AtlasTexture.new()
+		at.atlas = tex
+		at.region = Rect2(float(f_i * 32), float(slash_row * 32), 32.0, 32.0)
+		rect.texture = at
+		rect.size = Vector2(32.0, 32.0)
+		rect.position = target_pos - Vector2(16.0, 16.0)
+		_battle_fx_layer.add_child(rect)
+		await get_tree().create_timer(0.03).timeout
+	_clear_battle_fx()
+
+
+func _play_magic_anim(mg: Dictionary, target_positions: Array[Vector2]) -> void:
+	_clear_battle_fx()
+	var stages := _parse_magic_stages(mg)
+	var tex := _load_tex("res://assets/effects/magic_patterns.png")
+	for raw_st in stages:
+		if typeof(raw_st) != TYPE_DICTIONARY:
+			continue
+		var st: Dictionary = raw_st
+		var sfx_id := int(st.get("sfx_id", 0))
+		var pat_id := int(st.get("pattern_id", 0))
+		if sfx_id <= 0 and pat_id <= 0:
+			continue
+		if sfx_id > 0:
+			AudioDirector.play_sfx(sfx_id, 10)
+		if DisplayServer.get_name() == "headless" or not is_inside_tree() or _battle_fx_layer == null or tex == null or pat_id <= 0:
+			continue
+		_clear_battle_fx()
+		var cell := (pat_id - 1) % 30
+		var col := cell % 8
+		var row := int(cell / 8)
+		var arrange := int(st.get("arrange", 0))
+		var move_mode := int(st.get("move_mode", 0))
+		var size_b := int(st.get("size_byte", 0))
+		var pos_b := int(st.get("pos_byte", 0))
+		var rot_sh := int(st.get("rot_shake", 0))
+		var sc := 0.8 + 0.25 * float(size_b & 3)
+		var y_off := float(pos_b & 3) * 6.0 - 8.0
+		var burst_offsets: Array[Vector2] = [Vector2.ZERO]
+		if (arrange & 0x03) >= 2:
+			burst_offsets = [Vector2.ZERO, Vector2(-14.0, -8.0), Vector2(14.0, 8.0)]
+		var tw := create_tween().set_parallel(true)
+		for center_pos in target_positions:
+			for bo in burst_offsets:
+				var rect := TextureRect.new()
+				rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+				var at := AtlasTexture.new()
+				at.atlas = tex
+				at.region = Rect2(float(col * 32), float(row * 32), 32.0, 32.0)
+				rect.texture = at
+				rect.size = Vector2(32.0, 32.0)
+				rect.pivot_offset = Vector2(16.0, 16.0)
+				rect.scale = Vector2(sc, sc)
+				var dst := center_pos + bo + Vector2(-16.0, -16.0 + y_off)
+				rect.position = dst
+				if (move_mode & 3) == 1:
+					rect.position.y -= 24.0
+				elif (move_mode & 3) == 2:
+					rect.position.y += 24.0
+				_battle_fx_layer.add_child(rect)
+				tw.tween_property(rect, "position", dst, 0.16)
+				if (rot_sh & 0x0F) != 0:
+					tw.tween_property(rect, "rotation", PI * 0.5, 0.16)
+				tw.tween_property(rect, "modulate:a", 0.25, 0.16)
+		await tw.finished
+	_clear_battle_fx()
+
+
 func _execute_magic_action(
 	caster_is_hero: bool,
 	caster_idx: int,
@@ -919,6 +1068,10 @@ func _execute_magic_action(
 
 	if eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 22, 23, 24, 26, 27, 28, 29, 36]:
 		var ally_targets: Array[int] = _resolve_ally_targets(caster_is_hero, tgt_idx, rng)
+		var ally_pos: Array[Vector2] = []
+		for ai in ally_targets:
+			ally_pos.append(_get_hero_fx_pos(ai) if caster_is_hero else _get_enemy_fx_pos(ai))
+		await _play_magic_anim(mg, ally_pos)
 		for ai in ally_targets:
 			if caster_is_hero:
 				var th: Dictionary = GameRegistry.party[ai]
@@ -930,6 +1083,10 @@ func _execute_magic_action(
 		return
 
 	var hostiles: Array[int] = _resolve_enemy_targets(tgt_idx, rng) if caster_is_hero else _resolve_ally_targets(true, tgt_idx, rng)
+	var hostile_pos: Array[Vector2] = []
+	for ti in hostiles:
+		hostile_pos.append(_get_enemy_fx_pos(ti) if caster_is_hero else _get_hero_fx_pos(ti))
+	await _play_magic_anim(mg, hostile_pos)
 	for ti in hostiles:
 		if caster_is_hero:
 			var en: Dictionary = enemies[ti]

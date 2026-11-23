@@ -15,8 +15,8 @@ const PS1_DIRS: Array[Vector2i] = [
 
 @export_group("Grid & Movement Timing")
 @export var tile_size: int = 24
-@export var hero_step_duration_sec: float = 0.145
-@export var fast_step_duration_sec: float = 0.095
+@export var hero_step_duration_sec: float = 0.200
+@export var fast_step_duration_sec: float = 0.125
 @export var hero_repeat_interval_ms: int = 125
 
 var leader_tile: Vector2i = Vector2i.ZERO
@@ -189,6 +189,7 @@ func sync_party_sprites() -> void:
 
 	if followers_container == null:
 		return
+	followers_container.z_index = z_val
 	var needed := maxi(0, GameRegistry.party.size() - 1)
 	while follower_nodes.size() < needed:
 		var fspr := Sprite2D.new()
@@ -212,7 +213,7 @@ func sync_party_sprites() -> void:
 		var ftile := get_follower_tile(b_idx)
 		var ffacing := get_follower_facing(b_idx)
 		fspr.visible = hero_visible
-		fspr.z_index = z_val
+		fspr.z_index = 0
 		fspr.modulate = Color(1.0, 1.0, 1.0, alpha)
 		fspr.position = Vector2(ftile * tile_size)
 		apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)

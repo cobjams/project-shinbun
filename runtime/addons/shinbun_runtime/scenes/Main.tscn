@@ -6,11 +6,14 @@
 size = Vector2(24, 24)
 
 [node name="Main" type="Node2D"]
+y_sort_enabled = true
 script = ExtResource("1_main")
 
 [node name="MapContainer" type="Node2D" parent="."]
+y_sort_enabled = true
 
 [node name="ActorContainer" type="Node2D" parent="."]
+y_sort_enabled = true
 
 [node name="PlayerLeader" type="Node2D" parent="."]
 z_index = 2
@@ -29,7 +32,7 @@ shape = SubResource("RectangleShape2D_player")
 
 [node name="GameCamera" type="Camera2D" parent="PlayerLeader"]
 position = Vector2(12, 12)
-zoom = Vector2(2, 2)
+zoom = Vector2(1, 1)
 position_smoothing_enabled = true
 position_smoothing_speed = 8.0
 
@@ -57,15 +60,15 @@ stretch_mode = 5
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -400.0
-offset_top = 260.0
-offset_right = 400.0
-offset_bottom = 320.0
+offset_left = -152.0
+offset_top = 108.0
+offset_right = 152.0
+offset_bottom = 136.0
 grow_horizontal = 2
 theme_override_colors/font_color = Color(0.97, 0.82, 0.28, 1)
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-theme_override_font_sizes/font_size = 42
+theme_override_constants/outline_size = 2
+theme_override_font_sizes/font_size = 18
 horizontal_alignment = 1
 
 [node name="MenuLabel" type="Label" parent="TitleScreen"]
@@ -73,12 +76,12 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -150.0
-offset_bottom = -32.0
+offset_top = -36.0
+offset_bottom = -8.0
 grow_horizontal = 2
 grow_vertical = 0
 theme_override_colors/font_color = Color(0.92, 0.96, 1, 1)
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 4
-theme_override_font_sizes/font_size = 24
+theme_override_constants/outline_size = 2
+theme_override_font_sizes/font_size = 10
 horizontal_alignment = 1

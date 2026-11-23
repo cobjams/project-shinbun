@@ -117,6 +117,4 @@ emitted as `# TODO [UNHANDLED OPCODE: 0xXX]` in generated GDScript.
 
 | Component | Approximated Behavior | Status / Next Step |
 | :--- | :--- | :--- |
-| `exe_tables.py::formulas_and_timings` | hero_step_sec (0.145), npc_step_sec (0.160), default_fade_sec (0.25) | Overworld walk speeds and fade curve; wait, event step velocity, color fade, screen swing, EXP curve, encounter table, and OVL[15] combat formulas are MIPS-verified. |
-| `ScreenFX.gd::play_screen_effect` | Simplified alpha fade overlay for opcode 0x32 (12 screen effects) | Visual particle/sprite positioning pending full OVL[04]/RPG3.EXE 0x8004193C particle layout replication. |
-| `BattleSystem.gd::magic_animations` | 3-stage magic animation parameters (rec[18..39]) stored in system data | Native Godot UI feedback used while 3-stage TIM sprite animation sequencing is being built. |
+| `MenuStack.gd / BattleSystem.gd UI Font` | Native Godot Label & StyleBoxFlat windows at 320x240 instead of COM[802]/COM[803] bitmap glyphs | Walk/fade timings, Title Edit colors/placement/effects, SCREEN_EFFECT 12 TIM effects, and 3-stage COM[853] magic animations are MIPS-verified and implemented. |

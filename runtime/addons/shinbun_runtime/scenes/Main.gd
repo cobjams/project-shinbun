@@ -57,11 +57,8 @@ func get_current_map_node() -> Node2D:
 
 func _setup_title_ui() -> void:
 	var te := GameRegistry.title_edit
-	var tex := GameRegistry.load_texture("res://assets/backgrounds/background_00_custom_title.png")
-	if tex == null:
-		var fallback_path := "res://assets/backgrounds/background_%02d.png" % clampi(int(te.get("bg_id", 1)), 1, 10)
-		tex = GameRegistry.load_texture(fallback_path)
-	if tex != null and _title_bg_tex != null:
+	var tex := ScreenFX.load_psx_title_bg(int(te.get("bg_id", 1)))
+	if _title_bg_tex != null:
 		_title_bg_tex.texture = tex
 
 	var title_text := String(te.get("title_text", GameRegistry.game_title))
@@ -69,22 +66,10 @@ func _setup_title_ui() -> void:
 		if bool(te.get("text_enabled", true)) and not title_text.is_empty():
 			_title_lbl.visible = true
 			_title_lbl.text = title_text
-			var top_y := 260.0
-			match int(te.get("place", 1)):
-				0:
-					top_y = 84.0
-				1:
-					top_y = 260.0
-				2:
-					top_y = 460.0
+			var top_y := ScreenFX.get_psx_title_y(int(te.get("place", 0)), 240.0) - 12.0
 			_title_lbl.offset_top = top_y
-			_title_lbl.offset_bottom = top_y + 64.0
-			var title_col := Color(0.97, 0.82, 0.28, 1.0)
-			match int(te.get("color", 0)):
-				1:
-					title_col = Color(0.86, 0.90, 0.96, 1.0)
-				2:
-					title_col = Color(0.38, 0.68, 1.0, 1.0)
+			_title_lbl.offset_bottom = top_y + 28.0
+			var title_col := ScreenFX.get_psx_title_color(int(te.get("color", 0)))
 			_title_lbl.add_theme_color_override("font_color", title_col)
 		else:
 			_title_lbl.visible = false
@@ -104,17 +89,17 @@ func _setup_field_ui() -> void:
 
 	_field_panel = PanelContainer.new()
 	_field_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_field_panel.offset_left = 48.0
-	_field_panel.offset_top = 36.0
-	_field_panel.offset_right = -48.0
-	_field_panel.offset_bottom = -36.0
+	_field_panel.offset_left = 8.0
+	_field_panel.offset_top = 8.0
+	_field_panel.offset_right = -8.0
+	_field_panel.offset_bottom = -8.0
 	_field_layer.add_child(_field_panel)
 
 	var vbox := VBoxContainer.new()
 	_field_panel.add_child(vbox)
 
 	_field_title_lbl = Label.new()
-	_field_title_lbl.add_theme_font_size_override("font_size", 22)
+	_field_title_lbl.add_theme_font_size_override("font_size", 10)
 	_field_title_lbl.add_theme_color_override("font_color", Color(0.97, 0.82, 0.28, 1.0))
 	vbox.add_child(_field_title_lbl)
 
@@ -124,7 +109,7 @@ func _setup_field_ui() -> void:
 	vbox.add_child(_field_canvas)
 
 	_field_hint_lbl = Label.new()
-	_field_hint_lbl.add_theme_font_size_override("font_size", 18)
+	_field_hint_lbl.add_theme_font_size_override("font_size", 8)
 	vbox.add_child(_field_hint_lbl)
 
 
@@ -153,7 +138,10 @@ func return_to_title() -> void:
 	actor_container.visible = false
 	title_layer.visible = true
 	_title_cursor = 0
+	_setup_title_ui()
 	_refresh_title_menu()
+	if _title_lbl != null and _title_lbl.visible:
+		ScreenFX.animate_psx_title_label(_title_lbl, int(GameRegistry.title_edit.get("effect", 0)), _title_lbl.offset_top, Vector2(320.0, 240.0))
 	AudioDirector.play_bgm(int(GameRegistry.title_edit.get("bgm_id", 0)))
 
 
@@ -280,7 +268,7 @@ func _on_field_canvas_draw() -> void:
 			var pa := Vector2((float(dta.get("x", 0)) + 0.5) * cell_w, (float(dta.get("y", 0)) + 0.5) * cell_h)
 			var pb := Vector2((float(dtb.get("x", 0)) + 0.5) * cell_w, (float(dtb.get("y", 0)) + 0.5) * cell_h)
 			var pcol := Color(0.95, 0.85, 0.45, 0.95) if _is_path_traversable(p) else Color(0.45, 0.45, 0.5, 0.65)
-			_field_canvas.draw_line(pa, pb, pcol, 4.0)
+			_field_canvas.draw_line(pa, pb, pcol, 2.0)
 
 	var vis_towns := _get_visible_field_towns(_active_field_data)
 	for tidx in vis_towns:
@@ -289,7 +277,7 @@ func _on_field_canvas_draw() -> void:
 		var td: Dictionary = towns[tidx]
 		var center := Vector2((float(td.get("x", 0)) + 0.5) * cell_w, (float(td.get("y", 0)) + 0.5) * cell_h)
 		var is_cur := (tidx == _active_town_idx)
-		_field_canvas.draw_circle(center, 11.0 if is_cur else 7.0, Color(1.0, 0.88, 0.25) if is_cur else Color(0.9, 0.92, 0.98))
+		_field_canvas.draw_circle(center, 5.0 if is_cur else 3.5, Color(1.0, 0.88, 0.25) if is_cur else Color(0.9, 0.92, 0.98))
 
 
 func _try_move_field_town(dir_vec: Vector2) -> void:
@@ -352,7 +340,9 @@ func load_map_scene(
 	player_leader.visible = true
 	actor_container.visible = true
 	if had_map and transition >= 0:
-		await ScreenFX.fade_to_black(0.18)
+		if is_inside_tree() and DisplayServer.get_name() != "headless":
+			await get_tree().process_frame
+		await ScreenFX.fade_to_black(ScreenFX.teleport_fade_sec)
 	if old_map != null and is_instance_valid(old_map):
 		if old_map.get_parent() == map_container:
 			map_container.remove_child(old_map)
@@ -382,7 +372,7 @@ func load_map_scene(
 	if map_bgm > 0:
 		AudioDirector.play_bgm(map_bgm)
 	if had_map and transition >= 0:
-		await ScreenFX.restore_screen(0.18)
+		await ScreenFX.restore_screen(ScreenFX.teleport_fade_sec)
 	if run_intro:
 		await EventDirector.run_map_intro(current_map_node)
 	if old_map != null and is_instance_valid(old_map):

@@ -105,19 +105,9 @@ MAGIC_EFFECT_NAMES: Dict[int, str] = {
 
 ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = (
     (
-        "exe_tables.py::formulas_and_timings",
-        "hero_step_sec (0.145), npc_step_sec (0.160), default_fade_sec (0.25)",
-        "Overworld walk speeds and fade curve; wait, event step velocity, color fade, screen swing, EXP curve, encounter table, and OVL[15] combat formulas are MIPS-verified.",
-    ),
-    (
-        "ScreenFX.gd::play_screen_effect",
-        "Simplified alpha fade overlay for opcode 0x32 (12 screen effects)",
-        "Visual particle/sprite positioning pending full OVL[04]/RPG3.EXE 0x8004193C particle layout replication.",
-    ),
-    (
-        "BattleSystem.gd::magic_animations",
-        "3-stage magic animation parameters (rec[18..39]) stored in system data",
-        "Native Godot UI feedback used while 3-stage TIM sprite animation sequencing is being built.",
+        "MenuStack.gd / BattleSystem.gd UI Font",
+        "Native Godot Label & StyleBoxFlat windows at 320x240 instead of COM[802]/COM[803] bitmap glyphs",
+        "Walk/fade timings, Title Edit colors/placement/effects, SCREEN_EFFECT 12 TIM effects, and 3-stage COM[853] magic animations are MIPS-verified and implemented.",
     ),
 )
 
@@ -787,6 +777,7 @@ def export_game_data(
         return out
 
     def compute_overhead(g_l2: List[List[int]], g_l2_meta: List[List[int]], p_meta: List[int]) -> List[List[int]]:
+        """Classify L2 tile layering per RPG3.EXE 0x80029488: 0=ObjectLayer2, 1=OverheadLayer2 (0x20), 2=YSortLayer2 (0x10)."""
         out: List[List[int]] = []
         for yy in range(len(g_l2)):
             orow: List[int] = []
@@ -794,13 +785,18 @@ def export_game_data(
                 v2 = g_l2[yy][xx]
                 if v2 < 0:
                     orow.append(0)
-                elif v2 < 200:
-                    p2 = global_l2_pass[v2] if v2 < len(global_l2_pass) else 0
-                    orow.append(1 if ((p2 & 0x80) == 0 and (p2 & 0x10) != 0) else 0)
                 else:
-                    m2 = g_l2_meta[yy][xx]
-                    p2 = p_meta[m2] if 0 <= m2 < len(p_meta) else 0
-                    orow.append(1 if ((p2 & 0x80) == 0 and (p2 & 0x20) != 0) else 0)
+                    if v2 < 200:
+                        p2 = global_l2_pass[v2] if v2 < len(global_l2_pass) else 0
+                    else:
+                        m2 = g_l2_meta[yy][xx]
+                        p2 = p_meta[m2] if 0 <= m2 < len(p_meta) else 0
+                    if (p2 & 0x20) != 0:
+                        orow.append(1)
+                    elif (p2 & 0x10) != 0:
+                        orow.append(2)
+                    else:
+                        orow.append(0)
             out.append(orow)
         return out
 
@@ -868,6 +864,18 @@ def export_game_data(
         effect_name = MAGIC_EFFECT_NAMES.get(effect_id, f"effect_{effect_id}")
         is_heal = effect_id in heal_effect_ids
         magic_mode = "heal" if is_heal else ("attack" if effect_id in (1, 25) else "status")
+        anim_stages = [
+            {
+                "sfx_id": rec[18 + s_idx * 7],
+                "arrange": rec[18 + s_idx * 7 + 1],
+                "pattern_id": rec[18 + s_idx * 7 + 2],
+                "move_mode": rec[18 + s_idx * 7 + 3],
+                "size_byte": rec[18 + s_idx * 7 + 4],
+                "pos_byte": rec[18 + s_idx * 7 + 5],
+                "rot_shake": rec[18 + s_idx * 7 + 6],
+            }
+            for s_idx in range(3)
+        ]
         m_obj = {
             "id": log_id,
             "physical_index": phys_id,
@@ -886,6 +894,7 @@ def export_game_data(
             "magic_mode": magic_mode,
             "element": magic_class,
             "is_satk": is_special_attack or (log_id in satk_magic_ids),
+            "anim_stages": anim_stages,
             "anim_stages_hex": rec[18:40].hex(),
             "raw_params": list(rec[12:40]),
         }
@@ -1424,11 +1433,16 @@ def export_game_data(
     credit_vals = [clean_ascii(sys_data[0x01A5 + i * 18 : 0x01A5 + (i + 1) * 18]) for i in range(4)]
     credit_entries = [{"role": credit_roles[i], "author": credit_vals[i]} for i in range(4)]
     title_raw = sys_data[0x1514:0x1524]
+    title_color = (title_raw[2] >> 1) & 3
     title_edit = {
-        "bg_id": title_raw[0], "bgm_id": title_raw[1],
-        "text_enabled": bool(title_raw[2] & 1), "font": (title_raw[2] >> 1) & 3,
-        "place": (title_raw[2] >> 3) & 3, "effect": title_raw[3] & 0x0F,
-        "color": (title_raw[3] >> 4) & 0x0F, "title_text": title_text,
+        "bg_id": title_raw[0],
+        "bgm_id": title_raw[1],
+        "text_enabled": bool(title_raw[2] & 1),
+        "font": title_color,
+        "color": title_color,
+        "place": (title_raw[2] >> 3) & 3,
+        "effect": title_raw[3] & 0x0F,
+        "title_text": title_text,
         "combined_title": title_text,
     }
     cfg_raw = sys_data[0x1524:0x152C]

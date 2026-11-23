@@ -63,6 +63,13 @@ class TestTranscodeDeterminism(unittest.TestCase):
             project_godot_text = (out_a / "project.godot").read_text(encoding="utf-8")
             self.assertIn('"GL Compatibility"', project_godot_text)
             self.assertIn('renderer/rendering_method="gl_compatibility"', project_godot_text)
+            self.assertIn("window/size/viewport_width=320", project_godot_text)
+            self.assertIn("window/size/viewport_height=240", project_godot_text)
+
+            map_scenes = sorted((out_a / "scenes" / "maps").glob("Map_*.tscn"))
+            self.assertTrue(map_scenes)
+            self.assertIn("YSortLayer2", map_scenes[0].read_text(encoding="utf-8"))
+            self.assertTrue((out_a / "addons" / "shinbun_runtime" / "editor" / "EventInspectorDock.gd").exists())
 
             tres_text = (out_a / "resources" / "system_database.tres").read_text(encoding="utf-8")
             self.assertIn("audio_config = {", tres_text)

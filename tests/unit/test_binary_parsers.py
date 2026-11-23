@@ -21,6 +21,13 @@ from converter.mcr_transcoder.data_exporter import (
     decode_page_conditions,
     disassemble_bytecode,
 )
+from converter.mcr_transcoder.godot_emitter import (
+    _emit_cmd_range,
+    _emit_map_scene,
+    _emit_map_script,
+    _format_atlas_source,
+    emit_godot_project,
+)
 from converter.rom_extractor.comdata_extractor import get_comdata_entry
 from converter.rom_extractor.exe_tables import extract_exe_tables
 from converter.mcr_transcoder.mcr_reader import (
@@ -642,6 +649,10 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(len(bt), 92)
         self.assertTrue(all(row["mapped"] and not row["stubbed"] for row in bt))
         ft = tbl["formulas_and_timings"]
+        self.assertEqual(ft["screen_width"], 320)
+        self.assertEqual(ft["screen_height"], 240)
+        self.assertEqual(ft["hero_step_sec"], 0.2)
+        self.assertEqual(ft["teleport_fade_frames"], 80)
         self.assertEqual(len(ft["exp_table_0_22"]), 23)
         self.assertEqual(ft["exp_table_0_22"][-1], 94846)
         self.assertEqual(len(ft["encounter_prob_table"]), 9)
@@ -657,6 +668,100 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(layout.num_sys_blocks, 75)
         self.assertEqual(len(ez), 75)
         self.assertEqual(sum(len(b["zones"]) for b in ez), 35)
+
+    def test_l2_layering_and_page_call_event_emission(self) -> None:
+        # Verify 0x20 sets overhead even when 0x80 impassable is set.
+        atlas_lines = _format_atlas_source(
+            "TileSetAtlasSource_0",
+            "1_src0",
+            [
+                (0, 0, 0xA0, False, True),  # blocked + 0x20 overhead -> still overhead!
+                (1, 0, 0x90, False, True),  # blocked + 0x10 ysort -> not overhead
+            ],
+        )
+        atlas_text = "\n".join(atlas_lines)
+        self.assertIn("0:0/0/custom_data_2 = true", atlas_text)
+        self.assertNotIn("1:0/0/custom_data_2 = true", atlas_text)
+
+        # Verify _emit_map_scene emits root y_sort_enabled and splits L2 into Object/YSort/Overhead.
+        map_payload = {
+            "map_id": 1,
+            "name": "TestMap",
+            "width": 3,
+            "height": 1,
+            "bgm_id": 1,
+            "tileset_atlas": "",
+            "layer1": [[0, 0, 0]],
+            "layer2": [[200, 201, 202]],
+            "layer2_above": [[0, 2, 1]],
+            "sub_mode": 0,
+            "intro_event": [
+                {"page_index": 0, "conditions": [], "commands": [{"op": "WAIT", "opcode": 0x00, "frames": 1}]},
+                {
+                    "page_index": 1,
+                    "conditions": [{"type": "switch_on", "switch_id": 5}],
+                    "commands": [{"op": "CALL_EVENT", "opcode": 0x0F, "event_id": 2, "page_num": 1}, {"op": "WAIT", "opcode": 0x00, "frames": 9}],
+                },
+                {"page_index": 2, "conditions": [], "commands": [{"op": "END", "opcode": 0x06}]},
+            ],
+            "events": [],
+        }
+        scene_text = _emit_map_scene(map_payload, "res://m1.gd", None)
+        self.assertIn("y_sort_enabled = true", scene_text)
+        self.assertIn('[node name="ObjectLayer2" type="TileMapLayer" parent="."]', scene_text)
+        self.assertIn('[node name="YSortLayer2" type="TileMapLayer" parent="."]\nz_index = 2\ny_sort_enabled = true\ny_sort_origin = -20', scene_text)
+        self.assertIn('[node name="OverheadLayer2" type="TileMapLayer" parent="."]\nz_index = 10', scene_text)
+
+        script_text = _emit_map_script(map_payload)
+        self.assertIn("if i < INTRO_DEFS.size() - 1 and (typeof(conds) != TYPE_ARRAY or (conds as Array).is_empty()):", script_text)
+
+        # Verify CALL_EVENT stops emitting subsequent commands on the same execution path.
+        cmd_lines = _emit_cmd_range(
+            [
+                {"op": "CALL_EVENT", "opcode": 0x0F, "event_id": 2, "page_num": 1},
+                {"op": "WAIT", "opcode": 0x00, "frames": 9},
+            ],
+            0,
+            2,
+            "\t",
+            [0],
+        )
+        cmd_text = "\n".join(cmd_lines)
+        self.assertIn("call_map_event(2, 1)", cmd_text)
+        self.assertNotIn("wait_psx_frames(9)", cmd_text)
+
+    def test_emit_project_320x240_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "proj"
+            runtime_dir = Path("runtime")
+            sys_json = {
+                "game_title": "Synthetic",
+                "title_edit": {"bg_id": 1, "bgm_id": 0, "text_enabled": True, "color": 1, "place": 0, "effect": 2},
+                "config": {},
+                "gameplay_edit": {},
+                "credits": {},
+                "startup": {},
+                "terminology": {},
+                "heroes": [],
+                "classes": [],
+                "items": [],
+                "magics": [],
+                "monsters": [],
+                "field_maps": [],
+                "encounter_zones": [],
+                "global_l2_atlas": "",
+                "global_l2_pass_meta": [],
+                "global_l2_coords": [],
+                "map_objects": {},
+                "map_directory": [],
+            }
+            emit_godot_project(out_dir, runtime_dir, sys_json, {}, {"formulas_and_timings": {"screen_width": 320, "screen_height": 240}})
+            pg_text = (out_dir / "project.godot").read_text(encoding="utf-8")
+            self.assertIn("window/size/viewport_width=320", pg_text)
+            self.assertIn("window/size/viewport_height=240", pg_text)
+            self.assertIn("window/size/window_width_override=960", pg_text)
+            self.assertIn("window/size/window_height_override=720", pg_text)
+            self.assertIn('window/stretch/aspect="keep"', pg_text)
 
 
 if __name__ == "__main__":

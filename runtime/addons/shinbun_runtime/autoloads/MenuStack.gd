@@ -16,7 +16,7 @@ signal load_save_requested(slot: int)
 @export var window_border_color: Color = Color(0.88, 0.90, 0.96, 1.0)
 @export var highlight_color: Color = Color(0.97, 0.82, 0.28, 1.0)
 @export var typewriter_cps: float = 55.0
-@export var message1_scroll_px_per_sec: float = 52.0
+@export var message1_scroll_px_per_sec: float = 22.0
 @export var choice_confirm_sfx: int = 1
 @export var cursor_move_sfx: int = 2
 
@@ -77,7 +77,7 @@ func _make_window_style(gold_border: bool = false) -> StyleBoxFlat:
 	style.bg_color = window_bg_color
 	style.border_color = highlight_color if gold_border else window_border_color
 	style.set_border_width_all(2)
-	style.set_content_margin_all(12)
+	style.set_content_margin_all(5)
 	return style
 
 
@@ -95,12 +95,13 @@ func _build_dialogue_and_choice_ui() -> void:
 	_dialogue_label.name = "DialogueText"
 	_dialogue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_dialogue_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_dialogue_label.add_theme_font_size_override("font_size", 20)
+	_dialogue_label.add_theme_font_size_override("font_size", 9)
 	dvbox.add_child(_dialogue_label)
 
 	_dialogue_hint = Label.new()
 	_dialogue_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_dialogue_hint.text = "▼"
+	_dialogue_hint.add_theme_font_size_override("font_size", 8)
 	_dialogue_hint.add_theme_color_override("font_color", highlight_color)
 	dvbox.add_child(_dialogue_hint)
 
@@ -112,12 +113,12 @@ func _build_dialogue_and_choice_ui() -> void:
 
 	_choice_label = Label.new()
 	_choice_label.name = "ChoiceText"
-	_choice_label.add_theme_font_size_override("font_size", 20)
+	_choice_label.add_theme_font_size_override("font_size", 9)
 	_choice_box.add_child(_choice_label)
 
 	var balloon_style := _make_window_style(false)
-	balloon_style.set_corner_radius_all(6)
-	balloon_style.set_content_margin_all(8)
+	balloon_style.set_corner_radius_all(3)
+	balloon_style.set_content_margin_all(4)
 	_balloon_box = PanelContainer.new()
 	_balloon_box.name = "PSXSpeechBalloon"
 	_balloon_box.visible = false
@@ -128,7 +129,7 @@ func _build_dialogue_and_choice_ui() -> void:
 	_balloon_label.name = "BalloonText"
 	_balloon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_balloon_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_balloon_label.add_theme_font_size_override("font_size", 18)
+	_balloon_label.add_theme_font_size_override("font_size", 8)
 	_balloon_box.add_child(_balloon_label)
 
 	_scroll_clip = Control.new()
@@ -143,10 +144,10 @@ func _build_dialogue_and_choice_ui() -> void:
 	_scroll_label.name = "Message1ScrollText"
 	_scroll_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_scroll_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_scroll_label.add_theme_font_size_override("font_size", 24)
+	_scroll_label.add_theme_font_size_override("font_size", 10)
 	_scroll_label.add_theme_color_override("font_color", Color(0.96, 0.97, 1.0, 1.0))
 	_scroll_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
-	_scroll_label.add_theme_constant_override("outline_size", 4)
+	_scroll_label.add_theme_constant_override("outline_size", 2)
 	_scroll_clip.add_child(_scroll_label)
 
 
@@ -178,7 +179,7 @@ func _build_overlay_panels() -> void:
 	_modal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_modal_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_modal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_modal_label.add_theme_font_size_override("font_size", 24)
+	_modal_label.add_theme_font_size_override("font_size", 10)
 	_modal_rect.add_child(_modal_label)
 
 
@@ -217,20 +218,20 @@ func show_message(text: String, style: int = 0) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	if style == 3:
 		_scroll_label.text = text
-		_scroll_label.size = Vector2(maxf(200.0, vp.x - 192.0), 0.0)
+		_scroll_label.size = Vector2(maxf(120.0, vp.x - 32.0), 0.0)
 		var est_lines := maxi(1, text.split("\n").size())
-		var label_h := maxf(float(est_lines) * 32.0 + 16.0, _scroll_label.get_combined_minimum_size().y)
-		_scroll_label.size = Vector2(maxf(200.0, vp.x - 192.0), label_h)
-		_scroll_label.position = Vector2(96.0, vp.y + 16.0)
+		var label_h := maxf(float(est_lines) * 14.0 + 8.0, _scroll_label.get_combined_minimum_size().y)
+		_scroll_label.size = Vector2(maxf(120.0, vp.x - 32.0), label_h)
+		_scroll_label.position = Vector2(16.0, vp.y + 8.0)
 		_scroll_clip.visible = true
 		_dialogue_open = true
 		_mode = "message1"
 		if _scroll_tween != null and _scroll_tween.is_valid():
 			_scroll_tween.kill()
 		if DisplayServer.get_name() != "headless" and is_inside_tree():
-			var target_y := -label_h - 24.0
-			var travel := (vp.y + 16.0) - target_y
-			var dur := maxf(2.0, travel / maxf(12.0, message1_scroll_px_per_sec))
+			var target_y := -label_h - 10.0
+			var travel := (vp.y + 8.0) - target_y
+			var dur := maxf(2.0, travel / maxf(10.0, message1_scroll_px_per_sec))
 			_scroll_tween = create_tween()
 			_scroll_tween.tween_property(_scroll_label, "position:y", target_y, dur)
 			_scroll_tween.finished.connect(_on_scroll_finished, CONNECT_ONE_SHOT)
@@ -251,19 +252,19 @@ func show_message(text: String, style: int = 0) -> void:
 	var use_balloon := (style == 1 or style == 2) and anchor.x >= 0.0 and anchor.y >= 0.0
 	var lines := text.split("\n")
 	if use_balloon:
-		var max_chars := 12
+		var max_chars := 10
 		for ln in lines:
 			max_chars = maxi(max_chars, ln.length())
-		var bw := clampf(float(max_chars) * 12.0 + 36.0, 140.0, 440.0)
-		var bh := clampf(float(mini(3, maxi(1, lines.size()))) * 26.0 + 24.0, 56.0, 140.0)
-		var bx := clampf(anchor.x - bw * 0.5, 16.0, maxf(16.0, vp.x - bw - 16.0))
-		var by := clampf(anchor.y - bh - 20.0, 16.0, maxf(16.0, vp.y - bh - 16.0))
+		var bw := clampf(float(max_chars) * 6.0 + 18.0, 72.0, maxf(72.0, vp.x - 20.0))
+		var bh := clampf(float(mini(3, maxi(1, lines.size()))) * 12.0 + 12.0, 28.0, 56.0)
+		var bx := clampf(anchor.x - bw * 0.5, 6.0, maxf(6.0, vp.x - bw - 6.0))
+		var by := clampf(anchor.y - bh - 10.0, 6.0, maxf(6.0, vp.y - bh - 6.0))
 		_balloon_box.position = Vector2(bx, by)
 		_balloon_box.size = Vector2(bw, bh)
 		_balloon_box.visible = true
 	else:
-		_dialogue_box.position = Vector2(64.0, vp.y - 210.0)
-		_dialogue_box.size = Vector2(vp.x - 128.0, 176.0)
+		_dialogue_box.position = Vector2(8.0, vp.y - 74.0)
+		_dialogue_box.size = Vector2(vp.x - 16.0, 66.0)
 		_dialogue_box.visible = true
 
 	var target_lbl := _balloon_label if use_balloon else _dialogue_label
@@ -310,8 +311,8 @@ func show_choices(options: Array) -> int:
 	_mode = "choice"
 	_refresh_choice_label()
 	var vp := get_viewport().get_visible_rect().size
-	_choice_box.position = Vector2(64.0, vp.y - 240.0)
-	_choice_box.size = Vector2(vp.x - 128.0, 200.0)
+	_choice_box.position = Vector2(8.0, vp.y - 84.0)
+	_choice_box.size = Vector2(vp.x - 16.0, 76.0)
 	_choice_box.visible = true
 	var selected: int = await choice_selected
 	_choice_box.visible = false
@@ -357,18 +358,26 @@ func open_pause_menu() -> void:
 	_mode = ""
 
 
+func _windowed_slice_bounds(total: int, cursor: int, max_rows: int) -> Vector2i:
+	if total <= max_rows:
+		return Vector2i(0, total)
+	var start := clampi(cursor - (max_rows / 2), 0, total - max_rows)
+	return Vector2i(start, start + max_rows)
+
+
 func _render_pause_menu() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(88.0, 64.0)
-	_panel_box.size = Vector2(vp.x - 176.0, vp.y - 128.0)
+	_panel_box.position = Vector2(8.0, 8.0)
+	_panel_box.size = Vector2(vp.x - 16.0, vp.y - 16.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
 
 	var hdr := Label.new()
-	var gold_part := "%s: %d   |   " % [GameRegistry.get_term("currency", "Gold"), GameRegistry.currency] if GameRegistry.is_game_system_enabled(9) else ""
-	hdr.text = "MENU   |   %sMap #%02d   (Esc / M = Close)" % [gold_part, GameRegistry.current_map_id]
-	hdr.add_theme_font_size_override("font_size", 20)
+	var gold_part := "%s: %d | " % [GameRegistry.get_term("currency", "Gold"), GameRegistry.currency] if GameRegistry.is_game_system_enabled(9) else ""
+	hdr.text = "MENU | %sMap #%02d (Esc/M)" % [gold_part, GameRegistry.current_map_id]
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr.add_theme_font_size_override("font_size", 9)
 	hdr.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(hdr)
 
@@ -378,21 +387,22 @@ func _render_pause_menu() -> void:
 		var active: bool = (_pause_tab == String(tabs[i][0])) or (_pause_tab == "main" and _pause_main_cur == i)
 		tab_line.append(("[%s]" if active else " %s ") % String(tabs[i][1]))
 	var t_lbl := Label.new()
-	t_lbl.text = "   ".join(tab_line)
-	t_lbl.add_theme_font_size_override("font_size", 18)
+	t_lbl.text = " ".join(tab_line)
+	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t_lbl.add_theme_font_size_override("font_size", 8)
 	t_lbl.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
 	_panel_vbox.add_child(t_lbl)
 
 	var body := Label.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 18)
+	body.add_theme_font_size_override("font_size", 8)
 	body.text = _build_pause_body_text()
 	_panel_vbox.add_child(body)
 
 	var msg_lbl := Label.new()
 	msg_lbl.text = _pause_msg
-	msg_lbl.add_theme_font_size_override("font_size", 18)
+	msg_lbl.add_theme_font_size_override("font_size", 8)
 	msg_lbl.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(msg_lbl)
 
@@ -423,17 +433,18 @@ func _build_pause_body_text() -> String:
 				badge,
 			])
 	elif _pause_tab == "item":
-		lines.append("[Enter = Use, X/Del = Drop, S/Tab = Sort]")
+		lines.append("[Enter=Use, X=Drop, S=Sort]")
 		var ids := GameRegistry.get_positive_inventory_ids()
 		if ids.is_empty():
 			lines.append("(Inventory is empty)")
 		else:
-			for i in range(ids.size()):
+			var win := _windowed_slice_bounds(ids.size(), _pause_sub_cur, 8)
+			for i in range(win.x, win.y):
 				var iid := ids[i]
 				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-				var pre := "▶ " if i == _pause_sub_cur else "   "
+				var pre := "▶ " if i == _pause_sub_cur else "  "
 				var flag_note := "" if bool(it.get("can_drop", true)) else " [Key]"
-				lines.append("%s%s  x%d%s" % [pre, String(it.get("name", "Item#%d" % iid)), GameRegistry.get_item_count(iid), flag_note])
+				lines.append("%s%s x%d%s" % [pre, String(it.get("name", "Item#%d" % iid)), GameRegistry.get_item_count(iid), flag_note])
 	elif _pause_tab in ["magic", "satk"]:
 		var hero: Dictionary = _selected_pause_hero()
 		var satk_only := (_pause_tab == "satk")
@@ -442,33 +453,40 @@ func _build_pause_body_text() -> String:
 		if mgs.is_empty():
 			lines.append("(None learned)")
 		else:
-			for i in range(mgs.size()):
+			var win := _windowed_slice_bounds(mgs.size(), _pause_sub_cur, 8)
+			for i in range(win.x, win.y):
 				var mid := mgs[i]
 				var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
-				var pre := "▶ " if i == _pause_sub_cur else "   "
+				var pre := "▶ " if i == _pause_sub_cur else "  "
 				var cost_lbl := hp_term if bool(mg.get("is_special_attack", false)) else mp_term
-				lines.append("%s%s  (%s %d)" % [pre, String(mg.get("name", "Magic#%d" % mid)), cost_lbl, int(mg.get("mp_cost", 0))])
+				lines.append("%s%s (%s %d)" % [pre, String(mg.get("name", "Magic#%d" % mid)), cost_lbl, int(mg.get("mp_cost", 0))])
 	elif _pause_tab == "equip":
 		var hero: Dictionary = _selected_pause_hero()
 		lines.append("< %s >" % String(hero.get("name", "Hero")))
 		var eq: Dictionary = hero.get("equip", {})
 		var slot_flags := [["head", 2], ["body", 3], ["rhand", 4], ["lhand", 5], ["acc1", 6], ["acc2", 7]]
+		var slot_parts := PackedStringArray()
 		for sp in slot_flags:
 			var sk := String(sp[0])
 			var enabled := GameRegistry.is_game_system_enabled(int(sp[1]))
 			var eiid := int(eq.get(sk, 0))
-			var ename := "(Disabled)" if not enabled else (String(GameRegistry.items_by_id.get(eiid, {}).get("name", "-")) if eiid > 0 else "-")
-			lines.append("  %s: %s" % [sk.to_upper(), ename])
-		lines.append("")
-		lines.append("Equippable Gear (Enter to equip):")
+			var ename := "Off" if not enabled else (String(GameRegistry.items_by_id.get(eiid, {}).get("name", "-")) if eiid > 0 else "-")
+			slot_parts.append("%s:%s" % [sk.to_upper(), ename])
+		for pair_i in range(0, slot_parts.size(), 2):
+			if pair_i + 1 < slot_parts.size():
+				lines.append(" %s | %s" % [slot_parts[pair_i], slot_parts[pair_i + 1]])
+			else:
+				lines.append(" %s" % slot_parts[pair_i])
+		lines.append("Gear (Enter=Equip):")
 		var gears := _get_equippable_inventory_ids()
 		if gears.is_empty():
-			lines.append("  (None)")
+			lines.append(" (None)")
 		else:
-			for i in range(gears.size()):
+			var win := _windowed_slice_bounds(gears.size(), _pause_sub_cur, 5)
+			for i in range(win.x, win.y):
 				var giid := gears[i]
 				var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
-				var pre := "▶ " if i == _pause_sub_cur else "   "
+				var pre := "▶ " if i == _pause_sub_cur else "  "
 				lines.append("%s%s (Pwr %d)" % [pre, String(git.get("name", "Gear#%d" % giid)), int(git.get("power", 0))])
 	elif _pause_tab == "status":
 		var hero: Dictionary = _selected_pause_hero()
@@ -546,8 +564,8 @@ func open_inn(cost: int) -> void:
 
 func _render_inn() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(240.0, 210.0)
-	_panel_box.size = Vector2(maxf(300.0, vp.x - 480.0), 220.0)
+	_panel_box.position = Vector2(24.0, 56.0)
+	_panel_box.size = Vector2(vp.x - 48.0, 124.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
@@ -556,11 +574,12 @@ func _render_inn() -> void:
 	lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 22)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", 9)
 	var cost_txt := "Free Rest" if _inn_cost <= 0 else ("%d %s" % [_inn_cost, GameRegistry.get_term("currency", "Gold")])
 	var y_pre := "▶ Yes" if _inn_cursor == 0 else "  Yes"
 	var n_pre := "▶ No" if _inn_cursor == 1 else "  No"
-	lbl.text = "Welcome to the Inn!\nStay for %s?\n\n%s     |     %s" % [cost_txt, y_pre, n_pre]
+	lbl.text = "Welcome to the Inn!\nStay for %s?\n\n%s   |   %s" % [cost_txt, y_pre, n_pre]
 	_panel_vbox.add_child(lbl)
 
 
@@ -596,70 +615,75 @@ func _get_sellable_inventory_ids() -> Array[int]:
 
 func _render_shop() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(120.0, 84.0)
-	_panel_box.size = Vector2(vp.x - 240.0, vp.y - 168.0)
+	_panel_box.position = Vector2(8.0, 8.0)
+	_panel_box.size = Vector2(vp.x - 16.0, vp.y - 16.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
 
 	var hdr := Label.new()
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var gname := GameRegistry.get_term("currency", "Gold")
 	if _shop_mode == "skill":
 		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
-		hdr.text = "SKILL GUILD  |  Hero: < %s >  (L/R Hero, Enter Learn, Esc Exit)" % String(hero.get("name", ""))
+		hdr.text = "GUILD | <%s> (L/R Hero, Enter, Esc)" % String(hero.get("name", ""))
 	elif _shop_mode == "trade":
-		hdr.text = "TRADE SHOP  |  %s: %d  (L/R Offer Item, Enter Barter, Esc Exit)" % [gname, GameRegistry.currency]
+		hdr.text = "TRADE | %s: %d (L/R Offer, Enter, Esc)" % [gname, GameRegistry.currency]
 	else:
-		var mode_lbl := "[BUY]  Sell " if not _shop_sell_tab else " Buy  [SELL]"
-		hdr.text = "ITEM SHOP  |  %s  |  %s: %d  (L/R Mode, Enter Confirm, Esc Exit)" % [mode_lbl, gname, GameRegistry.currency]
-	hdr.add_theme_font_size_override("font_size", 19)
+		var mode_lbl := "[BUY] Sell" if not _shop_sell_tab else "Buy [SELL]"
+		hdr.text = "SHOP | %s | %s: %d" % [mode_lbl, gname, GameRegistry.currency]
+	hdr.add_theme_font_size_override("font_size", 9)
 	hdr.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(hdr)
 
 	var body := Label.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_font_size_override("font_size", 18)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_font_size_override("font_size", 8)
 	var lines := PackedStringArray()
 
 	if _shop_mode == "skill":
 		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
-		for i in range(_shop_items.size()):
+		var win := _windowed_slice_bounds(_shop_items.size(), _shop_cursor, 8)
+		for i in range(win.x, win.y):
 			var sid := _shop_items[i]
 			var sk: Dictionary = GameRegistry.classes_by_id.get(sid, {})
 			var ok := GameRegistry.can_hero_change_skill(hero, sid)
-			var pre := "▶ " if i == _shop_cursor else "   "
-			lines.append("%s%s   [%s]" % [pre, String(sk.get("name", "Skill#%d" % sid)), "Available" if ok else "Req Unmet"])
+			var pre := "▶ " if i == _shop_cursor else "  "
+			lines.append("%s%s [%s]" % [pre, String(sk.get("name", "Skill#%d" % sid)), "OK" if ok else "Req"])
 	elif _shop_mode == "item" and _shop_sell_tab:
 		var sids := _get_sellable_inventory_ids()
 		if sids.is_empty():
 			lines.append("(No sellable items)")
 		else:
-			for i in range(sids.size()):
+			var win := _windowed_slice_bounds(sids.size(), _shop_cursor, 8)
+			for i in range(win.x, win.y):
 				var iid := sids[i]
 				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-				var pre := "▶ " if i == _shop_cursor else "   "
-				lines.append("%s%s (x%d)  —  +%d" % [pre, String(it.get("name", "")), GameRegistry.get_item_count(iid), int(it.get("price", 0)) / 2])
+				var pre := "▶ " if i == _shop_cursor else "  "
+				lines.append("%s%s (x%d) +%d" % [pre, String(it.get("name", "")), GameRegistry.get_item_count(iid), int(it.get("price", 0)) / 2])
 	else:
 		if _shop_mode == "trade":
 			var offers := _get_sellable_inventory_ids()
 			if offers.is_empty():
-				lines.append("Trade-In Offer: < None >")
+				lines.append("Offer: <None>")
 			else:
 				var oid := offers[clampi(_shop_trade_offer_idx, 0, offers.size() - 1)]
 				var oit: Dictionary = GameRegistry.items_by_id.get(oid, {})
-				lines.append("Trade-In Offer: < %s (+%d value) >" % [String(oit.get("name", "")), int(oit.get("price", 0)) / 2])
-			lines.append("")
-		for i in range(_shop_items.size()):
+				lines.append("Offer: <%s (+%d)>" % [String(oit.get("name", "")), int(oit.get("price", 0)) / 2])
+		var win := _windowed_slice_bounds(_shop_items.size(), _shop_cursor, 7)
+		for i in range(win.x, win.y):
 			var iid := _shop_items[i]
 			var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-			var pre := "▶ " if i == _shop_cursor else "   "
-			lines.append("%s%s  —  %d" % [pre, String(it.get("name", "Item#%d" % iid)), int(it.get("price", 0))])
+			var pre := "▶ " if i == _shop_cursor else "  "
+			lines.append("%s%s - %d" % [pre, String(it.get("name", "Item#%d" % iid)), int(it.get("price", 0))])
 
 	body.text = "\n".join(lines)
 	_panel_vbox.add_child(body)
 
 	var m := Label.new()
 	m.text = _shop_msg
+	m.add_theme_font_size_override("font_size", 8)
 	m.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(m)
 
@@ -669,8 +693,8 @@ func open_save_menu() -> void:
 	_mode = "save"
 	AudioDirector.save_bgm()
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(260.0, 220.0)
-	_panel_box.size = Vector2(vp.x - 520.0, 220.0)
+	_panel_box.position = Vector2(24.0, 56.0)
+	_panel_box.size = Vector2(vp.x - 48.0, 124.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
@@ -679,8 +703,9 @@ func open_save_menu() -> void:
 	lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 22)
-	lbl.text = "SAVE PROGRESS?\n\nMap #%02d (%d, %d)   |   %s: %d\n\n[Enter = Save, Esc = Cancel]" % [
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", 9)
+	lbl.text = "SAVE PROGRESS?\n\nMap #%02d (%d, %d) | %s: %d\n\n[Enter = Save, Esc = Cancel]" % [
 		GameRegistry.current_map_id, PartyCaterpillar.leader_tile.x, PartyCaterpillar.leader_tile.y,
 		GameRegistry.get_term("currency", "Gold"), GameRegistry.currency
 	]

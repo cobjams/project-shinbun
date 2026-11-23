@@ -18,14 +18,15 @@ const PS1_DIRS: Array[Vector2i] = [
 @export_group("Event Runtime Rules")
 @export var allow_npc_turn_to_face: bool = true
 @export var wide_object_sprite_threshold: int = 0x72
-@export var npc_step_duration_sec: float = 0.160
-@export var npc_fast_step_duration_sec: float = 0.095
+@export var npc_step_duration_sec: float = 0.200
+@export var npc_fast_step_duration_sec: float = 0.125
 @export var max_page_loops: int = 64
 
 var _active_map: Node2D = null
 var _map_size: Vector2i = Vector2i(24, 20)
 var _ground_layer: TileMapLayer = null
 var _object_layer: TileMapLayer = null
+var _ysort_layer: TileMapLayer = null
 var _overhead_layer: TileMapLayer = null
 
 var _event_defs: Array = []
@@ -93,6 +94,7 @@ func bind_map(map_node: Node2D) -> void:
 		_event_defs = []
 		_ground_layer = null
 		_object_layer = null
+		_ysort_layer = null
 		_overhead_layer = null
 		return
 
@@ -102,6 +104,7 @@ func bind_map(map_node: Node2D) -> void:
 	)
 	_ground_layer = map_node.get_node_or_null("GroundLayer1") as TileMapLayer
 	_object_layer = map_node.get_node_or_null("ObjectLayer2") as TileMapLayer
+	_ysort_layer = map_node.get_node_or_null("YSortLayer2") as TileMapLayer
 	_overhead_layer = map_node.get_node_or_null("OverheadLayer2") as TileMapLayer
 
 	if map_node.has_method("get_event_defs"):
@@ -191,10 +194,10 @@ func eval_page_conditions(page: Dictionary) -> bool:
 				if GameRegistry.get_switch(int(cond.get("switch_id", 0))):
 					return false
 			"has_item":
-				if GameRegistry.get_item_count(int(cond.get("item_id", 0))) <= 0:
+				if not GameRegistry.has_item_including_equipped(int(cond.get("item_id", 0))):
 					return false
 			"not_has_item":
-				if GameRegistry.get_item_count(int(cond.get("item_id", 0))) > 0:
+				if GameRegistry.has_item_including_equipped(int(cond.get("item_id", 0))):
 					return false
 			"hero_in_party":
 				if not GameRegistry.has_hero_in_party(int(cond.get("hero_id", 0))):
@@ -224,9 +227,18 @@ func eval_page_conditions(page: Dictionary) -> bool:
 
 
 func get_active_page(event_data: Dictionary) -> Dictionary:
-	for page in event_data.get("pages", []):
-		if typeof(page) == TYPE_DICTIONARY and eval_page_conditions(page):
-			return page
+	var pages: Array = event_data.get("pages", [])
+	for i in range(pages.size()):
+		var page: Variant = pages[i]
+		if typeof(page) != TYPE_DICTIONARY:
+			continue
+		var pg: Dictionary = page
+		# RPG3.EXE 0x8001B56C: higher pages (i < N - 1) with 0 conditions are CALL_EVENT subroutines only.
+		var conds: Variant = pg.get("conditions", [])
+		if i < pages.size() - 1 and (typeof(conds) != TYPE_ARRAY or (conds as Array).is_empty()):
+			continue
+		if eval_page_conditions(pg):
+			return pg
 	return {}
 
 
@@ -237,12 +249,13 @@ func _sync_event_state_page(ev_idx: int) -> Dictionary:
 	var ev_def: Dictionary = st["def"]
 	var pg := get_active_page(ev_def)
 	var pidx := int(pg.get("page_index", -1)) if not pg.is_empty() else -1
-	if int(st.get("last_page_idx", -1)) != pidx:
+	if int(st.get("last_page_idx", -1)) != pidx and not _active_event_stack.has(ev_idx):
 		st["last_page_idx"] = pidx
 		st["sprite_type"] = ""
 		st["sprite_id"] = -1
 		st["sprite_file"] = ""
 		st["hidden"] = false
+		st["ghost_override"] = false
 		var eid := int(ev_def.get("event_id", -1))
 		if _speaking_event_id != eid and not pg.is_empty() and pg.has("initial_facing"):
 			st["facing"] = int(pg["initial_facing"]) & 3
@@ -252,33 +265,32 @@ func _sync_event_state_page(ev_idx: int) -> Dictionary:
 func refresh_all_event_sprites() -> void:
 	if _active_map == null:
 		return
-	var player_y := PartyCaterpillar.leader_tile.y
 	for ev_idx in _event_states.keys():
 		var st: Dictionary = _event_states[ev_idx]
-		var ev_def: Dictionary = st["def"]
 		var pg := _sync_event_state_page(ev_idx)
 		var ev_area := st["node"] as Area2D
 		var ev_spr := st["sprite"] as Sprite2D
 		var gpos: Vector2i = st["grid_pos"]
+		var ov_type := String(st.get("sprite_type", ""))
+		var is_ghost := bool(st.get("ghost_override", false)) or ((not pg.is_empty()) and bool(pg.get("is_ghost", false)))
+		var stype := ov_type if ov_type != "" else (String(pg.get("sprite_type", "none")) if not pg.is_empty() else "none")
 		if ev_area != null and not bool(st.get("is_moving", false)):
 			ev_area.position = Vector2(gpos * PartyCaterpillar.tile_size)
 			ev_area.set_meta("grid_pos", gpos)
-			var is_ghost := (not pg.is_empty()) and bool(pg.get("is_ghost", false))
+			var solid := _is_event_blocking(ev_idx)
 			if is_ghost:
 				ev_area.z_index = 9
-			elif gpos.y > player_y:
-				ev_area.z_index = 1
-			else:
+			elif stype == "map_object" and not solid:
 				ev_area.z_index = -1
+			else:
+				ev_area.z_index = 0
 
 		if ev_spr == null:
 			continue
-		if bool(st.get("hidden", false)) or pg.is_empty():
+		if bool(st.get("hidden", false)) or (pg.is_empty() and ov_type == ""):
 			ev_spr.visible = false
 			continue
 
-		var ov_type := String(st.get("sprite_type", ""))
-		var stype := ov_type if ov_type != "" else String(pg.get("sprite_type", "none"))
 		var sfile := String(st.get("sprite_file", "")) if ov_type != "" else String(pg.get("sprite_file", ""))
 		if stype == "none" or sfile == "":
 			ev_spr.visible = false
@@ -290,7 +302,7 @@ func refresh_all_event_sprites() -> void:
 			continue
 
 		ev_spr.visible = true
-		ev_spr.modulate = Color(1.0, 1.0, 1.0, 0.55 if bool(pg.get("is_ghost", false)) else 1.0)
+		ev_spr.modulate = Color(1.0, 1.0, 1.0, 0.55 if is_ghost else 1.0)
 		if stype == "builtin_char" or stype == "custom_char":
 			PartyCaterpillar.apply_char_sprite_frame(
 				ev_spr, tex, int(st.get("walk_frame", 1)), int(st.get("facing", 2))
@@ -321,13 +333,15 @@ func _get_map_object_meta(sprite_id: int) -> Dictionary:
 
 func _is_event_blocking(ev_idx: int, check_x: int = -999) -> bool:
 	var st: Dictionary = _event_states.get(ev_idx, {})
-	if st.is_empty() or bool(st.get("hidden", false)):
+	if st.is_empty() or bool(st.get("hidden", false)) or bool(st.get("ghost_override", false)):
 		return false
 	var ev_def: Dictionary = st["def"]
 	var pg := get_active_page(ev_def)
-	if pg.is_empty() or bool(pg.get("is_ghost", false)):
-		return false
 	var ov_type := String(st.get("sprite_type", ""))
+	if pg.is_empty() and ov_type == "":
+		return false
+	if not pg.is_empty() and bool(pg.get("is_ghost", false)):
+		return false
 	var stype := ov_type if ov_type != "" else String(pg.get("sprite_type", "none"))
 	if stype == "" or stype == "none":
 		return false
@@ -373,7 +387,7 @@ func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1) -> bool:
 		var p1_ok := bool(td1.get_custom_data("passable"))
 		var layer2_ok := true
 		var has_bridge := false
-		var layers_l2: Array[TileMapLayer] = [_object_layer, _overhead_layer]
+		var layers_l2: Array[TileMapLayer] = [_object_layer, _ysort_layer, _overhead_layer]
 		for layer2 in layers_l2:
 			if layer2 == null:
 				continue
@@ -561,10 +575,22 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 			var tpg: Dictionary = tpages[clampi(p_idx, 0, tpages.size() - 1)]
 			var fname := String(tpg.get("func_name", ""))
 			if fname != "" and _active_map.has_method(fname):
+				if _event_states.has(idx):
+					var st: Dictionary = _event_states[idx]
+					st["last_page_idx"] = int(tpg.get("page_index", p_idx))
+					st["sprite_type"] = String(tpg.get("sprite_type", "none"))
+					st["sprite_id"] = int(tpg.get("sprite_id", 0))
+					st["sprite_file"] = String(tpg.get("sprite_file", ""))
+					st["hidden"] = false
+					st["ghost_override"] = bool(tpg.get("is_ghost", false))
+					if tpg.has("initial_facing"):
+						st["facing"] = int(tpg["initial_facing"]) & 3
 				_active_event_stack.append(idx)
+				refresh_all_event_sprites()
 				await _active_map.call(fname)
 				if not _active_event_stack.is_empty():
 					_active_event_stack.pop_back()
+				refresh_all_event_sprites()
 				return
 
 
@@ -668,7 +694,7 @@ func set_active_event_visible(visible_flag: bool) -> void:
 		refresh_all_event_sprites()
 
 
-func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: String, facing: int = 255) -> void:
+func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: String, facing: int = -1) -> void:
 	if _active_event_stack.is_empty():
 		return
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
@@ -677,11 +703,12 @@ func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: Stri
 	var st: Dictionary = _event_states[ev_idx]
 	st["sprite_type"] = sprite_type
 	st["sprite_id"] = sprite_id
+	st["ghost_override"] = false
 	var chosen_file := sprite_file
 	if sprite_type == "map_object" and sprite_id >= 0:
 		var om := _get_map_object_meta(sprite_id)
 		var vfiles: Array = om.get("variant_files", [])
-		var pal := (facing & 3) if facing <= 3 else 0
+		var pal := (facing & 3) if facing >= 0 else 0
 		if pal < vfiles.size() and String(vfiles[pal]) != "":
 			chosen_file = String(vfiles[pal])
 	st["sprite_file"] = chosen_file
@@ -719,11 +746,7 @@ func trigger_game_over() -> void:
 
 
 func display_title_screen() -> void:
-	await ScreenFX.fade_to_black(1.0)
-	var title_txt := String(GameRegistry.title_edit.get("title_text", GameRegistry.game_title))
-	await MenuStack.show_title_card(title_txt)
-	await ScreenFX.restore_screen(1.0)
-	AudioDirector.restore_map_bgm()
+	await ScreenFX.play_title_sequence()
 
 
 func transition_next_scenario(scenario_name: String) -> void:

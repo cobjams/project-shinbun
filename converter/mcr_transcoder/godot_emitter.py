@@ -156,9 +156,7 @@ def _format_atlas_source(
         lines.append(f"{ax}:{ay}/0 = 0")
         blocked = (pass_byte & 0x80) != 0
         passable = not blocked
-        overhead = passable and (
-            (pass_byte & 0x10) != 0 if is_gl2 else (is_primary_l2 and (pass_byte & 0x20) != 0)
-        )
+        overhead = (is_gl2 or is_primary_l2) and (pass_byte & 0x20) != 0
         bridge = passable and ((pass_byte & 0x40) != 0)
         if blocked:
             lines.append(
@@ -580,7 +578,7 @@ def _emit_cmd_range(
             return lines
 
         lines.extend(_emit_cmd_gdscript(cmd, indent))
-        if op in ("END", "END_BRANCH", "ELSE_BRANCH", "UNABLE_TO_EXECUTE", "LOOP_EVENT", "GAME_OVER", "TELEPORT"):
+        if op in ("END", "END_BRANCH", "ELSE_BRANCH", "UNABLE_TO_EXECUTE", "LOOP_EVENT", "GAME_OVER", "TELEPORT", "CALL_EVENT"):
             return lines
         idx += 1
     return lines
@@ -676,7 +674,11 @@ def _emit_map_script(map_data: Dict[str, Any]) -> str:
         "\treturn EVENT_DEFS",
         "",
         "func run_intro() -> void:",
-        "\tfor pg in INTRO_DEFS:",
+        "\tfor i in range(INTRO_DEFS.size()):",
+        "\t\tvar pg: Dictionary = INTRO_DEFS[i]",
+        '\t\tvar conds: Variant = pg.get("conditions", [])',
+        "\t\tif i < INTRO_DEFS.size() - 1 and (typeof(conds) != TYPE_ARRAY or (conds as Array).is_empty()):",
+        "\t\t\tcontinue",
         "\t\tif EventDirector.eval_page_conditions(pg):",
         '\t\t\tvar fname := String(pg.get("func_name", ""))',
         '\t\t\tif fname != "" and has_method(fname):',
@@ -720,6 +722,7 @@ def _emit_map_scene(
     sub_cells: List[Tuple[int, int, int, int, int, int]] = []
     l1_cells: List[Tuple[int, int, int, int, int, int]] = []
     obj_cells: List[Tuple[int, int, int, int, int, int]] = []
+    ysort_cells: List[Tuple[int, int, int, int, int, int]] = []
     overhead_cells: List[Tuple[int, int, int, int, int, int]] = []
 
     for y in range(height):
@@ -742,7 +745,7 @@ def _emit_map_scene(
             t2 = int(row2[x]) if x < len(row2) else -1
             if t2 < 0:
                 continue
-            is_above = x < len(above_row) and int(above_row[x]) == 1
+            layer_kind = int(above_row[x]) if x < len(above_row) else 0
             if t2 < 200:
                 if global_l2_coords and 0 <= t2 < len(global_l2_coords):
                     ax, ay = int(global_l2_coords[t2][0]), int(global_l2_coords[t2][1])
@@ -751,8 +754,10 @@ def _emit_map_scene(
                 cell = (x, y, 1, ax, ay, 0)
             else:
                 cell = (x, y, 0, t2 % 10, t2 // 10, 0)
-            if is_above:
+            if layer_kind == 1:
                 overhead_cells.append(cell)
+            elif layer_kind == 2:
+                ysort_cells.append(cell)
             else:
                 obj_cells.append(cell)
 
@@ -775,6 +780,7 @@ def _emit_map_scene(
     lines.extend([
         "",
         f'[node name="{node_name}" type="Node2D"]',
+        "y_sort_enabled = true",
         'script = ExtResource("1_mapev")',
         "",
     ])
@@ -790,6 +796,7 @@ def _emit_map_scene(
     for layer_name, layer_cells, extra_props in [
         ("GroundLayer1", l1_cells, []),
         ("ObjectLayer2", obj_cells, []),
+        ("YSortLayer2", ysort_cells, ["z_index = 2", "y_sort_enabled = true", "y_sort_origin = -20"]),
         ("OverheadLayer2", overhead_cells, ["z_index = 10"]),
     ]:
         lines.append(f'[node name="{layer_name}" type="TileMapLayer" parent="."]')
@@ -886,9 +893,12 @@ MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
 
 [display]
 
-window/size/viewport_width=1280
-window/size/viewport_height=760
+window/size/viewport_width=320
+window/size/viewport_height=240
+window/size/window_width_override=960
+window/size/window_height_override=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
 
 [editor_plugins]
 

@@ -64,14 +64,19 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
     - `0x40..0x44`: `PARTY_DISAPPEAR` / `PARTY_DEFAULT` / `FLASH_PARTY` / `SET_HERO_GFX` / `PARTY_GHOST`
     - `0x4C`/`0x4D`: `GATHER_PARTY` / `REMOVE_EQUIP`
     - `0x55..0x5B`: `UNABLE_TO_EXECUTE` / `GAME_OVER` / `DISPLAY_TITLE` / `PROHIBIT_ESCAPE` / `NEXT_SCENARIO` / `ENDING` / `SNAPSHOT`
-- **`RPG3.EXE` Engine Lookup Tables (`exe_tables.py`)**:
+- **`RPG3.EXE` Engine Lookup Tables & Display Hardware (`exe_tables.py`)**:
+  - `0x80030BC4` / `0x80017CCC` / `0x800550D0` (`SetDefDispEnv`): native PS1 display resolution is **`320×240`**.
   - `0x8009935C`: EXP table (`23` uint32 entries for Levels `0..22`, `[0, 0, 10, 25, ..., 94846]`, then `+32768` EXP per level after Level 22).
   - `0x80094418`: Random encounter probability table (`9 × 18` step thresholds; battle check via `0x80077458`).
-  - `0x800942D4`: Walk velocity table (`2 px/frame` base = `0.2s/tile`); `0x800942F4`: Camera shift offsets.
+  - `0x800942D4`: Walk velocity table (`2 px/frame` @ 60fps = `0.2s/tile`, fast `0.125s/tile`); `0x800942F4`: Camera shift offsets.
+  - `0x80043098` / `0x8006C394`: Title screen fades = `60` frames (`1.0s`); `0x80038AB4`: Teleport fade = `80` frames (`40` out + `40` in, `40/60s` per phase).
+  - `0x80029488..0x80029F40`: Map Layer 2 passability-byte composition (evaluated independently of `0x80` impassable bit): `(p2 & 0x20)` -> `OverheadLayer2` (above actors), `(p2 & 0x10)` -> `YSortLayer2` (Y-sorted at tile `y*24 - 8` / PSX `y*24 + 16`), otherwise `ObjectLayer2`.
+  - `0x8001B56C` / `0x8001B908` / `0x8001D5D0`: Event page selector evaluates `0..N-1` highest-to-lowest while skipping any conditionless higher page (`i < N-1`, callable only via `CALL_EVENT`), checks all active party equip slots (`head..acc2`) for `has_item`/`not_has_item`, and treats `CALL_EVENT` (`0x0F`) as target page takeover + control-flow transfer.
   - `0x80015A34`: Skill Abilities table; `0x80015A74`: Accessory Effects table; `0x800780E4`: Cure Effects table; `0x80038DD0`: Field/World Map Town (`21` B) & Path (`7` B) navigator.
+  - `0x8004193C` / `0x80068758` / `0x800985A4`: `SCREEN_EFFECT` (`0x32`) renders `12` effect sub-modes using `COMDATA[852]` (`18` 8bpp TIMs, including `72×24` 3-frame Gas at `tim[15]` and `144×48` 3-frame Skeleton at `tim[16]` reusing `tim[0]` VRAM CLUT `y=483`).
   - Monster Drop Rate table (`[0, 1, 5, 10, 30, 50, 80, 100]%`) and Item Break Rate table (`[0, 5, 10, 20, 30, 50, 80, 100]%`).
 - **`OVL[15]` Battle Overlay Tables & Formulas**:
-  - `0x80117C94`: `36` Magic Effect IDs; `0x80117814`: Monster Actions `231..243`.
+  - `0x80117C94`: `36` Magic Effect IDs; `0x80117814`: Monster Actions `231..243`; `Magic rec[18..39]`: 3×7-byte animation stages `[sfx_id, arrange, pattern_id(1..30), move_mode, size_byte, pos_byte, rot_shake]` indexing `COMDATA[853]` (`magic_patterns.png` `8×4` `32×32` cells and `battle_slashes.png`).
   - Exact MIPS-derived turn ordering (AGI + First Attack), dual-wield handedness, physical hit/crit/miss/guard/class-multiplier, magic defense (`mdef`) & magic resistance, flee chance, and drop/break rolls.
 - **`0x89788`**: Built-in monster graphic lookup table (`100` entries of `<HH` `flags_size, comdata_idx`)
 
@@ -131,7 +136,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `0x0163..0x0174` (`18` B): Title screen text; `0x0175` (`4 × 12` B): credit role titles; `0x01A5` (`4 × 18` B): credit values.
   - Dynamic section byte-sizes + slot counts: `0x0224`/`0x0228` magics, `0x0318`/`0x031C` items, `0x0420`/`0x0424` heroes (`+0x7C` header), `0x043C`/`0x0440` classes, `0x0458`/`0x045C` monsters, `0x0560`/`0x0564` Field/World map section byte span & slot count, `0x0580`/`0x0584` SYS map byte span & block count.
   - Remap tables: `0x022A` magics, `0x031E` items, `0x0426` heroes, `0x0442` classes, `0x045E` monsters.
-  - `0x0588` (`100 × <H`): `map_to_sys`; `0x1514`: title edit flags; `0x1524`: audio/SFX config; `0x152C`: gameplay flags; `0x1530` (`22 × 6` B): custom terminology.
+  - `0x0588` (`100 × <H`): `map_to_sys`; `0x1514`: Title Edit flags (`[0]` `bg_id` `0`=None/`1..9`=built-in/`>=10`=custom, `[1]` `bgm_id`, `[2]` bit0 `text_enabled`, bits`1..2` `color` `0`=Green/`1`=Gold/`2`=Silver/`3`=Blue, bits`3..4` `place` `0`=Center/`1`=Top/`2`=Bottom, `[3]&0x0F` `effect` `0..7` per `RPG3.EXE 0x8006C1C0` / `OVERLAY.BIN 0xA6014`); `0x1524`: audio/SFX config; `0x152C`: gameplay flags; `0x1530` (`22 × 6` B): custom terminology.
   - `0x15B4..`: Variable-length DB tables (`40` B Magics, `24` B Items, `52` B Classes/Skills, `52` B Monsters with 24-bit gold/drops/resist/abilities, `260` B Heroes supporting up to `230` magics) -> Field/World Map section (`world_off .. sys_start = world_off + field_sz`, containing Field Map records with `21`-B Town entries and `7`-B Path entries) -> sequential `SYS` map blocks (`mode == 2` template `19` B, else custom `32 + L1 + L2`) -> sequential variable-length Encounter Zone blocks (`2 + num_zones * 13` bytes per SYS map, with `byte[1] = battle_bgm_id`).
 - **Event Page Conditions (`RMSCE*`)**:
   - `12` Page Condition types decoded in `data_exporter.py` and evaluated in `EventDirector.gd`, including 20-bit Gold thresholds, 1-byte `party_size_eq`/`party_size_ne`, and 1-byte `system_flag_on`/`system_flag_off`.
