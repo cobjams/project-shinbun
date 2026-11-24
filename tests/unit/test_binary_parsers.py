@@ -28,7 +28,16 @@ from converter.mcr_transcoder.godot_emitter import (
     _format_atlas_source,
     emit_godot_project,
 )
-from converter.rom_extractor.comdata_extractor import get_comdata_entry
+from converter.mcr_transcoder.text_formatter import (
+    format_dialogue_windows,
+    format_scrolling_text,
+    is_speaker_header,
+)
+from converter.rom_extractor.comdata_extractor import (
+    extract_backgrounds_and_ui,
+    extract_tilesets,
+    get_comdata_entry,
+)
 from converter.rom_extractor.exe_tables import extract_exe_tables
 from converter.mcr_transcoder.mcr_reader import (
     catalog_mcr_cards,
@@ -762,6 +771,145 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertIn("window/size/window_width_override=960", pg_text)
             self.assertIn("window/size/window_height_override=720", pg_text)
             self.assertIn('window/stretch/aspect="keep"', pg_text)
+
+    def test_text_formatter_dialogue_and_scrolling(self) -> None:
+        self.assertTrue(is_speaker_header("Alice:"))
+        self.assertTrue(is_speaker_header("Guard #2:"))
+        self.assertFalse(is_speaker_header("as far as the:"))
+        self.assertFalse(is_speaker_header("Cost: 10 Gold"))
+
+        lines = [
+            "Alice:",
+            "  There is a guy in the cafe-",
+            "teria asking questions.",
+            "  It's easy -",
+            "  Just push the button.",
+            "Bob:",
+            "   What?",
+            "as far as the:",
+            "     NORTH GATE?",
+        ]
+        windows = format_dialogue_windows(lines)
+        self.assertEqual(len(windows), 2)
+        self.assertTrue(windows[0].startswith("Alice:\n  There is a guy in the cafeteria asking questions."))
+        self.assertIn("It's easy -\n  Just push the button.", windows[0])
+        self.assertEqual(windows[1], "Bob:\n  What? as far as the:\n  NORTH GATE?")
+
+        scroll_lines = [
+            "    - LOG ENTRY -",
+            "",
+            "4/12 -",
+            "   'We have made much pro-",
+            "gress at the",
+            "MAIN PLANT,",
+            "over the past few months.",
+            "",
+            "            -----",
+            "",
+            "            - Manager",
+        ]
+        scroll_out = format_scrolling_text(scroll_lines)
+        self.assertIn("- LOG ENTRY -", scroll_out)
+        self.assertIn("4/12 -\n  'We have made much progress at the MAIN PLANT, over the past few months.", scroll_out)
+        self.assertIn("-----\n\n- Manager", scroll_out)
+
+    def test_speech_balloon_asset_stitching(self) -> None:
+        from PIL import Image
+
+        def make_4bpp_tim(w: int, h: int, color_fn, clut_rgba: List[Tuple[int, int, int, int]]) -> bytes:
+            clut_bytes = bytearray()
+            for r, g, b, a in clut_rgba[:16]:
+                val = 0 if a == 0 else (((b >> 3) << 10) | ((g >> 3) << 5) | (r >> 3))
+                if val == 0 and a > 0:
+                    val = 1
+                clut_bytes.extend(struct.pack("<H", val))
+            clut_bytes = clut_bytes.ljust(32, b"\x00")
+            clut_blk = struct.pack("<IHHHH", 12 + len(clut_bytes), 960, 32, 16, 1) + clut_bytes
+
+            pix = bytearray((w // 2) * h)
+            for y in range(h):
+                for x in range(0, w, 2):
+                    c0 = color_fn(x, y) & 0xF
+                    c1 = color_fn(x + 1, y) & 0xF
+                    pix[y * (w // 2) + (x // 2)] = c0 | (c1 << 4)
+            pix_blk = struct.pack("<IHHHH", 12 + len(pix), 960, 136, w // 4, h) + pix
+            return struct.pack("<II", 0x10, 0x08) + clut_blk + pix_blk
+
+        pal = [(0, 0, 0, 0), (248, 0, 0, 255), (0, 248, 0, 255), (0, 0, 248, 255), (248, 248, 0, 255)] + [(255, 255, 255, 255)] * 11
+
+        def balloon_color(x: int, y: int) -> int:
+            if y < 21:
+                return 1
+            if 24 <= y < 45:
+                return 2
+            if 48 <= y < 56:
+                return 3
+            if 56 <= y < 77:
+                return 4
+            return 0
+
+        tim0 = make_4bpp_tim(8, 8, lambda _x, _y: 1, pal)
+        tim2 = make_4bpp_tim(8, 80, balloon_color, pal)
+        com866 = tim0 + tim0 + tim2
+
+        # Minimal COMDATA + RPG3.EXE stubs for extract_backgrounds_and_ui
+        exe = bytearray(0x089C + 899 * 8)
+        com = bytearray()
+
+        def add_com(idx: int, blob: bytes) -> None:
+            off = len(com)
+            com.extend(blob)
+            struct.pack_into("<II", exe, 0x089C + idx * 8, off, len(blob))
+
+        # 10 backgrounds (867..896) + fonts (802, 803) + 866 + empty 852/853
+        for b in range(10):
+            base = 867 + b * 3
+            add_com(base, b"\x00" * 512)
+            add_com(base + 1, b"\x00" * (288 * 104))
+            add_com(base + 2, b"\x00" * (288 * 104))
+        add_com(802, make_4bpp_tim(8, 8, lambda _x, _y: 1, pal))
+        add_com(803, make_4bpp_tim(8, 8, lambda _x, _y: 1, pal))
+        add_com(866, com866)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            assets_dir = Path(tmp) / "assets"
+            extract_backgrounds_and_ui(bytes(exe), bytes(com), assets_dir)
+            with Image.open(assets_dir / "ui" / "ui_speech_balloon.png") as raw_img:
+                self.assertEqual(raw_img.size, (8, 80))
+            with Image.open(assets_dir / "ui" / "ui_speech_balloon_body.png") as body_img:
+                self.assertEqual(body_img.size, (24, 21))
+                self.assertEqual(body_img.getpixel((2, 2))[:3], (255, 0, 0))
+                self.assertEqual(body_img.getpixel((10, 2))[:3], (0, 255, 0))
+                self.assertEqual(body_img.getpixel((18, 2))[:3], (255, 255, 0))
+            with Image.open(assets_dir / "ui" / "ui_speech_balloon_tail.png") as tail_img:
+                self.assertEqual(tail_img.size, (8, 8))
+                self.assertEqual(tail_img.getpixel((2, 2))[:3], (0, 0, 255))
+
+    def test_event_page_priority_and_optional_rom_field_381(self) -> None:
+        # Confirm EventDirector.gd and emitted Map_*.gd evaluate pages 0..N-1 (Page N -> Page 1)
+        # while skipping conditionless higher pages (CALL_EVENT subroutines).
+        ed_text = Path("runtime/addons/shinbun_runtime/autoloads/EventDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("for i in range(pages.size()):", ed_text)
+        self.assertIn("if i < pages.size() - 1 and (typeof(conds) != TYPE_ARRAY or (conds as Array).is_empty()):", ed_text)
+
+        rom_path = Path("input/rom/RPG Maker (USA).bin")
+        if not rom_path.exists():
+            return
+        with DiscImageReader(rom_path) as reader:
+            info = validate_rom_disc(reader)
+            by_name = {Path(k).name.upper(): v for k, v in info["entries_by_path"].items()}
+            exe = reader.read_file(by_name["RPG3.EXE"])
+            comdata = reader.read_file(by_name["COMDATA.BIN"])
+
+        self.assertEqual(len(get_comdata_entry(exe, comdata, 672)), 381)
+        self.assertEqual(len(get_comdata_entry(exe, comdata, 673)), 381)
+        with tempfile.TemporaryDirectory() as tmp:
+            from PIL import Image
+            assets_dir = Path(tmp) / "assets"
+            manifest = extract_tilesets(exe, comdata, assets_dir, extra_rec_ids=[0], extra_sub_ids=[])
+            self.assertEqual(manifest["field_tileset"]["num_tiles"], 381)
+            with Image.open(assets_dir / "tilesets" / "field_tileset.png") as f_img:
+                self.assertEqual(f_img.size, (240, 39 * 24))
 
 
 if __name__ == "__main__":

@@ -106,8 +106,18 @@ MAGIC_EFFECT_NAMES: Dict[int, str] = {
 ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = (
     (
         "MenuStack.gd / BattleSystem.gd UI Font",
-        "Native Godot Label & StyleBoxFlat windows at 320x240 instead of COM[802]/COM[803] bitmap glyphs",
-        "Walk/fade timings, Title Edit colors/placement/effects, SCREEN_EFFECT 12 TIM effects, and 3-stage COM[853] magic animations are MIPS-verified and implemented.",
+        "Native Godot Label typography (reflowed dialogue & 2/3-width scrolling text) instead of COM[802]/COM[803] bitmap glyphs",
+        "PSX Speech Balloon (COM[866] TIM[2]) and full 381-tile Field Map (COM[674..677]) are extracted and rendered directly from ROM; walk/fade timings, Title Edit, SCREEN_EFFECT, and COM[853] magic animations are MIPS-verified.",
+    ),
+    (
+        "RPG3.EXE 0x4C44 Tile Animations",
+        "Static dungeon tiles in TileSet instead of animated water/lava tile frames",
+        "Tile animation pointer table identified at RPG3.EXE 0x4C44 (`0x800148AC..`); future enhancement can bind animated tile frames.",
+    ),
+    (
+        "BattleSystem.gd Battle BG Selection",
+        "Uses `(tileset_rec_id % 10) + 1` mapping across the 10 extracted COM[867..896] battle backgrounds",
+        "All 10 built-in 288x208 8bpp backgrounds (`COM[867..896]`, table `RPG3.EXE 0x88E02`) are extracted; per-zone battle BG override can be refined if needed.",
     ),
 )
 

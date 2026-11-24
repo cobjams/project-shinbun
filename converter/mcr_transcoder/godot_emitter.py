@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from converter.binary_structs import copy_if_changed as _copy_if_changed, write_text_if_changed as _write_text_if_changed
+from converter.mcr_transcoder.text_formatter import format_dialogue_windows, format_scrolling_text
 
 RENDERER_PRESETS: Dict[str, Tuple[str, str, str]] = {
     "compatibility": ("GL Compatibility", "gl_compatibility", "gl_compatibility"),
@@ -231,7 +232,6 @@ def _emit_all_tileset_resources(
         f_entries = _tile_entries_grid(
             int(field_info.get("num_tiles", 0)),
             list(field_info.get("pass_meta", [])),
-            max_tiles=300,
         )
         _write_text_if_changed(
             ts_res_dir / "field_tileset.tres",
@@ -440,7 +440,20 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
             f"{int(cmd.get('page_num', 1))})"
         ]
     if op == "MESSAGE":
-        return [f"{indent}await MenuStack.show_message({_gd_str(str(cmd.get('text', '')))}, {int(cmd.get('style', 0))})"]
+        style = int(cmd.get("style", 0))
+        raw_lines = cmd.get("lines") if isinstance(cmd.get("lines"), list) else str(cmd.get("text", "")).split("\n")
+        str_lines = [str(ln) for ln in raw_lines]
+        if style == 0:
+            windows = format_dialogue_windows(str_lines)
+            return [f"{indent}await MenuStack.show_message({_gd_str(win)}, 0)" for win in windows]
+        if style == 3:
+            formatted = format_scrolling_text(str_lines)
+            return [f"{indent}await MenuStack.show_message({_gd_str(formatted)}, 3)"]
+        if style in (1, 2):
+            clean_lines = [ln.strip() for ln in str_lines if ln.strip()]
+            balloon_txt = "\n".join(clean_lines) if clean_lines else str(cmd.get("text", "")).strip()
+            return [f"{indent}await MenuStack.show_message({_gd_str(balloon_txt)}, {style})"]
+        return [f"{indent}await MenuStack.show_message({_gd_str(str(cmd.get('text', '')))}, {style})"]
     if op in ("CHOICE", "CHOICE_CONT"):
         opts = ", ".join(_gd_str(str(c)) for c in cmd.get("choices", []))
         return [f"{indent}await MenuStack.show_choices([{opts}])"]

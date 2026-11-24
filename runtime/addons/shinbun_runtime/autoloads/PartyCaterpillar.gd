@@ -74,7 +74,7 @@ func reset_trail(start_tile: Vector2i, facing: int = 2, follower_count: int = -1
 func get_leader_screen_pos() -> Vector2:
 	if leader_node == null or not is_instance_valid(leader_node) or not leader_node.is_inside_tree():
 		return Vector2(-1.0, -1.0)
-	return leader_node.get_global_transform_with_canvas() * Vector2(12.0, 0.0)
+	return leader_node.get_global_transform_with_canvas() * Vector2(12.0, -8.0)
 
 
 func get_follower_tile(follower_index: int) -> Vector2i:

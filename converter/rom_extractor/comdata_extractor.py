@@ -355,6 +355,7 @@ def extract_tilesets(
     tim_f0 = parse_tim(get_comdata_entry(exe, com, 674))["pix"]
     tim_f1 = parse_tim(get_comdata_entry(exe, com, 675))["pix"]
     tim_f2 = parse_tim(get_comdata_entry(exe, com, 676))["pix"]
+    tim_f3 = parse_tim(get_comdata_entry(exe, com, 677))["pix"]
     clut_f = parse_tim(get_comdata_entry(exe, com, 678))["clut"]["raw"]
     f_subpals = [
         decode_palette(clut_f[i * 32 : (i + 1) * 32], 16, transparent_zero=True)
@@ -362,15 +363,21 @@ def extract_tilesets(
     ]
     f_pal_meta = list(get_comdata_entry(exe, com, 672))
     f_pass_meta = list(get_comdata_entry(exe, com, 673))
-    f_pages = {0: tim_f0, 1: tim_f1, 2: tim_f2}
-    f_atlas = Image.new("RGBA", (240, ((300 + 9) // 10) * 24), (0, 0, 0, 0))
-    for tid in range(min(300, len(f_pal_meta))):
-        pinfo = f_pages[tid // 100]
+    f_pages = {0: tim_f0, 1: tim_f1, 2: tim_f2, 3: tim_f3}
+    total_field_tiles = len(f_pal_meta)
+    f_atlas = Image.new("RGBA", (240, max(1, (total_field_tiles + 9) // 10) * 24), (0, 0, 0, 0))
+    for tid in range(total_field_tiles):
+        pinfo = f_pages.get(tid // 100)
+        if pinfo is None:
+            continue
         lid = tid % 100
+        tr, tc = lid // 10, lid % 10
+        if (tr + 1) * 24 > pinfo["ph"]:
+            continue
         sub_idx = f_pal_meta[tid]
         pal = f_subpals[sub_idx] if sub_idx < len(f_subpals) else f_subpals[0]
         timg = render_4bpp_tile(
-            pinfo["raw"], pinfo["pw"] * 2, (lid % 10) * 24, (lid // 10) * 24, 24, 24, pal, transparent_zero=True
+            pinfo["raw"], pinfo["pw"] * 2, tc * 24, tr * 24, 24, 24, pal, transparent_zero=True
         )
         f_atlas.paste(timg, ((tid % 10) * 24, (tid // 10) * 24))
     save_png_if_changed(f_atlas, out_ts_dir / "field_tileset.png")
@@ -733,7 +740,7 @@ def extract_backgrounds_and_ui(
     ui_names = [
         "ui_digits",
         "ui_badges",
-        "ui_cursors",
+        "ui_speech_balloon",
         "ui_window_blue",
         "ui_window_green",
         "ui_window_grey",
@@ -749,6 +756,15 @@ def extract_backgrounds_and_ui(
         )
         uname = ui_names[tidx] if tidx < len(ui_names) else f"ui_extra_{tidx}"
         save_png_if_changed(img, out_ui_dir / f"{uname}.png")
+        if tidx == 2 and img.width >= 8 and img.height >= 77:
+            # COM[866] TIM[2] (8x80) layout per RPG3.EXE 0x800236A4/0x80023848/0x80023990:
+            # y=0..20 left cap, y=24..44 tiled body strip, y=48..55 tail, y=56..76 right cap.
+            balloon_body = Image.new("RGBA", (24, 21), (0, 0, 0, 0))
+            balloon_body.paste(img.crop((0, 0, 8, 21)), (0, 0))
+            balloon_body.paste(img.crop((0, 24, 8, 45)), (8, 0))
+            balloon_body.paste(img.crop((0, 56, 8, 77)), (16, 0))
+            save_png_if_changed(balloon_body, out_ui_dir / "ui_speech_balloon_body.png")
+            save_png_if_changed(img.crop((0, 48, 8, 56)), out_ui_dir / "ui_speech_balloon_tail.png")
 
     fx853_tims = parse_tim_stream(get_comdata_entry(exe, com, 853))
     fx_manifest: Dict[str, Any] = {"magic_patterns": [], "battle_slashes": None, "event_effects": []}

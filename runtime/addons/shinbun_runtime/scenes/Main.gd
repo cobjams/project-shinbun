@@ -38,6 +38,8 @@ var _field_canvas: Control = null
 var _field_hint_lbl: Label = null
 var _active_field_data: Dictionary = {}
 var _active_town_idx: int = 0
+var _field_tileset_tex: Texture2D = null
+var _field_tex_loaded: bool = false
 
 
 func _ready() -> void:
@@ -244,16 +246,31 @@ func _on_field_canvas_draw() -> void:
 	var rows := 13.0
 	var cell_w := sz.x / cols
 	var cell_h := sz.y / rows
+	if not _field_tex_loaded:
+		_field_tex_loaded = true
+		_field_tileset_tex = GameRegistry.load_texture("res://assets/tilesets/field_tileset.png")
 	var terrain: Array = _active_field_data.get("terrain_tiles", [])
+	var tex_h := _field_tileset_tex.get_height() if _field_tileset_tex != null else 0
+	if _field_tileset_tex != null:
+		_field_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	for ty in range(13):
 		for tx in range(20):
 			var idx := ty * 20 + tx
 			var tid := int(terrain[idx]) if idx < terrain.size() else 0
-			var col := Color(0.11, 0.25, 0.48, 1.0)
-			if tid > 0:
-				var tone := float((tid * 37) % 100) / 255.0
-				col = Color(0.18 + tone * 0.4, 0.38 + (float((tid * 19) % 60) / 255.0), 0.16, 1.0)
-			_field_canvas.draw_rect(Rect2(tx * cell_w, ty * cell_h, cell_w - 1.0, cell_h - 1.0), col)
+			var src_x := float((tid % 10) * 24)
+			var src_y := float((tid / 10) * 24)
+			if _field_tileset_tex != null and src_y + 24.0 <= float(tex_h):
+				_field_canvas.draw_texture_rect_region(
+					_field_tileset_tex,
+					Rect2(tx * cell_w, ty * cell_h, cell_w, cell_h),
+					Rect2(src_x, src_y, 24.0, 24.0)
+				)
+			else:
+				var col := Color(0.11, 0.25, 0.48, 1.0)
+				if tid > 0:
+					var tone := float((tid * 37) % 100) / 255.0
+					col = Color(0.18 + tone * 0.4, 0.38 + (float((tid * 19) % 60) / 255.0), 0.16, 1.0)
+				_field_canvas.draw_rect(Rect2(tx * cell_w, ty * cell_h, cell_w - 1.0, cell_h - 1.0), col)
 
 	var towns: Array = _active_field_data.get("towns", [])
 	for raw_p in _active_field_data.get("paths", []):

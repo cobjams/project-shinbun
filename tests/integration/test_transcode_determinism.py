@@ -70,6 +70,8 @@ class TestTranscodeDeterminism(unittest.TestCase):
             self.assertTrue(map_scenes)
             self.assertIn("YSortLayer2", map_scenes[0].read_text(encoding="utf-8"))
             self.assertTrue((out_a / "addons" / "shinbun_runtime" / "editor" / "EventInspectorDock.gd").exists())
+            self.assertTrue((out_a / "assets" / "ui" / "ui_speech_balloon_body.png").exists())
+            self.assertTrue((out_a / "assets" / "ui" / "ui_speech_balloon_tail.png").exists())
 
             tres_text = (out_a / "resources" / "system_database.tres").read_text(encoding="utf-8")
             self.assertIn("audio_config = {", tres_text)

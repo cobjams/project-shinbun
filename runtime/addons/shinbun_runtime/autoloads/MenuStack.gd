@@ -17,6 +17,9 @@ signal load_save_requested(slot: int)
 @export var highlight_color: Color = Color(0.97, 0.82, 0.28, 1.0)
 @export var typewriter_cps: float = 55.0
 @export var message1_scroll_px_per_sec: float = 22.0
+@export var scrolling_width_ratio: float = 0.67
+@export var scrolling_text_align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT
+@export var balloon_expand_sec: float = 0.07
 @export var choice_confirm_sfx: int = 1
 @export var cursor_move_sfx: int = 2
 
@@ -26,6 +29,7 @@ var _mode: String = ""
 var _dialogue_open: bool = false
 var _typewriter_tween: Tween = null
 var _scroll_tween: Tween = null
+var _balloon_expand_tween: Tween = null
 var _waiting_choice: bool = false
 var _choice_index: int = 0
 var _choice_options: Array[String] = []
@@ -33,8 +37,14 @@ var _choice_options: Array[String] = []
 var _dialogue_box: PanelContainer
 var _dialogue_label: Label
 var _dialogue_hint: Label
-var _balloon_box: PanelContainer
+var _balloon_root: Control
+var _balloon_bg: NinePatchRect
+var _balloon_fallback: PanelContainer
+var _balloon_tail: TextureRect
 var _balloon_label: Label
+var _balloon_body_tex: Texture2D = null
+var _balloon_tail_tex: Texture2D = null
+var _balloon_tex_checked: bool = false
 var _scroll_clip: Control
 var _scroll_label: Label
 var _choice_box: PanelContainer
@@ -116,21 +126,54 @@ func _build_dialogue_and_choice_ui() -> void:
 	_choice_label.add_theme_font_size_override("font_size", 9)
 	_choice_box.add_child(_choice_label)
 
-	var balloon_style := _make_window_style(false)
-	balloon_style.set_corner_radius_all(3)
-	balloon_style.set_content_margin_all(4)
-	_balloon_box = PanelContainer.new()
-	_balloon_box.name = "PSXSpeechBalloon"
-	_balloon_box.visible = false
-	_balloon_box.add_theme_stylebox_override("panel", balloon_style)
-	add_child(_balloon_box)
+	_balloon_root = Control.new()
+	_balloon_root.name = "PSXSpeechBalloon"
+	_balloon_root.visible = false
+	_balloon_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_balloon_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_balloon_root)
+
+	_balloon_bg = NinePatchRect.new()
+	_balloon_bg.name = "BalloonBody"
+	_balloon_bg.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_balloon_bg.patch_margin_left = 8
+	_balloon_bg.patch_margin_right = 8
+	_balloon_bg.patch_margin_top = 6
+	_balloon_bg.patch_margin_bottom = 6
+	_balloon_bg.axis_stretch_horizontal = NinePatchRect.AXIS_STRETCH_MODE_TILE
+	_balloon_bg.axis_stretch_vertical = NinePatchRect.AXIS_STRETCH_MODE_TILE
+	_balloon_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_balloon_root.add_child(_balloon_bg)
+
+	var balloon_style := StyleBoxFlat.new()
+	balloon_style.bg_color = Color(0.80, 0.80, 0.84, 1.0)
+	balloon_style.border_color = Color(0.58, 0.58, 0.71, 1.0)
+	balloon_style.set_border_width_all(2)
+	balloon_style.set_corner_radius_all(4)
+	_balloon_fallback = PanelContainer.new()
+	_balloon_fallback.name = "BalloonFallback"
+	_balloon_fallback.visible = false
+	_balloon_fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_balloon_fallback.add_theme_stylebox_override("panel", balloon_style)
+	_balloon_root.add_child(_balloon_fallback)
 
 	_balloon_label = Label.new()
 	_balloon_label.name = "BalloonText"
 	_balloon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_balloon_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_balloon_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_balloon_label.add_theme_font_size_override("font_size", 8)
-	_balloon_box.add_child(_balloon_label)
+	_balloon_label.add_theme_font_size_override("font_size", 9)
+	_balloon_label.add_theme_color_override("font_color", Color(0.0, 0.0, 0.0, 1.0))
+	_balloon_root.add_child(_balloon_label)
+
+	_balloon_tail = TextureRect.new()
+	_balloon_tail.name = "BalloonTail"
+	_balloon_tail.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_balloon_tail.size = Vector2(8.0, 8.0)
+	_balloon_tail.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_balloon_tail.stretch_mode = TextureRect.STRETCH_KEEP
+	_balloon_tail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_balloon_root.add_child(_balloon_tail)
 
 	_scroll_clip = Control.new()
 	_scroll_clip.name = "Message1ScrollClip"
@@ -200,6 +243,125 @@ func has_active_menu() -> bool:
 	return not _stack.is_empty() or _dialogue_open or _waiting_choice or _mode != "" or BattleSystem.is_in_battle()
 
 
+func _ensure_balloon_textures() -> bool:
+	if not _balloon_tex_checked:
+		_balloon_tex_checked = true
+		_balloon_body_tex = GameRegistry.load_texture("res://assets/ui/ui_speech_balloon_body.png")
+		_balloon_tail_tex = GameRegistry.load_texture("res://assets/ui/ui_speech_balloon_tail.png")
+		if _balloon_body_tex != null:
+			_balloon_bg.texture = _balloon_body_tex
+		if _balloon_tail_tex != null:
+			_balloon_tail.texture = _balloon_tail_tex
+	return _balloon_body_tex != null
+
+
+func _measure_text_size(lbl: Label, text: String, align: HorizontalAlignment, max_width: float, font_size: int) -> Vector2:
+	var font := lbl.get_theme_font("font") if lbl != null else null
+	if font != null:
+		return font.get_multiline_string_size(text, align, max_width, font_size)
+	var raw_lines := text.split("\n")
+	var max_len := 1
+	for ln in raw_lines:
+		max_len = maxi(max_len, ln.length())
+	var char_w := float(font_size) * 0.62
+	return Vector2(minf(max_width, float(max_len) * char_w), float(maxi(1, raw_lines.size())) * (float(font_size) + 3.0))
+
+
+func _paginate_dialogue_text(text: String, max_width: float, font_size: int = 9, max_lines: int = 4) -> Array[String]:
+	var font := _dialogue_label.get_theme_font("font") if _dialogue_label != null else null
+	var visual_lines: Array[String] = []
+	var paragraphs := text.split("\n")
+	for para in paragraphs:
+		if para.strip_edges().is_empty():
+			visual_lines.append("")
+			continue
+		var lead := ""
+		var idx := 0
+		while idx < para.length() and para[idx] == " ":
+			lead += " "
+			idx += 1
+		var rest := para.substr(idx).strip_edges(false, true)
+		var words := rest.split(" ", false)
+		if words.is_empty():
+			visual_lines.append("")
+			continue
+		var cur := lead + words[0]
+		for wi in range(1, words.size()):
+			var cand := cur + " " + words[wi]
+			var w_px := font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size).x if font != null else float(cand.length()) * (float(font_size) * 0.62)
+			if w_px <= max_width:
+				cur = cand
+			else:
+				visual_lines.append(cur)
+				cur = words[wi]
+		visual_lines.append(cur)
+
+	if visual_lines.is_empty():
+		return [""]
+	var pages: Array[String] = []
+	var page_buf: PackedStringArray = PackedStringArray()
+	for vline in visual_lines:
+		if page_buf.is_empty() and vline == "":
+			continue
+		page_buf.append(vline)
+		if page_buf.size() >= max_lines:
+			while not page_buf.is_empty() and page_buf[page_buf.size() - 1] == "":
+				page_buf.remove_at(page_buf.size() - 1)
+			if not page_buf.is_empty():
+				pages.append("\n".join(page_buf))
+			page_buf.clear()
+	while not page_buf.is_empty() and page_buf[page_buf.size() - 1] == "":
+		page_buf.remove_at(page_buf.size() - 1)
+	if not page_buf.is_empty():
+		pages.append("\n".join(page_buf))
+	return pages if not pages.is_empty() else [""]
+
+
+func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp: Vector2) -> void:
+	var has_tex := _ensure_balloon_textures()
+	_balloon_bg.visible = has_tex
+	_balloon_fallback.visible = not has_tex
+	_balloon_tail.visible = has_tex and _balloon_tail_tex != null
+
+	var max_inner_w := maxf(64.0, vp.x - 32.0)
+	var text_sz := _measure_text_size(_balloon_label, chunk, HORIZONTAL_ALIGNMENT_CENTER, max_inner_w, 9)
+	var inner_w := maxf(8.0, ceilf(text_sz.x) + 4.0)
+	inner_w = ceilf(inner_w * 0.5) * 2.0
+	var bw := clampf(inner_w + 16.0, 24.0, maxf(24.0, vp.x - 16.0))
+	var bh := maxf(21.0, ceilf(text_sz.y) + 8.0)
+
+	var above := true
+	var by := roundf(anchor.y - (bh + 3.0))
+	if by < 6.0:
+		above = false
+		by = clampf(roundf(anchor.y + sprite_h + 3.0), 6.0, maxf(6.0, vp.y - bh - 6.0))
+	var bx := clampf(roundf(anchor.x - bw * 0.5), 8.0, maxf(8.0, vp.x - bw - 8.0))
+
+	var tail_x := clampf(roundf(anchor.x - 4.0), bx + 8.0, maxf(bx + 8.0, bx + bw - 16.0))
+	var tail_y := (by + bh - 5.0) if above else (by - 3.0)
+	_balloon_tail.flip_v = not above
+	_balloon_tail.position = Vector2(tail_x, tail_y)
+	_balloon_tail.size = Vector2(8.0, 8.0)
+
+	var target_node: Control = _balloon_bg if has_tex else _balloon_fallback
+	_balloon_label.position = Vector2(bx + 8.0, by + 3.0)
+	_balloon_label.size = Vector2(maxf(8.0, bw - 16.0), maxf(12.0, bh - 6.0))
+
+	if _balloon_expand_tween != null and _balloon_expand_tween.is_valid():
+		_balloon_expand_tween.kill()
+	if DisplayServer.get_name() != "headless" and is_inside_tree() and balloon_expand_sec > 0.0:
+		var start_w := minf(bw, 24.0)
+		var start_x := clampf(roundf(tail_x + 4.0 - start_w * 0.5), bx, bx + bw - start_w)
+		target_node.position = Vector2(start_x, by)
+		target_node.size = Vector2(start_w, bh)
+		_balloon_expand_tween = create_tween().set_parallel(true)
+		_balloon_expand_tween.tween_property(target_node, "position:x", bx, balloon_expand_sec)
+		_balloon_expand_tween.tween_property(target_node, "size:x", bw, balloon_expand_sec)
+	else:
+		target_node.position = Vector2(bx, by)
+		target_node.size = Vector2(bw, bh)
+
+
 func show_message(text: String, style: int = 0) -> void:
 	var msg_sfx := int(GameRegistry.config.get("message_sfx", 0))
 	if msg_sfx > 0 and style in [0, 1, 2]:
@@ -217,12 +379,16 @@ func show_message(text: String, style: int = 0) -> void:
 
 	var vp := get_viewport().get_visible_rect().size
 	if style == 3:
+		var scroll_w := clampf(roundf(vp.x * scrolling_width_ratio), 120.0, maxf(120.0, vp.x - 16.0))
+		var scroll_x := roundf((vp.x - scroll_w) * 0.5)
+		_scroll_label.horizontal_alignment = scrolling_text_align
 		_scroll_label.text = text
-		_scroll_label.size = Vector2(maxf(120.0, vp.x - 32.0), 0.0)
-		var est_lines := maxi(1, text.split("\n").size())
-		var label_h := maxf(float(est_lines) * 14.0 + 8.0, _scroll_label.get_combined_minimum_size().y)
-		_scroll_label.size = Vector2(maxf(120.0, vp.x - 32.0), label_h)
-		_scroll_label.position = Vector2(16.0, vp.y + 8.0)
+		_scroll_label.size = Vector2(scroll_w, 0.0)
+		var measured := _measure_text_size(_scroll_label, text, scrolling_text_align, scroll_w, 10)
+		var est_lines := maxi(1, int(ceilf(measured.y / 12.0)))
+		var label_h := maxf(measured.y + float(est_lines) * 2.0 + 16.0, _scroll_label.get_combined_minimum_size().y)
+		_scroll_label.size = Vector2(scroll_w, label_h)
+		_scroll_label.position = Vector2(scroll_x, vp.y + 8.0)
 		_scroll_clip.visible = true
 		_dialogue_open = true
 		_mode = "message1"
@@ -244,36 +410,33 @@ func show_message(text: String, style: int = 0) -> void:
 		return
 
 	var anchor := Vector2(-1.0, -1.0)
+	var sprite_h := 32.0
 	if style == 1:
 		anchor = PartyCaterpillar.get_leader_screen_pos()
 	elif style == 2:
 		anchor = EventDirector.get_active_event_screen_pos()
+		sprite_h = EventDirector.get_active_event_sprite_height()
 
 	var use_balloon := (style == 1 or style == 2) and anchor.x >= 0.0 and anchor.y >= 0.0
-	var lines := text.split("\n")
+	var chunks: Array[String] = []
 	if use_balloon:
-		var max_chars := 10
-		for ln in lines:
-			max_chars = maxi(max_chars, ln.length())
-		var bw := clampf(float(max_chars) * 6.0 + 18.0, 72.0, maxf(72.0, vp.x - 20.0))
-		var bh := clampf(float(mini(3, maxi(1, lines.size()))) * 12.0 + 12.0, 28.0, 56.0)
-		var bx := clampf(anchor.x - bw * 0.5, 6.0, maxf(6.0, vp.x - bw - 6.0))
-		var by := clampf(anchor.y - bh - 10.0, 6.0, maxf(6.0, vp.y - bh - 6.0))
-		_balloon_box.position = Vector2(bx, by)
-		_balloon_box.size = Vector2(bw, bh)
-		_balloon_box.visible = true
+		var lines := text.split("\n")
+		for i in range(0, maxi(1, lines.size()), 3):
+			chunks.append("\n".join(lines.slice(i, mini(lines.size(), i + 3))))
 	else:
 		_dialogue_box.position = Vector2(8.0, vp.y - 74.0)
 		_dialogue_box.size = Vector2(vp.x - 16.0, 66.0)
 		_dialogue_box.visible = true
+		chunks = _paginate_dialogue_text(text, maxf(120.0, vp.x - 32.0), 9, 4)
 
 	var target_lbl := _balloon_label if use_balloon else _dialogue_label
 	_dialogue_open = true
 	_mode = "dialogue"
 
-	var step := 3 if use_balloon else 4
-	for i in range(0, maxi(1, lines.size()), step):
-		var chunk := "\n".join(lines.slice(i, mini(lines.size(), i + step)))
+	for chunk in chunks:
+		if use_balloon:
+			_layout_speech_balloon(chunk, anchor, sprite_h, vp)
+			_balloon_root.visible = true
 		target_lbl.text = chunk
 		target_lbl.visible_characters = 0
 		var total_chars := chunk.length()
@@ -289,8 +452,10 @@ func show_message(text: String, style: int = 0) -> void:
 
 	if _typewriter_tween != null and _typewriter_tween.is_valid():
 		_typewriter_tween.kill()
+	if _balloon_expand_tween != null and _balloon_expand_tween.is_valid():
+		_balloon_expand_tween.kill()
 	_dialogue_box.visible = false
-	_balloon_box.visible = false
+	_balloon_root.visible = false
 	_dialogue_open = false
 	_mode = ""
 

@@ -545,6 +545,27 @@ func request_page_loop() -> void:
 	_page_loop_requested = true
 
 
+func _resolve_event_anchor_local(ev_idx: int) -> Dictionary:
+	if not _event_states.has(ev_idx):
+		return {"pos": Vector2(12.0, 0.0), "height": 24.0}
+	var st: Dictionary = _event_states[ev_idx]
+	var ev_def: Dictionary = st["def"]
+	var pg := get_active_page(ev_def)
+	var ov_type := String(st.get("sprite_type", ""))
+	var stype := ov_type if ov_type != "" else String(pg.get("sprite_type", "none"))
+	if stype == "builtin_char" or stype == "custom_char":
+		return {"pos": Vector2(12.0, -8.0), "height": 32.0}
+	if stype == "map_object":
+		var sprite_id := int(st.get("sprite_id", 0)) if (ov_type != "" and int(st.get("sprite_id", -1)) >= 0) else int(pg.get("sprite_id", 0))
+		var om := _get_map_object_meta(sprite_id)
+		var w := int(om.get("width", 24))
+		var h := int(om.get("height", 24))
+		var cx := 24.0 if w >= 48 else 12.0
+		var cy := -24.0 if h >= 48 else 0.0
+		return {"pos": Vector2(cx, cy), "height": 48.0 if h >= 48 else 24.0}
+	return {"pos": Vector2(12.0, 0.0), "height": 24.0}
+
+
 func get_active_event_screen_pos() -> Vector2:
 	if _active_event_stack.is_empty():
 		return Vector2(-1.0, -1.0)
@@ -554,7 +575,15 @@ func get_active_event_screen_pos() -> Vector2:
 	var ev_area := _event_states[ev_idx].get("node") as Node2D
 	if ev_area == null or not is_instance_valid(ev_area) or not ev_area.is_inside_tree():
 		return Vector2(-1.0, -1.0)
-	return ev_area.get_global_transform_with_canvas() * Vector2(12.0, 0.0)
+	var anchor_info := _resolve_event_anchor_local(ev_idx)
+	return ev_area.get_global_transform_with_canvas() * (anchor_info["pos"] as Vector2)
+
+
+func get_active_event_sprite_height() -> float:
+	if _active_event_stack.is_empty():
+		return 24.0
+	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
+	return float(_resolve_event_anchor_local(ev_idx).get("height", 24.0))
 
 
 func call_map_event(event_id: int, page_num: int = 1) -> void:

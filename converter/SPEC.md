@@ -40,6 +40,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `c1` is the Layer 1 tile count (`0..c1 - 1`); Layer 2 tiles start at `p_i = c1` and are referenced as map L2 tile IDs `tid >= 200` (`p_i = c1 + (tid - 200)`).
   - Global L2 object tiles (`tid < 200`, `0..193`) come from `COMDATA[683..684]` + CLUT `COMDATA[687]`.
 - **`0x4B6C`**: Secondary Object Sub-Tileset Table (`26` entries of `<4H`: `dims, tim_idx, pal_idx, map_idx`)
+- **`0x4C44`**: Primary Tileset Animation Pointer Table (`u32` pointers to `0x800148AC..`, terminated by `0xFF` records)
 - **`0x0CF40` (`0x8001C740`)**: MIPS map object composer (`0x00..0x7E`):
   - `0x00..0x55`: `1×1` (`24×24`) frame `b2 + 1`
   - `0x56..0x71`: `1×2` (`24×48`) frames `[(b2 - 0x56)*2 + 87, +88]`
@@ -72,23 +73,33 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `0x80043098` / `0x8006C394`: Title screen fades = `60` frames (`1.0s`); `0x80038AB4`: Teleport fade = `80` frames (`40` out + `40` in, `40/60s` per phase).
   - `0x80029488..0x80029F40`: Map Layer 2 passability-byte composition (evaluated independently of `0x80` impassable bit): `(p2 & 0x20)` -> `OverheadLayer2` (above actors), `(p2 & 0x10)` -> `YSortLayer2` (Y-sorted at tile `y*24 - 8` / PSX `y*24 + 16`), otherwise `ObjectLayer2`.
   - `0x8001B56C` / `0x8001B908` / `0x8001D5D0`: Event page selector evaluates `0..N-1` highest-to-lowest while skipping any conditionless higher page (`i < N-1`, callable only via `CALL_EVENT`), checks all active party equip slots (`head..acc2`) for `has_item`/`not_has_item`, and treats `CALL_EVENT` (`0x0F`) as target page takeover + control-flow transfer.
+  - `0x800365A4` / `0x800382D8` / `0x80023244` / `0x80023298` / `0x80038528`: Dialogue & Speech Balloon renderer:
+    - Style `1` (Main Character) and Style `2` (Event) anchor at sprite top-center `(x+12, y-8)` (`x+24, y-24` for `48×48` objects), flip below speaker if `y < 40`, clamp within `320×240`, expand over ~5 frames, and draw `COMDATA[866] TIM[2]` (`8×80`: `y=0..20` left cap, `y=24..44` tiled body, `y=48..55` tail, `y=56..76` right cap).
+    - Style `3` (`MESSAGE` scrolling) and Style `4` (`MESSAGE` banner) dispatch to `0x80038528` and `0x80038650`.
   - `0x80015A34`: Skill Abilities table; `0x80015A74`: Accessory Effects table; `0x800780E4`: Cure Effects table; `0x80038DD0`: Field/World Map Town (`21` B) & Path (`7` B) navigator.
   - `0x8004193C` / `0x80068758` / `0x800985A4`: `SCREEN_EFFECT` (`0x32`) renders `12` effect sub-modes using `COMDATA[852]` (`18` 8bpp TIMs, including `72×24` 3-frame Gas at `tim[15]` and `144×48` 3-frame Skeleton at `tim[16]` reusing `tim[0]` VRAM CLUT `y=483`).
+  - `0x88E02` (`0x80098682` RAM): Built-in Battle/Title Background `COMDATA` index table (`867, 870, 873, ..., 891`).
   - Monster Drop Rate table (`[0, 1, 5, 10, 30, 50, 80, 100]%`) and Item Break Rate table (`[0, 5, 10, 20, 30, 50, 80, 100]%`).
-- **`OVL[15]` Battle Overlay Tables & Formulas**:
+- **`OVL[15]` Battle Overlay Tables & Formulas (`OVERLAY.BIN` `OVL[0..24]` covers Editor/Menu/Battle/MemoryCard overlays)**:
   - `0x80117C94`: `36` Magic Effect IDs; `0x80117814`: Monster Actions `231..243`; `Magic rec[18..39]`: 3×7-byte animation stages `[sfx_id, arrange, pattern_id(1..30), move_mode, size_byte, pos_byte, rot_shake]` indexing `COMDATA[853]` (`magic_patterns.png` `8×4` `32×32` cells and `battle_slashes.png`).
   - Exact MIPS-derived turn ordering (AGI + First Attack), dual-wield handedness, physical hit/crit/miss/guard/class-multiplier, magic defense (`mdef`) & magic resistance, flee chance, and drop/break rolls.
 - **`0x89788`**: Built-in monster graphic lookup table (`100` entries of `<HH` `flags_size, comdata_idx`)
 
-### C. Built-in `COMDATA.BIN` Asset Ranges
-- `COMDATA[672..678]`: Field/overworld tileset metadata, TIM pages, and CLUT.
-- `COMDATA[682..687]`: Global L2 & map object TIM pages, palette map, passability table, and 4 palette CLUT variants.
+### C. Built-in `COMDATA.BIN` Asset Ranges (`899` entries total)
+- `COMDATA[0..671]`: Primary/Template dungeon tileset TIM pages, palette metadata, passability metadata, and template L1/L2 tilemaps (`COM[353..359]`, `652..657`, `663..665`, `670..671` store unreferenced/extra template tileset/map blocks).
+- `COMDATA[672..681]`: Field/overworld tileset metadata (`672` `381`-byte pal_meta, `673` `381`-byte pass_meta), 4 TIM pages (`674..677`, full `381` tiles), CLUTs (`678..679`), tile map (`680`), and `256×240` Field icon sheet (`681`).
+- `COMDATA[682..687]`: Global L2 & map object TIM pages, palette map, passability table, and 4 palette CLUT variants (`686` extra object metadata).
 - `COMDATA[688..787]`: Built-in monster graphics (four 64-color BGR555 palettes at `pal_idx * 0x220 + 20`, 8bpp TIM bitmap at `0x880`).
-- `COMDATA[789..796]`: `68` built-in character sprite sheets (`7` 256×256 4bpp TIM sheets + `4` 16-color CLUT variant sheets).
+- `COMDATA[788..799]`: Character animation frame map (`788`), `68` built-in character sprite sheets (`789..795`, `7` `256×256` 4bpp TIM sheets), and `4` 16-color CLUT variant sheets (`796..799`).
+- `COMDATA[800..801]`: Built-in Sample Game (`RMSCE` at `800`, `RMSYS` at `801` with `0x200` save header).
 - `COMDATA[802..803]`: System UI bitmap fonts (`font_large`, `font_small`).
+- `COMDATA[804..851]`: `48` `4×4` 4bpp editor color/tile swatches.
 - `COMDATA[852..853]`: Event effects (`18` 8bpp TIMs) and battle magic/slash animations.
-- `COMDATA[866]`: UI window borders, digits, badges, cursors, and controller button icons.
+- `COMDATA[854..862]`: `9` sample `20×14` (`280`-byte) Field/World map templates.
+- `COMDATA[863..865]`: On-screen keyboard character tables (`863`) and editor cursor/UI tables (`864..865`).
+- `COMDATA[866]`: `9` UI TIMs (`ui_digits`, `ui_badges`, `ui_speech_balloon` `8×80`, `ui_window_blue/green/grey`, `ui_bg_tex0/1`, `ui_buttons`).
 - `COMDATA[867..896]`: `10` built-in `288×208` 8bpp battle/title backgrounds (`3` entries each: CLUT, top half, bottom half).
+- `COMDATA[897..898]`: Two `9`-frame `24×24` 4bpp animated effect/sprite TIM streams.
 - **`COMDATA.BIN` `0x6ED742`**: Official default `22`-slot terminology table (`Level`, `Equip`, `Magic`, `S ATK`, `Item`, `STR`, `DEF`, `STA`, `INT`, `AGI`, `Luck`, `HP`, `MP`, `Attack`, `Guard`, `MagicA`, `MagicB`, `MagicC`, `None`, `M DEF`, `Gold`, `EXP`).
 
 ---
