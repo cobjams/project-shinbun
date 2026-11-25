@@ -25,6 +25,7 @@ from converter.mcr_transcoder.godot_emitter import (
     _emit_cmd_range,
     _emit_map_scene,
     _emit_map_script,
+    _emit_tileset_tres,
     _format_atlas_source,
     emit_godot_project,
 )
@@ -37,8 +38,13 @@ from converter.rom_extractor.comdata_extractor import (
     extract_backgrounds_and_ui,
     extract_tilesets,
     get_comdata_entry,
+    rotate_clut_palette,
 )
-from converter.rom_extractor.exe_tables import extract_exe_tables
+from converter.rom_extractor.exe_tables import (
+    extract_exe_tables,
+    extract_tile_animations,
+    parse_clut_anim_record,
+)
 from converter.mcr_transcoder.mcr_reader import (
     catalog_mcr_cards,
     decompress_rmlz,
@@ -910,6 +916,184 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertEqual(manifest["field_tileset"]["num_tiles"], 381)
             with Image.open(assets_dir / "tilesets" / "field_tileset.png") as f_img:
                 self.assertEqual(f_img.size, (240, 39 * 24))
+
+    def test_com852_gas_clut_and_runtime_fidelity_fixes(self) -> None:
+        from PIL import Image
+
+        def make_8bpp_tim(w: int, h: int, fill_idx: int, clut_rgb: Tuple[int, int, int] | None) -> bytes:
+            clut_blk = b""
+            flag = 0x01
+            if clut_rgb is not None:
+                flag = 0x09
+                r, g, b = clut_rgb
+                val = ((b >> 3) << 10) | ((g >> 3) << 5) | (r >> 3)
+                clut_bytes = struct.pack("<H", 0) + (struct.pack("<H", val) * 255)
+                clut_blk = struct.pack("<IHHHH", 12 + len(clut_bytes), 832, 483, 256, 1) + clut_bytes
+            pix = bytes([fill_idx] * (w * h))
+            pix_blk = struct.pack("<IHHHH", 12 + len(pix), 832, 256, w // 2, h) + pix
+            return struct.pack("<II", 0x10, flag) + clut_blk + pix_blk
+
+        def make_4bpp_tim(w: int, h: int) -> bytes:
+            clut_bytes = b"\x00\x00" + (b"\xff\x7f" * 15)
+            clut_blk = struct.pack("<IHHHH", 12 + len(clut_bytes), 960, 32, 16, 1) + clut_bytes
+            pix = bytes([0x11] * ((w // 2) * h))
+            pix_blk = struct.pack("<IHHHH", 12 + len(pix), 960, 136, w // 4, h) + pix
+            return struct.pack("<II", 0x10, 0x08) + clut_blk + pix_blk
+
+        # Build a 17-entry COMDATA[852] stream: tim[0]=red, tim[1..14]=red, tim[15]=green, tim[16]=no CLUT (inherits tim[15] green!)
+        tims_852 = [make_8bpp_tim(8, 8, 1, (248, 0, 0))]
+        for _ in range(14):
+            tims_852.append(make_8bpp_tim(8, 8, 1, None))
+        tims_852.append(make_8bpp_tim(8, 8, 1, (0, 248, 0)))
+        tims_852.append(make_8bpp_tim(8, 8, 1, None))
+
+        exe = bytearray(0x089C + 899 * 8)
+        com = bytearray()
+
+        def add_com(idx: int, blob: bytes) -> None:
+            off = len(com)
+            com.extend(blob)
+            struct.pack_into("<II", exe, 0x089C + idx * 8, off, len(blob))
+
+        for b in range(10):
+            base = 867 + b * 3
+            add_com(base, b"\x00" * 512)
+            add_com(base + 1, b"\x00" * (288 * 104))
+            add_com(base + 2, b"\x00" * (288 * 104))
+        add_com(802, make_4bpp_tim(8, 8))
+        add_com(803, make_4bpp_tim(8, 8))
+        add_com(866, make_4bpp_tim(8, 8))
+        add_com(852, b"".join(tims_852))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            assets_dir = Path(tmp) / "assets"
+            extract_backgrounds_and_ui(bytes(exe), bytes(com), assets_dir)
+            with Image.open(assets_dir / "effects" / "event_fx_16.png") as fx16:
+                self.assertEqual(fx16.getpixel((0, 0))[:3], (0, 255, 0))
+
+        sfx_text = Path("runtime/addons/shinbun_runtime/autoloads/ScreenFX.gd").read_text(encoding="utf-8")
+        self.assertIn("camera_shift_sec_per_tile: float = 0.200", sfx_text)
+        self.assertIn("cam.offset + delta", sfx_text)
+        self.assertIn("begin_pre_fade_intro", sfx_text)
+        self.assertIn("finish_pre_fade_intro", sfx_text)
+        self.assertIn("_get_title_scanline_shader", sfx_text)
+        self.assertIn("var tex_idx := 16 if (idx % 2) == 0 else 15", sfx_text)
+
+        pc_text = Path("runtime/addons/shinbun_runtime/autoloads/PartyCaterpillar.gd").read_text(encoding="utf-8")
+        self.assertIn("move_party_step_duration_sec: float = 0.200", pc_text)
+        self.assertIn("step_duration_sec: float = -1.0", pc_text)
+        self.assertNotIn("if not hero_visible:", pc_text)
+
+        main_text = Path("runtime/addons/shinbun_runtime/scenes/Main.gd").read_text(encoding="utf-8")
+        self.assertIn("camera.offset = Vector2.ZERO", main_text)
+        self.assertIn("ScreenFX.begin_pre_fade_intro(reveal_sec)", main_text)
+        self.assertIn("await ScreenFX.finish_pre_fade_intro()", main_text)
+
+    def test_clut_tile_animation_rotation_and_godot_tres(self) -> None:
+        # 1. CLUT left rotation (direction = -1) & right rotation (direction = 0) across full cycle
+        base_pal = [(i, 0, 0, 255) for i in range(16)]
+        # Rotate slice [2, 3, 4] left (direction = -1)
+        left_steps = [rotate_clut_palette(base_pal, 2, 3, s, direction=-1)[2:5] for s in range(4)]
+        self.assertEqual(left_steps[0], [(2, 0, 0, 255), (3, 0, 0, 255), (4, 0, 0, 255)])
+        self.assertEqual(left_steps[1], [(3, 0, 0, 255), (4, 0, 0, 255), (2, 0, 0, 255)])
+        self.assertEqual(left_steps[2], [(4, 0, 0, 255), (2, 0, 0, 255), (3, 0, 0, 255)])
+        self.assertEqual(left_steps[3], left_steps[0])
+
+        # Rotate slice [2, 3, 4] right (direction = 0)
+        right1 = rotate_clut_palette(base_pal, 2, 3, 1, direction=0)[2:5]
+        self.assertEqual(right1, [(4, 0, 0, 255), (2, 0, 0, 255), (3, 0, 0, 255)])
+
+        # 2. Synthetic PS-X EXE CLUT animation record parsing & bounds checks
+        exe = bytearray(0x2000)
+        t_addr = 0x80010080
+        struct.pack_into("<8sI", exe, 0, b"PS-X EXE", 0)
+        struct.pack_into("<I", exe, 0x18, t_addr)
+        rec_ram = 0x80010800
+        rec_off = (rec_ram - t_addr) + 0x800
+        exe[rec_off : rec_off + 2] = bytes([2, 0])  # count=2, flag=0
+        struct.pack_into("<BBbBB", exe, rec_off + 2, 4, 10, -1, 2, 5)
+        struct.pack_into("<BBbBB", exe, rec_off + 7, 5, 0, -1, 1, 3)  # invalid delay=0 filtered out
+        parsed = parse_clut_anim_record(bytes(exe), rec_ram)
+        self.assertEqual(
+            parsed,
+            [{"pal_idx": 4, "frame_delay": 10, "direction": -1, "start_color": 2, "num_colors": 5}],
+        )
+
+        # 3. Godot 4.3 animated TileSet .tres syntax & map cell routing to sources 3/4/5 vs 0/1/2
+        tres = _emit_tileset_tres(
+            [(0, "res://assets/tilesets/tileset_rec_000.png", [(0, 0, 0, False, False)])],
+            [
+                (
+                    3,
+                    "res://assets/tilesets/tileset_rec_000_anim.png",
+                    [
+                        {
+                            "tid": 12,
+                            "row": 0,
+                            "num_frames": 3,
+                            "frame_delay": 10,
+                            "direction": -1,
+                            "pal_idx": 4,
+                            "start_color": 2,
+                            "pass_byte": 0xA0,
+                            "is_gl2": False,
+                            "is_primary_l2": True,
+                        }
+                    ],
+                )
+            ],
+        )
+        self.assertIn("load_steps=5", tres)
+        self.assertIn("0:0/animation_columns = 3", tres)
+        self.assertIn("0:0/animation_frame_0/duration = 0.166667", tres)
+        self.assertIn("0:0/animation_frame_2/duration = 0.166667", tres)
+        self.assertIn("0:0/0/physics_layer_0/polygon_0/points", tres)
+        self.assertIn("0:0/0/custom_data_2 = true", tres)
+        self.assertIn('sources/3 = SubResource("TileSetAtlasSource_3")', tres)
+
+        scene_txt = _emit_map_scene(
+            {
+                "map_id": 1,
+                "name": "AnimTest",
+                "width": 2,
+                "height": 1,
+                "sub_mode": 1,
+                "sub_tile_map": [3, 4],
+                "layer1": [[0, 12]],
+                "layer2": [[40, 205]],
+                "layer2_above": [[0, 0]],
+                "events": [],
+            },
+            "res://m1.gd",
+            "res://resources/tilesets/tileset_rec_000_sub_01.tres",
+            prim_anim_rows={12: 2, 205: 4},
+            gl2_anim_rows={40: 1},
+            sub_anim_rows={3: 0},
+        )
+        # Verify animated source IDs (3, 4, 5) encoded in tile_map_data cells
+        def decode_cells(layer_name: str) -> List[Tuple[int, int, int, int, int]]:
+            marker = f'[node name="{layer_name}" type="TileMapLayer" parent="."]'
+            block = scene_txt.split(marker, 1)[1]
+            pba_line = next(ln for ln in block.splitlines() if ln.startswith("tile_map_data = PackedByteArray("))
+            raw = bytes(int(x.strip()) for x in pba_line[len("tile_map_data = PackedByteArray(") : -1].split(","))
+            return [struct.unpack_from("<hhHHH", raw, 2 + i * 12) for i in range((len(raw) - 2) // 12)]
+
+        self.assertEqual(decode_cells("SubGroundLayer0"), [(0, 0, 5, 0, 0), (1, 0, 2, 4, 0)])
+        self.assertEqual(decode_cells("GroundLayer1"), [(0, 0, 5, 0, 0), (1, 0, 3, 0, 2)])
+        self.assertEqual(decode_cells("ObjectLayer2"), [(0, 0, 4, 0, 1), (1, 0, 3, 0, 4)])
+
+        # 4. Optional full ROM verification when disc image is available
+        rom_path = Path("input/rom/RPG Maker (USA).bin")
+        if rom_path.exists():
+            with DiscImageReader(rom_path) as reader:
+                info = validate_rom_disc(reader)
+                by_name = {Path(k).name.upper(): v for k, v in info["entries_by_path"].items()}
+                rom_exe = reader.read_file(by_name["RPG3.EXE"])
+            anims = extract_tile_animations(rom_exe)
+            self.assertEqual(len(anims["primary"]), 68)
+            self.assertEqual(len(anims["primary"]["0"]), 4)
+            self.assertEqual(len(anims["sub"]), 9)
+            self.assertEqual(len(anims["global_l2"]), 12)
 
 
 if __name__ == "__main__":

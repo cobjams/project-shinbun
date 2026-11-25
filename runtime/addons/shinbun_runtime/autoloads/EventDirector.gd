@@ -616,6 +616,8 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 						st["facing"] = int(tpg["initial_facing"]) & 3
 				_active_event_stack.append(idx)
 				refresh_all_event_sprites()
+				if ScreenFX.is_pre_fade_intro():
+					await ScreenFX.finish_pre_fade_intro()
 				await _active_map.call(fname)
 				if not _active_event_stack.is_empty():
 					_active_event_stack.pop_back()
@@ -759,7 +761,7 @@ func shift_camera(delta_tiles: Vector2) -> void:
 	if vp != null:
 		var cam := vp.get_camera_2d()
 		if cam != null:
-			cam.offset = delta_tiles * float(PartyCaterpillar.tile_size)
+			cam.offset += delta_tiles * float(PartyCaterpillar.tile_size)
 
 
 func eval_choice_win_loss() -> int:

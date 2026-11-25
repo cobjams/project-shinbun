@@ -72,6 +72,16 @@ class TestTranscodeDeterminism(unittest.TestCase):
             self.assertTrue((out_a / "addons" / "shinbun_runtime" / "editor" / "EventInspectorDock.gd").exists())
             self.assertTrue((out_a / "assets" / "ui" / "ui_speech_balloon_body.png").exists())
             self.assertTrue((out_a / "assets" / "ui" / "ui_speech_balloon_tail.png").exists())
+            self.assertTrue((out_a / "assets" / "tilesets" / "tileset_global_l2_anim.png").exists())
+
+            gl2_tres = (out_a / "resources" / "tilesets" / "tileset_global_l2.tres").read_text(encoding="utf-8")
+            self.assertIn("animation_columns =", gl2_tres)
+            self.assertIn("animation_frame_0/duration =", gl2_tres)
+            rec_tres_files = sorted((out_a / "resources" / "tilesets").glob("tileset_rec_*.tres"))
+            self.assertTrue(
+                any("animation_columns =" in p.read_text(encoding="utf-8") for p in rec_tres_files),
+                "Expected animated tile definitions in at least one primary tileset .tres",
+            )
 
             tres_text = (out_a / "resources" / "system_database.tres").read_text(encoding="utf-8")
             self.assertIn("audio_config = {", tres_text)

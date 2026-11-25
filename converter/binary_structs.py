@@ -197,6 +197,10 @@ RPG3_PRIMARY_TILESET_TABLE_OFFSET = 0x37F8
 RPG3_PRIMARY_TILESET_COUNT = 249
 RPG3_SUB_TILESET_TABLE_OFFSET = 0x4B6C
 RPG3_SUB_TILESET_COUNT = 26
+RPG3_PRIMARY_ANIM_TABLE_OFFSET = 0x4C48
+RPG3_SUB_ANIM_TABLE_OFFSET = 0x5138
+RPG3_SUB_ANIM_COUNT = 27
+RPG3_GLOBAL_L2_ANIM_RAM = 0x8009564A
 RPG3_SFX_PITCH_TABLE_OFFSET = 0x8468C
 RPG3_SFX_PITCH_COUNT = 24
 RPG3_BGM_TABLE_OFFSET = 0x846A4
@@ -235,6 +239,11 @@ TILESET_RECORD = StructLayout(
     "TilesetRecord",
     "<10H",
     ("dims", "c1", "c2", "tim_p0", "tim_p1", "tim_p2", "pal_meta_idx", "l1_comdata", "l2_comdata", "pass_meta_idx"),
+)
+CLUT_ANIM_ENTRY = StructLayout(
+    "ClutAnimEntry",
+    "<BBbBB",
+    ("pal_idx", "frame_delay", "direction", "start_color", "num_colors"),
 )
 BGM_TABLE_ENTRY = StructLayout("BGMTableEntry", "<5H", ("vh_snd_idx", "vb_snd_idx", "seq_snd_idx", "unk1", "unk2"))
 SFX_TABLE_ENTRY = StructLayout("SFXTableEntry", "<BBBBBB", ("prog", "tone", "base_note", "unk", "vol", "max_pitch"))

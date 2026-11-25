@@ -25,7 +25,8 @@ const PS1_CAM_DIRS: Array[Vector2] = [
 @export var swing_screen_frames: int = 16
 @export var swing_screen_min_px: int = -3
 @export var swing_screen_max_px: int = 4
-@export var camera_shift_sec: float = 0.35
+@export var camera_shift_sec_per_tile: float = 0.200
+@export var camera_shift_sec: float = 0.200
 @export var banner_height_ratio: float = 0.33
 @export var banner_close_sec: float = 0.24
 @export var use_ps1_stepped_fade: bool = true
@@ -41,8 +42,49 @@ var _title_ov_root: Control
 var _title_ov_bg_rect: TextureRect
 var _title_ov_label: Label
 var _title_ov_active: bool = false
+var _pre_fade_intro_active: bool = false
+var _pre_fade_reveal_sec: float = 0.0
+var _title_converge_twin: Label = null
+var _title_scanline_shader: Shader = null
 var _current_tint: Color = Color(0.0, 0.0, 0.0, 0.0)
 var _active_shake_tween: Tween
+
+
+class _SpotlightOverlay extends Control:
+	var origin: Vector2 = Vector2.ZERO
+	var alpha_val: float = 0.0
+
+	func _draw() -> void:
+		if alpha_val <= 0.001:
+			return
+		var beam_col := Color(1.0, 0.98, 0.78, alpha_val * 0.45)
+		var pool_col := Color(1.0, 0.98, 0.85, alpha_val * 0.75)
+		var top_y := -16.0
+		var bot_y := origin.y
+		var pts := PackedVector2Array([
+			Vector2(origin.x - 16.0, top_y),
+			Vector2(origin.x + 16.0, top_y),
+			Vector2(origin.x + 58.0, bot_y),
+			Vector2(origin.x - 58.0, bot_y),
+		])
+		draw_colored_polygon(pts, beam_col)
+		var ell_pts := PackedVector2Array()
+		for i in range(24):
+			var a := float(i) * (TAU / 24.0)
+			ell_pts.append(Vector2(origin.x + cos(a) * 60.0, origin.y + sin(a) * 15.0))
+		draw_colored_polygon(ell_pts, pool_col)
+
+
+class _WarpRingOverlay extends Control:
+	var center: Vector2 = Vector2.ZERO
+	var radius: float = 8.0
+	var ring_alpha: float = 0.8
+
+	func _draw() -> void:
+		if ring_alpha <= 0.001:
+			return
+		draw_arc(center, radius, 0.0, TAU, 32, Color(0.75, 0.92, 1.0, ring_alpha), 3.0)
+		draw_arc(center, maxf(2.0, radius * 0.65), 0.0, TAU, 24, Color(1.0, 1.0, 1.0, ring_alpha * 0.7), 2.0)
 
 
 func _ready() -> void:
@@ -128,6 +170,39 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func is_pre_fade_intro() -> bool:
+	return _pre_fade_intro_active
+
+
+func set_blackout_immediate(black: bool) -> void:
+	_current_tint = Color(0.0, 0.0, 0.0, 1.0 if black else 0.0)
+	if _tint_rect != null:
+		_tint_rect.color = _current_tint
+
+
+func begin_pre_fade_intro(reveal_sec: float) -> void:
+	_pre_fade_intro_active = true
+	_pre_fade_reveal_sec = maxf(0.0, reveal_sec)
+	set_blackout_immediate(true)
+
+
+func reset_pre_fade_intro() -> void:
+	_pre_fade_intro_active = false
+	_pre_fade_reveal_sec = 0.0
+
+
+func finish_pre_fade_intro() -> void:
+	if not _pre_fade_intro_active:
+		return
+	_pre_fade_intro_active = false
+	var dur := _pre_fade_reveal_sec
+	_pre_fade_reveal_sec = 0.0
+	if dur > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
+		await restore_screen(dur)
+	else:
+		set_blackout_immediate(false)
+
+
 func wait_psx_frames(frames: int) -> void:
 	if frames <= 0:
 		return
@@ -165,7 +240,7 @@ func _resolve_psx_tint_color(r_byte: int, g_byte: int, b_byte: int) -> Color:
 
 
 func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade: bool) -> void:
-	var dur := color_fade_sec if fade else 0.0
+	var dur := 0.0 if (_pre_fade_intro_active or not fade) else color_fade_sec
 	var mod_col := Color(
 		clampf(float(r_byte) / 128.0, 0.0, 2.0),
 		clampf(float(g_byte) / 128.0, 0.0, 2.0),
@@ -206,8 +281,9 @@ func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade:
 
 func default_color(fade: bool) -> void:
 	await change_color(0x07, 128, 128, 128, fade)
-	_current_tint = Color(0.0, 0.0, 0.0, 0.0)
-	_tint_rect.color = _current_tint
+	if not _pre_fade_intro_active:
+		_current_tint = Color(0.0, 0.0, 0.0, 0.0)
+		_tint_rect.color = _current_tint
 
 
 func _apply_canvas_modulate(node: CanvasItem, target_col: Color, dur: float) -> void:
@@ -231,14 +307,18 @@ func shift_camera(dir_val: int, spaces: int) -> void:
 	var cam := vp.get_camera_2d() if vp != null else null
 	if cam == null:
 		return
-	var dir_vec := PS1_CAM_DIRS[dir_val & 3]
-	var target_offset := dir_vec * float(spaces * PartyCaterpillar.tile_size)
-	if is_inside_tree():
-		var tw := create_tween()
-		tw.tween_property(cam, "offset", target_offset, camera_shift_sec)
-		await tw.finished
-	else:
+	var delta := PS1_CAM_DIRS[dir_val & 3] * float(spaces * PartyCaterpillar.tile_size)
+	var target_offset := cam.offset + delta
+	target_offset.x = clampf(target_offset.x, -1560.0, 1560.0)
+	target_offset.y = clampf(target_offset.y, -1560.0, 1560.0)
+	var per_tile := camera_shift_sec_per_tile if camera_shift_sec_per_tile > 0.0 else camera_shift_sec
+	var dur := float(maxi(0, spaces)) * maxf(0.01, per_tile)
+	if _pre_fade_intro_active or dur <= 0.001 or DisplayServer.get_name() == "headless" or not is_inside_tree():
 		cam.offset = target_offset
+		return
+	var tw := create_tween().set_trans(Tween.TRANS_LINEAR)
+	tw.tween_property(cam, "offset", target_offset, dur)
+	await tw.finished
 
 
 func reset_camera_shift() -> void:
@@ -246,15 +326,20 @@ func reset_camera_shift() -> void:
 	var cam := vp.get_camera_2d() if vp != null else null
 	if cam == null:
 		return
-	if is_inside_tree():
-		var tw := create_tween()
-		tw.tween_property(cam, "offset", Vector2.ZERO, camera_shift_sec)
-		await tw.finished
-	else:
+	var px_dist := absf(cam.offset.x) + absf(cam.offset.y)
+	var per_tile := camera_shift_sec_per_tile if camera_shift_sec_per_tile > 0.0 else camera_shift_sec
+	var dur := (px_dist / float(maxi(1, PartyCaterpillar.tile_size))) * maxf(0.01, per_tile)
+	if _pre_fade_intro_active or dur <= 0.001 or DisplayServer.get_name() == "headless" or not is_inside_tree():
 		cam.offset = Vector2.ZERO
+		return
+	var tw := create_tween().set_trans(Tween.TRANS_LINEAR)
+	tw.tween_property(cam, "offset", Vector2.ZERO, dur)
+	await tw.finished
 
 
 func flash_screen(flash_color: Color = Color.WHITE, duration_sec: float = 0.2) -> void:
+	if _pre_fade_intro_active:
+		await finish_pre_fade_intro()
 	_flash_rect.color = Color(flash_color.r, flash_color.g, flash_color.b, 0.85)
 	var tw := create_tween()
 	tw.tween_property(_flash_rect, "color:a", 0.0, maxf(0.02, duration_sec))
@@ -263,6 +348,8 @@ func flash_screen(flash_color: Color = Color.WHITE, duration_sec: float = 0.2) -
 
 
 func swing_screen() -> void:
+	if _pre_fade_intro_active:
+		await finish_pre_fade_intro()
 	var vp := get_viewport()
 	var cam := vp.get_camera_2d() if vp != null else null
 	if cam == null:
@@ -353,19 +440,41 @@ func _make_fx_sprite(fx_idx: int, frame_idx: int = 0, frames_h: int = 1) -> Text
 	return rect
 
 
+func _make_additive_material() -> CanvasItemMaterial:
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	return mat
+
+
 func _resolve_fx_origin(target: int, vp: Vector2) -> Vector2:
-	if target == 1:
-		var ppos := PartyCaterpillar.get_leader_screen_pos()
-		if ppos.x >= 0.0 and ppos.y >= 0.0:
-			return ppos + Vector2(0.0, 12.0)
-	elif target == 2:
-		var epos := EventDirector.get_active_event_screen_pos()
-		if epos.x >= 0.0 and epos.y >= 0.0:
-			return epos + Vector2(0.0, 12.0)
+	match target & 0xF7:
+		0:
+			var ppos := PartyCaterpillar.get_leader_screen_pos()
+			if ppos.x >= 0.0 and ppos.y >= 0.0:
+				return ppos + Vector2(0.0, 12.0)
+		1:
+			var epos := EventDirector.get_active_event_screen_pos()
+			if epos.x >= 0.0 and epos.y >= 0.0:
+				return epos + Vector2(0.0, 12.0)
+		2:
+			return Vector2(
+				randf_range(24.0, maxf(24.0, vp.x - 24.0)),
+				randf_range(24.0, maxf(24.0, vp.y - 24.0))
+			)
+		3:
+			return Vector2(vp.x * 0.5, -24.0)
+		4:
+			return Vector2(vp.x * 0.5, vp.y + 8.0)
+		5:
+			return Vector2(-24.0, vp.y * 0.5)
+		6:
+			return Vector2(vp.x + 24.0, vp.y * 0.5)
 	return vp * 0.5
 
 
-func play_screen_effect(sub: int, sfx_id: int = 0, target: int = 0, _target2: int = 0) -> void:
+func play_screen_effect(sub: int, sfx_id: int = 0, target: int = 0, target2: int = 0) -> void:
+	if _pre_fade_intro_active:
+		await finish_pre_fade_intro()
 	if sfx_id > 0:
 		AudioDirector.play_sfx(sfx_id, 10)
 	_clear_fx_container()
@@ -375,8 +484,8 @@ func play_screen_effect(sub: int, sfx_id: int = 0, target: int = 0, _target2: in
 	var origin := _resolve_fx_origin(target, vp)
 
 	match sub:
-		0:  # Explosion (event_fx_01..03 24x24 frames)
-			var frames: Array[int] = [1, 2, 3]
+		0:  # Explosion (COM[852] tim[4..6] 48x32 frames)
+			var frames: Array[int] = [4, 5, 6]
 			for fi in frames:
 				var sp := _make_fx_sprite(fi)
 				if sp != null:
@@ -384,97 +493,147 @@ func play_screen_effect(sub: int, sfx_id: int = 0, target: int = 0, _target2: in
 					_fx_container.add_child(sp)
 					await get_tree().create_timer(0.11).timeout
 					_clear_fx_container()
-		1:  # Multi Explosions
-			for k in range(5):
+		1:  # Multi Explosions (init[1]: count=8)
+			for k in range(8):
 				var off := Vector2(float((k * 37) % 64 - 32), float((k * 23) % 48 - 24))
-				var sp := _make_fx_sprite(1 + (k % 3))
+				var sp := _make_fx_sprite(4 + (k % 3))
 				if sp != null:
 					sp.position = origin + off - sp.size * 0.5
 					_fx_container.add_child(sp)
 					var tw := create_tween()
 					tw.tween_property(sp, "modulate:a", 0.0, 0.24)
-				await get_tree().create_timer(0.10).timeout
+				await get_tree().create_timer(0.09).timeout
 			await get_tree().create_timer(0.16).timeout
-		2:  # Big Explosion (event_fx_00 48x48 + flash)
-			var sp2 := _make_fx_sprite(0)
+		2:  # Big Explosion (tim[6] 48x32 additive, scale 0.25 -> 2.0 over 42/60s then fade 12/60s)
+			var sp2 := _make_fx_sprite(6)
 			if sp2 != null:
+				sp2.material = _make_additive_material()
 				sp2.position = origin - sp2.size * 0.5
-				sp2.scale = Vector2(0.6, 0.6)
+				sp2.scale = Vector2(0.25, 0.25)
 				_fx_container.add_child(sp2)
-				var tw2 := create_tween().set_parallel(true)
-				tw2.tween_property(sp2, "scale", Vector2(1.3, 1.3), 0.35)
-				tw2.tween_property(sp2, "modulate:a", 0.0, 0.45)
-			await flash_screen(Color(1.0, 0.92, 0.72, 1.0), 0.22)
-			await get_tree().create_timer(0.25).timeout
-		3:  # Light (event_fx_07 glow)
-			var sp3 := _make_fx_sprite(7)
+				var tw2 := create_tween()
+				tw2.tween_property(sp2, "scale", Vector2(2.0, 2.0), 42.0 / 60.0)
+				tw2.tween_property(sp2, "modulate:a", 0.0, 12.0 / 60.0)
+			await flash_screen(Color(1.0, 0.92, 0.72, 1.0), 0.20)
+			await get_tree().create_timer(36.0 / 60.0).timeout
+		3:  # Light (tim[8] 48x24 additive, 60 frames)
+			var sp3 := _make_fx_sprite(8)
 			if sp3 != null:
+				sp3.material = _make_additive_material()
 				sp3.position = origin - sp3.size * 0.5
 				sp3.modulate.a = 0.0
 				_fx_container.add_child(sp3)
 				var tw3 := create_tween()
-				tw3.tween_property(sp3, "modulate:a", 1.0, 0.16)
-				tw3.tween_property(sp3, "scale", Vector2(1.6, 1.6), 0.24)
-				tw3.tween_property(sp3, "modulate:a", 0.0, 0.22)
+				tw3.tween_property(sp3, "modulate:a", 1.0, 0.20)
+				tw3.tween_property(sp3, "scale", Vector2(1.4, 1.4), 0.50)
+				tw3.tween_property(sp3, "modulate:a", 0.0, 0.30)
 				await tw3.finished
-		4:  # Light Ball (6 orbiting orbs)
-			var orbs: Array[TextureRect] = []
-			for i in range(6):
-				var orb := _make_fx_sprite(7)
-				if orb != null:
-					_fx_container.add_child(orb)
-					orbs.append(orb)
-			for step in range(18):
-				var ang_base := float(step) * 0.36
-				var rad := 26.0 * (1.0 - float(step) / 22.0)
-				for i in range(orbs.size()):
-					var a := ang_base + float(i) * (TAU / float(orbs.size()))
-					orbs[i].position = origin + Vector2(cos(a), sin(a)) * rad - orbs[i].size * 0.5
-					orbs[i].modulate.a = 1.0 - float(step) / 22.0
-				await get_tree().create_timer(0.03).timeout
-		5:  # Spotlight (event_fx_08 descending vertical highlight)
-			var sp5 := _make_fx_sprite(8)
-			if sp5 != null:
-				sp5.position = Vector2(origin.x - sp5.size.x * 0.5, origin.y - 40.0)
-				sp5.modulate.a = 0.0
-				_fx_container.add_child(sp5)
-				var tw5 := create_tween()
-				tw5.tween_property(sp5, "modulate:a", 0.9, 0.15)
-				tw5.tween_property(sp5, "position:y", origin.y - sp5.size.y * 0.5, 0.35)
-				tw5.tween_property(sp5, "modulate:a", 0.0, 0.25)
-				await tw5.finished
-		6:  # Skeleton (event_fx_16 144x48 -> 3 frames of 48x48)
-			for frame_i in range(3):
-				_clear_fx_container()
-				var sp6 := _make_fx_sprite(16, frame_i, 3)
-				if sp6 != null:
-					sp6.position = origin - sp6.size * 0.5
-					_fx_container.add_child(sp6)
-				await get_tree().create_timer(0.16).timeout
-		7:  # Bird (event_fx_04..06 48x32 flapping across)
-			var bx := vp.x + 24.0
-			for step in range(16):
-				_clear_fx_container()
-				var sp7 := _make_fx_sprite(4 + (step % 3))
-				if sp7 != null:
-					var px := lerpf(bx, -48.0, float(step) / 15.0)
-					var py := origin.y - 24.0 + sin(float(step) * 0.6) * 8.0
-					sp7.position = Vector2(px, py)
-					_fx_container.add_child(sp7)
-				await get_tree().create_timer(0.045).timeout
-		8:  # Warp (event_fx_08 rising spiral rings)
-			for ring in range(4):
-				var sp8 := _make_fx_sprite(8)
-				if sp8 != null:
-					sp8.position = Vector2(origin.x - sp8.size.x * 0.5, origin.y + 8.0)
-					sp8.modulate.a = 0.9
-					_fx_container.add_child(sp8)
-					var tw8 := create_tween().set_parallel(true)
-					tw8.tween_property(sp8, "position:y", origin.y - 44.0, 0.36)
-					tw8.tween_property(sp8, "modulate:a", 0.0, 0.36)
-				await get_tree().create_timer(0.11).timeout
+		4:  # Light Ball (tim[7] 24x24 additive, flies from target -> target2 at 4 px/frame = 240 px/s)
+			var dst := _resolve_fx_origin(target2, vp)
+			var orb := _make_fx_sprite(7)
+			if orb != null:
+				orb.material = _make_additive_material()
+				var half := orb.size * 0.5
+				orb.position = origin - half
+				_fx_container.add_child(orb)
+				var fly_dur := maxf(0.30, origin.distance_to(dst) / 240.0)
+				var tw4 := create_tween().set_trans(Tween.TRANS_LINEAR)
+				tw4.tween_property(orb, "position", dst - half, fly_dur)
+				await tw4.finished
+		5:  # Spotlight (procedural additive vertical beam + elliptical pool over 60 frames)
+			var spot := _SpotlightOverlay.new()
+			spot.set_anchors_preset(Control.PRESET_FULL_RECT)
+			spot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			spot.material = _make_additive_material()
+			spot.origin = origin
+			spot.alpha_val = 0.0
+			_fx_container.add_child(spot)
+			var step_dt := 1.0 / 30.0
+			for s in range(30):
+				var t := float(s) / 29.0
+				spot.alpha_val = sin(t * PI)
+				spot.queue_redraw()
+				await get_tree().create_timer(step_dt).timeout
+		6:  # Skeleton (tim[0] 48x48 FULL sprite, additive, 60 frames)
+			var sp6 := _make_fx_sprite(0)
+			if sp6 != null:
+				sp6.material = _make_additive_material()
+				sp6.position = origin - sp6.size * 0.5
+				sp6.modulate.a = 0.0
+				_fx_container.add_child(sp6)
+				var tw6 := create_tween()
+				tw6.tween_property(sp6, "modulate:a", 0.90, 0.25)
+				tw6.tween_interval(0.50)
+				tw6.tween_property(sp6, "modulate:a", 0.0, 0.25)
+				await tw6.finished
+		7:  # Bird (FULL SCREEN: 8 birds using tim[1..3] 24x24, staggered 12 frames, flying up-left)
+			var sx := vp.x / 320.0
+			var sy := vp.y / 240.0
+			var birds: Array[Dictionary] = []
+			for i in range(8):
+				var sp7 := _make_fx_sprite(1)
+				if sp7 == null:
+					continue
+				var start_pos: Vector2
+				if (i % 2) == 0:
+					start_pos = Vector2(336.0 * sx, (232.0 - randf_range(0.0, 112.0)) * sy)
+				else:
+					start_pos = Vector2((312.0 - randf_range(0.0, 156.0)) * sx, 256.0 * sy)
+				sp7.position = start_pos - sp7.size * 0.5
+				sp7.visible = false
+				_fx_container.add_child(sp7)
+				var spd := 2.0 if i < 4 else 4.0
+				birds.append({
+					"node": sp7,
+					"delay": i * 12,
+					"pos": start_pos,
+					"vel": Vector2(-spd * sx, -spd * sy),
+				})
+			var frame_textures: Array[Texture2D] = [
+				GameRegistry.load_texture("res://assets/effects/event_fx_01.png"),
+				GameRegistry.load_texture("res://assets/effects/event_fx_02.png"),
+				GameRegistry.load_texture("res://assets/effects/event_fx_03.png"),
+			]
+			var tick := 0
+			var frame_dt := 1.0 / 30.0
+			while tick < 240:
+				var any_active := false
+				for b in birds:
+					var age := (tick * 2) - int(b["delay"])
+					var node := b["node"] as TextureRect
+					if age < 0:
+						any_active = true
+						continue
+					var bpos: Vector2 = (b["pos"] as Vector2) + (b["vel"] as Vector2) * 2.0
+					b["pos"] = bpos
+					if bpos.x < -24.0 * sx or bpos.y < -24.0 * sy:
+						node.visible = false
+						continue
+					any_active = true
+					node.visible = true
+					node.position = bpos - node.size * 0.5
+					var fidx := (age / 8) % 3
+					if frame_textures[fidx] != null:
+						node.texture = frame_textures[fidx]
+				if not any_active:
+					break
+				tick += 1
+				await get_tree().create_timer(frame_dt).timeout
+		8:  # Warp (expanding translucent rings centered at origin + flash)
+			var warp_ov := _WarpRingOverlay.new()
+			warp_ov.set_anchors_preset(Control.PRESET_FULL_RECT)
+			warp_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			warp_ov.material = _make_additive_material()
+			warp_ov.center = origin
+			_fx_container.add_child(warp_ov)
+			for step in range(20):
+				var t := float(step) / 19.0
+				warp_ov.radius = lerpf(6.0, 56.0, t)
+				warp_ov.ring_alpha = 1.0 - t
+				warp_ov.queue_redraw()
+				await get_tree().create_timer(0.028).timeout
 			await flash_screen(Color(0.85, 0.95, 1.0, 1.0), 0.16)
-		9:  # Lightning (event_fx_09..14 stacked vertical frames + flash)
+		9:  # Lightning (tim[9..14] 24x24 stacked vertical frames + flash)
 			for pass_i in range(2):
 				_clear_fx_container()
 				for row_i in range(3):
@@ -485,29 +644,56 @@ func play_screen_effect(sub: int, sfx_id: int = 0, target: int = 0, _target2: in
 						_fx_container.add_child(sp9)
 				await flash_screen(Color(0.95, 0.98, 1.0, 1.0), 0.10)
 				await get_tree().create_timer(0.09).timeout
-		10:  # Gas (event_fx_15 72x24 -> 3 frames of 24x24, drifted puffs)
-			var offsets: Array[Vector2] = [
-				Vector2(-24.0, -12.0), Vector2(0.0, -20.0), Vector2(22.0, -8.0),
-				Vector2(-16.0, 10.0), Vector2(14.0, 12.0),
+		10:  # Gas (FULL SCREEN per RPG3.EXE 0x8006BAD0/0x8006AF64: 8 clouds, event_fx_16 144x48 & event_fx_15 72x24, 180 frames = 3.0s)
+			var sx := vp.x / 320.0
+			var sy := vp.y / 240.0
+			var gas_centers: Array[Vector2] = [
+				Vector2(200.0, 28.0),
+				Vector2(170.0, 110.0),
+				Vector2(150.0, 168.0),
+				Vector2(50.0, 140.0),
+				Vector2(0.0, 68.0),
+				Vector2(-80.0, 190.0),
+				Vector2(-120.0, 128.0),
+				Vector2(-100.0, 40.0),
 			]
-			for idx in range(offsets.size()):
-				var puff := _make_fx_sprite(15, idx % 3, 3)
-				if puff != null:
-					puff.position = origin + offsets[idx] - puff.size * 0.5
-					puff.modulate = Color(1.0, 1.0, 1.0, 0.85)
-					_fx_container.add_child(puff)
-					var tw10 := create_tween().set_parallel(true)
-					tw10.tween_property(puff, "position:y", puff.position.y - 14.0, 0.55)
-					tw10.tween_property(puff, "modulate:a", 0.0, 0.55)
-				await get_tree().create_timer(0.06).timeout
-			await get_tree().create_timer(0.45).timeout
-		11:  # Dragon (event_fx_17 72x72 swooping across)
+			var total_dur := 180.0 / 60.0
+			var ramp_dur := 24.0 / 60.0
+			var hold_dur := 132.0 / 60.0
+			var drift_px := 180.0 * sx
+			var gas_tw := create_tween().set_parallel(true)
+			var spawned_any := false
+			for idx in range(gas_centers.size()):
+				var tex_idx := 16 if (idx % 2) == 0 else 15
+				var cloud := _make_fx_sprite(tex_idx)
+				if cloud == null:
+					continue
+				spawned_any = true
+				cloud.material = _make_additive_material()
+				var start_center := Vector2(gas_centers[idx].x * sx, gas_centers[idx].y * sy)
+				var start_pos := start_center - cloud.size * 0.5
+				cloud.position = start_pos
+				cloud.modulate = Color(1.0, 1.0, 1.0, 0.0)
+				_fx_container.add_child(cloud)
+				gas_tw.tween_property(cloud, "position:x", start_pos.x + drift_px, total_dur).set_trans(Tween.TRANS_LINEAR)
+				var alpha_seq := create_tween()
+				alpha_seq.tween_property(cloud, "modulate:a", 0.55, ramp_dur)
+				alpha_seq.tween_interval(hold_dur)
+				alpha_seq.tween_property(cloud, "modulate:a", 0.0, ramp_dur)
+			if spawned_any:
+				await gas_tw.finished
+			else:
+				await get_tree().create_timer(total_dur).timeout
+		11:  # Dragon (tim[17] 72x72 additive, scaling outward over 35/60s then fade 13/60s)
 			var sp11 := _make_fx_sprite(17)
 			if sp11 != null:
-				sp11.position = Vector2(vp.x + 12.0, maxf(8.0, origin.y - 48.0))
+				sp11.material = _make_additive_material()
+				sp11.position = origin - sp11.size * 0.5
+				sp11.scale = Vector2(0.05, 0.05)
 				_fx_container.add_child(sp11)
 				var tw11 := create_tween()
-				tw11.tween_property(sp11, "position:x", -84.0, 0.75)
+				tw11.tween_property(sp11, "scale", Vector2(1.2, 1.2), 35.0 / 60.0)
+				tw11.tween_property(sp11, "modulate:a", 0.0, 13.0 / 60.0)
 				await tw11.finished
 		_:
 			await get_tree().create_timer(0.25).timeout
@@ -547,10 +733,39 @@ func load_psx_title_bg(bg_id: int) -> Texture2D:
 	return GameRegistry.load_texture("res://assets/backgrounds/background_%02d.png" % clampi(bg_id, 1, 10))
 
 
+func _get_title_scanline_shader() -> Shader:
+	if _title_scanline_shader == null:
+		_title_scanline_shader = Shader.new()
+		_title_scanline_shader.code = """shader_type canvas_item;
+uniform float parity = 0.0;
+varying float v_local_y;
+void vertex() {
+	v_local_y = VERTEX.y;
+}
+void fragment() {
+	if (abs(mod(floor(v_local_y), 2.0) - parity) > 0.5) {
+		discard;
+	}
+}
+"""
+	return _title_scanline_shader
+
+
+func cleanup_title_animation(lbl: Label = null) -> void:
+	if _title_converge_twin != null and is_instance_valid(_title_converge_twin):
+		_title_converge_twin.queue_free()
+	_title_converge_twin = null
+	if lbl != null and is_instance_valid(lbl):
+		lbl.material = null
+
+
 func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_size: Vector2) -> Tween:
 	if lbl == null:
 		return null
+	cleanup_title_animation(lbl)
 	var target_x := lbl.position.x
+	if lbl.anchor_left == 0.5 and lbl.size.x > 0.0 and target_x < 0.0:
+		target_x = (vp_size.x - lbl.size.x) * 0.5
 	lbl.scale = Vector2.ONE
 	lbl.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	lbl.pivot_offset = lbl.size * 0.5
@@ -577,10 +792,46 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 		4:  # Right
 			lbl.position.x = target_x + vp_size.x
 			tw.tween_property(lbl, "position:x", target_x, default_fade_sec)
-		5:  # Left & Right
-			lbl.position.x = target_x - vp_size.x * 0.55
-			tw.tween_property(lbl, "position:x", target_x + 12.0, default_fade_sec * 0.65)
-			tw.tween_property(lbl, "position:x", target_x, default_fade_sec * 0.35)
+		5:  # Left & Right (RPG3.EXE 0x8006DB9C: even/odd scanlines converge from +-312px)
+			var slide_dist := 312.0 * (vp_size.x / 320.0)
+			var sh := _get_title_scanline_shader()
+			var mat_even := ShaderMaterial.new()
+			mat_even.shader = sh
+			mat_even.set_shader_parameter("parity", 0.0)
+			lbl.material = mat_even
+			lbl.position.x = target_x - slide_dist
+
+			var twin := Label.new()
+			twin.name = "TitleConvergeTwin"
+			twin.text = lbl.text
+			twin.horizontal_alignment = lbl.horizontal_alignment
+			twin.vertical_alignment = lbl.vertical_alignment
+			twin.anchor_left = lbl.anchor_left
+			twin.anchor_right = lbl.anchor_right
+			twin.anchor_top = lbl.anchor_top
+			twin.anchor_bottom = lbl.anchor_bottom
+			twin.grow_horizontal = lbl.grow_horizontal
+			twin.grow_vertical = lbl.grow_vertical
+			twin.size = lbl.size
+			twin.position = Vector2(target_x + slide_dist, target_y)
+			twin.add_theme_font_size_override("font_size", lbl.get_theme_font_size("font_size"))
+			twin.add_theme_color_override("font_color", lbl.get_theme_color("font_color"))
+			twin.add_theme_color_override("font_outline_color", lbl.get_theme_color("font_outline_color"))
+			twin.add_theme_constant_override("outline_size", lbl.get_theme_constant("outline_size"))
+			var mat_odd := ShaderMaterial.new()
+			mat_odd.shader = sh
+			mat_odd.set_shader_parameter("parity", 1.0)
+			twin.material = mat_odd
+			var parent_node := lbl.get_parent()
+			if parent_node != null:
+				parent_node.add_child(twin)
+				parent_node.move_child(twin, lbl.get_index() + 1)
+				_title_converge_twin = twin
+			tw.set_parallel(true).set_trans(Tween.TRANS_LINEAR)
+			tw.tween_property(lbl, "position:x", target_x, default_fade_sec)
+			if _title_converge_twin != null:
+				tw.tween_property(_title_converge_twin, "position:x", target_x, default_fade_sec)
+			tw.finished.connect(func() -> void: cleanup_title_animation(lbl))
 		6:  # Background (zoom in)
 			lbl.scale = Vector2(0.15, 0.15)
 			lbl.modulate.a = 0.0
@@ -597,6 +848,9 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 
 
 func play_title_sequence() -> void:
+	if _pre_fade_intro_active:
+		reset_pre_fade_intro()
+		set_blackout_immediate(false)
 	var te := GameRegistry.title_edit
 	var bg_id := int(te.get("bg_id", 1))
 	var bgm_id := int(te.get("bgm_id", 0))
@@ -643,6 +897,7 @@ func play_title_sequence() -> void:
 	var out_tw := create_tween()
 	out_tw.tween_property(_title_ov_root, "modulate:a", 0.0, default_fade_sec)
 	await out_tw.finished
+	cleanup_title_animation(_title_ov_label)
 	_title_ov_layer.visible = false
 	AudioDirector.recall_bgm()
 	title_sequence_completed.emit()

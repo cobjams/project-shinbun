@@ -28,6 +28,7 @@ from converter.binary_structs import (
     save_png_if_changed,
     write_text_if_changed,
 )
+from converter.rom_extractor.exe_tables import extract_tile_animations
 
 
 def bgr555_to_rgba(val: int, transparent_zero: bool = True) -> Tuple[int, int, int, int]:
@@ -223,6 +224,125 @@ def _resolve_anime_entry(lookup: Dict[str, Path], slot_name: str) -> Optional[Pa
     return None
 
 
+def rotate_clut_palette(
+    pal: List[Tuple[int, int, int, int]],
+    start_color: int,
+    num_colors: int,
+    step: int,
+    direction: int = -1,
+) -> List[Tuple[int, int, int, int]]:
+    """Rotate a contiguous CLUT color slice matching `RPG3.EXE` `0x80046A98`."""
+    if num_colors < 2 or start_color < 0 or start_color + num_colors > len(pal):
+        return list(pal)
+    seg = pal[start_color : start_color + num_colors]
+    k = step % num_colors
+    if k == 0:
+        rot = list(seg)
+    elif direction != 0:
+        # MIPS direction != 0 (all ROM entries = -1): memmove down 1, pal[end] = old pal[start]
+        rot = seg[k:] + seg[:k]
+    else:
+        # MIPS direction == 0: memmove up 1, pal[start] = old pal[end]
+        rot = seg[-k:] + seg[:-k]
+    return pal[:start_color] + rot + pal[start_color + num_colors :]
+
+
+def _tile_uses_color_range(
+    pix_raw: bytes,
+    stride_bytes: int,
+    tx: int,
+    ty: int,
+    start_color: int,
+    num_colors: int,
+    tw: int = 24,
+    th: int = 24,
+) -> bool:
+    """Return True if any 4bpp pixel in the tile indexes into `[start_color, start_color + num_colors)`."""
+    end_color = start_color + num_colors
+    for y in range(th):
+        row_off = (ty + y) * stride_bytes
+        for x in range(tw):
+            sx = tx + x
+            b = pix_raw[row_off + (sx // 2)]
+            cidx = (b & 0x0F) if (sx % 2 == 0) else (b >> 4)
+            if start_color <= cidx < end_color:
+                return True
+    return False
+
+
+def _build_animated_strip_atlas(
+    candidates: List[Dict[str, Any]],
+    out_path: Optional[Path],
+) -> Tuple[Optional[str], List[Dict[str, Any]]]:
+    """Render horizontal animation strips (1 tile row x num_frames cols) for genuinely animated tiles."""
+    active: List[Tuple[Dict[str, Any], List[Image.Image]]] = []
+    for cand in sorted(candidates, key=lambda c: int(c["tid"])):
+        anim = cand["anim"]
+        start = int(anim["start_color"])
+        num_colors = int(anim["num_colors"])
+        direction = int(anim["direction"])
+        if num_colors < 2:
+            continue
+        if not _tile_uses_color_range(
+            cand["pix_raw"],
+            int(cand["stride_bytes"]),
+            int(cand["tx"]),
+            int(cand["ty"]),
+            start,
+            num_colors,
+        ):
+            continue
+        frames: List[Image.Image] = []
+        for step in range(num_colors):
+            pal_step = rotate_clut_palette(cand["pal"], start, num_colors, step, direction)
+            frames.append(
+                render_4bpp_tile(
+                    cand["pix_raw"],
+                    int(cand["stride_bytes"]),
+                    int(cand["tx"]),
+                    int(cand["ty"]),
+                    24,
+                    24,
+                    pal_step,
+                    transparent_zero=True,
+                )
+            )
+        base_bytes = frames[0].tobytes()
+        if all(f.tobytes() == base_bytes for f in frames[1:]):
+            continue
+        active.append((cand, frames))
+
+    if not active:
+        return None, []
+
+    meta_list: List[Dict[str, Any]] = []
+    for row, (cand, frames) in enumerate(active):
+        anim = cand["anim"]
+        meta_list.append({
+            "tid": int(cand["tid"]),
+            "row": row,
+            "num_frames": len(frames),
+            "frame_delay": int(anim["frame_delay"]),
+            "direction": int(anim["direction"]),
+            "pal_idx": int(anim["pal_idx"]),
+            "start_color": int(anim["start_color"]),
+            "pass_byte": int(cand["pass_byte"]),
+            "is_gl2": bool(cand["is_gl2"]),
+            "is_primary_l2": bool(cand["is_primary_l2"]),
+        })
+
+    if out_path is None:
+        return None, meta_list
+
+    max_frames = max(len(frames) for _, frames in active)
+    atlas = Image.new("RGBA", (max_frames * 24, len(active) * 24), (0, 0, 0, 0))
+    for row, (_cand, frames) in enumerate(active):
+        for col, fimg in enumerate(frames):
+            atlas.paste(fimg, (col * 24, row * 24))
+    save_png_if_changed(atlas, out_path)
+    return out_path.name, meta_list
+
+
 def extract_tilesets(
     exe: bytes,
     com: bytes,
@@ -232,6 +352,7 @@ def extract_tilesets(
 ) -> Dict[str, Any]:
     out_ts_dir = out_assets_dir / "tilesets"
     out_ts_dir.mkdir(parents=True, exist_ok=True)
+    tile_anims = extract_tile_animations(exe)
 
     rec_ids = set(int(x) for x in extra_rec_ids if 0 <= int(x) < 249) if extra_rec_ids is not None else {0}
     if not rec_ids:
@@ -245,6 +366,27 @@ def extract_tilesets(
 
     manifest: Dict[str, Any] = {"primary_tilesets": {}, "sub_tilesets": {}}
     rendered_cache: Dict[Tuple[int, int, int, int], str] = {}
+    anim_rendered_cache: Dict[Tuple[Any, ...], Tuple[Optional[str], List[Dict[str, Any]]]] = {}
+    tim_cache: Dict[Tuple[int, int, int], Tuple[List[List[Tuple[int, int, int, int]]], Dict[int, Any]]] = {}
+
+    def _get_primary_tim_pages(
+        t0: int, t1: int, t2: int
+    ) -> Tuple[List[List[Tuple[int, int, int, int]]], Dict[int, Any]]:
+        tkey = (t0, t1, t2)
+        if tkey not in tim_cache:
+            tim0 = parse_tim(get_comdata_entry(exe, com, t0))
+            clut_raw = tim0["clut"]["raw"]
+            subpals = [
+                decode_palette(clut_raw[i * 32 : (i + 1) * 32], 16, transparent_zero=True)
+                for i in range(len(clut_raw) // 32)
+            ]
+            pages = {0: tim0["pix"]}
+            if t1 != 0xFFFF:
+                pages[1] = parse_tim(get_comdata_entry(exe, com, t1))["pix"]
+            if t2 != 0xFFFF:
+                pages[2] = parse_tim(get_comdata_entry(exe, com, t2))["pix"]
+            tim_cache[tkey] = (subpals, pages)
+        return tim_cache[tkey]
 
     for rec_id in sorted(rec_ids):
         off = RPG3_PRIMARY_TILESET_TABLE_OFFSET + rec_id * 20
@@ -258,18 +400,7 @@ def extract_tilesets(
 
         key = (t0, t1, t2, pal_idx)
         if key not in rendered_cache:
-            tim0 = parse_tim(get_comdata_entry(exe, com, t0))
-            clut_raw = tim0["clut"]["raw"]
-            subpals = [
-                decode_palette(clut_raw[i * 32 : (i + 1) * 32], 16, transparent_zero=True)
-                for i in range(len(clut_raw) // 32)
-            ]
-            pages = {0: tim0["pix"]}
-            if t1 != 0xFFFF:
-                pages[1] = parse_tim(get_comdata_entry(exe, com, t1))["pix"]
-            if t2 != 0xFFFF:
-                pages[2] = parse_tim(get_comdata_entry(exe, com, t2))["pix"]
-
+            subpals, pages = _get_primary_tim_pages(t0, t1, t2)
             max_tid = (c2 + (num_tiles - c1) - 1) if num_tiles > c1 else (num_tiles - 1)
             rows = (max_tid + 10) // 10
             atlas = Image.new("RGBA", (240, max(1, rows) * 24), (0, 0, 0, 0))
@@ -294,6 +425,50 @@ def extract_tilesets(
             save_png_if_changed(atlas, out_ts_dir / fname)
             rendered_cache[key] = fname
 
+        rec_anim_entries = tile_anims.get("primary", {}).get(str(rec_id), [])
+        anim_by_pal = {int(e["pal_idx"]): e for e in rec_anim_entries}
+        anim_sig = tuple(
+            (e["pal_idx"], e["frame_delay"], e["direction"], e["start_color"], e["num_colors"])
+            for e in rec_anim_entries
+        )
+        anim_key = (t0, t1, t2, pal_idx, c1, c2, anim_sig)
+        if not anim_by_pal:
+            anim_fname, anim_meta = None, []
+        else:
+            if anim_key not in anim_rendered_cache:
+                subpals, pages = _get_primary_tim_pages(t0, t1, t2)
+                candidates: List[Dict[str, Any]] = []
+                for p_i in range(num_tiles):
+                    sub_idx = pal_meta[p_i]
+                    if sub_idx not in anim_by_pal:
+                        continue
+                    tid = p_i if p_i < c1 else (c2 + (p_i - c1))
+                    pinfo = pages.get(tid // 100)
+                    if pinfo is None:
+                        continue
+                    local_id = tid % 100
+                    t_row, t_col = local_id // 10, local_id % 10
+                    if (t_row + 1) * 24 > pinfo["ph"]:
+                        continue
+                    pal = subpals[sub_idx] if sub_idx < len(subpals) else subpals[0]
+                    pass_byte = pass_meta[p_i] if p_i < len(pass_meta) else 0
+                    candidates.append({
+                        "tid": tid,
+                        "pass_byte": pass_byte,
+                        "is_gl2": False,
+                        "is_primary_l2": p_i >= c1,
+                        "pix_raw": pinfo["raw"],
+                        "stride_bytes": pinfo["pw"] * 2,
+                        "tx": t_col * 24,
+                        "ty": t_row * 24,
+                        "pal": pal,
+                        "anim": anim_by_pal[sub_idx],
+                    })
+                anim_rendered_cache[anim_key] = _build_animated_strip_atlas(
+                    candidates, out_ts_dir / f"tileset_rec_{rec_id:03d}_anim.png"
+                )
+            anim_fname, anim_meta = anim_rendered_cache[anim_key]
+
         manifest["primary_tilesets"][str(rec_id)] = {
             "rec_id": rec_id,
             "default_width": w,
@@ -307,6 +482,8 @@ def extract_tilesets(
             "pass_meta_comdata": pass_idx,
             "num_tiles": num_tiles,
             "atlas_file": rendered_cache[key],
+            "anim_atlas_file": anim_fname,
+            "animated_tiles": anim_meta,
             "pal_meta": pal_meta,
             "pass_meta": pass_meta,
         }
@@ -326,6 +503,9 @@ def extract_tilesets(
         num_tiles = len(pal_meta)
         rows = (num_tiles + 9) // 10
         atlas = Image.new("RGBA", (240, max(1, rows) * 24), (0, 0, 0, 0))
+        sub_anim_entries = tile_anims.get("sub", {}).get(str(sub_id), [])
+        sub_anim_by_pal = {int(e["pal_idx"]): e for e in sub_anim_entries}
+        sub_candidates: List[Dict[str, Any]] = []
         for tid in range(num_tiles):
             t_row, t_col = tid // 10, tid % 10
             if (t_row + 1) * 24 > pinfo["ph"]:
@@ -336,10 +516,25 @@ def extract_tilesets(
                 pinfo["raw"], pinfo["pw"] * 2, t_col * 24, t_row * 24, 24, 24, pal, transparent_zero=True
             )
             atlas.paste(timg, (t_col * 24, t_row * 24))
+            if sub_idx in sub_anim_by_pal:
+                sub_candidates.append({
+                    "tid": tid,
+                    "pass_byte": 0,
+                    "is_gl2": False,
+                    "is_primary_l2": False,
+                    "pix_raw": pinfo["raw"],
+                    "stride_bytes": pinfo["pw"] * 2,
+                    "tx": t_col * 24,
+                    "ty": t_row * 24,
+                    "pal": pal,
+                    "anim": sub_anim_by_pal[sub_idx],
+                })
 
         fname = f"sub_tileset_{sub_id:02d}.png"
         if sub_id in used_sub_ids:
             save_png_if_changed(atlas, out_ts_dir / fname)
+        sub_anim_out = (out_ts_dir / f"sub_tileset_{sub_id:02d}_anim.png") if sub_id in used_sub_ids else None
+        sub_anim_fname, sub_anim_meta = _build_animated_strip_atlas(sub_candidates, sub_anim_out)
         manifest["sub_tilesets"][str(sub_id)] = {
             "sub_id": sub_id,
             "dims": dims,
@@ -348,6 +543,8 @@ def extract_tilesets(
             "tile_map_comdata": map_idx,
             "num_tiles": num_tiles,
             "atlas_file": fname if sub_id in used_sub_ids else None,
+            "anim_atlas_file": sub_anim_fname,
+            "animated_tiles": sub_anim_meta,
             "pal_meta": pal_meta,
             "tile_map": tile_map,
         }
@@ -397,6 +594,9 @@ def extract_tilesets(
     gl2_pass_meta = list(exe[gl2_pass_off : gl2_pass_off + RPG3_GLOBAL_L2_PASS_COUNT])
     gl2_coords, gl2_rows = _build_gl2_aligned_coords(len(gl2_pal_meta))
     gl2_atlas = Image.new("RGBA", (240, gl2_rows * 24), (0, 0, 0, 0))
+    gl2_anim_entries = tile_anims.get("global_l2", [])
+    gl2_anim_by_pal = {int(e["pal_idx"]): e for e in gl2_anim_entries}
+    gl2_candidates: List[Dict[str, Any]] = []
     for tid in range(len(gl2_pal_meta)):
         pinfo = gl2_p0 if tid < 100 else gl2_p1
         lid = tid % 100
@@ -412,9 +612,27 @@ def extract_tilesets(
         )
         dc, dr = gl2_coords[tid]
         gl2_atlas.paste(timg, (dc * 24, dr * 24))
+        if pal_id in gl2_anim_by_pal:
+            gl2_candidates.append({
+                "tid": tid,
+                "pass_byte": gl2_pass_meta[tid] if tid < len(gl2_pass_meta) else 0,
+                "is_gl2": True,
+                "is_primary_l2": False,
+                "pix_raw": pinfo["raw"],
+                "stride_bytes": pinfo["pw"] * 2,
+                "tx": tc * 24,
+                "ty": tr * 24,
+                "pal": pal,
+                "anim": gl2_anim_by_pal[pal_id],
+            })
     save_png_if_changed(gl2_atlas, out_ts_dir / "tileset_global_l2.png")
+    gl2_anim_fname, gl2_anim_meta = _build_animated_strip_atlas(
+        gl2_candidates, out_ts_dir / "tileset_global_l2_anim.png"
+    )
     manifest["global_l2"] = {
         "atlas_file": "tileset_global_l2.png",
+        "anim_atlas_file": gl2_anim_fname,
+        "animated_tiles": gl2_anim_meta,
         "num_tiles": len(gl2_pal_meta),
         "pal_meta": gl2_pal_meta,
         "pass_meta": gl2_pass_meta,
@@ -808,8 +1026,9 @@ def extract_backgrounds_and_ui(
     for fidx, tim in enumerate(fx852_tims):
         if tim["clut"] is not None:
             last_clut_raw = tim["clut"]["raw"]
-        # Skeleton TIM[16] omits its own CLUT and reuses TIM[0]'s VRAM CLUT (y=483), not TIM[15] Gas (y=489).
-        clut_raw = base_clut_raw if (fidx == 16 and tim["clut"] is None) else last_clut_raw
+        # CLUT-less TIMs in COMDATA[852] inherit the preceding TIM's VRAM CLUT
+        # (including tim[16] 144x48 large Gas cloud sharing tim[15]'s y=489 Gas CLUT).
+        clut_raw = last_clut_raw
         img = render_8bpp_tim(tim["pix"], clut_raw, transparent_zero=True)
         fname = f"event_fx_{fidx:02d}.png"
         save_png_if_changed(img, out_fx_dir / fname)

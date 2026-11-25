@@ -17,6 +17,7 @@ const PS1_DIRS: Array[Vector2i] = [
 @export var tile_size: int = 24
 @export var hero_step_duration_sec: float = 0.200
 @export var fast_step_duration_sec: float = 0.125
+@export var move_party_step_duration_sec: float = 0.200
 @export var hero_repeat_interval_ms: int = 125
 
 var leader_tile: Vector2i = Vector2i.ZERO
@@ -219,7 +220,7 @@ func sync_party_sprites() -> void:
 		apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)
 
 
-func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D = null) -> void:
+func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D = null, custom_duration_sec: float = -1.0) -> void:
 	var dir_idx := move_dir & 3
 	leader_facing = dir_idx
 	if is_stepping:
@@ -247,11 +248,18 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 		breadcrumb_facings.pop_back()
 
 	leader_tile = next_tile
-	var dur := fast_step_duration_sec if fast_mode else hero_step_duration_sec
+	var dur := 0.0
+	if not ScreenFX.is_pre_fade_intro():
+		if custom_duration_sec > 0.0:
+			dur = custom_duration_sec
+		elif fast_mode:
+			dur = fast_step_duration_sec
+		else:
+			dur = hero_step_duration_sec
 	var actor := target_node if target_node != null else leader_node
 
-	if actor != null and is_inside_tree():
-		var tw := create_tween().set_parallel(true)
+	if actor != null and dur > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
+		var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_LINEAR)
 		tw.tween_property(actor, "position", Vector2(next_tile * tile_size), dur)
 		for i in range(follower_nodes.size()):
 			var fspr := follower_nodes[i]
@@ -270,8 +278,11 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 				var tex := _load_sprite_tex(String(hero_gfx_override.get(lid, lead.get("sprite_file", ""))))
 				apply_char_sprite_frame(lspr, tex, walk_frame, leader_facing)
 		await tw.finished
-	elif is_inside_tree():
-		await get_tree().create_timer(dur).timeout
+	else:
+		if actor != null:
+			actor.position = Vector2(next_tile * tile_size)
+		if dur > 0.0 and is_inside_tree():
+			await get_tree().create_timer(dur).timeout
 
 	is_stepping = false
 	sync_party_sprites()
@@ -283,28 +294,35 @@ func step_sequence(move_dir: int, steps: int, fast_mode: bool = false, target_no
 		await step_direction(move_dir, fast_mode, target_node)
 
 
-func move_party_to(target_tile: Vector2i, fast_mode: bool = false) -> void:
+func move_party_to(target_tile: Vector2i, fast_mode: bool = false, step_duration_sec: float = -1.0) -> void:
 	var map_bounds := EventDirector.get_map_size()
 	var tx := target_tile.x
 	var ty := target_tile.y
 	if map_bounds.x > 0 and map_bounds.y > 0:
 		tx = clampi(tx, 0, map_bounds.x - 1)
 		ty = clampi(ty, 0, map_bounds.y - 1)
-	if not hero_visible:
-		var dist := Vector2(Vector2i(tx, ty) - leader_tile).length()
+	if ScreenFX.is_pre_fade_intro():
 		reset_trail(Vector2i(tx, ty), leader_facing)
-		if leader_node != null and dist > 0.01 and is_inside_tree():
-			var dur := clampf(dist * 0.2, 0.22, 2.6)
-			var tw := create_tween()
-			tw.tween_property(leader_node, "position", Vector2(tx * tile_size, ty * tile_size), dur)
-			await tw.finished
 		return
-	while leader_tile.x != tx:
-		var dx_dir := 1 if tx > leader_tile.x else 3
-		await step_direction(dx_dir, fast_mode)
-	while leader_tile.y != ty:
-		var dy_dir := 2 if ty > leader_tile.y else 0
-		await step_direction(dy_dir, fast_mode)
+	var step_dur := step_duration_sec if step_duration_sec > 0.0 else (fast_step_duration_sec if fast_mode else move_party_step_duration_sec)
+	var dx_abs := absi(tx - leader_tile.x)
+	var dy_abs := absi(ty - leader_tile.y)
+	# PSX RPG3.EXE 0x80042BCC moves along the shorter non-zero axis first, then the remaining axis.
+	var x_first := (dx_abs > 0 and (dy_abs == 0 or dx_abs <= dy_abs))
+	if x_first:
+		while leader_tile.x != tx:
+			var dx_dir := 1 if tx > leader_tile.x else 3
+			await step_direction(dx_dir, fast_mode, null, step_dur)
+		while leader_tile.y != ty:
+			var dy_dir := 2 if ty > leader_tile.y else 0
+			await step_direction(dy_dir, fast_mode, null, step_dur)
+	else:
+		while leader_tile.y != ty:
+			var dy_dir := 2 if ty > leader_tile.y else 0
+			await step_direction(dy_dir, fast_mode, null, step_dur)
+		while leader_tile.x != tx:
+			var dx_dir := 1 if tx > leader_tile.x else 3
+			await step_direction(dx_dir, fast_mode, null, step_dur)
 
 
 static func apply_char_sprite_frame(spr: Sprite2D, tex: Texture2D, frame_col: int, facing: int) -> void:

@@ -40,7 +40,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `c1` is the Layer 1 tile count (`0..c1 - 1`); Layer 2 tiles start at `p_i = c1` and are referenced as map L2 tile IDs `tid >= 200` (`p_i = c1 + (tid - 200)`).
   - Global L2 object tiles (`tid < 200`, `0..193`) come from `COMDATA[683..684]` + CLUT `COMDATA[687]`.
 - **`0x4B6C`**: Secondary Object Sub-Tileset Table (`26` entries of `<4H`: `dims, tim_idx, pal_idx, map_idx`)
-- **`0x4C44`**: Primary Tileset Animation Pointer Table (`u32` pointers to `0x800148AC..`, terminated by `0xFF` records)
+- **`0x4C48` / `0x5138` / `0x85DCA` (`0x800144C8` / `0x800149B8` / `0x8009564A` RAM)**: 4bpp CLUT palette-cycling tile animation tables (`0x4C48` = `249` Primary `u32` pointers; `0x5138` = `27` Sub-Tileset `u32` pointers; `0x85DCA` = `12`-entry Global L2 direct record; `0x4C44` is 4-byte zero padding). Each record starts with `<BB` `(count, flag)` followed by `count` × 5-byte `<BBbBB` entries `(pal_idx, frame_delay, direction, start_color, num_colors)`, dispatched by `0x80044A44`/`0x80044A94` to `task[9]` (`0x800467E8`) and rotated via `0x80046A98` (`direction != 0` = left shift, `direction == 0` = right shift, step every `frame_delay` @ 60Hz).
 - **`0x0CF40` (`0x8001C740`)**: MIPS map object composer (`0x00..0x7E`):
   - `0x00..0x55`: `1×1` (`24×24`) frame `b2 + 1`
   - `0x56..0x71`: `1×2` (`24×48`) frames `[(b2 - 0x56)*2 + 87, +88]`
@@ -69,15 +69,16 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `0x80030BC4` / `0x80017CCC` / `0x800550D0` (`SetDefDispEnv`): native PS1 display resolution is **`320×240`**.
   - `0x8009935C`: EXP table (`23` uint32 entries for Levels `0..22`, `[0, 0, 10, 25, ..., 94846]`, then `+32768` EXP per level after Level 22).
   - `0x80094418`: Random encounter probability table (`9 × 18` step thresholds; battle check via `0x80077458`).
-  - `0x800942D4`: Walk velocity table (`2 px/frame` @ 60fps = `0.2s/tile`, fast `0.125s/tile`); `0x800942F4`: Camera shift offsets.
-  - `0x80043098` / `0x8006C394`: Title screen fades = `60` frames (`1.0s`); `0x80038AB4`: Teleport fade = `80` frames (`40` out + `40` in, `40/60s` per phase).
+  - `0x800942D4`: Walk velocity table (`2 px/frame` @ 60fps = `0.2s/tile`, fast `0.125s/tile`); `0x800942F4`: Camera shift offsets (`24px`/tile). `SHIFT_SCREEN` (`0x8003A9FC`) and `DEFAULT_SCREEN` (`0x8003AD34`) pan relatively at `2 px/frame` @ 60fps (`12 frames/tile` = `0.2s/tile`), snapping immediately during pre-fade intro mode (`0x800CDC10 == 2`).
+  - `0x80043098` / `0x8006C394`: Title screen fades = `60` frames (`1.0s`); `0x80038AB4`: Teleport fade = `80` frames (`40` out + `40` in, `40/60s` per phase). Map intro events execute in pre-fade intro mode (`0x800CDC10 == 2`, `0x80038CA4` / `0x8003B3BC` / `0x8003B8D8` / `0x80044128`) while the screen stays black—applying `CHANGE_COLOR` / `SHIFT_SCREEN` / `PARTY_DISAPPEAR` immediately ahead of render—and trigger fade-in upon `CALL_EVENT` or intro completion.
   - `0x80029488..0x80029F40`: Map Layer 2 passability-byte composition (evaluated independently of `0x80` impassable bit): `(p2 & 0x20)` -> `OverheadLayer2` (above actors), `(p2 & 0x10)` -> `YSortLayer2` (Y-sorted at tile `y*24 - 8` / PSX `y*24 + 16`), otherwise `ObjectLayer2`.
   - `0x8001B56C` / `0x8001B908` / `0x8001D5D0`: Event page selector evaluates `0..N-1` highest-to-lowest while skipping any conditionless higher page (`i < N-1`, callable only via `CALL_EVENT`), checks all active party equip slots (`head..acc2`) for `has_item`/`not_has_item`, and treats `CALL_EVENT` (`0x0F`) as target page takeover + control-flow transfer.
   - `0x800365A4` / `0x800382D8` / `0x80023244` / `0x80023298` / `0x80038528`: Dialogue & Speech Balloon renderer:
     - Style `1` (Main Character) and Style `2` (Event) anchor at sprite top-center `(x+12, y-8)` (`x+24, y-24` for `48×48` objects), flip below speaker if `y < 40`, clamp within `320×240`, expand over ~5 frames, and draw `COMDATA[866] TIM[2]` (`8×80`: `y=0..20` left cap, `y=24..44` tiled body, `y=48..55` tail, `y=56..76` right cap).
     - Style `3` (`MESSAGE` scrolling) and Style `4` (`MESSAGE` banner) dispatch to `0x80038528` and `0x80038650`.
   - `0x80015A34`: Skill Abilities table; `0x80015A74`: Accessory Effects table; `0x800780E4`: Cure Effects table; `0x80038DD0`: Field/World Map Town (`21` B) & Path (`7` B) navigator.
-  - `0x8004193C` / `0x80068758` / `0x800985A4`: `SCREEN_EFFECT` (`0x32`) renders `12` effect sub-modes using `COMDATA[852]` (`18` 8bpp TIMs, including `72×24` 3-frame Gas at `tim[15]` and `144×48` 3-frame Skeleton at `tim[16]` reusing `tim[0]` VRAM CLUT `y=483`).
+  - `0x8004193C` / `0x80068758` / `0x800985A4`: `SCREEN_EFFECT` (`0x32`) renders `12` effect sub-modes using `COMDATA[852]` (`18` 8bpp TIMs: `tim[0]` `48×48` Skeleton `y=483`; `tim[1..3]` `24×24` Bird `y=484`; `tim[4..6]` `48×32` Explosion/BigExp `y=485`/`491`; `tim[7]` `24×24` Light Ball `y=486`; `tim[8]` `48×24` Light `y=487`; `tim[9..14]` `24×24` Lightning `y=488`; `tim[15]` `72×24` + `tim[16]` `144×48` full-screen Gas `y=489` over `180` frames; `tim[17]` `72×72` Dragon `y=490`).
+  - `0x8006DB9C`: `DISPLAY_TITLE` `effect 5` ("Left & Right") splits the title text into interlaced even/odd scanline strips sliding simultaneously from `-312px` and `+312px` to converge at center over `60` frames.
   - `0x88E02` (`0x80098682` RAM): Built-in Battle/Title Background `COMDATA` index table (`867, 870, 873, ..., 891`).
   - Monster Drop Rate table (`[0, 1, 5, 10, 30, 50, 80, 100]%`) and Item Break Rate table (`[0, 5, 10, 20, 30, 50, 80, 100]%`).
 - **`OVL[15]` Battle Overlay Tables & Formulas (`OVERLAY.BIN` `OVL[0..24]` covers Editor/Menu/Battle/MemoryCard overlays)**:

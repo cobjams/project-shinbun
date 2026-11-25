@@ -107,12 +107,7 @@ ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = (
     (
         "MenuStack.gd / BattleSystem.gd UI Font",
         "Native Godot Label typography (reflowed dialogue & 2/3-width scrolling text) instead of COM[802]/COM[803] bitmap glyphs",
-        "PSX Speech Balloon (COM[866] TIM[2]) and full 381-tile Field Map (COM[674..677]) are extracted and rendered directly from ROM; walk/fade timings, Title Edit, SCREEN_EFFECT, and COM[853] magic animations are MIPS-verified.",
-    ),
-    (
-        "RPG3.EXE 0x4C44 Tile Animations",
-        "Static dungeon tiles in TileSet instead of animated water/lava tile frames",
-        "Tile animation pointer table identified at RPG3.EXE 0x4C44 (`0x800148AC..`); future enhancement can bind animated tile frames.",
+        "PSX Speech Balloon (COM[866] TIM[2]), full 381-tile Field Map (COM[674..677]), and MIPS-verified CLUT animated tiles (`0x4C48`/`0x5138`/`0x85DCA`) are extracted and rendered directly from ROM; walk/fade timings, Title Edit, SCREEN_EFFECT, and COM[853] magic animations are MIPS-verified.",
     ),
     (
         "BattleSystem.gd Battle BG Selection",

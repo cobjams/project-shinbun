@@ -127,6 +127,11 @@ func _refresh_title_menu() -> void:
 func return_to_title() -> void:
 	on_title = true
 	in_field_map = false
+	ScreenFX.reset_pre_fade_intro()
+	ScreenFX.set_blackout_immediate(false)
+	ScreenFX.cleanup_title_animation(_title_lbl)
+	if camera != null:
+		camera.offset = Vector2.ZERO
 	if _field_layer != null:
 		_field_layer.visible = false
 	if current_map_node != null:
@@ -137,7 +142,9 @@ func return_to_title() -> void:
 	EventDirector.reset_runtime_state()
 	PartyCaterpillar.is_stepping = false
 	player_leader.visible = false
+	player_leader.modulate = Color.WHITE
 	actor_container.visible = false
+	actor_container.modulate = Color.WHITE
 	title_layer.visible = true
 	_title_cursor = 0
 	_setup_title_ui()
@@ -352,14 +359,19 @@ func load_map_scene(
 		return
 	var old_map := current_map_node
 	var had_map := old_map != null
-	on_title = false
-	title_layer.visible = false
-	player_leader.visible = true
-	actor_container.visible = true
 	if had_map and transition >= 0:
 		if is_inside_tree() and DisplayServer.get_name() != "headless":
 			await get_tree().process_frame
 		await ScreenFX.fade_to_black(ScreenFX.teleport_fade_sec)
+	else:
+		ScreenFX.set_blackout_immediate(true)
+	on_title = false
+	title_layer.visible = false
+	ScreenFX.cleanup_title_animation(_title_lbl)
+	player_leader.visible = true
+	player_leader.modulate = Color.WHITE
+	actor_container.visible = true
+	actor_container.modulate = Color.WHITE
 	if old_map != null and is_instance_valid(old_map):
 		if old_map.get_parent() == map_container:
 			map_container.remove_child(old_map)
@@ -369,6 +381,8 @@ func load_map_scene(
 	if current_map_node == null:
 		if old_map != null and is_instance_valid(old_map):
 			old_map.call_deferred("queue_free")
+		ScreenFX.reset_pre_fade_intro()
+		ScreenFX.set_blackout_immediate(false)
 		return
 	map_container.add_child(current_map_node)
 	GameRegistry.current_map_id = map_id
@@ -379,6 +393,7 @@ func load_map_scene(
 	camera.limit_top = 0
 	camera.limit_right = mw * PartyCaterpillar.tile_size
 	camera.limit_bottom = mh * PartyCaterpillar.tile_size
+	camera.offset = Vector2.ZERO
 
 	var clamped := Vector2i(clampi(spawn_tile.x, 0, mw - 1), clampi(spawn_tile.y, 0, mh - 1))
 	PartyCaterpillar.reset_trail(clamped, facing if (facing >= 0 and facing <= 3) else PartyCaterpillar.leader_facing)
@@ -388,10 +403,15 @@ func load_map_scene(
 	var map_bgm := int(current_map_node.get("bgm_id"))
 	if map_bgm > 0:
 		AudioDirector.play_bgm(map_bgm)
-	if had_map and transition >= 0:
-		await ScreenFX.restore_screen(ScreenFX.teleport_fade_sec)
+	var reveal_sec := ScreenFX.teleport_fade_sec if (had_map and transition >= 0) else 0.0
 	if run_intro:
+		ScreenFX.begin_pre_fade_intro(reveal_sec)
 		await EventDirector.run_map_intro(current_map_node)
+		await ScreenFX.finish_pre_fade_intro()
+	elif reveal_sec > 0.0:
+		await ScreenFX.restore_screen(reveal_sec)
+	else:
+		ScreenFX.set_blackout_immediate(false)
 	if old_map != null and is_instance_valid(old_map):
 		old_map.call_deferred("queue_free")
 

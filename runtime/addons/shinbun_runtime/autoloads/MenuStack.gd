@@ -363,6 +363,8 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 
 
 func show_message(text: String, style: int = 0) -> void:
+	if ScreenFX.is_pre_fade_intro():
+		await ScreenFX.finish_pre_fade_intro()
 	var msg_sfx := int(GameRegistry.config.get("message_sfx", 0))
 	if msg_sfx > 0 and style in [0, 1, 2]:
 		AudioDirector.play_sfx(msg_sfx, 10)

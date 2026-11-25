@@ -142,6 +142,34 @@ def _tile_entries_grid(
     return entries
 
 
+def _format_tile_data_lines(
+    ax: int,
+    ay: int,
+    pass_byte: int,
+    is_gl2: bool,
+    is_primary_l2: bool,
+) -> List[str]:
+    """Emit collision polygon and PSX custom_data_0..3 lines for one atlas tile coordinate."""
+    lines: List[str] = [f"{ax}:{ay}/0 = 0"]
+    blocked = (pass_byte & 0x80) != 0
+    passable = not blocked
+    overhead = (is_gl2 or is_primary_l2) and (pass_byte & 0x20) != 0
+    bridge = passable and ((pass_byte & 0x40) != 0)
+    if blocked:
+        lines.append(
+            f"{ax}:{ay}/0/physics_layer_0/polygon_0/points = PackedVector2Array(-12, -12, 12, -12, 12, 12, -12, 12)"
+        )
+    if passable:
+        lines.append(f"{ax}:{ay}/0/custom_data_0 = true")
+    if pass_byte != 0:
+        lines.append(f"{ax}:{ay}/0/custom_data_1 = {pass_byte}")
+    if overhead:
+        lines.append(f"{ax}:{ay}/0/custom_data_2 = true")
+    if bridge:
+        lines.append(f"{ax}:{ay}/0/custom_data_3 = true")
+    return lines
+
+
 def _format_atlas_source(
     sub_res_id: str,
     ext_res_id: str,
@@ -154,37 +182,65 @@ def _format_atlas_source(
         "texture_region_size = Vector2i(24, 24)",
     ]
     for ax, ay, pass_byte, is_gl2, is_primary_l2 in tiles:
-        lines.append(f"{ax}:{ay}/0 = 0")
-        blocked = (pass_byte & 0x80) != 0
-        passable = not blocked
-        overhead = (is_gl2 or is_primary_l2) and (pass_byte & 0x20) != 0
-        bridge = passable and ((pass_byte & 0x40) != 0)
-        if blocked:
-            lines.append(
-                f"{ax}:{ay}/0/physics_layer_0/polygon_0/points = PackedVector2Array(-12, -12, 12, -12, 12, 12, -12, 12)"
+        lines.extend(_format_tile_data_lines(ax, ay, pass_byte, is_gl2, is_primary_l2))
+    return lines
+
+
+def _format_animated_atlas_source(
+    sub_res_id: str,
+    ext_res_id: str,
+    anim_tiles: List[Dict[str, Any]],
+) -> List[str]:
+    """Format a native Godot 4.3 animated TileSetAtlasSource block from horizontal strip rows."""
+    lines: List[str] = [
+        f'[sub_resource type="TileSetAtlasSource" id="{sub_res_id}"]',
+        f'texture = ExtResource("{ext_res_id}")',
+        "texture_region_size = Vector2i(24, 24)",
+    ]
+    for entry in sorted(anim_tiles, key=lambda t: int(t["row"])):
+        row = int(entry["row"])
+        num_frames = int(entry["num_frames"])
+        frame_delay = max(1, int(entry["frame_delay"]))
+        dur_str = repr(round(float(frame_delay) / 60.0, 6))
+        lines.append(f"0:{row}/animation_columns = {num_frames}")
+        for f_idx in range(num_frames):
+            lines.append(f"0:{row}/animation_frame_{f_idx}/duration = {dur_str}")
+        lines.extend(
+            _format_tile_data_lines(
+                0,
+                row,
+                int(entry.get("pass_byte", 0)),
+                bool(entry.get("is_gl2", False)),
+                bool(entry.get("is_primary_l2", False)),
             )
-        if passable:
-            lines.append(f"{ax}:{ay}/0/custom_data_0 = true")
-        if pass_byte != 0:
-            lines.append(f"{ax}:{ay}/0/custom_data_1 = {pass_byte}")
-        if overhead:
-            lines.append(f"{ax}:{ay}/0/custom_data_2 = true")
-        if bridge:
-            lines.append(f"{ax}:{ay}/0/custom_data_3 = true")
+        )
     return lines
 
 
 def _emit_tileset_tres(
     sources: List[Tuple[int, str, List[Tuple[int, int, int, bool, bool]]]],
+    anim_sources: Optional[List[Tuple[int, str, List[Dict[str, Any]]]]] = None,
 ) -> str:
-    """Emit a Godot 4.3 TileSet .tres resource uniting one or more atlas sources."""
-    load_steps = 1 + 2 * len(sources)
+    """Emit a Godot 4.3 TileSet .tres resource uniting one or more static and animated atlas sources."""
+    combined: List[Tuple[int, str, bool, Any]] = [
+        (src_id, tex_path, False, tiles) for src_id, tex_path, tiles in sources
+    ]
+    for src_id, tex_path, anim_tiles in (anim_sources or []):
+        combined.append((src_id, tex_path, True, anim_tiles))
+    combined.sort(key=lambda item: item[0])
+
+    load_steps = 1 + 2 * len(combined)
     lines: List[str] = [f'[gd_resource type="TileSet" load_steps={load_steps} format=3]', ""]
-    for step_idx, (src_id, tex_path, _tiles) in enumerate(sources, start=1):
+    for step_idx, (src_id, tex_path, _is_anim, _payload) in enumerate(combined, start=1):
         lines.append(f'[ext_resource type="Texture2D" path="{tex_path}" id="{step_idx}_src{src_id}"]')
     lines.append("")
-    for step_idx, (src_id, _tex_path, tiles) in enumerate(sources, start=1):
-        lines.extend(_format_atlas_source(f"TileSetAtlasSource_{src_id}", f"{step_idx}_src{src_id}", tiles))
+    for step_idx, (src_id, _tex_path, is_anim, payload) in enumerate(combined, start=1):
+        if is_anim:
+            lines.extend(
+                _format_animated_atlas_source(f"TileSetAtlasSource_{src_id}", f"{step_idx}_src{src_id}", payload)
+            )
+        else:
+            lines.extend(_format_atlas_source(f"TileSetAtlasSource_{src_id}", f"{step_idx}_src{src_id}", payload))
         lines.append("")
     lines.extend([
         "[resource]",
@@ -200,7 +256,7 @@ def _emit_tileset_tres(
         'custom_data_layer_3/name = "bridge_override"',
         "custom_data_layer_3/type = 1",
     ])
-    for src_id, _tex_path, _tiles in sources:
+    for src_id, _tex_path, _is_anim, _payload in combined:
         lines.append(f'sources/{src_id} = SubResource("TileSetAtlasSource_{src_id}")')
     lines.append("")
     return "\n".join(lines)
@@ -220,10 +276,16 @@ def _emit_all_tileset_resources(
     gl2_file = str(gl2_info.get("atlas_file", "tileset_global_l2.png"))
     gl2_entries = _tile_entries_gl2(gl2_info) if gl2_info else []
     gl2_exists = bool(gl2_entries and (ts_assets_dir / gl2_file).exists())
+    gl2_anim_file = gl2_info.get("anim_atlas_file") if gl2_info else None
+    gl2_anim_tiles = list(gl2_info.get("animated_tiles", [])) if gl2_info else []
+    gl2_anim_exists = bool(gl2_anim_file and gl2_anim_tiles and (ts_assets_dir / str(gl2_anim_file)).exists())
     if gl2_exists:
+        gl2_standalone_anim = (
+            [(1, f"res://assets/tilesets/{gl2_anim_file}", gl2_anim_tiles)] if gl2_anim_exists else []
+        )
         _write_text_if_changed(
             ts_res_dir / "tileset_global_l2.tres",
-            _emit_tileset_tres([(0, f"res://assets/tilesets/{gl2_file}", gl2_entries)]),
+            _emit_tileset_tres([(0, f"res://assets/tilesets/{gl2_file}", gl2_entries)], gl2_standalone_anim),
         )
 
     field_info = ts_manifest.get("field_tileset", {})
@@ -239,17 +301,27 @@ def _emit_all_tileset_resources(
         )
 
     sub_tilesets = ts_manifest.get("sub_tilesets", {})
-    sub_entries_by_id: Dict[int, Tuple[str, List[Tuple[int, int, int, bool, bool]]]] = {}
+    sub_entries_by_id: Dict[int, Tuple[str, List[Tuple[int, int, int, bool, bool]], Optional[Tuple[str, List[Dict[str, Any]]]]]] = {}
     for sub_key, sinfo in sorted(sub_tilesets.items(), key=lambda kv: int(kv[0])):
         s_file = sinfo.get("atlas_file")
         if not s_file or not (ts_assets_dir / str(s_file)).exists():
             continue
         sub_id = int(sinfo.get("sub_id", int(sub_key)))
         s_entries = _tile_entries_grid(int(sinfo.get("num_tiles", 0)))
-        sub_entries_by_id[sub_id] = (str(s_file), s_entries)
+        s_anim_file = sinfo.get("anim_atlas_file")
+        s_anim_tiles = list(sinfo.get("animated_tiles", []))
+        s_anim = (
+            (str(s_anim_file), s_anim_tiles)
+            if (s_anim_file and s_anim_tiles and (ts_assets_dir / str(s_anim_file)).exists())
+            else None
+        )
+        sub_entries_by_id[sub_id] = (str(s_file), s_entries, s_anim)
+        sub_standalone_anim = (
+            [(1, f"res://assets/tilesets/{s_anim[0]}", s_anim[1])] if s_anim is not None else []
+        )
         _write_text_if_changed(
             ts_res_dir / f"sub_tileset_{sub_id:02d}.tres",
-            _emit_tileset_tres([(0, f"res://assets/tilesets/{s_file}", s_entries)]),
+            _emit_tileset_tres([(0, f"res://assets/tilesets/{s_file}", s_entries)], sub_standalone_anim),
         )
 
     sub_pairs: set = set()
@@ -270,18 +342,30 @@ def _emit_all_tileset_resources(
         ]
         if gl2_exists:
             base_sources.append((1, f"res://assets/tilesets/{gl2_file}", gl2_entries))
+
+        base_anim_sources: List[Tuple[int, str, List[Dict[str, Any]]]] = []
+        p_anim_file = pinfo.get("anim_atlas_file")
+        p_anim_tiles = list(pinfo.get("animated_tiles", []))
+        if p_anim_file and p_anim_tiles and (ts_assets_dir / str(p_anim_file)).exists():
+            base_anim_sources.append((3, f"res://assets/tilesets/{p_anim_file}", p_anim_tiles))
+        if gl2_exists and gl2_anim_exists:
+            base_anim_sources.append((4, f"res://assets/tilesets/{gl2_anim_file}", gl2_anim_tiles))
+
         base_name = f"tileset_rec_{rec_id:03d}.tres"
-        _write_text_if_changed(ts_res_dir / base_name, _emit_tileset_tres(base_sources))
+        _write_text_if_changed(ts_res_dir / base_name, _emit_tileset_tres(base_sources, base_anim_sources))
         tileset_paths[(rec_id, 0)] = f"res://resources/tilesets/{base_name}"
 
         for p_rec, p_sub in sorted(sub_pairs):
             if p_rec == rec_id and p_sub in sub_entries_by_id:
-                s_file, s_entries = sub_entries_by_id[p_sub]
+                s_file, s_entries, s_anim = sub_entries_by_id[p_sub]
                 sub_sources = list(base_sources) + [
                     (2, f"res://assets/tilesets/{s_file}", s_entries),
                 ]
+                sub_anim_sources = list(base_anim_sources)
+                if s_anim is not None:
+                    sub_anim_sources.append((5, f"res://assets/tilesets/{s_anim[0]}", s_anim[1]))
                 var_name = f"tileset_rec_{rec_id:03d}_sub_{p_sub:02d}.tres"
-                _write_text_if_changed(ts_res_dir / var_name, _emit_tileset_tres(sub_sources))
+                _write_text_if_changed(ts_res_dir / var_name, _emit_tileset_tres(sub_sources, sub_anim_sources))
                 tileset_paths[(rec_id, p_sub)] = f"res://resources/tilesets/{var_name}"
 
     return tileset_paths
@@ -719,6 +803,9 @@ def _emit_map_scene(
     script_res_path: str,
     tileset_res_path: Optional[str] = None,
     global_l2_coords: Optional[List[List[int]]] = None,
+    prim_anim_rows: Optional[Dict[int, int]] = None,
+    gl2_anim_rows: Optional[Dict[int, int]] = None,
+    sub_anim_rows: Optional[Dict[int, int]] = None,
 ) -> str:
     map_id = int(map_data["map_id"])
     slug = _safe_slug(str(map_data.get("name", "")), f"Map_{map_id:02d}")
@@ -738,6 +825,16 @@ def _emit_map_scene(
     ysort_cells: List[Tuple[int, int, int, int, int, int]] = []
     overhead_cells: List[Tuple[int, int, int, int, int, int]] = []
 
+    def _sub_cell(x: int, y: int, stid: int) -> Tuple[int, int, int, int, int, int]:
+        if sub_anim_rows and stid in sub_anim_rows:
+            return (x, y, 5, 0, sub_anim_rows[stid], 0)
+        return (x, y, 2, stid % 10, stid // 10, 0)
+
+    def _prim_cell(x: int, y: int, tid: int) -> Tuple[int, int, int, int, int, int]:
+        if prim_anim_rows and tid in prim_anim_rows:
+            return (x, y, 3, 0, prim_anim_rows[tid], 0)
+        return (x, y, 0, tid % 10, tid // 10, 0)
+
     for y in range(height):
         row1 = l1[y] if y < len(l1) else []
         row2 = l2[y] if y < len(l2) else []
@@ -746,27 +843,30 @@ def _emit_map_scene(
             if has_sub_layer:
                 idx_s = (x % 13) + (y % 10) * 13
                 stid = int(sub_tile_map[idx_s]) if idx_s < len(sub_tile_map) else 0
-                sub_cells.append((x, y, 2, stid % 10, stid // 10, 0))
+                sub_cells.append(_sub_cell(x, y, stid))
             t1 = int(row1[x]) if x < len(row1) else 0
             if has_sub_layer and t1 == 0:
                 idx_s = (x % 13) + (y % 10) * 13
                 stid = int(sub_tile_map[idx_s]) if idx_s < len(sub_tile_map) else 0
-                l1_cells.append((x, y, 2, stid % 10, stid // 10, 0))
+                l1_cells.append(_sub_cell(x, y, stid))
             else:
-                l1_cells.append((x, y, 0, t1 % 10, t1 // 10, 0))
+                l1_cells.append(_prim_cell(x, y, t1))
 
             t2 = int(row2[x]) if x < len(row2) else -1
             if t2 < 0:
                 continue
             layer_kind = int(above_row[x]) if x < len(above_row) else 0
             if t2 < 200:
-                if global_l2_coords and 0 <= t2 < len(global_l2_coords):
-                    ax, ay = int(global_l2_coords[t2][0]), int(global_l2_coords[t2][1])
+                if gl2_anim_rows and t2 in gl2_anim_rows:
+                    cell = (x, y, 4, 0, gl2_anim_rows[t2], 0)
                 else:
-                    ax, ay = t2 % 10, t2 // 10
-                cell = (x, y, 1, ax, ay, 0)
+                    if global_l2_coords and 0 <= t2 < len(global_l2_coords):
+                        ax, ay = int(global_l2_coords[t2][0]), int(global_l2_coords[t2][1])
+                    else:
+                        ax, ay = t2 % 10, t2 // 10
+                    cell = (x, y, 1, ax, ay, 0)
             else:
-                cell = (x, y, 0, t2 % 10, t2 // 10, 0)
+                cell = _prim_cell(x, y, t2)
             if layer_kind == 1:
                 overhead_cells.append(cell)
             elif layer_kind == 2:
@@ -990,14 +1090,34 @@ textures/canvas_textures/default_texture_filter=0
     _write_text_if_changed(out_dir / "resources" / "system_database.tres", "\n".join(tres_lines))
 
     # 4b. Write TileSet .tres resources under res://resources/tilesets/
-    ts_manifest_path = out_dir / "assets" / "tilesets" / "manifest.json"
+    ts_assets_dir = out_dir / "assets" / "tilesets"
+    ts_manifest_path = ts_assets_dir / "manifest.json"
     tileset_paths: Dict[Tuple[int, int], str] = {}
     gl2_coords: List[List[int]] = list(system_json.get("global_l2_coords", []))
+    prim_anim_lookup: Dict[int, Dict[int, int]] = {}
+    gl2_anim_lookup: Dict[int, int] = {}
+    sub_anim_lookup: Dict[int, Dict[int, int]] = {}
     if ts_manifest_path.exists():
         ts_manifest = json.loads(ts_manifest_path.read_text(encoding="utf-8"))
         tileset_paths = _emit_all_tileset_resources(out_dir, ts_manifest, maps_payloads)
         if not gl2_coords:
             gl2_coords = list(ts_manifest.get("global_l2", {}).get("tile_coords", []))
+
+        def _anim_row_map(info: Dict[str, Any]) -> Dict[int, int]:
+            afile = info.get("anim_atlas_file")
+            if not afile or not (ts_assets_dir / str(afile)).exists():
+                return {}
+            return {int(entry["tid"]): int(entry["row"]) for entry in info.get("animated_tiles", [])}
+
+        gl2_anim_lookup = _anim_row_map(ts_manifest.get("global_l2", {}))
+        for rkey, pinfo in ts_manifest.get("primary_tilesets", {}).items():
+            rmap = _anim_row_map(pinfo)
+            if rmap:
+                prim_anim_lookup[int(pinfo.get("rec_id", int(rkey)))] = rmap
+        for skey, sinfo in ts_manifest.get("sub_tilesets", {}).items():
+            smap = _anim_row_map(sinfo)
+            if smap:
+                sub_anim_lookup[int(sinfo.get("sub_id", int(skey)))] = smap
 
     # 5. Write per-map Godot 4 scenes (.tscn) and typed GDScript 2.0 event scripts
     for map_id, map_data in sorted(maps_payloads.items()):
@@ -1011,5 +1131,13 @@ textures/canvas_textures/default_texture_filter=0
         _write_text_if_changed(out_dir / "scripts" / "maps" / script_name, _emit_map_script(map_data))
         _write_text_if_changed(
             out_dir / "scenes" / "maps" / scene_name,
-            _emit_map_scene(map_data, script_res_path, tileset_res_path, gl2_coords),
+            _emit_map_scene(
+                map_data,
+                script_res_path,
+                tileset_res_path,
+                gl2_coords,
+                prim_anim_lookup.get(rec_id),
+                gl2_anim_lookup or None,
+                sub_anim_lookup.get(sub_id) if sub_id > 0 else None,
+            ),
         )

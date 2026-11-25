@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 
 from converter.binary_structs import (
     BGM_TABLE_ENTRY,
+    CLUT_ANIM_ENTRY,
     COMDATA_INDEX_ENTRY,
     ITEM_BREAK_RATE_TABLE,
     MONSTER_DROP_RATE_TABLE,
@@ -28,6 +29,7 @@ from converter.binary_structs import (
     RPG3_EXP_STEP_AFTER_22,
     RPG3_EXP_TABLE_COUNT,
     RPG3_EXP_TABLE_RAM,
+    RPG3_GLOBAL_L2_ANIM_RAM,
     RPG3_GLOBAL_L2_PASS_COUNT,
     RPG3_GLOBAL_L2_PASS_RAM,
     RPG3_MONSTER_GFX_COUNT,
@@ -35,6 +37,7 @@ from converter.binary_structs import (
     RPG3_OVERLAY_ENTRY_COUNT,
     RPG3_OVERLAY_HEADER_OFFSET,
     RPG3_OVERLAY_TABLE_OFFSET,
+    RPG3_PRIMARY_ANIM_TABLE_OFFSET,
     RPG3_PRIMARY_TILESET_COUNT,
     RPG3_PRIMARY_TILESET_TABLE_OFFSET,
     RPG3_SFX_COUNT,
@@ -43,6 +46,8 @@ from converter.binary_structs import (
     RPG3_SFX_TABLE_OFFSET,
     RPG3_SOUND0_ENTRY_COUNT,
     RPG3_SOUND0_TABLE_OFFSET,
+    RPG3_SUB_ANIM_COUNT,
+    RPG3_SUB_ANIM_TABLE_OFFSET,
     RPG3_SUB_TILESET_COUNT,
     RPG3_SUB_TILESET_TABLE_OFFSET,
     RPG3_WALK_VEL_TABLE_RAM,
@@ -153,6 +158,61 @@ STUBBED_ROM_OPCODES: Dict[int, Dict[str, Any]] = {}
 def ram_to_exe_offset(exe_data: bytes, ram_addr: int) -> int:
     hdr = PSX_EXE_HEADER.parse(exe_data, 0)
     return (ram_addr - hdr["t_addr"]) + 0x800
+
+
+def parse_clut_anim_record(exe_data: bytes, ram_addr: int, t_addr: int | None = None) -> List[Dict[str, int]]:
+    """Parse an `RPG3.EXE` 4bpp CLUT palette-cycling animation record at `ram_addr`."""
+    if len(exe_data) < PSX_EXE_HEADER.size:
+        return []
+    resolved_t_addr = PSX_EXE_HEADER.parse(exe_data, 0)["t_addr"] if t_addr is None else t_addr
+    off = (ram_addr - resolved_t_addr) + 0x800
+    if off < 0 or off + 2 > len(exe_data):
+        return []
+    count = exe_data[off]
+    flag = exe_data[off + 1]
+    if count == 0 or flag != 0:
+        return []
+    entries: List[Dict[str, int]] = []
+    for i in range(count):
+        eoff = off + 2 + i * CLUT_ANIM_ENTRY.size
+        if eoff + CLUT_ANIM_ENTRY.size > len(exe_data):
+            break
+        entry = CLUT_ANIM_ENTRY.parse(exe_data, eoff)
+        if (
+            entry["num_colors"] < 2
+            or entry["frame_delay"] <= 0
+            or entry["start_color"] >= 16
+            or entry["start_color"] + entry["num_colors"] > 16
+        ):
+            continue
+        entries.append(entry)
+    return entries
+
+
+def extract_tile_animations(exe_data: bytes) -> Dict[str, Any]:
+    """Extract MIPS-verified Primary, Sub-Tileset, and Global L2 CLUT cycling tables."""
+    if len(exe_data) < PSX_EXE_HEADER.size:
+        return {"primary": {}, "sub": {}, "global_l2": []}
+    t_addr = PSX_EXE_HEADER.parse(exe_data, 0)["t_addr"]
+
+    primary: Dict[str, List[Dict[str, int]]] = {}
+    if len(exe_data) >= RPG3_PRIMARY_ANIM_TABLE_OFFSET + RPG3_PRIMARY_TILESET_COUNT * 4:
+        for rec_id in range(RPG3_PRIMARY_TILESET_COUNT):
+            ptr = struct.unpack_from("<I", exe_data, RPG3_PRIMARY_ANIM_TABLE_OFFSET + rec_id * 4)[0]
+            ents = parse_clut_anim_record(exe_data, ptr, t_addr)
+            if ents:
+                primary[str(rec_id)] = ents
+
+    sub: Dict[str, List[Dict[str, int]]] = {}
+    if len(exe_data) >= RPG3_SUB_ANIM_TABLE_OFFSET + RPG3_SUB_ANIM_COUNT * 4:
+        for sub_id in range(1, RPG3_SUB_ANIM_COUNT):
+            ptr = struct.unpack_from("<I", exe_data, RPG3_SUB_ANIM_TABLE_OFFSET + sub_id * 4)[0]
+            ents = parse_clut_anim_record(exe_data, ptr, t_addr)
+            if ents:
+                sub[str(sub_id)] = ents
+
+    global_l2 = parse_clut_anim_record(exe_data, RPG3_GLOBAL_L2_ANIM_RAM, t_addr)
+    return {"primary": primary, "sub": sub, "global_l2": global_l2}
 
 
 def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[str, Any]:
@@ -280,6 +340,7 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
             "sub_count": len(sub_tilesets),
             "sub_tilesets": sub_tilesets,
         },
+        "tile_animations": extract_tile_animations(exe_data),
         "monster_gfx_table": monster_gfx_table,
         "comdata_directory_count": len(comdata_dir),
         "sound0_directory_count": len(sound0_dir),
@@ -306,6 +367,9 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
             "default_fade_sec": 1.0,
             "walk_vel_table": walk_vel_table,
             "cam_shift_table": cam_shift_table,
+            "camera_shift_px_per_frame": 2,
+            "camera_shift_sec_per_tile": 0.2,
+            "gas_effect_frames": 180,
             "exp_table_0_22": exp_table_0_22,
             "exp_step_after_22": RPG3_EXP_STEP_AFTER_22,
             "encounter_prob_table": encounter_prob_table,
@@ -316,7 +380,7 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
             "stat_flat_offsets": [10, 10, 30, 0, 0, 0, 0],
             "sfx_sample_rate_formula": "44100 * 2 ** (((base_note - center) + shift / 128.0) / 12.0)",
             "approximate_fields": [],
-            "notes": "Wait, EXP curve, encounter probability table, walk/event step velocity (2 px/f @ 60fps), title/teleport fades, color fade, screen swing, 320x240 display resolution, drops, and battle formulas are MIPS-verified from RPG3.EXE / OVL[15].",
+            "notes": "Wait, EXP curve, encounter probability table, walk/event step velocity (2 px/f @ 60fps), title/teleport fades, color fade, screen swing, 320x240 display resolution, CLUT tile animations, drops, and battle formulas are MIPS-verified from RPG3.EXE / OVL[15].",
         },
     }
 
