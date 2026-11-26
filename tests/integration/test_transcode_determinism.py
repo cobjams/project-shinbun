@@ -72,6 +72,11 @@ class TestTranscodeDeterminism(unittest.TestCase):
             self.assertTrue((out_a / "addons" / "shinbun_runtime" / "editor" / "EventInspectorDock.gd").exists())
             self.assertTrue((out_a / "assets" / "ui" / "ui_speech_balloon_body.png").exists())
             self.assertTrue((out_a / "assets" / "ui" / "ui_speech_balloon_tail.png").exists())
+            self.assertTrue((out_a / "assets" / "ui" / "font_psx_ui.png").exists())
+            self.assertTrue((out_a / "assets" / "ui" / "font_psx_ui_compact.png").exists())
+            self.assertTrue((out_a / "assets" / "ui" / "ui_window_frame_blue.png").exists())
+            self.assertTrue((out_a / "assets" / "ui" / "ui_window_frame_silver.png").exists())
+            self.assertTrue((out_a / "assets" / "ui" / "ui_window_frame_dark.png").exists())
             self.assertTrue((out_a / "assets" / "tilesets" / "tileset_global_l2_anim.png").exists())
 
             gl2_tres = (out_a / "resources" / "tilesets" / "tileset_global_l2.tres").read_text(encoding="utf-8")

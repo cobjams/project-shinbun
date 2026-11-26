@@ -892,6 +892,27 @@ def extract_sprites(
     return manifest
 
 
+def compose_psx_window_frame(fill_img: Image.Image, border_tiles: List[Image.Image]) -> Image.Image:
+    """Compose a 40x40 9-slice PSX window frame from a 32x32 tiled fill and 8 4x4 borders [TL, T, TR, R, BR, B, BL, L]."""
+    frame = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+    fill_32 = fill_img.crop((0, 0, 32, 32)).convert("RGBA")
+    frame.paste(fill_32, (4, 4))
+    if len(border_tiles) < 8:
+        return frame
+    tl, t_edge, tr, r_edge, br, b_edge, bl, l_edge = (bt.crop((0, 0, 4, 4)).convert("RGBA") for bt in border_tiles[:8])
+    frame.paste(tl, (0, 0))
+    frame.paste(tr, (36, 0))
+    frame.paste(br, (36, 36))
+    frame.paste(bl, (0, 36))
+    for i in range(8):
+        pos = 4 + i * 4
+        frame.paste(t_edge, (pos, 0))
+        frame.paste(b_edge, (pos, 36))
+        frame.paste(l_edge, (0, pos))
+        frame.paste(r_edge, (36, pos))
+    return frame
+
+
 def extract_backgrounds_and_ui(
     exe: bytes,
     com: bytes,
@@ -983,6 +1004,49 @@ def extract_backgrounds_and_ui(
             balloon_body.paste(img.crop((0, 56, 8, 77)), (16, 0))
             save_png_if_changed(balloon_body, out_ui_dir / "ui_speech_balloon_body.png")
             save_png_if_changed(img.crop((0, 48, 8, 56)), out_ui_dir / "ui_speech_balloon_tail.png")
+
+    # COM[681]: 256x240 4bpp UI bitmap font (CLUT[5] low-plane standard, CLUT[13] high-plane compact; RPG3.EXE 0x80027718 / 0x80074420)
+    raw_681 = get_comdata_entry(exe, com, 681)
+    if len(raw_681) >= 20 and raw_681[:4] == b"\x10\x00\x00\x00":
+        t681 = parse_tim(raw_681)
+        p681 = t681["pix"]
+        c681 = t681["clut"]["raw"] if t681["clut"] is not None else b""
+        for font_fname, clut_idx in (("font_psx_ui.png", 5), ("font_psx_ui_compact.png", 13)):
+            if len(c681) >= (clut_idx + 1) * 32:
+                pal_font = decode_palette(c681[clut_idx * 32 : (clut_idx + 1) * 32], 16, transparent_zero=True)
+                fimg = render_4bpp_tile(
+                    p681["raw"], p681["pw"] * 2, 0, 0, p681["pw"] * 4, p681["ph"], pal_font, transparent_zero=True
+                )
+                save_png_if_changed(fimg, out_ui_dir / font_fname)
+
+    # Compose 40x40 9-slice PSX window frames from COM[866] TIM[3..5] fills + COM[804..827] 4x4 borders
+    for frame_fname, fill_tidx, border_base in (
+        ("ui_window_frame_blue.png", 3, 804),
+        ("ui_window_frame_silver.png", 4, 820),
+        ("ui_window_frame_dark.png", 5, 812),
+    ):
+        if fill_tidx >= len(ui_tims) or ui_tims[fill_tidx]["clut"] is None:
+            continue
+        fill_tim = ui_tims[fill_tidx]
+        fill_clut = fill_tim["clut"]["raw"][:32]
+        fill_pal = decode_palette(fill_clut, 16, transparent_zero=True)
+        fpix = fill_tim["pix"]
+        fill_img = render_4bpp_tile(
+            fpix["raw"], fpix["pw"] * 2, 0, 0, fpix["pw"] * 4, fpix["ph"], fill_pal, transparent_zero=True
+        )
+        border_imgs: List[Image.Image] = []
+        for k in range(8):
+            raw_b = get_comdata_entry(exe, com, border_base + k)
+            if len(raw_b) < 20 or raw_b[:4] != b"\x10\x00\x00\x00":
+                break
+            btim = parse_tim(raw_b)
+            bp = btim["pix"]
+            border_imgs.append(
+                render_4bpp_tile(bp["raw"], bp["pw"] * 2, 0, 0, bp["pw"] * 4, bp["ph"], fill_pal, transparent_zero=True)
+            )
+        if len(border_imgs) == 8:
+            composed = compose_psx_window_frame(fill_img, border_imgs)
+            save_png_if_changed(composed, out_ui_dir / frame_fname)
 
     fx853_tims = parse_tim_stream(get_comdata_entry(exe, com, 853))
     fx_manifest: Dict[str, Any] = {"magic_patterns": [], "battle_slashes": None, "event_effects": []}

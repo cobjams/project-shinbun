@@ -31,6 +31,7 @@ const PS1_CAM_DIRS: Array[Vector2] = [
 @export var banner_close_sec: float = 0.24
 @export var use_ps1_stepped_fade: bool = true
 @export var ps1_fade_steps: int = 8
+@export var use_psx_title_bitmap_font: bool = true
 
 var _transition_rect: TextureRect
 var _tint_rect: ColorRect
@@ -51,6 +52,7 @@ var _title_scanline_shader: Shader = null
 var _melt_shader: Shader = null
 var _shimmer_shader: Shader = null
 var _title_font_var: FontVariation = null
+var _psx_title_bitmap_fonts: Dictionary = {}
 var _current_tint: Color = Color(0.0, 0.0, 0.0, 0.0)
 var _active_shake_tween: Tween
 
@@ -905,6 +907,62 @@ func _get_title_font_variation(lbl: Label) -> FontVariation:
 	return _title_font_var
 
 
+func _get_psx_title_bitmap_font(color_idx: int) -> Font:
+	var cidx := color_idx & 3
+	if _psx_title_bitmap_fonts.has(cidx):
+		return _psx_title_bitmap_fonts[cidx] as Font
+	var path := "res://assets/ui/font_large_p%d.png" % cidx
+	var tex := GameRegistry.load_texture(path)
+	if tex == null:
+		tex = GameRegistry.load_texture("res://assets/ui/font_large.png")
+	if tex == null:
+		_psx_title_bitmap_fonts[cidx] = null
+		return null
+	var src := tex.get_image()
+	if src == null or src.get_width() < 240 or src.get_height() < 240:
+		_psx_title_bitmap_fonts[cidx] = null
+		return null
+	if src.get_format() != Image.FORMAT_RGBA8:
+		src.convert(Image.FORMAT_RGBA8)
+
+	var font := FontFile.new()
+	font.fixed_size = 24
+	font.fixed_size_scale_mode = TextServer.FIXED_SIZE_SCALE_ENABLED
+	font.antialiasing = TextServer.FONT_ANTIALIASING_NONE
+	font.generate_mipmaps = false
+	var fsz := Vector2i(24, 0)
+	font.set_cache_ascent(0, 24, 20.0)
+	font.set_cache_descent(0, 24, 4.0)
+	font.set_texture_image(0, fsz, 0, src)
+	for ch in range(0x20, 0x7F):
+		if ch == 0x20:
+			font.set_glyph_advance(0, 24, ch, Vector2(12.0, 0.0))
+			continue
+		var idx := ch - 0x20
+		var u := (idx % 10) * 24
+		var v := (idx / 10) * 24
+		var min_x := 24
+		var max_x := -1
+		for gx in range(24):
+			for gy in range(24):
+				if src.get_pixel(u + gx, v + gy).a > 0.25:
+					if gx < min_x:
+						min_x = gx
+					if gx > max_x:
+						max_x = gx
+		var x0 := 0 if max_x < 0 else min_x
+		var gw := 12 if max_x < 0 else clampi(max_x - min_x + 1, 2, 24)
+		font.set_glyph_texture_idx(0, fsz, ch, 0)
+		font.set_glyph_uv_rect(0, fsz, ch, Rect2(float(u + x0), float(v), float(gw), 24.0))
+		font.set_glyph_size(0, fsz, ch, Vector2(float(gw), 24.0))
+		font.set_glyph_offset(0, fsz, ch, Vector2(0.0, -20.0))
+		font.set_glyph_advance(0, 24, ch, Vector2(float(gw + 1), 0.0))
+	if ThemeDB.fallback_font != null:
+		font.fallbacks = [ThemeDB.fallback_font]
+	_psx_title_bitmap_fonts[cidx] = font
+	return font
+
+
 func load_psx_title_bg(bg_id: int) -> Texture2D:
 	if bg_id <= 0:
 		return null
@@ -1011,6 +1069,7 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 			twin.add_theme_color_override("font_color", lbl.get_theme_color("font_color"))
 			twin.add_theme_color_override("font_outline_color", lbl.get_theme_color("font_outline_color"))
 			twin.add_theme_constant_override("outline_size", lbl.get_theme_constant("outline_size"))
+			twin.texture_filter = lbl.texture_filter
 			var mat_odd := ShaderMaterial.new()
 			mat_odd.shader = sh
 			mat_odd.set_shader_parameter("parity", 1.0)
@@ -1076,10 +1135,21 @@ func play_title_sequence() -> void:
 	_title_ov_bg_rect.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_title_ov_label.visible = false
 	_title_ov_label.text = format_psx_title_text(title_txt)
-	_title_ov_label.add_theme_font_override("font", _get_title_font_variation(_title_ov_label))
+	var title_bf := _get_psx_title_bitmap_font(color_idx) if use_psx_title_bitmap_font else null
+	if title_bf != null:
+		_title_ov_label.add_theme_font_override("font", title_bf)
+		_title_ov_label.add_theme_font_size_override("font_size", 24)
+		_title_ov_label.add_theme_color_override("font_color", Color.WHITE)
+		_title_ov_label.add_theme_constant_override("outline_size", 0)
+		_title_ov_label.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	else:
+		_title_ov_label.add_theme_font_override("font", _get_title_font_variation(_title_ov_label))
+		_title_ov_label.add_theme_font_size_override("font_size", 18)
+		_title_ov_label.add_theme_color_override("font_color", get_psx_title_color(color_idx))
+		_title_ov_label.add_theme_constant_override("outline_size", 2)
+		_title_ov_label.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
 	_title_ov_label.size = Vector2(vp.x, 28.0)
 	_title_ov_label.position = Vector2(0.0, label_target_y)
-	_title_ov_label.add_theme_color_override("font_color", get_psx_title_color(color_idx))
 	_title_ov_layer.visible = true
 
 	if DisplayServer.get_name() == "headless" or not is_inside_tree():
@@ -1131,6 +1201,7 @@ func show_message_banner(text: String) -> void:
 	var h := vp_size.y * banner_height_ratio
 	_banner_panel.position = Vector2(0.0, (vp_size.y - h) * 0.5)
 	_banner_panel.size = Vector2(vp_size.x, h)
+	MenuStack.apply_ui_font_to_label(_banner_label, 11, false, true)
 	_banner_label.text = text
 	_banner_panel.modulate.a = 1.0
 	_banner_panel.visible = true

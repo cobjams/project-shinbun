@@ -16,6 +16,13 @@ const MAGIC_CLASS_MULT := {
 	"none": 1.0,
 }
 
+@export_group("Battle Background")
+@export_enum("Dimmed Map (PS1 Authentic)", "Custom Texture", "Title BG Fallback") var battle_bg_mode: int = 0
+@export var battle_map_dim_color: Color = Color(0.0, 0.0, 0.0, 0.50)
+@export var battle_enter_dim_sec: float = 0.25
+@export var custom_battle_bg_texture: Texture2D = null
+@export var fallback_title_bg_id: int = 1
+
 @export_group("Battle Audio & Styling")
 @export var battle_scene_path: String = "res://addons/shinbun_runtime/scenes/BattleScene.tscn"
 @export var battle_start_sfx: int = 21
@@ -30,6 +37,8 @@ var _battle_state: Dictionary = {}
 var _battle_finished_won: bool = true
 
 var _battle_root: Control
+var _dim_rect: ColorRect
+var _bg_dim_tween: Tween = null
 var _battle_bg: TextureRect
 var _battle_enemies_hbox: HBoxContainer
 var _battle_fx_layer: Control
@@ -43,6 +52,7 @@ var _battle_cmd_label: Label
 func _ready() -> void:
 	layer = 42
 	_build_battle_ui()
+	MenuStack.ui_theme_changed.connect(_apply_battle_ui_theme)
 
 
 func _build_battle_ui() -> void:
@@ -54,6 +64,7 @@ func _build_battle_ui() -> void:
 		_battle_root.name = "BattleUI"
 		_battle_root.visible = false
 	add_child(_battle_root)
+	_dim_rect = _battle_root.get_node_or_null("DimRect") as ColorRect
 	_battle_bg = _battle_root.get_node_or_null("BattleBG") as TextureRect
 	_battle_enemies_hbox = _battle_root.get_node_or_null("EnemiesHBox") as HBoxContainer
 	_battle_fx_layer = _battle_root.get_node_or_null("BattleFXLayer") as Control
@@ -61,16 +72,58 @@ func _build_battle_ui() -> void:
 	_battle_info_label = _battle_root.get_node_or_null("BattleWindow/VBoxContainer/InfoLabel") as Label
 	_battle_log_label = _battle_root.get_node_or_null("BattleWindow/VBoxContainer/LogLabel") as Label
 	_battle_cmd_label = _battle_root.get_node_or_null("BattleWindow/VBoxContainer/CmdLabel") as Label
+	_apply_battle_ui_theme()
+
+
+func _apply_battle_ui_theme() -> void:
+	if _battle_window != null:
+		_battle_window.add_theme_stylebox_override("panel", MenuStack.get_window_style(false))
+		_battle_window.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if MenuStack.use_psx_window_skin else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+	MenuStack.apply_ui_font_to_label(_battle_info_label, 8, true, true)
+	MenuStack.apply_ui_font_to_label(_battle_log_label, 8, true, true)
+	if _battle_log_label != null:
+		_battle_log_label.add_theme_color_override("font_color", MenuStack.get_default_text_color())
+	MenuStack.apply_ui_font_to_label(_battle_cmd_label, 8, true, true)
+
+
+func _apply_battle_background(animate_enter: bool = false) -> void:
+	if _battle_bg == null and _dim_rect == null:
+		return
+	if battle_bg_mode == 0:
+		if _battle_bg != null:
+			_battle_bg.visible = false
+			_battle_bg.texture = null
+		if _dim_rect != null:
+			_dim_rect.visible = true
+			if animate_enter:
+				if _bg_dim_tween != null and _bg_dim_tween.is_valid():
+					_bg_dim_tween.kill()
+				if battle_enter_dim_sec > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
+					_dim_rect.color = Color(battle_map_dim_color.r, battle_map_dim_color.g, battle_map_dim_color.b, 0.0)
+					_bg_dim_tween = create_tween()
+					_bg_dim_tween.tween_property(_dim_rect, "color", battle_map_dim_color, battle_enter_dim_sec)
+				else:
+					_dim_rect.color = battle_map_dim_color
+			elif _bg_dim_tween == null or not _bg_dim_tween.is_valid() or not _bg_dim_tween.is_running():
+				_dim_rect.color = battle_map_dim_color
+	elif battle_bg_mode == 1:
+		if _dim_rect != null:
+			_dim_rect.visible = true
+			_dim_rect.color = Color(0.03, 0.04, 0.08, 0.92)
+		if _battle_bg != null:
+			_battle_bg.texture = custom_battle_bg_texture
+			_battle_bg.visible = custom_battle_bg_texture != null
+	else:
+		if _dim_rect != null:
+			_dim_rect.visible = true
+			_dim_rect.color = Color(0.03, 0.04, 0.08, 0.92)
+		if _battle_bg != null:
+			_battle_bg.texture = _load_tex("res://assets/backgrounds/background_%02d.png" % clampi(fallback_title_bg_id, 1, 10))
+			_battle_bg.visible = _battle_bg.texture != null
 
 
 func is_in_battle() -> bool:
 	return _active
-
-
-func _resolve_battle_bg_id() -> int:
-	var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
-	var trec := int(minfo.get("tileset_rec_id", 1))
-	return clampi((trec % 10) + 1, 1, 10)
 
 
 func run_battle(
@@ -106,7 +159,6 @@ func run_battle(
 	_battle_state = {
 		"enemies": enemies,
 		"hero_states": hero_states,
-		"bg_id": _resolve_battle_bg_id(),
 		"is_event_battle": is_event_battle,
 		"turn_limit": turn_limit,
 		"turn_count": 0,
@@ -122,11 +174,14 @@ func run_battle(
 	}
 	AudioDirector.play_sfx(battle_start_sfx, 10)
 	if _battle_root != null and is_inside_tree():
+		_apply_battle_background(true)
 		_render_battle()
 		await _advance_to_next_controllable_hero(0)
 		if _active and not bool(_battle_state.get("fled", false)):
 			_render_battle()
 			await _modal_closed
+		if _bg_dim_tween != null and _bg_dim_tween.is_valid():
+			_bg_dim_tween.kill()
 		_battle_root.visible = false
 	else:
 		await _advance_to_next_controllable_hero(0)
@@ -229,15 +284,16 @@ func _render_battle() -> void:
 	if _battle_root == null:
 		return
 	_battle_root.visible = true
+	_apply_battle_ui_theme()
+	_apply_battle_background(false)
 	var vp := get_viewport().get_visible_rect().size
 	if _battle_bg != null:
-		_battle_bg.position = Vector2(16.0, 4.0)
-		_battle_bg.size = Vector2(maxf(160.0, vp.x - 32.0), 144.0)
-		var bg_file := "res://assets/backgrounds/background_%02d.png" % clampi(int(_battle_state.get("bg_id", 1)), 1, 10)
-		_battle_bg.texture = _load_tex(bg_file)
+		_battle_bg.position = Vector2(12.0, 4.0)
+		_battle_bg.size = Vector2(maxf(160.0, vp.x - 24.0), maxf(100.0, vp.y - 96.0))
 	if _battle_window != null:
-		_battle_window.position = Vector2(6.0, maxf(138.0, vp.y - 94.0))
-		_battle_window.size = Vector2(maxf(200.0, vp.x - 12.0), 90.0)
+		var win_y := maxf(130.0, vp.y - 90.0)
+		_battle_window.position = Vector2(6.0, win_y)
+		_battle_window.size = Vector2(maxf(200.0, vp.x - 12.0), minf(86.0, vp.y - win_y - 4.0))
 	_enemy_rect_by_idx.clear()
 	if _battle_enemies_hbox != null:
 		_battle_enemies_hbox.position = Vector2(16.0, 12.0)

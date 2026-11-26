@@ -79,27 +79,31 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `0x80015A34`: Skill Abilities table; `0x80015A74`: Accessory Effects table; `0x800780E4`: Cure Effects table; `0x80038DD0`: Field/World Map Town (`21` B) & Path (`7` B) navigator.
   - `0x8004193C` / `0x80068758` / `0x800985A4`: `SCREEN_EFFECT` (`0x32`) renders `12` effect sub-modes using `COMDATA[852]` (`18` 8bpp TIMs: `tim[0]` `48×48` Skeleton `y=483`; `tim[1..3]` `24×24` Bird `y=484`; `tim[4..6]` `48×32` Explosion/BigExp `y=485`/`491`; `tim[7]` `24×24` Light Ball `y=486`; `tim[8]` `48×24` Light `y=487`; `tim[9..14]` `24×24` Lightning `y=488`; `tim[15]` `72×24` + `tim[16]` `144×48` full-screen Gas `y=489` over `180` frames; `tim[17]` `72×72` Dragon `y=490`).
   - `0x8006DB9C`: `DISPLAY_TITLE` `effect 5` ("Left & Right") splits the title text into interlaced even/odd scanline strips sliding simultaneously from `-312px` and `+312px` to converge at center over `60` frames.
-  - `0x88E02` (`0x80098682` RAM): Built-in Battle/Title Background `COMDATA` index table (`867, 870, 873, ..., 891`).
+  - `0x88E00` (`0x80098680` RAM): Built-in Title Screen Background `COMDATA` index tables (`3` parallel 10-entry `u16` tables `[0, 867, 870, ..., 891]` loaded by `0x8006C830` for Title Edit backgrounds `1..9`).
   - Monster Drop Rate table (`[0, 1, 5, 10, 30, 50, 80, 100]%`) and Item Break Rate table (`[0, 5, 10, 20, 30, 50, 80, 100]%`).
+  - `0x8002D674` / `0x80094D40` / `0x8009656C` / `0x80096714..0x800969FC`: PSX Window Skin & UI Font setup:
+    - `COM[866] TIM[3..5]` (`32×32` 4bpp tiled fills `ui_window_blue/green/grey`) pair with `8`-entry `4×4` 4bpp border groups in `COM[804..851]` in order `[TL, T, TR, R, BR, B, BL, L]` (`COM[804..811]` for Blue, `COM[820..827]` for Silver `TIM[4]`, `COM[812..819]` for Dark `TIM[5]` / Theme 1).
+    - `RPG3.EXE 0x80027718` & `0x80074420..0x80074548`: Character-to-UV mapper (`row = ch >> 4, col = ch & 0xF`) and `DrawString` / `DrawChar` reading `COM[681]` (`VRAM (512, 256)`, `CLUT (512, 496..511)`).
 - **`OVL[15]` Battle Overlay Tables & Formulas (`OVERLAY.BIN` `OVL[0..24]` covers Editor/Menu/Battle/MemoryCard overlays)**:
+  - `+0x016EC..+0x018F8` (`MoveImage` `0x80081DDC`), `+0x01950..+0x01B20`, and `+0x01494..+0x01650`: Battle scenes do **not** use `COM[867..896]`; on battle entry, the active `312×224` map framebuffer is copied to VRAM `(0, 256)`, dimmed from `RGB=(128,128,128)` to `RGB=(64,64,64)` (50% brightness), and redrawn behind battle sprites & the Theme 1 / beveled dark battle window (`+0x0122C` `jal 0x8002D674(1)`, `+0x7B88..+0x7CC0`).
   - `0x80117C94`: `36` Magic Effect IDs; `0x80117814`: Monster Actions `231..243`; `Magic rec[18..39]`: 3×7-byte animation stages `[sfx_id, arrange, pattern_id(1..30), move_mode, size_byte, pos_byte, rot_shake]` indexing `COMDATA[853]` (`magic_patterns.png` `8×4` `32×32` cells and `battle_slashes.png`).
   - Exact MIPS-derived turn ordering (AGI + First Attack), dual-wield handedness, physical hit/crit/miss/guard/class-multiplier, magic defense (`mdef`) & magic resistance, flee chance, and drop/break rolls.
 - **`0x89788`**: Built-in monster graphic lookup table (`100` entries of `<HH` `flags_size, comdata_idx`)
 
 ### C. Built-in `COMDATA.BIN` Asset Ranges (`899` entries total)
 - `COMDATA[0..671]`: Primary/Template dungeon tileset TIM pages, palette metadata, passability metadata, and template L1/L2 tilemaps (`COM[353..359]`, `652..657`, `663..665`, `670..671` store unreferenced/extra template tileset/map blocks).
-- `COMDATA[672..681]`: Field/overworld tileset metadata (`672` `381`-byte pal_meta, `673` `381`-byte pass_meta), 4 TIM pages (`674..677`, full `381` tiles), CLUTs (`678..679`), tile map (`680`), and `256×240` Field icon sheet (`681`).
+- `COMDATA[672..681]`: Field/overworld tileset metadata (`672` `381`-byte pal_meta, `673` `381`-byte pass_meta), 4 TIM pages (`674..677`, full `381` tiles), CLUTs (`678..679`), tile map (`680`), and `256×240` dual-plane 2bpp UI/Field bitmap font sheet (`681`: 16×15 grid of `16×16` cells; `CLUT[5]` = standard `8×12` dialogue/menu font, `CLUT[13]` = compact `5×12..8×12` battle/HUD font).
 - `COMDATA[682..687]`: Global L2 & map object TIM pages, palette map, passability table, and 4 palette CLUT variants (`686` extra object metadata).
 - `COMDATA[688..787]`: Built-in monster graphics (four 64-color BGR555 palettes at `pal_idx * 0x220 + 20`, 8bpp TIM bitmap at `0x880`).
 - `COMDATA[788..799]`: Character animation frame map (`788`), `68` built-in character sprite sheets (`789..795`, `7` `256×256` 4bpp TIM sheets), and `4` 16-color CLUT variant sheets (`796..799`).
 - `COMDATA[800..801]`: Built-in Sample Game (`RMSCE` at `800`, `RMSYS` at `801` with `0x200` save header).
-- `COMDATA[802..803]`: System UI bitmap fonts (`font_large`, `font_small`).
-- `COMDATA[804..851]`: `48` `4×4` 4bpp editor color/tile swatches.
+- `COMDATA[802..803]`: Display Title `24×24` calligraphic bitmap font (`802`, `240×240` 10×10 grid ASCII `0x20..0x7E`, 4 CLUTs Green/Gold/Silver/Blue) and extended glyph sheet (`803`, `240×120`).
+- `COMDATA[804..851]`: `48` `4×4` 4bpp PSX window frame corner/edge tiles (`6` sets of `8` `[TL, T, TR, R, BR, B, BL, L]` paired with `COMDATA[866] TIM[3..5]`).
 - `COMDATA[852..853]`: Event effects (`18` 8bpp TIMs) and battle magic/slash animations.
 - `COMDATA[854..862]`: `9` sample `20×14` (`280`-byte) Field/World map templates.
 - `COMDATA[863..865]`: On-screen keyboard character tables (`863`) and editor cursor/UI tables (`864..865`).
 - `COMDATA[866]`: `9` UI TIMs (`ui_digits`, `ui_badges`, `ui_speech_balloon` `8×80`, `ui_window_blue/green/grey`, `ui_bg_tex0/1`, `ui_buttons`).
-- `COMDATA[867..896]`: `10` built-in `288×208` 8bpp battle/title backgrounds (`3` entries each: CLUT, top half, bottom half).
+- `COMDATA[867..896]`: `10` built-in `288×208` 8bpp Title Screen / backdrop graphics (`3` entries each: CLUT, top half, bottom half; `1..9` = Title Edit backgrounds).
 - `COMDATA[897..898]`: Two `9`-frame `24×24` 4bpp animated effect/sprite TIM streams.
 - **`COMDATA.BIN` `0x6ED742`**: Official default `22`-slot terminology table (`Level`, `Equip`, `Magic`, `S ATK`, `Item`, `STR`, `DEF`, `STA`, `INT`, `AGI`, `Luck`, `HP`, `MP`, `Attack`, `Guard`, `MagicA`, `MagicB`, `MagicC`, `None`, `M DEF`, `Gold`, `EXP`).
 

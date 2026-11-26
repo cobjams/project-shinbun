@@ -112,18 +112,7 @@ MAGIC_EFFECT_NAMES: Dict[int, str] = {
     36: "mp_restore",
 }
 
-ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = (
-    (
-        "MenuStack.gd / BattleSystem.gd UI Font",
-        "Native Godot Label typography (reflowed dialogue & 2/3-width scrolling text) instead of COM[802]/COM[803] bitmap glyphs",
-        "PSX Speech Balloon (COM[866] TIM[2]), full 381-tile Field Map (COM[674..677]), and MIPS-verified CLUT animated tiles (`0x4C48`/`0x5138`/`0x85DCA`), Teleport transitions (`0x2A38`/`0x80094EB8`), `312x224` DRAWENV viewport (`0x80017C6C`), `[1, 0, 1, 2]` walk cycle (`0x80094314`), walk/fade timings, Title Edit, SCREEN_EFFECT, and COM[853] magic animations are MIPS-verified and extracted/rendered directly from ROM.",
-    ),
-    (
-        "BattleSystem.gd Battle BG Selection",
-        "Uses `(tileset_rec_id % 10) + 1` mapping across the 10 extracted COM[867..896] battle backgrounds",
-        "All 10 built-in 288x208 8bpp backgrounds (`COM[867..896]`, table `RPG3.EXE 0x88E02`) are extracted; per-zone battle BG override can be refined if needed.",
-    ),
-)
+ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = ()
 
 
 def find_primary_saves(
@@ -734,8 +723,14 @@ def write_unhandled_opcodes_audit(
         "| Component | Approximated Behavior | Status / Next Step |",
         "| :--- | :--- | :--- |",
     ])
-    for comp, behavior, note in ENGINE_APPROXIMATIONS:
-        lines.append(f"| `{comp}` | {behavior} | {note} |")
+    if ENGINE_APPROXIMATIONS:
+        for comp, behavior, note in ENGINE_APPROXIMATIONS:
+            lines.append(f"| `{comp}` | {behavior} | {note} |")
+    else:
+        lines.append(
+            "| `(None)` | None — all known PS1 RPG Maker (SLUS-00640) engine behaviors | "
+            "MIPS-verified and wired to ROM assets (with Inspector toggles for PSX vs modern UI styling and battle backdrop mode). |"
+        )
 
     lines.append("")
     audit_path.parent.mkdir(parents=True, exist_ok=True)

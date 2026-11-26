@@ -36,6 +36,7 @@ from converter.mcr_transcoder.text_formatter import (
     is_speaker_header,
 )
 from converter.rom_extractor.comdata_extractor import (
+    compose_psx_window_frame,
     extract_backgrounds_and_ui,
     extract_tilesets,
     get_comdata_entry,
@@ -1109,6 +1110,33 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertEqual(len(anims["primary"]["0"]), 4)
             self.assertEqual(len(anims["sub"]), 9)
             self.assertEqual(len(anims["global_l2"]), 12)
+
+    def test_compose_psx_window_frame(self) -> None:
+        from PIL import Image
+
+        fill_img = Image.new("RGBA", (32, 32), (10, 20, 30, 255))
+        border_colors = [
+            (255, 0, 0, 255),    # 0: TL
+            (0, 255, 0, 255),    # 1: T
+            (0, 0, 255, 255),    # 2: TR
+            (255, 255, 0, 255),  # 3: R
+            (255, 0, 255, 255),  # 4: BR
+            (0, 255, 255, 255),  # 5: B
+            (128, 64, 32, 255),  # 6: BL
+            (64, 128, 192, 255), # 7: L
+        ]
+        borders = [Image.new("RGBA", (4, 4), col) for col in border_colors]
+        frame = compose_psx_window_frame(fill_img, borders)
+        self.assertEqual(frame.size, (40, 40))
+        self.assertEqual(frame.getpixel((0, 0)), border_colors[0])
+        self.assertEqual(frame.getpixel((12, 2)), border_colors[1])
+        self.assertEqual(frame.getpixel((38, 1)), border_colors[2])
+        self.assertEqual(frame.getpixel((37, 20)), border_colors[3])
+        self.assertEqual(frame.getpixel((39, 39)), border_colors[4])
+        self.assertEqual(frame.getpixel((20, 38)), border_colors[5])
+        self.assertEqual(frame.getpixel((1, 37)), border_colors[6])
+        self.assertEqual(frame.getpixel((2, 20)), border_colors[7])
+        self.assertEqual(frame.getpixel((16, 16)), (10, 20, 30, 255))
 
 
 if __name__ == "__main__":

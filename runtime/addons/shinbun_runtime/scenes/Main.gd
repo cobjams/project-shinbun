@@ -50,7 +50,20 @@ func _ready() -> void:
 	PartyCaterpillar.bind_actors(player_leader, actor_container)
 	_setup_title_ui()
 	_setup_field_ui()
+	MenuStack.ui_theme_changed.connect(_apply_main_ui_theme)
+	_apply_main_ui_theme()
 	return_to_title()
+
+
+func _apply_main_ui_theme() -> void:
+	if _field_panel != null:
+		_field_panel.add_theme_stylebox_override("panel", MenuStack.get_window_style(false))
+		_field_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if MenuStack.use_psx_window_skin else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+	MenuStack.apply_ui_font_to_label(_title_menu_lbl, 9, false, true)
+	MenuStack.apply_ui_font_to_label(_field_title_lbl, 10, false, true)
+	MenuStack.apply_ui_font_to_label(_field_hint_lbl, 8, false, true)
+	if _field_hint_lbl != null:
+		_field_hint_lbl.add_theme_color_override("font_color", MenuStack.get_default_text_color())
 
 
 func get_current_map_node() -> Node2D:

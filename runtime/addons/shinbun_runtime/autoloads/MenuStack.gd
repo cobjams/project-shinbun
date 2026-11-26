@@ -10,10 +10,33 @@ signal menu_pushed(menu_name: String)
 signal menu_popped(menu_name: String)
 signal modal_closed()
 signal load_save_requested(slot: int)
+signal ui_theme_changed()
 
 @export_group("PSX Window Styling")
-@export var window_bg_color: Color = Color(0.06, 0.11, 0.28, 0.94)
-@export var window_border_color: Color = Color(0.88, 0.90, 0.96, 1.0)
+@export var use_psx_window_skin: bool = true:
+	set(val):
+		use_psx_window_skin = val
+		_refresh_ui_theme()
+@export_enum("Dark Mosaic (PS1 In-Game)", "Blue Riveted", "Silver Granite", "Classic Bevel (OVL[15])") var psx_window_skin_style: int = 0:
+	set(val):
+		psx_window_skin_style = val
+		_refresh_ui_theme()
+@export var use_psx_bitmap_font: bool = true:
+	set(val):
+		use_psx_bitmap_font = val
+		_refresh_ui_theme()
+@export var psx_bitmap_font_shadow: bool = true:
+	set(val):
+		psx_bitmap_font_shadow = val
+		_refresh_ui_theme()
+@export var window_bg_color: Color = Color(0.06, 0.11, 0.28, 0.94):
+	set(val):
+		window_bg_color = val
+		_refresh_ui_theme()
+@export var window_border_color: Color = Color(0.88, 0.90, 0.96, 1.0):
+	set(val):
+		window_border_color = val
+		_refresh_ui_theme()
 @export var highlight_color: Color = Color(0.97, 0.82, 0.28, 1.0)
 @export var typewriter_cps: float = 55.0
 @export var message1_scroll_px_per_sec: float = 22.0
@@ -33,6 +56,12 @@ var _balloon_expand_tween: Tween = null
 var _waiting_choice: bool = false
 var _choice_index: int = 0
 var _choice_options: Array[String] = []
+
+var _window_frame_tex_cache: Dictionary = {}
+var _psx_font_standard: FontFile = null
+var _psx_font_compact: FontFile = null
+var _psx_font_standard_checked: bool = false
+var _psx_font_compact_checked: bool = false
 
 var _dialogue_box: PanelContainer
 var _dialogue_label: Label
@@ -80,6 +109,7 @@ func _ready() -> void:
 	layer = 40
 	_build_dialogue_and_choice_ui()
 	_build_overlay_panels()
+	_refresh_ui_theme()
 
 
 func _make_window_style(gold_border: bool = false) -> StyleBoxFlat:
@@ -89,6 +119,165 @@ func _make_window_style(gold_border: bool = false) -> StyleBoxFlat:
 	style.set_border_width_all(2)
 	style.set_content_margin_all(5)
 	return style
+
+
+func get_default_text_color() -> Color:
+	if use_psx_window_skin and psx_window_skin_style == 2:
+		return Color(0.08, 0.10, 0.14, 1.0)
+	return Color(1.0, 1.0, 1.0, 1.0)
+
+
+func get_window_style(gold_border: bool = false) -> StyleBox:
+	if use_psx_window_skin:
+		if psx_window_skin_style == 3:
+			var bevel := StyleBoxFlat.new()
+			bevel.bg_color = Color(0.18, 0.18, 0.22, 0.86)
+			bevel.border_color = highlight_color if gold_border else Color(0.75, 0.75, 0.75, 1.0)
+			bevel.set_border_width_all(2)
+			bevel.set_content_margin_all(5)
+			return bevel
+		var frame_path := "res://assets/ui/ui_window_frame_dark.png"
+		if psx_window_skin_style == 1:
+			frame_path = "res://assets/ui/ui_window_frame_blue.png"
+		elif psx_window_skin_style == 2:
+			frame_path = "res://assets/ui/ui_window_frame_silver.png"
+		if not _window_frame_tex_cache.has(frame_path):
+			_window_frame_tex_cache[frame_path] = GameRegistry.load_texture(frame_path)
+		var tex: Texture2D = _window_frame_tex_cache.get(frame_path) as Texture2D
+		if tex != null:
+			var sbox := StyleBoxTexture.new()
+			sbox.texture = tex
+			sbox.texture_margin_left = 4.0
+			sbox.texture_margin_top = 4.0
+			sbox.texture_margin_right = 4.0
+			sbox.texture_margin_bottom = 4.0
+			sbox.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+			sbox.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+			sbox.content_margin_left = 6.0
+			sbox.content_margin_top = 5.0
+			sbox.content_margin_right = 6.0
+			sbox.content_margin_bottom = 5.0
+			sbox.modulate_color = Color(1.06, 1.04, 0.96, 1.0) if gold_border else Color.WHITE
+			return sbox
+	return _make_window_style(gold_border)
+
+
+func get_ui_bitmap_font(compact: bool = false) -> Font:
+	if compact:
+		if _psx_font_compact_checked:
+			return _psx_font_compact
+		_psx_font_compact_checked = true
+		var ctex := GameRegistry.load_texture("res://assets/ui/font_psx_ui_compact.png")
+		if ctex != null:
+			_psx_font_compact = _build_com681_bitmap_font(ctex)
+		return _psx_font_compact
+	if _psx_font_standard_checked:
+		return _psx_font_standard
+	_psx_font_standard_checked = true
+	var stex := GameRegistry.load_texture("res://assets/ui/font_psx_ui.png")
+	if stex != null:
+		_psx_font_standard = _build_com681_bitmap_font(stex)
+	return _psx_font_standard
+
+
+func _build_com681_bitmap_font(tex: Texture2D) -> FontFile:
+	var src := tex.get_image()
+	if src == null:
+		return null
+	if src.get_format() != Image.FORMAT_RGBA8:
+		src.convert(Image.FORMAT_RGBA8)
+	var w := src.get_width()
+	var h := src.get_height()
+	if w < 256 or h < 240:
+		return null
+	var mask := Image.create(w, h, false, Image.FORMAT_L8)
+	for y in range(h):
+		for x in range(w):
+			var px := src.get_pixel(x, y)
+			var lit := px.a > 0.5 and (px.r > 0.7 or px.g > 0.7 or px.b > 0.7)
+			mask.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0) if lit else Color(0.0, 0.0, 0.0, 0.0))
+
+	var font := FontFile.new()
+	font.fixed_size = 12
+	font.fixed_size_scale_mode = TextServer.FIXED_SIZE_SCALE_ENABLED
+	font.antialiasing = TextServer.FONT_ANTIALIASING_NONE
+	font.generate_mipmaps = false
+	var fsz := Vector2i(12, 0)
+	font.set_cache_ascent(0, 12, 10.0)
+	font.set_cache_descent(0, 12, 2.0)
+	font.set_texture_image(0, fsz, 0, mask)
+	for ch in range(0x20, 0x7F):
+		if ch == 0x20:
+			font.set_glyph_advance(0, 12, ch, Vector2(4.0, 0.0))
+			continue
+		var u := (ch & 0xF) * 16
+		var v := (ch >> 4) * 16
+		var max_x := -1
+		for gx in range(12):
+			for gy in range(12):
+				if mask.get_pixel(u + gx, v + gy).r > 0.5:
+					if gx > max_x:
+						max_x = gx
+		var gw := clampi(max_x + 1, 2, 12) if max_x >= 0 else 5
+		font.set_glyph_texture_idx(0, fsz, ch, 0)
+		font.set_glyph_uv_rect(0, fsz, ch, Rect2(float(u), float(v), float(gw), 12.0))
+		font.set_glyph_size(0, fsz, ch, Vector2(float(gw), 12.0))
+		font.set_glyph_offset(0, fsz, ch, Vector2(0.0, -10.0))
+		font.set_glyph_advance(0, 12, ch, Vector2(float(gw + 1), 0.0))
+	if ThemeDB.fallback_font != null:
+		font.fallbacks = [ThemeDB.fallback_font]
+	return font
+
+
+func apply_ui_font_to_label(lbl: Label, font_size: int, compact: bool = false, with_shadow: bool = true) -> void:
+	if lbl == null:
+		return
+	lbl.add_theme_font_size_override("font_size", font_size)
+	if use_psx_bitmap_font:
+		var bf := get_ui_bitmap_font(compact)
+		if bf != null:
+			lbl.add_theme_font_override("font", bf)
+			lbl.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			if with_shadow and psx_bitmap_font_shadow:
+				lbl.add_theme_color_override("font_shadow_color", Color(0.12, 0.12, 0.14, 0.92))
+				lbl.add_theme_constant_override("shadow_offset_x", 1)
+				lbl.add_theme_constant_override("shadow_offset_y", 1)
+			else:
+				lbl.remove_theme_color_override("font_shadow_color")
+				lbl.remove_theme_constant_override("shadow_offset_x")
+				lbl.remove_theme_constant_override("shadow_offset_y")
+			return
+	lbl.remove_theme_font_override("font")
+	lbl.remove_theme_color_override("font_shadow_color")
+	lbl.remove_theme_constant_override("shadow_offset_x")
+	lbl.remove_theme_constant_override("shadow_offset_y")
+	lbl.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+
+func _apply_panel_style(panel: PanelContainer, gold_border: bool = false) -> void:
+	if panel == null:
+		return
+	panel.add_theme_stylebox_override("panel", get_window_style(gold_border))
+	panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if use_psx_window_skin else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+
+func _refresh_ui_theme() -> void:
+	if not is_node_ready() or _dialogue_box == null:
+		return
+	var text_col := get_default_text_color()
+	_apply_panel_style(_dialogue_box, false)
+	_apply_panel_style(_choice_box, true)
+	_apply_panel_style(_panel_box, true)
+
+	apply_ui_font_to_label(_dialogue_label, 9, false, true)
+	_dialogue_label.add_theme_color_override("font_color", text_col)
+	apply_ui_font_to_label(_dialogue_hint, 8, false, true)
+	apply_ui_font_to_label(_choice_label, 9, false, true)
+	_choice_label.add_theme_color_override("font_color", text_col)
+	apply_ui_font_to_label(_balloon_label, 9, false, false)
+	apply_ui_font_to_label(_scroll_label, 10, false, false)
+	apply_ui_font_to_label(_modal_label, 10, false, true)
+	ui_theme_changed.emit()
 
 
 func _build_dialogue_and_choice_ui() -> void:
@@ -544,7 +733,7 @@ func _render_pause_menu() -> void:
 	var gold_part := "%s: %d | " % [GameRegistry.get_term("currency", "Gold"), GameRegistry.currency] if GameRegistry.is_game_system_enabled(9) else ""
 	hdr.text = "MENU | %sMap #%02d (Esc/M)" % [gold_part, GameRegistry.current_map_id]
 	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hdr.add_theme_font_size_override("font_size", 9)
+	apply_ui_font_to_label(hdr, 9, false, true)
 	hdr.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(hdr)
 
@@ -556,20 +745,21 @@ func _render_pause_menu() -> void:
 	var t_lbl := Label.new()
 	t_lbl.text = " ".join(tab_line)
 	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	t_lbl.add_theme_font_size_override("font_size", 8)
+	apply_ui_font_to_label(t_lbl, 8, false, true)
 	t_lbl.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
 	_panel_vbox.add_child(t_lbl)
 
 	var body := Label.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 8)
+	apply_ui_font_to_label(body, 8, false, true)
+	body.add_theme_color_override("font_color", get_default_text_color())
 	body.text = _build_pause_body_text()
 	_panel_vbox.add_child(body)
 
 	var msg_lbl := Label.new()
 	msg_lbl.text = _pause_msg
-	msg_lbl.add_theme_font_size_override("font_size", 8)
+	apply_ui_font_to_label(msg_lbl, 8, false, true)
 	msg_lbl.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(msg_lbl)
 
@@ -742,7 +932,8 @@ func _render_inn() -> void:
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl.add_theme_font_size_override("font_size", 9)
+	apply_ui_font_to_label(lbl, 9, false, true)
+	lbl.add_theme_color_override("font_color", get_default_text_color())
 	var cost_txt := "Free Rest" if _inn_cost <= 0 else ("%d %s" % [_inn_cost, GameRegistry.get_term("currency", "Gold")])
 	var y_pre := "▶ Yes" if _inn_cursor == 0 else "  Yes"
 	var n_pre := "▶ No" if _inn_cursor == 1 else "  No"
@@ -799,14 +990,15 @@ func _render_shop() -> void:
 	else:
 		var mode_lbl := "[BUY] Sell" if not _shop_sell_tab else "Buy [SELL]"
 		hdr.text = "SHOP | %s | %s: %d" % [mode_lbl, gname, GameRegistry.currency]
-	hdr.add_theme_font_size_override("font_size", 9)
+	apply_ui_font_to_label(hdr, 9, false, true)
 	hdr.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(hdr)
 
 	var body := Label.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 8)
+	apply_ui_font_to_label(body, 8, false, true)
+	body.add_theme_color_override("font_color", get_default_text_color())
 	var lines := PackedStringArray()
 
 	if _shop_mode == "skill":
@@ -850,7 +1042,7 @@ func _render_shop() -> void:
 
 	var m := Label.new()
 	m.text = _shop_msg
-	m.add_theme_font_size_override("font_size", 8)
+	apply_ui_font_to_label(m, 8, false, true)
 	m.add_theme_color_override("font_color", highlight_color)
 	_panel_vbox.add_child(m)
 
@@ -871,7 +1063,8 @@ func open_save_menu() -> void:
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl.add_theme_font_size_override("font_size", 9)
+	apply_ui_font_to_label(lbl, 9, false, true)
+	lbl.add_theme_color_override("font_color", get_default_text_color())
 	lbl.text = "SAVE PROGRESS?\n\nMap #%02d (%d, %d) | %s: %d\n\n[Enter = Save, Esc = Cancel]" % [
 		GameRegistry.current_map_id, PartyCaterpillar.leader_tile.x, PartyCaterpillar.leader_tile.y,
 		GameRegistry.get_term("currency", "Gold"), GameRegistry.currency
