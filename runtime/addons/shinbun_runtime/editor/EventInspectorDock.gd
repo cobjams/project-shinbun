@@ -30,6 +30,13 @@ var _selected_event_idx: int = -1
 var _selected_page_tab: int = 0
 var _readable_mode: bool = true
 var _current_func_line: int = 1
+var _updating_ui: bool = false
+var _last_list_map_root: Node = null
+var _last_list_query: String = ""
+var _cached_script_id: int = 0
+var _cached_source_len: int = -1
+var _cached_source_hash: int = 0
+var _cached_source_lines: PackedStringArray = PackedStringArray()
 
 var _db_loaded: bool = false
 var _items_by_id: Dictionary = {}
@@ -172,6 +179,12 @@ func clear_context() -> void:
 	_selected_is_intro = false
 	_selected_event_idx = -1
 	_selected_page_tab = 0
+	_last_list_map_root = null
+	_last_list_query = ""
+	_cached_script_id = 0
+	_cached_source_len = -1
+	_cached_source_hash = 0
+	_cached_source_lines = PackedStringArray()
 	if _header_label != null:
 		_header_label.text = "Select a Map_* scene"
 	if _event_list != null:
@@ -273,10 +286,24 @@ func _index_db_array(arr_val: Variant, target: Dictionary, id_key: String, name_
 			target[int(entry[id_key])] = String(entry.get(name_key, "#%d" % int(entry[id_key])))
 
 
-func _rebuild_event_list() -> void:
+func _rebuild_event_list(force: bool = false) -> void:
+	var query := _filter_edit.text.strip_edges().to_lower()
+	if not force and _last_list_map_root == _map_root and _last_list_query == query and _event_list.item_count == _filtered_entries.size():
+		for row_idx in range(_filtered_entries.size()):
+			var entry := _filtered_entries[row_idx]
+			var matched := (bool(entry.get("is_intro", false)) and _selected_is_intro) or (
+				not bool(entry.get("is_intro", false)) and not _selected_is_intro and int(entry.get("event_index", -1)) == _selected_event_idx
+			)
+			if matched:
+				_event_list.select(row_idx)
+				_event_list.ensure_current_is_visible()
+				return
+		return
+
+	_last_list_map_root = _map_root
+	_last_list_query = query
 	_event_list.clear()
 	_filtered_entries.clear()
-	var query := _filter_edit.text.strip_edges().to_lower()
 	var list_row_to_select := -1
 
 	if not _intro_defs.is_empty():
@@ -329,7 +356,9 @@ func _format_trigger_short(pg: Dictionary) -> String:
 
 func _clear_page_detail() -> void:
 	_detail_title_label.text = "No event selected"
+	_page_tabs.set_block_signals(true)
 	_page_tabs.clear_tabs()
+	_page_tabs.set_block_signals(false)
 	_sprite_preview.texture = null
 	_sprite_preview.flip_h = false
 	_meta_label.text = ""
@@ -347,10 +376,14 @@ func _get_active_pages() -> Array:
 	return []
 
 
-func _refresh_page_detail() -> void:
+func _refresh_page_detail(rebuild_tabs: bool = true) -> void:
+	if _updating_ui:
+		return
+	_updating_ui = true
 	var pages := _get_active_pages()
 	if pages.is_empty():
 		_clear_page_detail()
+		_updating_ui = false
 		return
 
 	if _selected_is_intro:
@@ -363,26 +396,30 @@ func _refresh_page_detail() -> void:
 		var extra := " [Treasure]" if bool(ev.get("is_treasure", false)) else ""
 		_detail_title_label.text = "Event #%03d (idx %d) @ Tile (%d, %d)%s" % [eid, _selected_event_idx, ex, ey, extra]
 
-	_page_tabs.clear_tabs()
 	var n := pages.size()
-	for i in range(n):
-		var pg: Dictionary = pages[i]
-		var raw_pidx := int(pg.get("page_index", i))
-		var conds: Variant = pg.get("conditions", [])
-		var no_cond := (typeof(conds) != TYPE_ARRAY or (conds as Array).is_empty())
-		var psx_tab_num := n - i
-		var tab_title := "P%d (p%d)" % [psx_tab_num, raw_pidx]
-		if i < n - 1 and no_cond:
-			tab_title += " [CALL]"
-		_page_tabs.add_tab(tab_title)
+	_page_tabs.set_block_signals(true)
+	if rebuild_tabs or _page_tabs.tab_count != n:
+		_page_tabs.clear_tabs()
+		for i in range(n):
+			var pg: Dictionary = pages[i]
+			var raw_pidx := int(pg.get("page_index", i))
+			var conds: Variant = pg.get("conditions", [])
+			var no_cond := (typeof(conds) != TYPE_ARRAY or (conds as Array).is_empty())
+			var psx_tab_num := n - i
+			var tab_title := "P%d (p%d)" % [psx_tab_num, raw_pidx]
+			if i < n - 1 and no_cond:
+				tab_title += " [CALL]"
+			_page_tabs.add_tab(tab_title)
 
 	_selected_page_tab = clampi(_selected_page_tab, 0, n - 1)
 	_page_tabs.current_tab = _selected_page_tab
+	_page_tabs.set_block_signals(false)
 
 	var active_pg: Dictionary = pages[_selected_page_tab]
 	_update_sprite_preview(active_pg)
 	_update_page_meta_label(active_pg, _selected_page_tab, n)
 	_populate_command_tree(String(active_pg.get("func_name", "")))
+	_updating_ui = false
 
 
 func _update_sprite_preview(pg: Dictionary) -> void:
@@ -531,7 +568,15 @@ func _populate_command_tree(func_name: String) -> void:
 
 func _extract_func_lines(source: String, func_name: String) -> Dictionary:
 	var header := "func %s(" % func_name
-	var all_lines := source.split("\n")
+	var scr_id := _map_script.get_instance_id() if _map_script != null else 0
+	var src_len := source.length()
+	var src_hash := source.hash()
+	if _cached_script_id != scr_id or _cached_source_len != src_len or _cached_source_hash != src_hash:
+		_cached_script_id = scr_id
+		_cached_source_len = src_len
+		_cached_source_hash = src_hash
+		_cached_source_lines = source.split("\n")
+	var all_lines := _cached_source_lines
 	var start_idx := -1
 	for i in range(all_lines.size()):
 		if all_lines[i].begins_with(header):
@@ -854,6 +899,8 @@ func _on_filter_changed(_new_text: String) -> void:
 
 func _on_refresh_pressed() -> void:
 	_ensure_db_loaded(true)
+	_last_list_map_root = null
+	_cached_source_len = -1
 	if _map_script != null:
 		_map_script.reload(true)
 	if _map_root != null:
@@ -861,13 +908,15 @@ func _on_refresh_pressed() -> void:
 
 
 func _on_event_list_selected(row_idx: int) -> void:
+	if _updating_ui:
+		return
 	if row_idx < 0 or row_idx >= _filtered_entries.size():
 		return
 	var entry := _filtered_entries[row_idx]
 	_selected_is_intro = bool(entry.get("is_intro", false))
 	_selected_event_idx = int(entry.get("event_index", -1))
 	_selected_page_tab = 0
-	_refresh_page_detail()
+	_refresh_page_detail(true)
 	if not _selected_is_intro and _map_root != null and _selected_event_idx >= 0 and _selected_event_idx < _event_defs.size():
 		var ev: Dictionary = _event_defs[_selected_event_idx]
 		var eid := int(ev.get("event_id", _selected_event_idx))
@@ -879,13 +928,17 @@ func _on_event_list_selected(row_idx: int) -> void:
 
 
 func _on_page_tab_changed(tab_idx: int) -> void:
+	if _updating_ui or tab_idx < 0 or tab_idx == _selected_page_tab:
+		return
 	_selected_page_tab = tab_idx
-	_refresh_page_detail()
+	_refresh_page_detail(false)
 
 
 func _on_mode_toggled(pressed: bool) -> void:
+	if _updating_ui:
+		return
 	_readable_mode = pressed
-	_refresh_page_detail()
+	_refresh_page_detail(false)
 
 
 func _on_open_script_pressed() -> void:

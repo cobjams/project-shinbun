@@ -38,6 +38,10 @@ var _cutscene_depth: int = 0
 var _last_touch_step_token: String = ""
 var _map_generation: int = 0
 var _page_loop_requested: bool = false
+var _pages_dirty: bool = false
+var _refresh_deferred: bool = false
+var _events_by_tile: Dictionary = {}
+var _moving_event_indices: Array[int] = []
 
 
 func _ready() -> void:
@@ -45,20 +49,40 @@ func _ready() -> void:
 	GameRegistry.inventory_changed.connect(_on_state_changed_2)
 	GameRegistry.currency_changed.connect(_on_state_changed_1)
 	GameRegistry.party_changed.connect(_on_state_changed_1)
+	GameRegistry.system_flag_changed.connect(_on_state_changed_2)
+	GameRegistry.game_loaded.connect(_on_state_changed_1)
 	PartyCaterpillar.step_completed.connect(_on_party_step_completed)
 
 
+func _mark_pages_dirty() -> void:
+	_pages_dirty = true
+	if _active_map != null and not _refresh_deferred:
+		_refresh_deferred = true
+		call_deferred("_flush_dirty_pages")
+
+
+func _flush_dirty_pages() -> void:
+	_refresh_deferred = false
+	if _pages_dirty and _active_map != null:
+		refresh_all_event_sprites()
+
+
+func _ensure_pages_synced() -> void:
+	if _pages_dirty and _active_map != null:
+		refresh_all_event_sprites()
+
+
 func _on_state_changed_1(_arg: Variant) -> void:
-	refresh_all_event_sprites()
+	_mark_pages_dirty()
 
 
 func _on_state_changed_2(_a: Variant, _b: Variant) -> void:
-	refresh_all_event_sprites()
+	_mark_pages_dirty()
 
 
 func _on_party_step_completed(tile_pos: Vector2i, facing: int) -> void:
 	_last_touch_step_token = ""
-	refresh_all_event_sprites()
+	_ensure_pages_synced()
 	if not is_busy() and not MenuStack.has_active_menu():
 		trigger_touch_at(tile_pos, facing)
 
@@ -83,10 +107,14 @@ func bind_map(map_node: Node2D) -> void:
 	_active_map = map_node
 	_event_states.clear()
 	_event_facings.clear()
+	_events_by_tile.clear()
+	_moving_event_indices.clear()
 	_active_event_stack.clear()
 	_speaking_event_id = -1
 	_last_touch_step_token = ""
 	_page_loop_requested = false
+	_pages_dirty = false
+	_refresh_deferred = false
 	GameRegistry.disabled_events.clear()
 	GameRegistry.prohibit_escape = false
 
@@ -143,6 +171,19 @@ func bind_map(map_node: Node2D) -> void:
 			"move_timer": 0.45 + float(idx % 7) * 0.14,
 			"last_page_idx": int(active_pg.get("page_index", -1)) if not active_pg.is_empty() else -1,
 			"is_moving": false,
+			"active_page": active_pg,
+			"move_type": mt,
+			"occupied_tiles": [],
+			"visual_initialized": false,
+			"applied_pos": Vector2(-999999.0, -999999.0),
+			"applied_z": -999,
+			"applied_monitoring": false,
+			"applied_visible": false,
+			"applied_modulate": Color(1.0, 1.0, 1.0, 1.0),
+			"applied_tex_file": "",
+			"applied_walk_frame": -1,
+			"applied_facing": -1,
+			"applied_is_char": false,
 		}
 	refresh_all_event_sprites()
 
@@ -249,6 +290,8 @@ func _sync_event_state_page(ev_idx: int) -> Dictionary:
 	var st: Dictionary = _event_states[ev_idx]
 	var ev_def: Dictionary = st["def"]
 	var pg := get_active_page(ev_def)
+	st["active_page"] = pg
+	st["move_type"] = int(pg.get("move_type", 0)) if not pg.is_empty() else 0
 	var pidx := int(pg.get("page_index", -1)) if not pg.is_empty() else -1
 	if int(st.get("last_page_idx", -1)) != pidx and not _active_event_stack.has(ev_idx):
 		st["last_page_idx"] = pidx
@@ -263,56 +306,137 @@ func _sync_event_state_page(ev_idx: int) -> Dictionary:
 	return pg
 
 
+func _update_event_tile_registration(ev_idx: int, gpos: Vector2i, footprint: int) -> void:
+	if not _event_states.has(ev_idx):
+		return
+	var st: Dictionary = _event_states[ev_idx]
+	var old_tiles: Array = st.get("occupied_tiles", [])
+	var new_tiles: Array[Vector2i] = [gpos]
+	if footprint > 1:
+		new_tiles.append(gpos + Vector2i(1, 0))
+	if old_tiles.size() == new_tiles.size():
+		var same := true
+		for i in range(new_tiles.size()):
+			if old_tiles[i] != new_tiles[i]:
+				same = false
+				break
+		if same:
+			return
+	for old_t in old_tiles:
+		if _events_by_tile.has(old_t):
+			var arr: Array = _events_by_tile[old_t]
+			arr.erase(ev_idx)
+			if arr.is_empty():
+				_events_by_tile.erase(old_t)
+	for new_t in new_tiles:
+		if not _events_by_tile.has(new_t):
+			_events_by_tile[new_t] = [ev_idx]
+		else:
+			var arr2: Array = _events_by_tile[new_t]
+			if not arr2.has(ev_idx):
+				arr2.append(ev_idx)
+	st["occupied_tiles"] = new_tiles
+
+
+func _rebuild_moving_list() -> void:
+	_moving_event_indices.clear()
+	for ev_idx in range(_event_defs.size()):
+		if _event_states.has(ev_idx):
+			var st: Dictionary = _event_states[ev_idx]
+			if not bool(st.get("hidden", false)) and int(st.get("move_type", 0)) != 0:
+				_moving_event_indices.append(ev_idx)
+
+
+func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
+	if _active_map == null or not _event_states.has(ev_idx):
+		return
+	var st: Dictionary = _event_states[ev_idx]
+	var pg: Dictionary = _sync_event_state_page(ev_idx) if resync_page else (st.get("active_page", {}) as Dictionary)
+	var ev_area := st["node"] as Area2D
+	var ev_spr := st["sprite"] as Sprite2D
+	var gpos: Vector2i = st["grid_pos"]
+	var footprint := get_event_footprint_tiles(ev_idx, pg) if not pg.is_empty() else 1
+	_update_event_tile_registration(ev_idx, gpos, footprint)
+
+	var vis_init := bool(st.get("visual_initialized", false))
+	var ov_type := String(st.get("sprite_type", ""))
+	var is_hidden := bool(st.get("hidden", false))
+	var is_ghost := bool(st.get("ghost_override", false)) or ((not pg.is_empty()) and bool(pg.get("is_ghost", false)))
+	var stype := ov_type if ov_type != "" else (String(pg.get("sprite_type", "none")) if not pg.is_empty() else "none")
+	if ev_area != null:
+		if not bool(st.get("is_moving", false)):
+			var target_pos := Vector2(gpos * PartyCaterpillar.tile_size)
+			if not vis_init or (st["applied_pos"] as Vector2) != target_pos:
+				ev_area.position = target_pos
+				ev_area.set_meta("grid_pos", gpos)
+				st["applied_pos"] = target_pos
+		var solid := _is_event_blocking(ev_idx)
+		var target_z := 9 if is_ghost else (-1 if (stype == "map_object" and not solid) else 0)
+		if not vis_init or int(st["applied_z"]) != target_z:
+			ev_area.z_index = target_z
+			st["applied_z"] = target_z
+		var should_monitor := (not is_hidden) and (not bool(GameRegistry.disabled_events.get(ev_idx, false))) and (not pg.is_empty()) and ((int(pg.get("trigger_byte", 0)) & 7) == 1)
+		if not vis_init or bool(st["applied_monitoring"]) != should_monitor:
+			ev_area.monitoring = should_monitor
+			st["applied_monitoring"] = should_monitor
+		if not vis_init and ev_area.monitorable:
+			ev_area.monitorable = false
+
+	if ev_spr != null:
+		var sfile := String(st.get("sprite_file", "")) if ov_type != "" else String(pg.get("sprite_file", ""))
+		var tex: Texture2D = null
+		var should_show := not (is_hidden or (pg.is_empty() and ov_type == "") or stype == "none" or sfile == "")
+		if should_show:
+			tex = _load_sprite_tex(sfile)
+			if tex == null:
+				should_show = false
+		if not should_show:
+			if not vis_init or bool(st["applied_visible"]) != false:
+				ev_spr.visible = false
+				st["applied_visible"] = false
+		else:
+			if not vis_init or bool(st["applied_visible"]) != true:
+				ev_spr.visible = true
+				st["applied_visible"] = true
+			var target_mod := Color(1.0, 1.0, 1.0, 0.55 if is_ghost else 1.0)
+			if not vis_init or (st["applied_modulate"] as Color) != target_mod:
+				ev_spr.modulate = target_mod
+				st["applied_modulate"] = target_mod
+			var is_char := (stype == "builtin_char" or stype == "custom_char")
+			if is_char:
+				var wf := int(st.get("walk_frame", 1))
+				var fc := int(st.get("facing", 2))
+				if not vis_init or not bool(st["applied_is_char"]) or String(st["applied_tex_file"]) != sfile or int(st["applied_walk_frame"]) != wf or int(st["applied_facing"]) != fc:
+					PartyCaterpillar.apply_char_sprite_frame(ev_spr, tex, wf, fc)
+					st["applied_is_char"] = true
+					st["applied_tex_file"] = sfile
+					st["applied_walk_frame"] = wf
+					st["applied_facing"] = fc
+			else:
+				if not vis_init or bool(st["applied_is_char"]) or String(st["applied_tex_file"]) != sfile:
+					ev_spr.texture = tex
+					ev_spr.region_enabled = false
+					ev_spr.flip_h = false
+					ev_spr.offset = Vector2(0.0, -float(tex.get_height() - 24))
+					st["applied_is_char"] = false
+					st["applied_tex_file"] = sfile
+					st["applied_walk_frame"] = -1
+					st["applied_facing"] = -1
+	st["visual_initialized"] = true
+
+
 func refresh_all_event_sprites() -> void:
+	_pages_dirty = false
+	_refresh_deferred = false
 	if _active_map == null:
 		return
-	for ev_idx in _event_states.keys():
-		var st: Dictionary = _event_states[ev_idx]
-		var pg := _sync_event_state_page(ev_idx)
-		var ev_area := st["node"] as Area2D
-		var ev_spr := st["sprite"] as Sprite2D
-		var gpos: Vector2i = st["grid_pos"]
-		var ov_type := String(st.get("sprite_type", ""))
-		var is_ghost := bool(st.get("ghost_override", false)) or ((not pg.is_empty()) and bool(pg.get("is_ghost", false)))
-		var stype := ov_type if ov_type != "" else (String(pg.get("sprite_type", "none")) if not pg.is_empty() else "none")
-		if ev_area != null and not bool(st.get("is_moving", false)):
-			ev_area.position = Vector2(gpos * PartyCaterpillar.tile_size)
-			ev_area.set_meta("grid_pos", gpos)
-			var solid := _is_event_blocking(ev_idx)
-			if is_ghost:
-				ev_area.z_index = 9
-			elif stype == "map_object" and not solid:
-				ev_area.z_index = -1
-			else:
-				ev_area.z_index = 0
-
-		if ev_spr == null:
-			continue
-		if bool(st.get("hidden", false)) or (pg.is_empty() and ov_type == ""):
-			ev_spr.visible = false
-			continue
-
-		var sfile := String(st.get("sprite_file", "")) if ov_type != "" else String(pg.get("sprite_file", ""))
-		if stype == "none" or sfile == "":
-			ev_spr.visible = false
-			continue
-
-		var tex := _load_sprite_tex(sfile)
-		if tex == null:
-			ev_spr.visible = false
-			continue
-
-		ev_spr.visible = true
-		ev_spr.modulate = Color(1.0, 1.0, 1.0, 0.55 if is_ghost else 1.0)
-		if stype == "builtin_char" or stype == "custom_char":
-			PartyCaterpillar.apply_char_sprite_frame(
-				ev_spr, tex, int(st.get("walk_frame", 1)), int(st.get("facing", 2))
-			)
-		else:
-			ev_spr.texture = tex
-			ev_spr.region_enabled = false
-			ev_spr.flip_h = false
-			ev_spr.offset = Vector2(0.0, -float(tex.get_height() - 24))
+	_moving_event_indices.clear()
+	for ev_idx in range(_event_defs.size()):
+		refresh_event_sprite(ev_idx, true)
+		if _event_states.has(ev_idx):
+			var st: Dictionary = _event_states[ev_idx]
+			if not bool(st.get("hidden", false)) and int(st.get("move_type", 0)) != 0:
+				_moving_event_indices.append(ev_idx)
 
 
 func get_event_footprint_tiles(ev_idx: int, page: Dictionary) -> int:
@@ -336,8 +460,7 @@ func _is_event_blocking(ev_idx: int, check_x: int = -999) -> bool:
 	var st: Dictionary = _event_states.get(ev_idx, {})
 	if st.is_empty() or bool(st.get("hidden", false)) or bool(st.get("ghost_override", false)):
 		return false
-	var ev_def: Dictionary = st["def"]
-	var pg := get_active_page(ev_def)
+	var pg: Dictionary = st.get("active_page", {})
 	var ov_type := String(st.get("sprite_type", ""))
 	if pg.is_empty() and ov_type == "":
 		return false
@@ -362,17 +485,16 @@ func _is_event_blocking(ev_idx: int, check_x: int = -999) -> bool:
 
 
 func _find_events_at(tile_pos: Vector2i) -> Array:
+	_ensure_pages_synced()
 	var hits: Array = []
-	for ev_idx in range(_event_defs.size()):
+	var idxs: Array = _events_by_tile.get(tile_pos, [])
+	for raw_idx in idxs:
+		var ev_idx := int(raw_idx)
 		if not _event_states.has(ev_idx):
 			continue
-		var pg := _sync_event_state_page(ev_idx)
 		var st: Dictionary = _event_states[ev_idx]
-		var gpos: Vector2i = st["grid_pos"]
-		var w_tiles := get_event_footprint_tiles(ev_idx, pg) if not pg.is_empty() else 1
-		var hits_x := (gpos.x == tile_pos.x) or (w_tiles > 1 and gpos.x + 1 == tile_pos.x)
-		if hits_x and gpos.y == tile_pos.y:
-			hits.append({"idx": ev_idx, "def": st["def"], "pg": pg, "state": st})
+		var pg: Dictionary = st.get("active_page", {})
+		hits.append({"idx": ev_idx, "def": st["def"], "pg": pg, "state": st})
 	return hits
 
 
@@ -475,7 +597,7 @@ func trigger_check_at(player_tile: Vector2i, player_facing: int) -> bool:
 		stype = String(pgp.get("sprite_type", "none"))
 	if allow_npc_turn_to_face and not bool(pgp.get("fixed_facing", false)) and (stype == "builtin_char" or stype == "custom_char"):
 		st["facing"] = (player_facing + 2) & 3
-		refresh_all_event_sprites()
+		refresh_event_sprite(eidx, false)
 	execute_event_index(eidx)
 	return true
 
@@ -495,6 +617,7 @@ func trigger_use_item_at(player_tile: Vector2i, player_facing: int, item_id: int
 
 
 func execute_event_index(ev_idx: int) -> void:
+	_ensure_pages_synced()
 	if _active_map == null or not _event_states.has(ev_idx):
 		return
 	if bool(GameRegistry.disabled_events.get(ev_idx, false)):
@@ -506,6 +629,7 @@ func execute_event_index(ev_idx: int) -> void:
 		return
 	if bool(ev_def.get("is_treasure", false)):
 		GameRegistry.disabled_events[ev_idx] = true
+		refresh_event_sprite(ev_idx, false)
 		var pages_t: Array = ev_def.get("pages", [])
 		if not pages_t.is_empty():
 			for cond in pages_t[0].get("conditions", []):
@@ -608,6 +732,8 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 				if _event_states.has(idx):
 					var st: Dictionary = _event_states[idx]
 					st["last_page_idx"] = int(tpg.get("page_index", p_idx))
+					st["active_page"] = tpg
+					st["move_type"] = int(tpg.get("move_type", 0))
 					st["sprite_type"] = String(tpg.get("sprite_type", "none"))
 					st["sprite_id"] = int(tpg.get("sprite_id", 0))
 					st["sprite_file"] = String(tpg.get("sprite_file", ""))
@@ -616,13 +742,15 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 					if tpg.has("initial_facing"):
 						st["facing"] = int(tpg["initial_facing"]) & 3
 				_active_event_stack.append(idx)
-				refresh_all_event_sprites()
+				refresh_event_sprite(idx, false)
+				_rebuild_moving_list()
 				if ScreenFX.is_pre_fade_intro():
 					await ScreenFX.finish_pre_fade_intro()
 				await _active_map.call(fname)
 				if not _active_event_stack.is_empty():
 					_active_event_stack.pop_back()
-				refresh_all_event_sprites()
+				refresh_event_sprite(idx, true)
+				_rebuild_moving_list()
 				return
 
 
@@ -630,6 +758,7 @@ func disable_current_event() -> void:
 	if not _active_event_stack.is_empty():
 		var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
 		GameRegistry.disabled_events[ev_idx] = true
+		refresh_event_sprite(ev_idx, false)
 
 
 func set_active_event_dir(dir_val: int) -> void:
@@ -638,7 +767,7 @@ func set_active_event_dir(dir_val: int) -> void:
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
 	if _event_states.has(ev_idx) and dir_val >= 0 and dir_val <= 3:
 		_event_states[ev_idx]["facing"] = dir_val
-		refresh_all_event_sprites()
+		refresh_event_sprite(ev_idx, false)
 
 
 func turn_active_event(delta_dir: int) -> void:
@@ -648,7 +777,7 @@ func turn_active_event(delta_dir: int) -> void:
 	if _event_states.has(ev_idx):
 		var cur := int(_event_states[ev_idx].get("facing", 2))
 		_event_states[ev_idx]["facing"] = (cur + delta_dir) & 3
-		refresh_all_event_sprites()
+		refresh_event_sprite(ev_idx, false)
 
 
 func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
@@ -681,6 +810,7 @@ func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
 func _step_event_one(ev_idx: int, dir_val: int, dur: float) -> void:
 	if not _event_states.has(ev_idx):
 		return
+	var gen := _map_generation
 	var st: Dictionary = _event_states[ev_idx]
 	var ov_type := String(st.get("sprite_type", ""))
 	if ov_type != "map_object":
@@ -691,7 +821,7 @@ func _step_event_one(ev_idx: int, dir_val: int, dur: float) -> void:
 	var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
 	st["grid_pos"] = next_tile
 	st["is_moving"] = true
-	refresh_all_event_sprites()
+	refresh_event_sprite(ev_idx, false)
 	var ev_area := st["node"] as Area2D
 	if ev_area != null and is_inside_tree():
 		var tw := create_tween()
@@ -699,8 +829,10 @@ func _step_event_one(ev_idx: int, dir_val: int, dur: float) -> void:
 		await tw.finished
 	elif is_inside_tree():
 		await get_tree().create_timer(dur).timeout
+	if gen != _map_generation or not _event_states.has(ev_idx):
+		return
 	st["is_moving"] = false
-	refresh_all_event_sprites()
+	refresh_event_sprite(ev_idx, false)
 
 
 func flash_active_event(frames: int = 10) -> void:
@@ -725,7 +857,8 @@ func set_active_event_visible(visible_flag: bool) -> void:
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
 	if _event_states.has(ev_idx):
 		_event_states[ev_idx]["hidden"] = not visible_flag
-		refresh_all_event_sprites()
+		refresh_event_sprite(ev_idx, false)
+		_rebuild_moving_list()
 
 
 func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: String, facing: int = -1) -> void:
@@ -748,7 +881,7 @@ func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: Stri
 	st["sprite_file"] = chosen_file
 	if sprite_type != "map_object" and facing >= 0 and facing <= 3:
 		st["facing"] = facing
-	refresh_all_event_sprites()
+	refresh_event_sprite(ev_idx, false)
 
 
 func reset_camera() -> void:
@@ -810,15 +943,16 @@ func eval_rand_branch_3(chance1: int, chance2: int) -> int:
 func _process(delta: float) -> void:
 	if _active_map == null or is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping:
 		return
-	for ev_idx in _event_states.keys():
+	_ensure_pages_synced()
+	if _moving_event_indices.is_empty():
+		return
+	for ev_idx in _moving_event_indices:
+		if not _event_states.has(ev_idx):
+			continue
 		var st: Dictionary = _event_states[ev_idx]
 		if bool(st.get("hidden", false)) or bool(st.get("is_moving", false)):
 			continue
-		var ev_def: Dictionary = st["def"]
-		var pg := get_active_page(ev_def)
-		if pg.is_empty():
-			continue
-		var mt := int(pg.get("move_type", 0))
+		var mt := int(st.get("move_type", 0))
 		if mt == 0:
 			continue
 		st["move_timer"] = float(st.get("move_timer", 0.5)) - delta
@@ -829,12 +963,13 @@ func _process(delta: float) -> void:
 			var next_phase := (int(st.get("walk_phase", 0)) + 1) & 3
 			st["walk_phase"] = next_phase
 			st["walk_frame"] = PartyCaterpillar.WALK_FRAME_CYCLE[next_phase]
-			refresh_all_event_sprites()
+			refresh_event_sprite(ev_idx, false)
 			continue
 		if mt == 7:
 			var spr := st["sprite"] as Sprite2D
 			if spr != null:
 				spr.visible = not spr.visible
+				st["applied_visible"] = spr.visible
 			continue
 
 		var gpos: Vector2i = st["grid_pos"]
@@ -866,11 +1001,11 @@ func _process(delta: float) -> void:
 		elif mt == 2:
 			st["move_dir"] = 3 if dir == 1 else 1
 			st["facing"] = st["move_dir"]
-			refresh_all_event_sprites()
+			refresh_event_sprite(ev_idx, false)
 		elif mt == 3:
 			st["move_dir"] = 0 if dir == 2 else 2
 			st["facing"] = st["move_dir"]
-			refresh_all_event_sprites()
+			refresh_event_sprite(ev_idx, false)
 
 
 func _load_sprite_tex(sprite_file: String) -> Texture2D:

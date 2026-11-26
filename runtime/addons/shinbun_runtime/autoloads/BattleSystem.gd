@@ -284,7 +284,6 @@ func _render_battle() -> void:
 	if _battle_root == null:
 		return
 	_battle_root.visible = true
-	_apply_battle_ui_theme()
 	_apply_battle_background(false)
 	var vp := get_viewport().get_visible_rect().size
 	if _battle_bg != null:

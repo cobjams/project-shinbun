@@ -7,6 +7,7 @@ config_version=5
 config/name="project-shinbun Runtime Framework"
 config/description="Deterministic PS1 RPG Maker (SLUS-00640) Godot 4 runtime framework: Emulate the Feel, Not the Cage."
 run/main_scene="res://addons/shinbun_runtime/scenes/Main.tscn"
+run/max_fps=60
 config/features=PackedStringArray("4.3", "GL Compatibility")
 
 [autoload]

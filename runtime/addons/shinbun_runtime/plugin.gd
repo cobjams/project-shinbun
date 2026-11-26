@@ -7,6 +7,7 @@ const EventInspectorDockScript := preload("res://addons/shinbun_runtime/editor/E
 var _dock: Control = null
 var _selection: EditorSelection = null
 var _syncing_selection: bool = false
+var _sync_pending: bool = false
 
 
 func _enter_tree() -> void:
@@ -24,7 +25,7 @@ func _enter_tree() -> void:
 			_selection.selection_changed.connect(_on_editor_selection_changed)
 	if not scene_changed.is_connected(_on_scene_changed):
 		scene_changed.connect(_on_scene_changed)
-	call_deferred("_sync_from_editor")
+	_schedule_sync()
 
 
 func _exit_tree() -> void:
@@ -39,17 +40,25 @@ func _exit_tree() -> void:
 		_dock = null
 
 
-func _on_scene_changed(_root: Node) -> void:
+func _schedule_sync() -> void:
+	if _sync_pending:
+		return
+	_sync_pending = true
 	call_deferred("_sync_from_editor")
+
+
+func _on_scene_changed(_root: Node) -> void:
+	_schedule_sync()
 
 
 func _on_editor_selection_changed() -> void:
 	if _syncing_selection:
 		return
-	call_deferred("_sync_from_editor")
+	_schedule_sync()
 
 
 func _sync_from_editor() -> void:
+	_sync_pending = false
 	if _dock == null or not Engine.is_editor_hint():
 		return
 	var ed := get_editor_interface()
@@ -118,7 +127,10 @@ func _on_open_script_requested(script: Script, line_number: int) -> void:
 func _on_select_node_requested(node: Node) -> void:
 	if _selection == null or node == null or not is_instance_valid(node):
 		return
+	var cur := _selection.get_selected_nodes()
+	if cur.size() == 1 and cur[0] == node:
+		return
 	_syncing_selection = true
 	_selection.clear()
 	_selection.add_node(node)
-	_syncing_selection = false
+	set_deferred("_syncing_selection", false)

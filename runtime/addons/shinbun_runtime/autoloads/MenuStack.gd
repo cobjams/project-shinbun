@@ -190,12 +190,17 @@ func _build_com681_bitmap_font(tex: Texture2D) -> FontFile:
 	var h := src.get_height()
 	if w < 256 or h < 240:
 		return null
-	var mask := Image.create(w, h, false, Image.FORMAT_L8)
-	for y in range(h):
-		for x in range(w):
-			var px := src.get_pixel(x, y)
-			var lit := px.a > 0.5 and (px.r > 0.7 or px.g > 0.7 or px.b > 0.7)
-			mask.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0) if lit else Color(0.0, 0.0, 0.0, 0.0))
+	var raw := src.get_data()
+	var pixel_count := w * h
+	if raw.size() < pixel_count * 4:
+		return null
+	var mask_bytes := PackedByteArray()
+	mask_bytes.resize(pixel_count)
+	for i in range(pixel_count):
+		var p := i * 4
+		var lit := raw[p + 3] > 128 and (raw[p] > 178 or raw[p + 1] > 178 or raw[p + 2] > 178)
+		mask_bytes[i] = 255 if lit else 0
+	var mask := Image.create_from_data(w, h, false, Image.FORMAT_L8, mask_bytes)
 
 	var font := FontFile.new()
 	font.fixed_size = 12
@@ -213,9 +218,10 @@ func _build_com681_bitmap_font(tex: Texture2D) -> FontFile:
 		var u := (ch & 0xF) * 16
 		var v := (ch >> 4) * 16
 		var max_x := -1
-		for gx in range(12):
-			for gy in range(12):
-				if mask.get_pixel(u + gx, v + gy).r > 0.5:
+		for gy in range(12):
+			var row_off := (v + gy) * w + u
+			for gx in range(12):
+				if mask_bytes[row_off + gx] > 128:
 					if gx > max_x:
 						max_x = gx
 		var gw := clampi(max_x + 1, 2, 12) if max_x >= 0 else 5

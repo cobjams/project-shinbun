@@ -901,6 +901,7 @@ def _emit_map_scene(
     if has_sub_layer:
         lines.append('[node name="SubGroundLayer0" type="TileMapLayer" parent="."]')
         lines.append("z_index = -1")
+        lines.append("collision_enabled = false")
         lines.append(f"tile_map_data = {_encode_tile_map_data(sub_cells)}")
         if tileset_res_path:
             lines.append('tile_set = ExtResource("2_tileset")')
@@ -914,6 +915,7 @@ def _emit_map_scene(
     ]:
         lines.append(f'[node name="{layer_name}" type="TileMapLayer" parent="."]')
         lines.extend(extra_props)
+        lines.append("collision_enabled = false")
         lines.append(f"tile_map_data = {_encode_tile_map_data(layer_cells)}")
         if tileset_res_path:
             lines.append('tile_set = ExtResource("2_tileset")')
@@ -937,7 +939,9 @@ def _emit_map_scene(
             f'[node name="{ev_node}" type="Area2D" parent="Events"]',
             f"position = Vector2({px}, {py})",
             "collision_layer = 2",
-            "collision_mask = 1",
+            "collision_mask = 4",
+            "monitoring = false",
+            "monitorable = false",
             f"metadata/event_index = {idx}",
             f"metadata/event_id = {eid}",
             f"metadata/grid_pos = Vector2i({gx}, {gy})",
@@ -990,6 +994,7 @@ config_version=5
 config/name={_gd_str(f"{game_title} [Project Shinbun]")}
 config/description={_gd_str(f"Transcoded PS1 RPG Maker (SLUS-00640) project by {design}")}
 run/main_scene="res://addons/shinbun_runtime/scenes/Main.tscn"
+run/max_fps=60
 config/features=PackedStringArray("4.3", {json.dumps(feature_tag)})
 config/icon="res://icon.svg"
 

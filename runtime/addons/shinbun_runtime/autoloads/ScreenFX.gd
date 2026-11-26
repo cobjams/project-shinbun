@@ -111,6 +111,7 @@ func _ready() -> void:
 	_tint_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_tint_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tint_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	_tint_rect.visible = false
 	add_child(_tint_rect)
 
 	_flash_rect = ColorRect.new()
@@ -118,6 +119,7 @@ func _ready() -> void:
 	_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
+	_flash_rect.visible = false
 	add_child(_flash_rect)
 
 	_fx_container = Control.new()
@@ -195,10 +197,16 @@ func is_white_transition(transition: int) -> bool:
 	return transition == 1 or transition == 3 or transition == 5
 
 
+func _sync_rect_visibility(rect: ColorRect) -> void:
+	if rect != null:
+		rect.visible = rect.color.a > 0.001
+
+
 func set_screen_cover_immediate(cover_color: Color) -> void:
 	_current_tint = cover_color
 	if _tint_rect != null:
 		_tint_rect.color = cover_color
+		_sync_rect_visibility(_tint_rect)
 
 
 func set_blackout_immediate(black: bool) -> void:
@@ -257,6 +265,7 @@ func restore_screen(duration_sec: float = -1.0) -> void:
 	await _tween_overlay_color(_tint_rect, clear_target, dur)
 	if _tint_rect != null:
 		_tint_rect.color = _current_tint
+		_sync_rect_visibility(_tint_rect)
 	fade_completed.emit()
 
 
@@ -443,6 +452,7 @@ func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade:
 			await _tween_overlay_color(_tint_rect, _current_tint, dur)
 		else:
 			_tint_rect.color = _current_tint
+			_sync_rect_visibility(_tint_rect)
 	elif dur > 0.0 and is_inside_tree():
 		await get_tree().create_timer(dur).timeout
 	fade_completed.emit()
@@ -453,6 +463,7 @@ func default_color(fade: bool) -> void:
 	if not _pre_fade_intro_active:
 		_current_tint = Color(0.0, 0.0, 0.0, 0.0)
 		_tint_rect.color = _current_tint
+		_sync_rect_visibility(_tint_rect)
 
 
 func _apply_canvas_modulate(node: CanvasItem, target_col: Color, dur: float) -> void:
@@ -510,9 +521,11 @@ func flash_screen(flash_color: Color = Color.WHITE, duration_sec: float = 0.2) -
 	if _pre_fade_intro_active:
 		await finish_pre_fade_intro()
 	_flash_rect.color = Color(flash_color.r, flash_color.g, flash_color.b, 0.85)
+	_flash_rect.visible = true
 	var tw := create_tween()
 	tw.tween_property(_flash_rect, "color:a", 0.0, maxf(0.02, duration_sec))
 	await tw.finished
+	_sync_rect_visibility(_flash_rect)
 	flash_completed.emit()
 
 
@@ -925,6 +938,8 @@ func _get_psx_title_bitmap_font(color_idx: int) -> Font:
 	if src.get_format() != Image.FORMAT_RGBA8:
 		src.convert(Image.FORMAT_RGBA8)
 
+	var img_w := src.get_width()
+	var raw := src.get_data()
 	var font := FontFile.new()
 	font.fixed_size = 24
 	font.fixed_size_scale_mode = TextServer.FIXED_SIZE_SCALE_ENABLED
@@ -943,9 +958,10 @@ func _get_psx_title_bitmap_font(color_idx: int) -> Font:
 		var v := (idx / 10) * 24
 		var min_x := 24
 		var max_x := -1
-		for gx in range(24):
-			for gy in range(24):
-				if src.get_pixel(u + gx, v + gy).a > 0.25:
+		for gy in range(24):
+			var row_off := ((v + gy) * img_w + u) * 4
+			for gx in range(24):
+				if raw[row_off + gx * 4 + 3] > 64:
 					if gx < min_x:
 						min_x = gx
 					if gx > max_x:
@@ -1218,13 +1234,17 @@ func hide_message_banner() -> void:
 
 
 func _tween_overlay_color(rect: ColorRect, target: Color, dur: float) -> void:
+	if rect != null:
+		rect.visible = (rect.color.a > 0.001 or target.a > 0.001)
 	if use_ps1_stepped_fade and ps1_fade_steps > 1:
 		var start := rect.color
 		var step_dt := dur / float(ps1_fade_steps)
 		for idx in range(1, ps1_fade_steps + 1):
 			rect.color = start.lerp(target, float(idx) / float(ps1_fade_steps))
 			await get_tree().create_timer(step_dt).timeout
+		_sync_rect_visibility(rect)
 		return
 	var tw := create_tween()
 	tw.tween_property(rect, "color", target, dur)
 	await tw.finished
+	_sync_rect_visibility(rect)

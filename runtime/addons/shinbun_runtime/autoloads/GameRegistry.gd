@@ -7,6 +7,7 @@ signal switch_changed(switch_id: int, value: bool)
 signal party_changed(party: Array[Dictionary])
 signal inventory_changed(item_id: int, count: int)
 signal currency_changed(amount: int)
+signal system_flag_changed(flag_idx: int, enabled: bool)
 signal system_loaded()
 signal game_saved(slot: int)
 signal game_loaded(slot: int)
@@ -239,12 +240,16 @@ func get_switch(switch_id: int) -> bool:
 
 
 func set_switch(switch_id: int, value: bool) -> void:
+	if switches.has(switch_id) and bool(switches[switch_id]) == value:
+		return
 	switches[switch_id] = value
 	switch_changed.emit(switch_id, value)
 
 
 func set_switch_range(start_id: int, end_id: int, value: bool) -> void:
 	for sid in range(start_id, end_id + 1):
+		if switches.has(sid) and bool(switches[sid]) == value:
+			continue
 		switches[sid] = value
 		switch_changed.emit(sid, value)
 
@@ -409,6 +414,7 @@ func set_game_system_flag(flag_idx: int, enabled: bool) -> void:
 	while game_system_flags.size() <= flag_idx:
 		game_system_flags.append(true)
 	game_system_flags[flag_idx] = enabled
+	system_flag_changed.emit(flag_idx, enabled)
 	if not enabled and flag_idx >= 2 and flag_idx <= 7:
 		var slot_key := EQUIP_SLOT_NAMES[flag_idx - 2]
 		for member in party:
