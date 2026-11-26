@@ -435,10 +435,11 @@ func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade:
 					applied_to_node = true
 					_apply_canvas_modulate(lyr, mod_col, dur)
 		if (target_mask & 0x02) != 0:
-			var ev_root := cur_map.get_node_or_null("Events") as CanvasItem
-			if ev_root != null:
-				applied_to_node = true
-				_apply_canvas_modulate(ev_root, mod_col, dur)
+			for ev_lname in ["Events", "FloorEvents", "GhostEvents"]:
+				var ev_root := cur_map.get_node_or_null(ev_lname) as CanvasItem
+				if ev_root != null:
+					applied_to_node = true
+					_apply_canvas_modulate(ev_root, mod_col, dur)
 	if (target_mask & 0x04) != 0:
 		if PartyCaterpillar.leader_node != null:
 			applied_to_node = true
@@ -1120,6 +1121,25 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 	return tw
 
 
+func apply_psx_title_label_style(lbl: Label, title_txt: String, color_idx: int) -> void:
+	if lbl == null:
+		return
+	lbl.text = format_psx_title_text(title_txt)
+	var title_bf := _get_psx_title_bitmap_font(color_idx) if use_psx_title_bitmap_font else null
+	if title_bf != null:
+		lbl.add_theme_font_override("font", title_bf)
+		lbl.add_theme_font_size_override("font_size", 24)
+		lbl.add_theme_color_override("font_color", Color.WHITE)
+		lbl.add_theme_constant_override("outline_size", 0)
+		lbl.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	else:
+		lbl.add_theme_font_override("font", _get_title_font_variation(lbl))
+		lbl.add_theme_font_size_override("font_size", 18)
+		lbl.add_theme_color_override("font_color", get_psx_title_color(color_idx))
+		lbl.add_theme_constant_override("outline_size", 2)
+		lbl.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+
 func play_title_sequence() -> void:
 	var was_pre_fade := _pre_fade_intro_active
 	var was_black := (_tint_rect != null and _tint_rect.color.a >= 0.99)
@@ -1150,20 +1170,7 @@ func play_title_sequence() -> void:
 	_title_ov_bg_rect.texture = load_psx_title_bg(bg_id)
 	_title_ov_bg_rect.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_title_ov_label.visible = false
-	_title_ov_label.text = format_psx_title_text(title_txt)
-	var title_bf := _get_psx_title_bitmap_font(color_idx) if use_psx_title_bitmap_font else null
-	if title_bf != null:
-		_title_ov_label.add_theme_font_override("font", title_bf)
-		_title_ov_label.add_theme_font_size_override("font_size", 24)
-		_title_ov_label.add_theme_color_override("font_color", Color.WHITE)
-		_title_ov_label.add_theme_constant_override("outline_size", 0)
-		_title_ov_label.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	else:
-		_title_ov_label.add_theme_font_override("font", _get_title_font_variation(_title_ov_label))
-		_title_ov_label.add_theme_font_size_override("font_size", 18)
-		_title_ov_label.add_theme_color_override("font_color", get_psx_title_color(color_idx))
-		_title_ov_label.add_theme_constant_override("outline_size", 2)
-		_title_ov_label.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+	apply_psx_title_label_style(_title_ov_label, title_txt, color_idx)
 	_title_ov_label.size = Vector2(vp.x, 28.0)
 	_title_ov_label.position = Vector2(0.0, label_target_y)
 	_title_ov_layer.visible = true
@@ -1212,13 +1219,29 @@ func play_title_sequence() -> void:
 	title_sequence_completed.emit()
 
 
+func _format_banner_text(raw_text: String) -> String:
+	var raw_lines := raw_text.split("\n")
+	var start_idx := 0
+	while start_idx < raw_lines.size() and raw_lines[start_idx].strip_edges().is_empty():
+		start_idx += 1
+	var end_idx := raw_lines.size() - 1
+	while end_idx >= start_idx and raw_lines[end_idx].strip_edges().is_empty():
+		end_idx -= 1
+	var cleaned := PackedStringArray()
+	for i in range(start_idx, end_idx + 1):
+		cleaned.append(raw_lines[i].strip_edges())
+	return "\n".join(cleaned)
+
+
 func show_message_banner(text: String) -> void:
 	var vp_size := get_viewport().get_visible_rect().size
-	var h := vp_size.y * banner_height_ratio
-	_banner_panel.position = Vector2(0.0, (vp_size.y - h) * 0.5)
+	var h := roundf(vp_size.y * banner_height_ratio)
+	_banner_panel.position = Vector2(0.0, roundf((vp_size.y - h) * 0.5))
 	_banner_panel.size = Vector2(vp_size.x, h)
+	_banner_label.position = Vector2(8.0, 0.0)
+	_banner_label.size = Vector2(maxf(32.0, vp_size.x - 16.0), h)
 	MenuStack.apply_ui_font_to_label(_banner_label, 11, false, true)
-	_banner_label.text = text
+	_banner_label.text = _format_banner_text(text)
 	_banner_panel.modulate.a = 1.0
 	_banner_panel.visible = true
 

@@ -47,7 +47,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.04, 0.06, 0.12, 1)
+color = Color(0, 0, 0, 1)
 
 [node name="BackgroundTexture" type="TextureRect" parent="TitleScreen"]
 modulate = Color(0.55, 0.6, 0.72, 1)

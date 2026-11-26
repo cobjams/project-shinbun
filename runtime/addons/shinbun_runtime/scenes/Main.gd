@@ -71,13 +71,31 @@ func get_current_map_node() -> Node2D:
 
 
 func _setup_title_ui() -> void:
+	var te := GameRegistry.title_edit
 	if _title_bg_tex != null:
-		_title_bg_tex.texture = ScreenFX.load_psx_title_bg(1)
-		_title_bg_tex.modulate = Color(0.55, 0.60, 0.72, 1.0)
+		var bg_id := int(te.get("bg_id", 1))
+		var tex := ScreenFX.load_psx_title_bg(bg_id)
+		if tex == null:
+			tex = ScreenFX.load_psx_title_bg(1)
+		_title_bg_tex.texture = tex
+		_title_bg_tex.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_title_bg_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_title_bg_tex.modulate = Color(0.55, 0.58, 0.65, 0.72)
 	if _title_lbl != null:
-		var menu_title := String(GameRegistry.game_title)
-		_title_lbl.visible = not menu_title.is_empty()
-		_title_lbl.text = menu_title
+		var text_enabled := bool(te.get("text_enabled", true))
+		var raw_title := String(te.get("title_text", "")).strip_edges()
+		var menu_title := raw_title if not raw_title.is_empty() else String(GameRegistry.game_title)
+		var color_idx := int(te.get("color", 0))
+		var place_idx := int(te.get("place", 0))
+		_title_lbl.visible = text_enabled and not menu_title.is_empty()
+		if _title_lbl.visible:
+			ScreenFX.apply_psx_title_label_style(_title_lbl, String(te.get("title_text", menu_title)), color_idx)
+			_title_lbl.modulate = Color(0.90, 0.92, 0.96, 0.82)
+			var vp_rect := get_viewport().get_visible_rect() if get_viewport() != null else Rect2(0.0, 0.0, 312.0, 224.0)
+			var vp := vp_rect.size if vp_rect.size.x > 0.0 and vp_rect.size.y > 0.0 else Vector2(312.0, 224.0)
+			var target_y := minf(ScreenFX.get_psx_title_y(place_idx, vp.y) - 12.0, vp.y - 68.0)
+			_title_lbl.size = Vector2(vp.x, 28.0)
+			_title_lbl.position = Vector2(0.0, maxf(12.0, target_y))
 
 
 func _setup_field_ui() -> void:

@@ -117,7 +117,7 @@ func _make_window_style(gold_border: bool = false) -> StyleBoxFlat:
 	style.bg_color = window_bg_color
 	style.border_color = highlight_color if gold_border else window_border_color
 	style.set_border_width_all(2)
-	style.set_content_margin_all(5)
+	style.set_content_margin_all(6)
 	return style
 
 
@@ -153,10 +153,10 @@ func get_window_style(gold_border: bool = false) -> StyleBox:
 			sbox.texture_margin_bottom = 4.0
 			sbox.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
 			sbox.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
-			sbox.content_margin_left = 6.0
-			sbox.content_margin_top = 5.0
-			sbox.content_margin_right = 6.0
-			sbox.content_margin_bottom = 5.0
+			sbox.content_margin_left = 7.0
+			sbox.content_margin_top = 6.0
+			sbox.content_margin_right = 7.0
+			sbox.content_margin_bottom = 6.0
 			sbox.modulate_color = Color(1.06, 1.04, 0.96, 1.0) if gold_border else Color.WHITE
 			return sbox
 	return _make_window_style(gold_border)
@@ -195,12 +195,14 @@ func _build_com681_bitmap_font(tex: Texture2D) -> FontFile:
 	if raw.size() < pixel_count * 4:
 		return null
 	var mask_bytes := PackedByteArray()
-	mask_bytes.resize(pixel_count)
+	mask_bytes.resize(pixel_count * 2)
 	for i in range(pixel_count):
 		var p := i * 4
 		var lit := raw[p + 3] > 128 and (raw[p] > 178 or raw[p + 1] > 178 or raw[p + 2] > 178)
-		mask_bytes[i] = 255 if lit else 0
-	var mask := Image.create_from_data(w, h, false, Image.FORMAT_L8, mask_bytes)
+		var o := i * 2
+		mask_bytes[o] = 255
+		mask_bytes[o + 1] = 255 if lit else 0
+	var mask := Image.create_from_data(w, h, false, Image.FORMAT_LA8, mask_bytes)
 
 	var font := FontFile.new()
 	font.fixed_size = 12
@@ -221,7 +223,7 @@ func _build_com681_bitmap_font(tex: Texture2D) -> FontFile:
 		for gy in range(12):
 			var row_off := (v + gy) * w + u
 			for gx in range(12):
-				if mask_bytes[row_off + gx] > 128:
+				if mask_bytes[(row_off + gx) * 2 + 1] > 128:
 					if gx > max_x:
 						max_x = gx
 		var gw := clampi(max_x + 1, 2, 12) if max_x >= 0 else 5
@@ -294,6 +296,7 @@ func _build_dialogue_and_choice_ui() -> void:
 	add_child(_dialogue_box)
 
 	var dvbox := VBoxContainer.new()
+	dvbox.add_theme_constant_override("separation", 1)
 	_dialogue_box.add_child(dvbox)
 
 	_dialogue_label = Label.new()
@@ -557,6 +560,26 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 		target_node.size = Vector2(bw, bh)
 
 
+func _fit_dialogue_box_for_chunk(chunk: String, vp: Vector2) -> void:
+	var bottom_margin := 8.0
+	var top_margin := 8.0
+	var box_w := maxf(120.0, vp.x - 16.0)
+	var inner_w := maxf(80.0, box_w - 16.0)
+	_dialogue_box.size = Vector2(box_w, 66.0)
+	_dialogue_label.custom_minimum_size = Vector2(inner_w, 0.0)
+	_dialogue_label.size = Vector2(inner_w, 40.0)
+	_dialogue_label.text = chunk
+	var text_sz := _measure_text_size(_dialogue_label, chunk, HORIZONTAL_ALIGNMENT_LEFT, inner_w, 9)
+	var hint_h := maxf(10.0, _dialogue_hint.get_combined_minimum_size().y)
+	var panel_min_h := _dialogue_box.get_combined_minimum_size().y
+	var min_h := 66.0
+	var max_h := maxf(min_h, vp.y - top_margin - bottom_margin)
+	var desired_h := maxf(maxf(min_h, panel_min_h), ceilf(text_sz.y) + ceilf(hint_h) + 18.0)
+	var box_h := clampf(desired_h, min_h, max_h)
+	_dialogue_box.size = Vector2(box_w, box_h)
+	_dialogue_box.position = Vector2(8.0, maxf(top_margin, vp.y - bottom_margin - box_h))
+
+
 func show_message(text: String, style: int = 0) -> void:
 	if ScreenFX.is_pre_fade_intro():
 		await ScreenFX.finish_pre_fade_intro()
@@ -621,10 +644,10 @@ func show_message(text: String, style: int = 0) -> void:
 		for i in range(0, maxi(1, lines.size()), 3):
 			chunks.append("\n".join(lines.slice(i, mini(lines.size(), i + 3))))
 	else:
-		_dialogue_box.position = Vector2(8.0, vp.y - 74.0)
-		_dialogue_box.size = Vector2(vp.x - 16.0, 66.0)
+		var paginate_w := maxf(100.0, vp.x - 36.0)
+		chunks = _paginate_dialogue_text(text, paginate_w, 9, 4)
+		_fit_dialogue_box_for_chunk(chunks[0], vp)
 		_dialogue_box.visible = true
-		chunks = _paginate_dialogue_text(text, maxf(120.0, vp.x - 32.0), 9, 4)
 
 	var target_lbl := _balloon_label if use_balloon else _dialogue_label
 	_dialogue_open = true
@@ -634,6 +657,8 @@ func show_message(text: String, style: int = 0) -> void:
 		if use_balloon:
 			_layout_speech_balloon(chunk, anchor, sprite_h, vp)
 			_balloon_root.visible = true
+		else:
+			_fit_dialogue_box_for_chunk(chunk, vp)
 		target_lbl.text = chunk
 		target_lbl.visible_characters = 0
 		var total_chars := chunk.length()
@@ -673,8 +698,15 @@ func show_choices(options: Array) -> int:
 	_mode = "choice"
 	_refresh_choice_label()
 	var vp := get_viewport().get_visible_rect().size
-	_choice_box.position = Vector2(8.0, vp.y - 84.0)
-	_choice_box.size = Vector2(vp.x - 16.0, 76.0)
+	var box_w := maxf(120.0, vp.x - 16.0)
+	var inner_w := maxf(80.0, box_w - 16.0)
+	_choice_box.size = Vector2(box_w, 44.0)
+	_choice_label.custom_minimum_size = Vector2(inner_w, 0.0)
+	_choice_label.size = Vector2(inner_w, 32.0)
+	var c_sz := _measure_text_size(_choice_label, _choice_label.text, HORIZONTAL_ALIGNMENT_LEFT, inner_w, 9)
+	var c_h := clampf(maxf(_choice_box.get_combined_minimum_size().y, ceilf(c_sz.y) + 16.0), 44.0, maxf(44.0, vp.y - 16.0))
+	_choice_box.size = Vector2(box_w, c_h)
+	_choice_box.position = Vector2(8.0, maxf(8.0, vp.y - 8.0 - c_h))
 	_choice_box.visible = true
 	var selected: int = await choice_selected
 	_choice_box.visible = false

@@ -23,6 +23,9 @@ const PS1_DIRS: Array[Vector2i] = [
 @export var max_page_loops: int = 64
 
 var _active_map: Node2D = null
+var _events_root: Node2D = null
+var _floor_events_root: Node2D = null
+var _ghost_events_root: Node2D = null
 var _map_size: Vector2i = Vector2i(24, 20)
 var _ground_layer: TileMapLayer = null
 var _object_layer: TileMapLayer = null
@@ -120,6 +123,9 @@ func bind_map(map_node: Node2D) -> void:
 
 	if map_node == null:
 		_event_defs = []
+		_events_root = null
+		_floor_events_root = null
+		_ghost_events_root = null
 		_ground_layer = null
 		_object_layer = null
 		_ysort_layer = null
@@ -141,7 +147,25 @@ func bind_map(map_node: Node2D) -> void:
 		var raw_defs: Variant = map_node.get("EVENT_DEFS")
 		_event_defs = raw_defs if typeof(raw_defs) == TYPE_ARRAY else []
 
-	var events_root := map_node.get_node_or_null("Events")
+	_events_root = map_node.get_node_or_null("Events") as Node2D
+	_floor_events_root = map_node.get_node_or_null("FloorEvents") as Node2D
+	if _floor_events_root == null:
+		_floor_events_root = Node2D.new()
+		_floor_events_root.name = "FloorEvents"
+		_floor_events_root.z_index = 1
+		_floor_events_root.z_as_relative = false
+		_floor_events_root.y_sort_enabled = false
+		map_node.add_child(_floor_events_root)
+	_ghost_events_root = map_node.get_node_or_null("GhostEvents") as Node2D
+	if _ghost_events_root == null:
+		_ghost_events_root = Node2D.new()
+		_ghost_events_root.name = "GhostEvents"
+		_ghost_events_root.z_index = 11
+		_ghost_events_root.z_as_relative = false
+		_ghost_events_root.y_sort_enabled = false
+		map_node.add_child(_ghost_events_root)
+
+	var events_root := _events_root
 	for idx in range(_event_defs.size()):
 		var ev_def: Dictionary = _event_defs[idx]
 		var eid := int(ev_def.get("event_id", idx))
@@ -177,6 +201,7 @@ func bind_map(map_node: Node2D) -> void:
 			"visual_initialized": false,
 			"applied_pos": Vector2(-999999.0, -999999.0),
 			"applied_z": -999,
+			"applied_layer_bucket": "",
 			"applied_monitoring": false,
 			"applied_visible": false,
 			"applied_modulate": Color(1.0, 1.0, 1.0, 1.0),
@@ -363,7 +388,7 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 	var is_hidden := bool(st.get("hidden", false))
 	var is_ghost := bool(st.get("ghost_override", false)) or ((not pg.is_empty()) and bool(pg.get("is_ghost", false)))
 	var stype := ov_type if ov_type != "" else (String(pg.get("sprite_type", "none")) if not pg.is_empty() else "none")
-	if ev_area != null:
+	if ev_area != null and is_instance_valid(ev_area):
 		if not bool(st.get("is_moving", false)):
 			var target_pos := Vector2(gpos * PartyCaterpillar.tile_size)
 			if not vis_init or (st["applied_pos"] as Vector2) != target_pos:
@@ -371,10 +396,22 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 				ev_area.set_meta("grid_pos", gpos)
 				st["applied_pos"] = target_pos
 		var solid := _is_event_blocking(ev_idx)
-		var target_z := 9 if is_ghost else (-1 if (stype == "map_object" and not solid) else 0)
-		if not vis_init or int(st["applied_z"]) != target_z:
-			ev_area.z_index = target_z
-			st["applied_z"] = target_z
+		var bucket := "ghost" if is_ghost else ("floor" if (stype == "map_object" and not solid) else "normal")
+		if not vis_init or String(st.get("applied_layer_bucket", "")) != bucket:
+			var target_parent: Node2D = _events_root
+			if bucket == "ghost" and _ghost_events_root != null:
+				target_parent = _ghost_events_root
+			elif bucket == "floor" and _floor_events_root != null:
+				target_parent = _floor_events_root
+			if target_parent != null and ev_area.get_parent() != target_parent:
+				var cur_p := ev_area.get_parent()
+				if cur_p != null:
+					cur_p.remove_child(ev_area)
+				target_parent.add_child(ev_area)
+			ev_area.z_index = 0
+			ev_area.z_as_relative = true
+			st["applied_layer_bucket"] = bucket
+			st["applied_z"] = 0
 		var should_monitor := (not is_hidden) and (not bool(GameRegistry.disabled_events.get(ev_idx, false))) and (not pg.is_empty()) and ((int(pg.get("trigger_byte", 0)) & 7) == 1)
 		if not vis_init or bool(st["applied_monitoring"]) != should_monitor:
 			ev_area.monitoring = should_monitor
