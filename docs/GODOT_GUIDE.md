@@ -1,0 +1,116 @@
+# Godot 4 Editing & Customization Guide
+
+Once `shinbun convert` finishes, `build/<game_title>/` is a complete, self-contained **Godot 4.3+** project. Nothing is compiled into an opaque binary blob—every map is a Godot scene, every event script is typed GDScript 2.0, and every database entry and engine behavior is exposed for editing.
+
+---
+
+## 1. Generated Project Layout
+
+```text
+build/<game_title>/
+├── project.godot                   # Configured for 312x224 native viewport (936x672 window), 60 FPS, Nearest filter
+├── icon.svg
+├── addons/shinbun_runtime/         # Self-contained Godot 4 plugin & runtime framework
+│   ├── plugin.cfg / plugin.gd      # Registers the "Shinbun Events" editor bottom dock
+│   ├── editor/EventInspectorDock.gd
+│   ├── autoloads/                  # GameRegistry, ScreenFX, AudioDirector, PartyCaterpillar,
+│   │                               # BattleSystem, MenuStack, EventDirector, MapDirector
+│   ├── resources/SystemDatabaseResource.gd
+│   └── scenes/                     # Main.tscn, Main.gd, BattleScene.tscn
+├── scenes/maps/                    # Map_<id>_<name>.tscn (TileMapLayer + Area2D event nodes)
+├── scripts/maps/                   # map_<id>_<name>_events.gd (EVENT_DEFS, INTRO_DEFS, async handlers)
+├── resources/
+│   ├── system_database.tres        # Editable SystemDatabaseResource loaded at startup
+│   └── tilesets/                   # Native Godot TileSet .tres files (collision + animated CLUT tiles)
+├── assets/                         # Extracted RTP + Anime Maker PNGs (tilesets, sprites, UI, titles, effects)
+├── audio/                          # SPU ADPCM .wav SFX, .mid sequences, synthesized .ogg BGM, manifest.json
+└── data/                           # JSON exports (system.json, engine_tables.json, maps/*.json)
+```
+
+---
+
+## 2. The "Shinbun Events" Editor Dock
+
+Project Shinbun enables its editor plugin (`res://addons/shinbun_runtime/plugin.cfg`) automatically in every generated project. When you open any map scene (`scenes/maps/Map_*.tscn`) in the Godot Editor, look at the bottom panel for **Shinbun Events**:
+
+- **Live Scene & Selection Sync:** Selecting any `Ev_*` node in the Scene tree automatically selects that event in the dock and opens the **Shinbun Events** panel.
+- **Filter & Browse:** Search events by ID, grid coordinates `(x, y)`, trigger type, or sprite name; map intro scripts appear right alongside placed events.
+- **Multi-Page Inspection:** Switch between event pages (`Page 1`, `Page 2`, ...) to inspect page conditions (switches, party members, items, gold, system flags), sprite previews, movement type, and facing.
+- **Readable vs. Raw Script View:** Toggle between a human-friendly decoded summary of commands and the generated GDScript lines, or click the script button to jump directly to that exact function line in Godot's Script editor.
+
+---
+
+## 3. Editing Maps, Events, and Databases
+
+### Map Scenes (`scenes/maps/Map_*.tscn`)
+Each map scene contains dedicated `TileMapLayer` nodes matching PS1 RPG Maker's rendering order:
+- `SubGroundLayer0` *(present on maps using a sub-layer)* — Base background layer (`z_index = -1`).
+- `GroundLayer1` — Primary Layer 1 ground tiles.
+- `ObjectLayer2` — Standard Layer 2 object tiles.
+- `YSortLayer2` — Layer 2 tiles that depth-sort dynamically with actors (`z_index = 2`, `y_sort_enabled = true`).
+- `OverheadLayer2` — Layer 2 roof/canopy tiles drawn above actors (`z_index = 10`).
+- `Events` — Y-sorted `Node2D` container holding `Ev_XXX_IDYYY` `Area2D` nodes (`24×24` collision shapes + `EventSprite`).
+
+Tilesets under `resources/tilesets/` are standard Godot `TileSet` resources with physics collision polygons and multi-frame animated atlas tiles for PS1 CLUT-cycling water, torches, and effects. You can paint new tiles directly in Godot's TileMap editor or expand maps beyond original PS1 dimensions.
+
+### Event Scripts (`scripts/maps/map_*_events.gd`)
+Each map script exports `INTRO_DEFS` and `EVENT_DEFS` metadata plus clean `async`/`await` GDScript handlers (`_intro_<page>`, `_ev_<idx>_page_<page>`). You can edit dialogue, add custom Godot node logic, or branch into new quests directly in GDScript.
+
+### Game Database (`resources/system_database.tres`)
+Open `res://resources/system_database.tres` in Godot's **Inspector** to edit:
+- `heroes`, `classes`, `items`, `magics`, `monsters`
+- `terminology` (stat names, Gold label, menu terms)
+- `title_edit`, `gameplay_edit`, `startup`, `credits`, `config`
+- `field_maps`, `encounter_zones`, `map_directory`, `engine_formulas`
+
+*(Note: `GameRegistry.load_system_database("res://resources/system_database.tres")` loads this `.tres` at runtime, so Inspector edits take effect immediately when you press F5.)*
+
+---
+
+## 4. Customizing Fidelity vs. Freedom (Autoload Inspector Settings)
+
+Because `shinbun_runtime` registers its 8 autoloads in `project.godot`, you can tweak engine rules, visuals, and timings without touching converter code—either in code or by attaching/inspecting the autoload scripts.
+
+### `GameRegistry` (`addons/shinbun_runtime/autoloads/GameRegistry.gd`)
+- `enforce_ps1_party_cap` (`bool`, default `false`) — Leave `false` to allow unlimited party size (`max_party_members = 999`), or enable to enforce PS1's 4-member cap.
+- `max_inventory_stack` (`int`, default `9999`) / `max_stat_cap` (`int`, default `9999`)
+- `respect_game_system_flags` (`bool`, default `true`) — Honors in-game switches that disable Menu, Save, or Run.
+- `enforce_ps1_snapshot_cap` (`bool`, default `false`) / `max_snapshots` (`int`, default `20`)
+
+### `MenuStack` (`addons/shinbun_runtime/autoloads/MenuStack.gd`)
+- `use_psx_window_skin` (`bool`, default `true`) — Toggle between authentic PS1 9-slice window skins and modern flat Godot panels.
+- `psx_window_skin_style` (`enum`, default `0`):
+  - `0`: `Dark Mosaic (PS1 In-Game)`
+  - `1`: `Blue Riveted`
+  - `2`: `Silver Granite`
+  - `3`: `Classic Bevel (OVL[15])`
+- `use_psx_bitmap_font` (`bool`, default `true`) & `psx_bitmap_font_shadow` (`bool`, default `true`)
+- Modern fallback colors (`window_bg_color`, `window_border_color`, `highlight_color`) and dialogue speeds (`typewriter_cps`, `message1_scroll_px_per_sec`, `balloon_expand_sec`).
+
+### `BattleSystem` (`addons/shinbun_runtime/autoloads/BattleSystem.gd`)
+- `battle_bg_mode` (`enum`, default `0`):
+  - `0`: `Dimmed Map (PS1 Authentic)` — Captures the live map framebuffer and dims it (PS1 `OVL[15]` style).
+  - `1`: `Custom Texture` — Uses `custom_battle_bg_texture`.
+  - `2`: `Title BG Fallback` — Uses `fallback_title_bg_id`.
+- `battle_map_dim_color`, `battle_enter_dim_sec`, and battle SFX IDs (`battle_start_sfx`, `battle_victory_sfx`, `battle_flee_sfx`, `choice_confirm_sfx`, `cursor_move_sfx`).
+
+### `ScreenFX` (`addons/shinbun_runtime/autoloads/ScreenFX.gd`)
+- `use_ps1_stepped_fade` (`bool`, default `true`) & `ps1_fade_steps` (`int`, default `8`) — Toggle stepped PS1 hardware fades vs. smooth linear fades.
+- `use_psx_title_bitmap_font` (`bool`, default `true`) — Uses the `24×24` calligraphic PSX title bitmap font (`COMDATA[802]`).
+- Timings: `default_fade_sec` (`1.0`), `teleport_fade_sec` (`40/60`), `color_fade_sec` (`80/60`), `camera_shift_sec_per_tile` (`0.2`), `swing_screen_frames` (`16`).
+
+### `PartyCaterpillar`, `EventDirector`, & `AudioDirector`
+- **`PartyCaterpillar.gd`:** `tile_size` (`24`), `hero_step_duration_sec` (`0.2`), `fast_step_duration_sec` (`0.125`), `hero_repeat_interval_ms` (`125`).
+- **`EventDirector.gd`:** `allow_npc_turn_to_face` (`true`), `npc_step_duration_sec` (`0.2`), `npc_fast_step_duration_sec` (`0.125`), `max_page_loops` (`64`).
+- **`AudioDirector.gd`:** `audio_enabled` (`true`), `sfx_pool_size` (`8`), `base_bgm_volume_db` (`-4.0`), `pitch_table_semitones`, `bgm_loop_offsets`.
+
+---
+
+## 5. Exporting Your Game (Desktop, Web, Mobile)
+
+Generated projects default to Godot's **GL Compatibility** renderer (`--renderer compatibility`), which gives maximum compatibility across:
+- **Windows / macOS / Linux** desktops
+- **Web (HTML5 / WebGL2)** browser builds
+- **Android / iOS** mobile devices
+
+If you are targeting high-end Desktop or Mobile exclusively and want to switch renderers at conversion time, pass `--renderer forward_plus` or `--renderer mobile` to `shinbun convert` (or change the rendering method inside Godot's **Project Settings**).

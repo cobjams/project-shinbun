@@ -1,0 +1,115 @@
+# Architecture & CLI Reference
+
+This document describes the technical architecture of **Project Shinbun**, its CLI commands, the transcoder pipeline, and the Godot 4 `shinbun_runtime` plugin. For low-level PlayStation 1 binary offsets, sector layouts, and MIPS addresses, see [`converter/SPEC.md`](../converter/SPEC.md).
+
+---
+
+## 1. End-to-End Pipeline
+
+```mermaid
+flowchart LR
+    ROM["PS1 ROM (.bin/.cue or .iso)<br/>SLUS-00640"] --> ISO["iso_reader.py<br/>Mode 2 / Form 1 & 2"]
+    MCR["Memory Cards (.mcr)<br/>RMSYS + RMSCE + Anime Maker"] --> MCRR["mcr_reader.py<br/>LZ/RLE & Pair Matching"]
+
+    ISO --> EXE["exe_tables.py<br/>Opcodes, Formulas, Audio Tables"]
+    ISO --> COM["comdata_extractor.py<br/>TIM Tilesets, Sprites, Fonts, UI"]
+    ISO --> AUD["audio_extractor.py + bgm_synth.py<br/>SPU ADPCM .wav + pQES .mid/.ogg"]
+
+    MCRR --> ANIME["anime_extractor.py<br/>LZSS C_*/M_*/B_*/P_* PNGs"]
+    MCRR --> EXP["data_exporter.py + text_formatter.py<br/>DBs, Maps, Encounters, Bytecode"]
+    EXE --> EXP
+
+    COM --> EMIT["godot_emitter.py"]
+    AUD --> EMIT
+    ANIME --> EMIT
+    EXP --> EMIT
+    RT["runtime/addons/shinbun_runtime"] --> EMIT
+
+    EMIT --> OUT["Standalone Godot 4.3+ Project<br/>build/<game_title>/"]
+```
+
+---
+
+## 2. CLI Reference (`shinbun` / `python3 -m converter`)
+
+Installed via `pip install -e .` as the `shinbun` console script (`converter.cli:main`), or invoked directly without installation as `python3 -m converter`.
+
+### `shinbun inspect-rom`
+Validates a PlayStation 1 RPG Maker disc image and generates a catalog markdown file.
+- `--rom <path>` — Path to `.bin` or `.iso` image (auto-discovers inside `input/rom/` if omitted).
+- `--out <path>` — Output markdown path (default: `converter/ROM_INVENTORY.md`).
+
+### `shinbun list-saves`
+Scans all `.mcr` files in a directory, pairs matching `RMSYS*` and `RMSCE*` saves via their 16-byte pairing signature, and lists Anime Maker assets (`C_*`, `M_*`, `B_*`, `P_*`).
+- `--mcr-dir <dir>` — Directory containing `.mcr` files (default: `input/memory_cards/`).
+- `--include-deleted` — Include recoverable deleted (`0xA1`) save slots.
+- `--report-out <path>` — Optional path to write a detailed card-by-card markdown report.
+
+### `shinbun convert`
+Runs the 6-stage deterministic transcoder pipeline and outputs a standalone Godot 4.3+ project.
+- `--rom <path>` — Path to `.bin` or `.iso` image (auto-discovers inside `input/rom/` if omitted).
+- `--mcr-dir <dir>` — Directory containing `.mcr` files (default: `input/memory_cards/`).
+- `--out <dir>` — Target Godot 4 project directory (default: `build/<game_title>/`).
+- `--game <title>` — Filter by game title when cards contain multiple paired games.
+- `--slot <letter_or_index>` — Select by slot letter (e.g., `A`) or 1-based index.
+- `--audit-out <path>` — Path for the opcode coverage log (default: `converter/unhandled_opcodes_audit.md`).
+- `--no-bgm-synth` — Skip SPU wavetable BGM `.ogg` synthesis and emit `.mid` sequences only.
+- `--render-maps` — Render composite full-map PNGs into `<out>/maps_rendered/`.
+- `--renderer {compatibility,mobile,forward_plus}` — Godot 4 rendering backend (default: `compatibility`).
+
+### `shinbun render-maps`
+Renders composite PNGs from an already-transcoded Godot project's `data/` and `assets/`.
+- `--project-dir <dir>` *(required)* — Path to a generated Godot project directory.
+- `--out <dir>` — Output directory for PNGs (default: `<project-dir>/maps_rendered/`).
+
+*(You can also invoke `python3 converter/transcode.py` directly with matching flags.)*
+
+---
+
+## 3. Repository & Module Structure
+
+### `/converter` (Python Transcoder)
+- `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline.
+- `converter/binary_structs.py` — Little-endian struct definitions, `RMSYS` dynamic layout parser, Shift-JIS/custom RPG Maker text decoding, and deterministic PNG writer (`save_png_if_changed`).
+- `converter/rom_extractor/`
+  - `iso_reader.py` — Raw 2352-byte CD-ROM (Mode 2 / Form 1 & Form 2) and 2048-byte ISO-9660 reader + `RPG3.EXE` SHA-256 validation.
+  - `exe_tables.py` — Extracts the 92-entry opcode length/jump tables, tileset tables, CLUT cycling tables, EXP/encounter/battle formulas, and audio pitch/BGM/SFX tables from `RPG3.EXE`.
+  - `comdata_extractor.py` — Decodes `COMDATA.BIN` TIM images, dungeon & 381-tile field tilesets, animated CLUT strips, Global L2 objects, `68` character sheets, `100` monsters, dual-plane 2bpp UI/title bitmap fonts, speech balloons, 9-slice window skins, and screen/battle effects.
+  - `audio_extractor.py` & `bgm_synth.py` — Extracts `SOUND0.BIN` SPU ADPCM `.wav` SFX, `pQES` MIDI sequences, and synthesizes loop-aware `.ogg` BGM tracks using `numpy` + `ffmpeg`.
+- `converter/mcr_transcoder/`
+  - `mcr_reader.py` — Parses 128 KB `.mcr` cards, pairs `RMSYS*`/`RMSCE*` blocks, and decompresses the 16-bit word-aligned LZ/RLE stream.
+  - `anime_extractor.py` — Extracts Anime Maker `C_*`/`M_*`/`B_*`/`P_*` assets (including Okumura LZSS `／Ｐ` streams).
+  - `data_exporter.py` & `text_formatter.py` — Decodes databases, Field/World maps, dungeon maps, encounter zones, event pages/conditions, and all 92 event opcodes, logging any unmapped opcodes to `unhandled_opcodes_audit.md`.
+  - `godot_emitter.py` — Emits `project.godot`, `resources/system_database.tres`, `resources/tilesets/*.tres` (with physics collision and animated atlas rows), `scenes/maps/Map_*.tscn`, `scripts/maps/map_*_events.gd`, and copies `addons/shinbun_runtime/`.
+- `converter/inspect/render_maps.py` — Offline Pillow composite map renderer.
+
+### `/runtime` (Godot 4.3+ Plugin & Reference Project)
+`runtime/` is a standalone Godot project hosting `addons/shinbun_runtime/` and a minimal `Map_01_Demo.tscn` for headless verification.
+
+| Component | Role |
+| :--- | :--- |
+| `GameRegistry` | Loads `system_database.tres`, tracks party, inventory, switches, gold, system flags, and `user://save_slot_*.json` save/load |
+| `ScreenFX` | Native `312×224` transitions (6 teleport fade/melt/shimmer modes), stepped fades, tinting, flash, screen shake, Message 2 banners, 12 `SCREEN_EFFECT` modes, and `DISPLAY_TITLE` animations |
+| `AudioDirector` | Looping BGM playback (`bgm_loop_offsets`), volume/tempo ramps, save/recall/restore BGM state, and 8-voice SPU pitch-scaled SFX pool |
+| `PartyCaterpillar` | 24 px grid movement, ping-pong 4-step walk cycle, caterpillar follower trail, and ghost/disappear states |
+| `BattleSystem` | `BattleScene.tscn`, dimmed-map `OVL[15]` backdrop, MIPS-derived AGI turn order, physical/magic/skill formulas, drops/breaks, and victory/flee/game-over flows |
+| `MenuStack` | PSX 9-slice window skins & bitmap fonts, speech balloons, scrolling/banner messages, choices, Inn, Item/Skill/Trade shops, Save menu, and Pause menu |
+| `EventDirector` | Page condition evaluator (`0..N-1` highest-to-lowest), pre-fade intro execution, `CALL_EVENT` takeover, NPC autonomous movement, and touch/check triggers |
+| `MapDirector` | Coordinates map scene transitions (`Main.tscn` / `Main.gd`), Field/World Map navigation, and save reloads |
+| `plugin.gd` / `EventInspectorDock.gd` | `@tool` EditorPlugin adding the **Shinbun Events** bottom dock synced to the active map scene and selected `Ev_*` node |
+
+---
+
+## 4. Engineering Guarantees & Contributing
+
+Follow the project standards in [`AGENTS.md`](../AGENTS.md):
+1. **Deterministic Output:** Running `shinbun convert` twice on the same inputs must produce byte-identical output files (enforced by `tests/integration/test_transcode_determinism.py`).
+2. **No Single-Game Hardcodes:** Never hardcode game-specific names, slots, or workarounds (`tests/unit/test_no_hardcoded_game.py`). Fix patterns in `/converter` and `/runtime`.
+3. **Zero Silent Failures:** Unmapped opcodes or data blocks must be logged to `converter/unhandled_opcodes_audit.md` and emitted as `# TODO [UNHANDLED OPCODE: 0xXX]`. Currently **92/92** opcodes (`0x00..0x5B`) are mapped.
+4. **Mandatory Verification:** After modifying Python, `.gd`, or `.tscn` files, run:
+   ```bash
+   python3 -m unittest discover -s tests -v
+   godot --headless --path ./runtime --quit
+   godot --headless --path build/<game_title> --quit
+   ```
+   *(Note: `tests/integration/test_transcode_determinism.py` runs an end-to-end transcode and headless Godot check when ROM + `.mcr` inputs are present locally.)*
