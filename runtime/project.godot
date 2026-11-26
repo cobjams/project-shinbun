@@ -22,10 +22,10 @@ MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
 
 [display]
 
-window/size/viewport_width=320
-window/size/viewport_height=240
-window/size/window_width_override=960
-window/size/window_height_override=720
+window/size/viewport_width=312
+window/size/viewport_height=224
+window/size/window_width_override=936
+window/size/window_height_override=672
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 

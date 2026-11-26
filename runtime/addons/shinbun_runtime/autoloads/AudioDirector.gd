@@ -203,6 +203,33 @@ func play_bgm(bgm_id: int, preserve_if_zero: bool = false) -> void:
 			_bgm_player.play()
 
 
+func fade_out_bgm(duration_sec: float = 1.0) -> void:
+	if _bgm_player == null or not _bgm_player.playing:
+		if _bgm_player != null:
+			_bgm_player.stop()
+		current_bgm_id = 0
+		current_bgm_volume = 1.0
+		bgm_changed.emit(0)
+		return
+	if _vol_tween != null and _vol_tween.is_valid():
+		_vol_tween.kill()
+	if duration_sec <= 0.01 or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		_bgm_player.stop()
+		current_bgm_id = 0
+		current_bgm_volume = 1.0
+		_apply_bgm_props()
+		bgm_changed.emit(0)
+		return
+	_vol_tween = create_tween()
+	_vol_tween.tween_method(_set_bgm_vol_scalar, current_bgm_volume, 0.0, duration_sec)
+	await _vol_tween.finished
+	_bgm_player.stop()
+	current_bgm_id = 0
+	current_bgm_volume = 1.0
+	_apply_bgm_props()
+	bgm_changed.emit(0)
+
+
 func set_bgm_volume_level(level_index: int, ramp_sec: float = 0.667) -> void:
 	var target := 1.0
 	if level_index < 10:

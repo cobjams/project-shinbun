@@ -19,9 +19,9 @@ func get_current_map_node() -> Node2D:
 	return null
 
 
-func enter_field_map(field_id: int, town_idx: int = 0) -> void:
+func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> void:
 	if _host != null and _host.has_method("enter_field_map"):
-		await _host.enter_field_map(field_id, town_idx)
+		await _host.enter_field_map(field_id, town_idx, transition)
 
 
 func change_map(

@@ -32,6 +32,7 @@ const PS1_CAM_DIRS: Array[Vector2] = [
 @export var use_ps1_stepped_fade: bool = true
 @export var ps1_fade_steps: int = 8
 
+var _transition_rect: TextureRect
 var _tint_rect: ColorRect
 var _flash_rect: ColorRect
 var _fx_container: Control
@@ -44,8 +45,12 @@ var _title_ov_label: Label
 var _title_ov_active: bool = false
 var _pre_fade_intro_active: bool = false
 var _pre_fade_reveal_sec: float = 0.0
+var _pre_fade_color: Color = Color(0.0, 0.0, 0.0, 1.0)
 var _title_converge_twin: Label = null
 var _title_scanline_shader: Shader = null
+var _melt_shader: Shader = null
+var _shimmer_shader: Shader = null
+var _title_font_var: FontVariation = null
 var _current_tint: Color = Color(0.0, 0.0, 0.0, 0.0)
 var _active_shake_tween: Tween
 
@@ -89,6 +94,16 @@ class _WarpRingOverlay extends Control:
 
 func _ready() -> void:
 	layer = 50
+	_transition_rect = TextureRect.new()
+	_transition_rect.name = "ScreenTransitionRect"
+	_transition_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_transition_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_transition_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_transition_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_transition_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_transition_rect.visible = false
+	add_child(_transition_rect)
+
 	_tint_rect = ColorRect.new()
 	_tint_rect.name = "ScreenTintRect"
 	_tint_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -174,21 +189,31 @@ func is_pre_fade_intro() -> bool:
 	return _pre_fade_intro_active
 
 
-func set_blackout_immediate(black: bool) -> void:
-	_current_tint = Color(0.0, 0.0, 0.0, 1.0 if black else 0.0)
+func is_white_transition(transition: int) -> bool:
+	return transition == 1 or transition == 3 or transition == 5
+
+
+func set_screen_cover_immediate(cover_color: Color) -> void:
+	_current_tint = cover_color
 	if _tint_rect != null:
-		_tint_rect.color = _current_tint
+		_tint_rect.color = cover_color
 
 
-func begin_pre_fade_intro(reveal_sec: float) -> void:
+func set_blackout_immediate(black: bool) -> void:
+	set_screen_cover_immediate(Color(0.0, 0.0, 0.0, 1.0 if black else 0.0))
+
+
+func begin_pre_fade_intro(reveal_sec: float, cover_color: Color = Color(0.0, 0.0, 0.0, 1.0)) -> void:
 	_pre_fade_intro_active = true
 	_pre_fade_reveal_sec = maxf(0.0, reveal_sec)
-	set_blackout_immediate(true)
+	_pre_fade_color = Color(cover_color.r, cover_color.g, cover_color.b, 1.0)
+	set_screen_cover_immediate(_pre_fade_color)
 
 
 func reset_pre_fade_intro() -> void:
 	_pre_fade_intro_active = false
 	_pre_fade_reveal_sec = 0.0
+	_pre_fade_color = Color(0.0, 0.0, 0.0, 1.0)
 
 
 func finish_pre_fade_intro() -> void:
@@ -196,9 +221,11 @@ func finish_pre_fade_intro() -> void:
 		return
 	_pre_fade_intro_active = false
 	var dur := _pre_fade_reveal_sec
+	var cover_col := _pre_fade_color
 	_pre_fade_reveal_sec = 0.0
+	_pre_fade_color = Color(0.0, 0.0, 0.0, 1.0)
 	if dur > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
-		await restore_screen(dur)
+		await restore_from_color(cover_col, dur)
 	else:
 		set_blackout_immediate(false)
 
@@ -211,6 +238,8 @@ func wait_psx_frames(frames: int) -> void:
 
 func fade_to_black(duration_sec: float = -1.0) -> void:
 	var dur := default_fade_sec if duration_sec < 0.0 else maxf(0.01, duration_sec)
+	if _tint_rect != null and _tint_rect.color.a <= 0.01:
+		_tint_rect.color = Color(0.0, 0.0, 0.0, 0.0)
 	_current_tint = Color(0.0, 0.0, 0.0, 1.0)
 	await _tween_overlay_color(_tint_rect, _current_tint, dur)
 	fade_completed.emit()
@@ -218,9 +247,147 @@ func fade_to_black(duration_sec: float = -1.0) -> void:
 
 func restore_screen(duration_sec: float = -1.0) -> void:
 	var dur := default_fade_sec if duration_sec < 0.0 else maxf(0.01, duration_sec)
+	var base_r := _tint_rect.color.r if _tint_rect != null else 0.0
+	var base_g := _tint_rect.color.g if _tint_rect != null else 0.0
+	var base_b := _tint_rect.color.b if _tint_rect != null else 0.0
+	var clear_target := Color(base_r, base_g, base_b, 0.0)
 	_current_tint = Color(0.0, 0.0, 0.0, 0.0)
-	await _tween_overlay_color(_tint_rect, _current_tint, dur)
+	await _tween_overlay_color(_tint_rect, clear_target, dur)
+	if _tint_rect != null:
+		_tint_rect.color = _current_tint
 	fade_completed.emit()
+
+
+func restore_from_color(cover_color: Color, duration_sec: float = -1.0) -> void:
+	set_screen_cover_immediate(Color(cover_color.r, cover_color.g, cover_color.b, 1.0))
+	await restore_screen(duration_sec)
+
+
+func _build_psx_melt_wave_texture() -> ImageTexture:
+	# Replicate RPG3.EXE 0x8002FBF0: piecewise quarter-sine wave table across 312 columns.
+	var vals := PackedFloat32Array()
+	vals.resize(312)
+	var col := 0
+	var phase := 0
+	while col < 312:
+		var period := randi_range(10, 19)
+		var amp := randi_range(5, 44)
+		var step := 1024.0 / float(period)
+		for _s in range(period):
+			if col >= 312:
+				break
+			var quad := (phase >> 10) & 3
+			var ang := (float(phase & 1023) / 1024.0) * (PI * 0.5)
+			var w := 0.0
+			match quad:
+				0:
+					w = sin(ang) * float(amp)
+				1:
+					w = cos(ang) * float(amp)
+				2:
+					w = -sin(ang) * float(amp)
+				_:
+					w = -cos(ang) * float(amp)
+			vals[col] = w
+			phase = (phase + int(round(step))) & 4095
+			col += 1
+	var min_v := 0.0
+	var max_v := 0.0
+	for i in range(312):
+		if vals[i] < min_v:
+			min_v = vals[i]
+		if vals[i] > max_v:
+			max_v = vals[i]
+	var span := maxf(1.0, max_v - min_v)
+	var img := Image.create(312, 1, false, Image.FORMAT_R8)
+	for x in range(312):
+		var norm := clampf(((vals[x] - min_v) / span) * 0.35, 0.0, 0.35)
+		img.set_pixel(x, 0, Color(norm, 0.0, 0.0, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+func _get_melt_shader() -> Shader:
+	if _melt_shader == null:
+		_melt_shader = Shader.new()
+		_melt_shader.code = """shader_type canvas_item;
+uniform float progress = 0.0;
+uniform vec3 target_color = vec3(0.0);
+uniform sampler2D wave_tex : filter_nearest;
+void fragment() {
+	float col_off = texture(wave_tex, vec2(UV.x, 0.5)).r;
+	float cut = clamp(1.0 - progress * 1.35 + col_off, 0.0, 1.0);
+	float sample_y = (UV.y <= cut) ? UV.y : (cut + (UV.y - cut) * 0.5);
+	vec4 src = texture(TEXTURE, vec2(UV.x, clamp(sample_y, 0.0, 1.0)));
+	COLOR = vec4(mix(src.rgb, target_color, progress), 1.0);
+}
+"""
+	return _melt_shader
+
+
+func _get_shimmer_shader() -> Shader:
+	if _shimmer_shader == null:
+		_shimmer_shader = Shader.new()
+		_shimmer_shader.code = """shader_type canvas_item;
+uniform float progress = 0.0;
+uniform vec3 target_color = vec3(0.0);
+void fragment() {
+	float col_id = floor(UV.x * 312.0);
+	float t_step = floor(TIME * 60.0);
+	float h = fract(sin(col_id * 12.9898 + t_step * 78.233) * 43758.5453);
+	float jitter = (h * 2.0 - 1.0) * (2.0 / 224.0) * (0.4 + 0.6 * (1.0 - progress));
+	vec4 src = texture(TEXTURE, vec2(UV.x, clamp(UV.y + jitter, 0.0, 1.0)));
+	COLOR = vec4(mix(src.rgb, target_color, progress), 1.0);
+}
+"""
+	return _shimmer_shader
+
+
+func play_teleport_out(transition: int, duration_sec: float = -1.0) -> void:
+	var dur := teleport_fade_sec if duration_sec < 0.0 else maxf(0.01, duration_sec)
+	var is_white := is_white_transition(transition)
+	var target_col := Color(1.0, 1.0, 1.0, 1.0) if is_white else Color(0.0, 0.0, 0.0, 1.0)
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		set_screen_cover_immediate(target_col)
+		fade_completed.emit()
+		return
+	var mode := transition
+	if mode >= 2 and mode <= 5 and _transition_rect != null:
+		await RenderingServer.frame_post_draw
+		var vp_tex := get_viewport().get_texture()
+		var img := vp_tex.get_image() if vp_tex != null else null
+		if img != null and not img.is_empty():
+			var snap := ImageTexture.create_from_image(img)
+			var mat := ShaderMaterial.new()
+			if mode == 2 or mode == 3:
+				mat.shader = _get_melt_shader()
+				mat.set_shader_parameter("wave_tex", _build_psx_melt_wave_texture())
+			else:
+				mat.shader = _get_shimmer_shader()
+			mat.set_shader_parameter("target_color", Vector3(target_col.r, target_col.g, target_col.b))
+			mat.set_shader_parameter("progress", 0.0)
+			_transition_rect.texture = snap
+			_transition_rect.material = mat
+			_transition_rect.visible = true
+			var tw := create_tween().set_trans(Tween.TRANS_LINEAR)
+			tw.tween_method(func(val: float) -> void:
+				mat.set_shader_parameter("progress", val), 0.0, 1.0, dur)
+			await tw.finished
+			set_screen_cover_immediate(target_col)
+			_transition_rect.visible = false
+			_transition_rect.material = null
+			_transition_rect.texture = null
+			fade_completed.emit()
+			return
+	if _tint_rect != null and _tint_rect.color.a <= 0.01:
+		_tint_rect.color = Color(target_col.r, target_col.g, target_col.b, 0.0)
+	_current_tint = target_col
+	await _tween_overlay_color(_tint_rect, target_col, dur)
+	fade_completed.emit()
+
+
+func play_teleport_in(transition: int, duration_sec: float = -1.0) -> void:
+	var cover_col := Color(1.0, 1.0, 1.0, 1.0) if is_white_transition(transition) else Color(0.0, 0.0, 0.0, 1.0)
+	await restore_from_color(cover_col, duration_sec)
 
 
 func _resolve_psx_tint_color(r_byte: int, g_byte: int, b_byte: int) -> Color:
@@ -713,14 +880,29 @@ func get_psx_title_color(color_idx: int) -> Color:
 			return Color(0.38, 0.68, 1.00, 1.0)
 
 
-func get_psx_title_y(place_idx: int, vp_height: float = 240.0) -> float:
+func get_psx_title_y(place_idx: int, vp_height: float = 224.0) -> float:
 	match place_idx & 3:
 		1:
-			return vp_height * (52.0 / 240.0)
+			return vp_height * (44.0 / 224.0)
 		2:
-			return vp_height * (164.0 / 240.0)
+			return vp_height * (156.0 / 224.0)
 		_:
-			return vp_height * (108.0 / 240.0)
+			return vp_height * (100.0 / 224.0)
+
+
+func format_psx_title_text(raw_text: String) -> String:
+	return raw_text.replace(" ", "\u00A0")
+
+
+func _get_title_font_variation(lbl: Label) -> FontVariation:
+	if _title_font_var == null:
+		_title_font_var = FontVariation.new()
+		var base_font := lbl.get_theme_default_font() if lbl != null else null
+		if base_font != null:
+			_title_font_var.base_font = base_font
+		_title_font_var.spacing_space = 6
+		_title_font_var.spacing_glyph = 1
+	return _title_font_var
 
 
 func load_psx_title_bg(bg_id: int) -> Texture2D:
@@ -762,8 +944,9 @@ func cleanup_title_animation(lbl: Label = null) -> void:
 func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_size: Vector2) -> Tween:
 	if lbl == null:
 		return null
+	lbl.visible = false
 	cleanup_title_animation(lbl)
-	var target_x := lbl.position.x
+	var target_x := 0.0 if lbl.size.x >= vp_size.x - 1.0 else lbl.position.x
 	if lbl.anchor_left == 0.5 and lbl.size.x > 0.0 and target_x < 0.0:
 		target_x = (vp_size.x - lbl.size.x) * 0.5
 	lbl.scale = Vector2.ONE
@@ -771,29 +954,35 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 	lbl.pivot_offset = lbl.size * 0.5
 	lbl.position = Vector2(target_x, target_y)
 	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		lbl.visible = true
 		return null
 	var eff := effect_id & 0x07
 	if eff == 0:
+		lbl.visible = true
 		return null
 	var tw := create_tween()
 	match eff:
 		1:  # Fade In
 			lbl.modulate.a = 0.0
+			lbl.visible = true
 			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
 		2:  # Fade From Top
 			lbl.modulate.a = 0.0
 			lbl.position.y = -32.0
+			lbl.visible = true
 			tw.set_parallel(true)
 			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
 			tw.tween_property(lbl, "position:y", target_y, default_fade_sec)
 		3:  # Top
 			lbl.position.y = -32.0
+			lbl.visible = true
 			tw.tween_property(lbl, "position:y", target_y, default_fade_sec)
 		4:  # Right
 			lbl.position.x = target_x + vp_size.x
+			lbl.visible = true
 			tw.tween_property(lbl, "position:x", target_x, default_fade_sec)
-		5:  # Left & Right (RPG3.EXE 0x8006DB9C: even/odd scanlines converge from +-312px)
-			var slide_dist := 312.0 * (vp_size.x / 320.0)
+		5:  # Left & Right (RPG3.EXE 0x8006DB9C: even/odd scanlines converge from +-vp_size.x)
+			var slide_dist := vp_size.x
 			var sh := _get_title_scanline_shader()
 			var mat_even := ShaderMaterial.new()
 			mat_even.shader = sh
@@ -803,6 +992,7 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 
 			var twin := Label.new()
 			twin.name = "TitleConvergeTwin"
+			twin.visible = false
 			twin.text = lbl.text
 			twin.horizontal_alignment = lbl.horizontal_alignment
 			twin.vertical_alignment = lbl.vertical_alignment
@@ -814,6 +1004,9 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 			twin.grow_vertical = lbl.grow_vertical
 			twin.size = lbl.size
 			twin.position = Vector2(target_x + slide_dist, target_y)
+			var custom_font := lbl.get_theme_font("font")
+			if custom_font != null:
+				twin.add_theme_font_override("font", custom_font)
 			twin.add_theme_font_size_override("font_size", lbl.get_theme_font_size("font_size"))
 			twin.add_theme_color_override("font_color", lbl.get_theme_color("font_color"))
 			twin.add_theme_color_override("font_outline_color", lbl.get_theme_color("font_outline_color"))
@@ -827,6 +1020,9 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 				parent_node.add_child(twin)
 				parent_node.move_child(twin, lbl.get_index() + 1)
 				_title_converge_twin = twin
+			lbl.visible = true
+			if _title_converge_twin != null:
+				_title_converge_twin.visible = true
 			tw.set_parallel(true).set_trans(Tween.TRANS_LINEAR)
 			tw.tween_property(lbl, "position:x", target_x, default_fade_sec)
 			if _title_converge_twin != null:
@@ -835,12 +1031,14 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 		6:  # Background (zoom in)
 			lbl.scale = Vector2(0.15, 0.15)
 			lbl.modulate.a = 0.0
+			lbl.visible = true
 			tw.set_parallel(true)
 			tw.tween_property(lbl, "scale", Vector2.ONE, default_fade_sec)
 			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
 		7:  # Foreground (zoom out / slam)
 			lbl.scale = Vector2(2.4, 2.4)
 			lbl.modulate.a = 0.2
+			lbl.visible = true
 			tw.set_parallel(true)
 			tw.tween_property(lbl, "scale", Vector2.ONE, default_fade_sec)
 			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
@@ -848,9 +1046,14 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 
 
 func play_title_sequence() -> void:
-	if _pre_fade_intro_active:
+	var was_pre_fade := _pre_fade_intro_active
+	var was_black := (_tint_rect != null and _tint_rect.color.a >= 0.99)
+	if was_pre_fade:
 		reset_pre_fade_intro()
-		set_blackout_immediate(false)
+		set_blackout_immediate(true)
+	elif not was_black and DisplayServer.get_name() != "headless" and is_inside_tree():
+		await fade_to_black(default_fade_sec)
+
 	var te := GameRegistry.title_edit
 	var bg_id := int(te.get("bg_id", 1))
 	var bgm_id := int(te.get("bgm_id", 0))
@@ -860,33 +1063,40 @@ func play_title_sequence() -> void:
 	var place_idx := int(te.get("place", 0))
 	var effect_idx := int(te.get("effect", 0))
 
-	AudioDirector.save_bgm()
+	var prev_bgm_id := AudioDirector.current_bgm_id
+	if prev_bgm_id > 0:
+		AudioDirector.save_bgm()
 	if bgm_id > 0:
 		AudioDirector.play_bgm(bgm_id)
 
 	var vp := get_viewport().get_visible_rect().size
+	var label_target_y := get_psx_title_y(place_idx, vp.y) - 12.0
+	_title_ov_root.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	_title_ov_bg_rect.texture = load_psx_title_bg(bg_id)
-	_title_ov_label.visible = text_enabled and not title_txt.is_empty()
-	_title_ov_label.text = title_txt
+	_title_ov_bg_rect.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	_title_ov_label.visible = false
+	_title_ov_label.text = format_psx_title_text(title_txt)
+	_title_ov_label.add_theme_font_override("font", _get_title_font_variation(_title_ov_label))
 	_title_ov_label.size = Vector2(vp.x, 28.0)
-	_title_ov_label.position = Vector2(0.0, get_psx_title_y(place_idx, vp.y) - 12.0)
+	_title_ov_label.position = Vector2(0.0, label_target_y)
 	_title_ov_label.add_theme_color_override("font_color", get_psx_title_color(color_idx))
-
-	_title_ov_root.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	_title_ov_layer.visible = true
 
 	if DisplayServer.get_name() == "headless" or not is_inside_tree():
 		_title_ov_layer.visible = false
-		AudioDirector.recall_bgm()
+		if prev_bgm_id > 0:
+			AudioDirector.play_bgm(prev_bgm_id)
+		else:
+			AudioDirector.play_bgm(0)
 		title_sequence_completed.emit()
 		return
 
 	var in_tw := create_tween()
-	in_tw.tween_property(_title_ov_root, "modulate:a", 1.0, default_fade_sec)
+	in_tw.tween_property(_title_ov_bg_rect, "modulate:a", 1.0, default_fade_sec)
 	await in_tw.finished
 
-	if _title_ov_label.visible:
-		var anim_tw := animate_psx_title_label(_title_ov_label, effect_idx, _title_ov_label.position.y, vp)
+	if text_enabled and not title_txt.is_empty():
+		var anim_tw := animate_psx_title_label(_title_ov_label, effect_idx, label_target_y, vp)
 		if anim_tw != null and anim_tw.is_valid():
 			await anim_tw.finished
 
@@ -894,12 +1104,25 @@ func play_title_sequence() -> void:
 	await _title_ov_dismissed
 	_title_ov_active = false
 
-	var out_tw := create_tween()
-	out_tw.tween_property(_title_ov_root, "modulate:a", 0.0, default_fade_sec)
-	await out_tw.finished
+	var out_tw := create_tween().set_parallel(true)
+	out_tw.tween_property(_title_ov_bg_rect, "modulate:a", 0.0, default_fade_sec)
+	if _title_ov_label.visible:
+		out_tw.tween_property(_title_ov_label, "modulate:a", 0.0, default_fade_sec)
+	if _title_converge_twin != null and is_instance_valid(_title_converge_twin) and _title_converge_twin.visible:
+		out_tw.tween_property(_title_converge_twin, "modulate:a", 0.0, default_fade_sec)
+	if AudioDirector.current_bgm_id > 0:
+		await AudioDirector.fade_out_bgm(default_fade_sec)
+	if out_tw.is_running():
+		await out_tw.finished
+
 	cleanup_title_animation(_title_ov_label)
+	_title_ov_label.visible = false
+	set_blackout_immediate(true)
 	_title_ov_layer.visible = false
-	AudioDirector.recall_bgm()
+	if prev_bgm_id > 0:
+		AudioDirector.play_bgm(prev_bgm_id)
+	if not was_pre_fade and not was_black:
+		await restore_screen(default_fade_sec)
 	title_sequence_completed.emit()
 
 

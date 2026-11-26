@@ -132,6 +132,7 @@ func bind_map(map_node: Node2D) -> void:
 			"sprite": ev_spr,
 			"grid_pos": Vector2i(int(ev_def.get("x", 0)), int(ev_def.get("y", 0))),
 			"facing": ifc,
+			"walk_phase": 0,
 			"walk_frame": 1,
 			"hidden": false,
 			"flash_timer": 0.0,
@@ -684,7 +685,9 @@ func _step_event_one(ev_idx: int, dir_val: int, dur: float) -> void:
 	var ov_type := String(st.get("sprite_type", ""))
 	if ov_type != "map_object":
 		st["facing"] = dir_val & 3
-	st["walk_frame"] = (int(st.get("walk_frame", 1)) + 1) % 3
+	var next_phase := (int(st.get("walk_phase", 0)) + 1) & 3
+	st["walk_phase"] = next_phase
+	st["walk_frame"] = PartyCaterpillar.WALK_FRAME_CYCLE[next_phase]
 	var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
 	st["grid_pos"] = next_tile
 	st["is_moving"] = true
@@ -823,7 +826,9 @@ func _process(delta: float) -> void:
 			continue
 		st["move_timer"] = 0.26 if mt == 6 else (0.30 if mt == 7 else 0.65 + randf() * 0.55)
 		if mt == 6:
-			st["walk_frame"] = (int(st.get("walk_frame", 1)) + 1) % 3
+			var next_phase := (int(st.get("walk_phase", 0)) + 1) & 3
+			st["walk_phase"] = next_phase
+			st["walk_frame"] = PartyCaterpillar.WALK_FRAME_CYCLE[next_phase]
 			refresh_all_event_sprites()
 			continue
 		if mt == 7:

@@ -399,17 +399,17 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
             f"{indent}return",
         ]
     if op == "TELEPORT":
+        trans = int(cmd.get("transition", cmd.get("dir", 0)))
         if bool(cmd.get("is_field", False)):
             fid = int(cmd.get("field_id", 1))
             tidx = int(cmd.get("town_idx", 0))
             return [
-                f"{indent}await MapDirector.enter_field_map({fid}, {tidx})",
+                f"{indent}await MapDirector.enter_field_map({fid}, {tidx}, {trans})",
                 f"{indent}return",
             ]
         map_id = int(cmd.get("map_id", 1))
         tx = int(cmd.get("x", 0))
         ty = int(cmd.get("y", 0))
-        trans = int(cmd.get("transition", cmd.get("dir", 0)))
         return [
             f"{indent}await MapDirector.change_map({map_id}, Vector2i({tx}, {ty}), {trans})",
             f"{indent}return",
@@ -1006,10 +1006,10 @@ MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
 
 [display]
 
-window/size/viewport_width=320
-window/size/viewport_height=240
-window/size/window_width_override=960
-window/size/window_height_override=720
+window/size/viewport_width=312
+window/size/viewport_height=224
+window/size/window_width_override=936
+window/size/window_height_override=672
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 

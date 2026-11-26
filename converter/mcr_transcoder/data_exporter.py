@@ -67,6 +67,15 @@ SCREEN_EFFECT_NAMES: Tuple[str, ...] = (
     "Dragon",
 )
 
+TELEPORT_TRANSITION_NAMES: Tuple[str, ...] = (
+    "Black",
+    "White",
+    "Black Melt",
+    "White Melt",
+    "Black Shimmer",
+    "White Shimmer",
+)
+
 MAGIC_EFFECT_NAMES: Dict[int, str] = {
     0: "none",
     1: "damage",
@@ -107,7 +116,7 @@ ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = (
     (
         "MenuStack.gd / BattleSystem.gd UI Font",
         "Native Godot Label typography (reflowed dialogue & 2/3-width scrolling text) instead of COM[802]/COM[803] bitmap glyphs",
-        "PSX Speech Balloon (COM[866] TIM[2]), full 381-tile Field Map (COM[674..677]), and MIPS-verified CLUT animated tiles (`0x4C48`/`0x5138`/`0x85DCA`) are extracted and rendered directly from ROM; walk/fade timings, Title Edit, SCREEN_EFFECT, and COM[853] magic animations are MIPS-verified.",
+        "PSX Speech Balloon (COM[866] TIM[2]), full 381-tile Field Map (COM[674..677]), and MIPS-verified CLUT animated tiles (`0x4C48`/`0x5138`/`0x85DCA`), Teleport transitions (`0x2A38`/`0x80094EB8`), `312x224` DRAWENV viewport (`0x80017C6C`), `[1, 0, 1, 2]` walk cycle (`0x80094314`), walk/fade timings, Title Edit, SCREEN_EFFECT, and COM[853] magic animations are MIPS-verified and extracted/rendered directly from ROM.",
     ),
     (
         "BattleSystem.gd Battle BG Selection",
@@ -299,6 +308,7 @@ def disassemble_bytecode(
             cmds.append({"offset": start, "op": "END", "opcode": 0x00})
         elif op == 0x01 and len(args) == 5:
             tdir = args[0]
+            tname = TELEPORT_TRANSITION_NAMES[tdir] if 0 <= tdir < len(TELEPORT_TRANSITION_NAMES) else f"Transition#{tdir}"
             raw_map = args[1] | (args[2] << 8)
             is_field = bool(raw_map & 0x8000)
             if is_field:
@@ -313,6 +323,7 @@ def disassemble_bytecode(
                     "town_idx": town_idx,
                     "dir": tdir,
                     "transition": tdir,
+                    "transition_name": tname,
                     "map_id": 0,
                     "x": 0,
                     "y": 0,
@@ -325,6 +336,7 @@ def disassemble_bytecode(
                     "is_field": False,
                     "dir": tdir,
                     "transition": tdir,
+                    "transition_name": tname,
                     "map_id": raw_map,
                     "map_name": map_names.get(raw_map, f"Map#{raw_map}"),
                     "x": args[3],
@@ -1433,7 +1445,8 @@ def export_game_data(
         })
 
     game_title = resolved_layout.game_title
-    title_text = clean_ascii(sys_data[0x0163:0x0175]) or game_title
+    raw_title_text = clean_ascii(sys_data[0x0163:0x0175], preserve_spaces=True).rstrip(" ")
+    title_text = raw_title_text if raw_title_text.strip() else game_title
     credit_roles = [clean_ascii(sys_data[0x0175 + i * 12 : 0x0175 + (i + 1) * 12]) for i in range(4)]
     credit_vals = [clean_ascii(sys_data[0x01A5 + i * 18 : 0x01A5 + (i + 1) * 18]) for i in range(4)]
     credit_entries = [{"role": credit_roles[i], "author": credit_vals[i]} for i in range(4)]

@@ -12,6 +12,8 @@ const PS1_DIRS: Array[Vector2i] = [
 	Vector2i(0, 1),   # 2: Down
 	Vector2i(-1, 0),  # 3: Left
 ]
+# RPG3.EXE 0x80094314: 4-step ping-pong walk animation cycle across 3 sprite columns (1-based: 2,1,2,3,2,1...).
+const WALK_FRAME_CYCLE: Array[int] = [1, 0, 1, 2]
 
 @export_group("Grid & Movement Timing")
 @export var tile_size: int = 24
@@ -22,6 +24,7 @@ const PS1_DIRS: Array[Vector2i] = [
 
 var leader_tile: Vector2i = Vector2i.ZERO
 var leader_facing: int = 2
+var walk_phase: int = 0
 var walk_frame: int = 1
 var is_stepping: bool = false
 var hero_visible: bool = true
@@ -59,7 +62,8 @@ func reset_trail(start_tile: Vector2i, facing: int = 2, follower_count: int = -1
 	is_stepping = false
 	leader_tile = start_tile
 	leader_facing = facing & 3
-	walk_frame = 1
+	walk_phase = 0
+	walk_frame = WALK_FRAME_CYCLE[0]
 	breadcrumb_tiles.clear()
 	breadcrumb_facings.clear()
 	var count := follower_count if follower_count >= 0 else maxi(16, GameRegistry.party.size() + 4)
@@ -237,7 +241,8 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 		return
 
 	is_stepping = true
-	walk_frame = (walk_frame + 1) % 3
+	walk_phase = (walk_phase + 1) & 3
+	walk_frame = WALK_FRAME_CYCLE[walk_phase]
 	step_started.emit(next_tile, dir_idx)
 
 	breadcrumb_tiles.push_front(next_tile)

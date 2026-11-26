@@ -58,23 +58,13 @@ func get_current_map_node() -> Node2D:
 
 
 func _setup_title_ui() -> void:
-	var te := GameRegistry.title_edit
-	var tex := ScreenFX.load_psx_title_bg(int(te.get("bg_id", 1)))
 	if _title_bg_tex != null:
-		_title_bg_tex.texture = tex
-
-	var title_text := String(te.get("title_text", GameRegistry.game_title))
+		_title_bg_tex.texture = ScreenFX.load_psx_title_bg(1)
+		_title_bg_tex.modulate = Color(0.55, 0.60, 0.72, 1.0)
 	if _title_lbl != null:
-		if bool(te.get("text_enabled", true)) and not title_text.is_empty():
-			_title_lbl.visible = true
-			_title_lbl.text = title_text
-			var top_y := ScreenFX.get_psx_title_y(int(te.get("place", 0)), 240.0) - 12.0
-			_title_lbl.offset_top = top_y
-			_title_lbl.offset_bottom = top_y + 28.0
-			var title_col := ScreenFX.get_psx_title_color(int(te.get("color", 0)))
-			_title_lbl.add_theme_color_override("font_color", title_col)
-		else:
-			_title_lbl.visible = false
+		var menu_title := String(GameRegistry.game_title)
+		_title_lbl.visible = not menu_title.is_empty()
+		_title_lbl.text = menu_title
 
 
 func _setup_field_ui() -> void:
@@ -149,9 +139,7 @@ func return_to_title() -> void:
 	_title_cursor = 0
 	_setup_title_ui()
 	_refresh_title_menu()
-	if _title_lbl != null and _title_lbl.visible:
-		ScreenFX.animate_psx_title_label(_title_lbl, int(GameRegistry.title_edit.get("effect", 0)), _title_lbl.offset_top, Vector2(320.0, 240.0))
-	AudioDirector.play_bgm(int(GameRegistry.title_edit.get("bgm_id", 0)))
+	AudioDirector.play_bgm(0)
 
 
 func start_new_game() -> void:
@@ -181,10 +169,15 @@ func load_saved_game(slot: int = 0) -> void:
 	)
 
 
-func enter_field_map(field_id: int, town_idx: int = 0) -> void:
+func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> void:
 	var fm: Dictionary = GameRegistry.field_maps_by_id.get(field_id, {})
 	if fm.is_empty():
 		return
+	var had_map := current_map_node != null
+	if had_map and transition >= 0:
+		if is_inside_tree() and DisplayServer.get_name() != "headless":
+			await get_tree().process_frame
+		await ScreenFX.play_teleport_out(transition, ScreenFX.teleport_fade_sec)
 	in_field_map = true
 	on_title = false
 	title_layer.visible = false
@@ -202,6 +195,8 @@ func enter_field_map(field_id: int, town_idx: int = 0) -> void:
 	if _field_layer != null:
 		_field_layer.visible = true
 	_refresh_field_ui()
+	if had_map and transition >= 0:
+		await ScreenFX.play_teleport_in(transition, ScreenFX.teleport_fade_sec)
 
 
 func _get_visible_field_towns(fm: Dictionary) -> Array[int]:
@@ -362,9 +357,10 @@ func load_map_scene(
 	if had_map and transition >= 0:
 		if is_inside_tree() and DisplayServer.get_name() != "headless":
 			await get_tree().process_frame
-		await ScreenFX.fade_to_black(ScreenFX.teleport_fade_sec)
+		await ScreenFX.play_teleport_out(transition, ScreenFX.teleport_fade_sec)
 	else:
 		ScreenFX.set_blackout_immediate(true)
+	var cover_col := Color(1.0, 1.0, 1.0, 1.0) if (had_map and ScreenFX.is_white_transition(transition)) else Color(0.0, 0.0, 0.0, 1.0)
 	on_title = false
 	title_layer.visible = false
 	ScreenFX.cleanup_title_animation(_title_lbl)
@@ -405,11 +401,11 @@ func load_map_scene(
 		AudioDirector.play_bgm(map_bgm)
 	var reveal_sec := ScreenFX.teleport_fade_sec if (had_map and transition >= 0) else 0.0
 	if run_intro:
-		ScreenFX.begin_pre_fade_intro(reveal_sec)
+		ScreenFX.begin_pre_fade_intro(reveal_sec, cover_col)
 		await EventDirector.run_map_intro(current_map_node)
 		await ScreenFX.finish_pre_fade_intro()
 	elif reveal_sec > 0.0:
-		await ScreenFX.restore_screen(reveal_sec)
+		await ScreenFX.play_teleport_in(transition, reveal_sec)
 	else:
 		ScreenFX.set_blackout_immediate(false)
 	if old_map != null and is_instance_valid(old_map):

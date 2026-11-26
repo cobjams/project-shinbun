@@ -31,20 +31,24 @@ grow_vertical = 2
 color = Color(0.03, 0.04, 0.08, 0.92)
 
 [node name="BattleBG" type="TextureRect" parent="."]
-layout_mode = 0
-offset_left = 16.0
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 0.62
+offset_left = 12.0
 offset_top = 4.0
-offset_right = 304.0
-offset_bottom = 148.0
+offset_right = -12.0
+offset_bottom = 0.0
 expand_mode = 1
 stretch_mode = 5
 
 [node name="EnemiesHBox" type="HBoxContainer" parent="."]
-layout_mode = 0
-offset_left = 16.0
-offset_top = 12.0
-offset_right = 304.0
-offset_bottom = 142.0
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 0.6
+offset_left = 12.0
+offset_top = 10.0
+offset_right = -12.0
+offset_bottom = 0.0
 theme_override_constants/separation = 6
 alignment = 1
 
@@ -58,11 +62,14 @@ grow_vertical = 2
 mouse_filter = 2
 
 [node name="BattleWindow" type="PanelContainer" parent="."]
-layout_mode = 0
+layout_mode = 1
+anchor_top = 0.62
+anchor_right = 1.0
+anchor_bottom = 1.0
 offset_left = 6.0
-offset_top = 146.0
-offset_right = 314.0
-offset_bottom = 236.0
+offset_top = 2.0
+offset_right = -6.0
+offset_bottom = -4.0
 theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 
 [node name="VBoxContainer" type="VBoxContainer" parent="BattleWindow"]

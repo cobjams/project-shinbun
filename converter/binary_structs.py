@@ -38,7 +38,7 @@ class StructLayout:
         return dict(zip(self.fields, values))
 
 
-def clean_ascii(raw: bytes) -> str:
+def clean_ascii(raw: bytes, preserve_spaces: bool = False) -> str:
     """Decode RPG Maker PS1 null/0xFF/0xDB-terminated ASCII string (`0xA6` -> `'`)."""
     out: List[str] = []
     for b in raw:
@@ -48,7 +48,8 @@ def clean_ascii(raw: bytes) -> str:
             out.append("'")
         elif 32 <= b < 127:
             out.append(chr(b))
-    return "".join(out).strip()
+    joined = "".join(out)
+    return joined if preserve_spaces else joined.strip()
 
 
 _UNICODE_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\uff0d"

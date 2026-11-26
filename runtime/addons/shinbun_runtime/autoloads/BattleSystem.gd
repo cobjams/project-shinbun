@@ -910,7 +910,8 @@ func _get_enemy_fx_pos(en_idx: int) -> Vector2:
 
 func _get_hero_fx_pos(hero_idx: int) -> Vector2:
 	var n := maxi(1, GameRegistry.party.size())
-	return Vector2(320.0 * float(hero_idx + 1) / float(n + 1), 160.0)
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(312.0, 224.0)
+	return Vector2(vp.x * float(hero_idx + 1) / float(n + 1), vp.y * 0.68)
 
 
 func _clear_battle_fx() -> void:

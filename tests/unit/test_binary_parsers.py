@@ -13,6 +13,7 @@ from converter.binary_structs import (
     MCR_FRAME_SIZE,
     MCR_TOTAL_SIZE,
     RPG3_BYTECODE_LEN_COUNT,
+    clean_ascii,
     parse_encounter_zones_section,
     parse_rmsce_header,
     parse_rmsys_layout,
@@ -614,8 +615,10 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(cmds[0]["field_id"], 2)
         self.assertEqual(cmds[0]["town_idx"], 3)
         self.assertEqual(cmds[0]["map_id"], 0)
+        self.assertEqual(cmds[0]["transition_name"], "White")
         self.assertIs(cmds[1]["is_field"], False)
         self.assertEqual(cmds[1]["map_id"], 5)
+        self.assertEqual(cmds[1]["transition_name"], "Black Melt")
         self.assertEqual(
             [c["op"] for c in cmds[2:21]],
             [
@@ -664,8 +667,10 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(len(bt), 92)
         self.assertTrue(all(row["mapped"] and not row["stubbed"] for row in bt))
         ft = tbl["formulas_and_timings"]
-        self.assertEqual(ft["screen_width"], 320)
-        self.assertEqual(ft["screen_height"], 240)
+        self.assertEqual(ft["screen_width"], 312)
+        self.assertEqual(ft["screen_height"], 224)
+        self.assertEqual(ft["teleport_transitions"], ["Black", "White", "Black Melt", "White Melt", "Black Shimmer", "White Shimmer"])
+        self.assertEqual(ft["walk_frame_cycle"], [1, 0, 1, 2])
         self.assertEqual(ft["hero_step_sec"], 0.2)
         self.assertEqual(ft["teleport_fade_frames"], 80)
         self.assertEqual(len(ft["exp_table_0_22"]), 23)
@@ -770,13 +775,16 @@ class TestBinaryParsers(unittest.TestCase):
                 "map_objects": {},
                 "map_directory": [],
             }
-            emit_godot_project(out_dir, runtime_dir, sys_json, {}, {"formulas_and_timings": {"screen_width": 320, "screen_height": 240}})
+            emit_godot_project(out_dir, runtime_dir, sys_json, {}, {"formulas_and_timings": {"screen_width": 312, "screen_height": 224}})
             pg_text = (out_dir / "project.godot").read_text(encoding="utf-8")
-            self.assertIn("window/size/viewport_width=320", pg_text)
-            self.assertIn("window/size/viewport_height=240", pg_text)
-            self.assertIn("window/size/window_width_override=960", pg_text)
-            self.assertIn("window/size/window_height_override=720", pg_text)
+            self.assertIn("window/size/viewport_width=312", pg_text)
+            self.assertIn("window/size/viewport_height=224", pg_text)
+            self.assertIn("window/size/window_width_override=936", pg_text)
+            self.assertIn("window/size/window_height_override=672", pg_text)
             self.assertIn('window/stretch/aspect="keep"', pg_text)
+
+        self.assertEqual(clean_ascii(b"  My  Game  \x00"), "My  Game")
+        self.assertEqual(clean_ascii(b"  My  Game  \x00", preserve_spaces=True).rstrip(" "), "  My  Game")
 
     def test_text_formatter_dialogue_and_scrolling(self) -> None:
         self.assertTrue(is_speaker_header("Alice:"))
@@ -986,8 +994,15 @@ class TestBinaryParsers(unittest.TestCase):
 
         main_text = Path("runtime/addons/shinbun_runtime/scenes/Main.gd").read_text(encoding="utf-8")
         self.assertIn("camera.offset = Vector2.ZERO", main_text)
-        self.assertIn("ScreenFX.begin_pre_fade_intro(reveal_sec)", main_text)
+        self.assertIn("ScreenFX.begin_pre_fade_intro(reveal_sec, cover_col)", main_text)
         self.assertIn("await ScreenFX.finish_pre_fade_intro()", main_text)
+        self.assertIn("await ScreenFX.play_teleport_out(transition, ScreenFX.teleport_fade_sec)", main_text)
+        self.assertIn("AudioDirector.play_bgm(0)", main_text)
+
+        self.assertIn("const WALK_FRAME_CYCLE: Array[int] = [1, 0, 1, 2]", pc_text)
+        self.assertIn("format_psx_title_text", sfx_text)
+        self.assertIn("play_teleport_out", sfx_text)
+        self.assertIn("play_teleport_in", sfx_text)
 
     def test_clut_tile_animation_rotation_and_godot_tres(self) -> None:
         # 1. CLUT left rotation (direction = -1) & right rotation (direction = 0) across full cycle

@@ -345,10 +345,15 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
         "comdata_directory_count": len(comdata_dir),
         "sound0_directory_count": len(sound0_dir),
         "formulas_and_timings": {
-            "screen_width": 320,
-            "screen_height": 240,
+            "screen_width": 312,
+            "screen_height": 224,
+            "display_width": 320,
+            "display_height": 240,
+            "draw_rect_px": [4, 8, 312, 224],
             "tile_size_px": 24,
             "ps1_playfield_tiles": [13, 9],
+            "teleport_transitions": ["Black", "White", "Black Melt", "White Melt", "Black Shimmer", "White Shimmer"],
+            "walk_frame_cycle": [1, 0, 1, 2],
             "wait_frame_sec": 0.1,
             "color_fade_frames": 80,
             "color_fade_sec": 80.0 / 60.0,
@@ -380,7 +385,7 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
             "stat_flat_offsets": [10, 10, 30, 0, 0, 0, 0],
             "sfx_sample_rate_formula": "44100 * 2 ** (((base_note - center) + shift / 128.0) / 12.0)",
             "approximate_fields": [],
-            "notes": "Wait, EXP curve, encounter probability table, walk/event step velocity (2 px/f @ 60fps), title/teleport fades, color fade, screen swing, 320x240 display resolution, CLUT tile animations, drops, and battle formulas are MIPS-verified from RPG3.EXE / OVL[15].",
+            "notes": "Wait, EXP curve, encounter probability table, walk/event step velocity (2 px/f @ 60fps) and [1,0,1,2] frame cycle (0x80094314), title/teleport fades & transitions (0x80094EB8), color fade, screen swing, 312x224 DrawEnv (0x80017C6C) inside 320x240 DispEnv, CLUT tile animations, drops, and battle formulas are MIPS-verified from RPG3.EXE / OVL[15].",
         },
     }
 
