@@ -580,12 +580,15 @@ func _fit_dialogue_box_for_chunk(chunk: String, vp: Vector2) -> void:
 	_dialogue_box.position = Vector2(8.0, maxf(top_margin, vp.y - bottom_margin - box_h))
 
 
+func _play_message_sfx() -> void:
+	var msg_sfx := int(GameRegistry.config.get("message_sfx", 0))
+	if msg_sfx > 0:
+		AudioDirector.play_sfx(msg_sfx, 10)
+
+
 func show_message(text: String, style: int = 0) -> void:
 	if ScreenFX.is_pre_fade_intro():
 		await ScreenFX.finish_pre_fade_intro()
-	var msg_sfx := int(GameRegistry.config.get("message_sfx", 0))
-	if msg_sfx > 0 and style in [0, 1, 2]:
-		AudioDirector.play_sfx(msg_sfx, 10)
 
 	if style == 4:
 		ScreenFX.show_message_banner(text)
@@ -1195,7 +1198,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cursor_move_sfx)
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_accept") or _is_left_click(event):
-			AudioDirector.play_sfx(choice_confirm_sfx)
+			_play_message_sfx()
 			choice_selected.emit(_choice_index)
 			get_viewport().set_input_as_handled()
 		return
@@ -1204,7 +1207,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") or _is_left_click(event):
 			if _scroll_tween != null and _scroll_tween.is_valid():
 				_scroll_tween.kill()
-			AudioDirector.play_sfx(choice_confirm_sfx)
+			_play_message_sfx()
 			message_dismissed.emit()
 			get_viewport().set_input_as_handled()
 		return
@@ -1217,7 +1220,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _balloon_label != null:
 					_balloon_label.visible_characters = -1
 			else:
-				AudioDirector.play_sfx(choice_confirm_sfx)
+				_play_message_sfx()
 				message_dismissed.emit()
 			get_viewport().set_input_as_handled()
 		return

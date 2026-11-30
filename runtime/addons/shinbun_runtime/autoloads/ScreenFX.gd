@@ -55,6 +55,8 @@ var _title_font_var: FontVariation = null
 var _psx_title_bitmap_fonts: Dictionary = {}
 var _current_tint: Color = Color(0.0, 0.0, 0.0, 0.0)
 var _active_shake_tween: Tween
+var _camera_shift_offset: Vector2 = Vector2.ZERO
+var _active_camera_shift_tween: Tween = null
 
 
 class _SpotlightOverlay extends Control:
@@ -483,23 +485,104 @@ func fade_screen_tint(_speed: int, r_byte: int, g_byte: int, b_byte: int) -> voi
 	await change_color(0x07, r_byte, g_byte, b_byte, true)
 
 
+func clear_camera_shift_state() -> void:
+	if _active_camera_shift_tween != null and _active_camera_shift_tween.is_valid():
+		_active_camera_shift_tween.kill()
+	_active_camera_shift_tween = null
+	_camera_shift_offset = Vector2.ZERO
+
+
 func shift_camera(dir_val: int, spaces: int) -> void:
 	var vp := get_viewport()
 	var cam := vp.get_camera_2d() if vp != null else null
 	if cam == null:
 		return
+	if _active_camera_shift_tween != null and _active_camera_shift_tween.is_valid():
+		_active_camera_shift_tween.kill()
+		_active_camera_shift_tween = null
 	var delta := PS1_CAM_DIRS[dir_val & 3] * float(spaces * PartyCaterpillar.tile_size)
-	var target_offset := cam.offset + delta
-	target_offset.x = clampf(target_offset.x, -1560.0, 1560.0)
-	target_offset.y = clampf(target_offset.y, -1560.0, 1560.0)
 	var per_tile := camera_shift_sec_per_tile if camera_shift_sec_per_tile > 0.0 else camera_shift_sec
 	var dur := float(maxi(0, spaces)) * maxf(0.01, per_tile)
-	if _pre_fade_intro_active or dur <= 0.001 or DisplayServer.get_name() == "headless" or not is_inside_tree():
-		cam.offset = target_offset
+	if not MapDirector.should_allow_camera_shift_beyond_bounds():
+		var target_clamped := cam.offset + delta
+		target_clamped.x = clampf(target_clamped.x, -1560.0, 1560.0)
+		target_clamped.y = clampf(target_clamped.y, -1560.0, 1560.0)
+		_camera_shift_offset = target_clamped
+		if _pre_fade_intro_active or dur <= 0.001 or DisplayServer.get_name() == "headless" or not is_inside_tree():
+			cam.offset = target_clamped
+			return
+		var tw_clamped := create_tween().set_trans(Tween.TRANS_LINEAR)
+		_active_camera_shift_tween = tw_clamped
+		tw_clamped.tween_property(cam, "offset", target_clamped, dur)
+		await tw_clamped.finished
+		if _active_camera_shift_tween == tw_clamped:
+			_active_camera_shift_tween = null
 		return
-	var tw := create_tween().set_trans(Tween.TRANS_LINEAR)
-	tw.tween_property(cam, "offset", target_offset, dur)
-	await tw.finished
+
+	var was_clamped_x := MapDirector.is_camera_axis_clamped(0)
+	var was_clamped_y := MapDirector.is_camera_axis_clamped(1)
+	var rest_offset := MapDirector.get_clamped_camera_rest_offset(cam.global_position)
+	var start_offset := Vector2(
+		rest_offset.x if was_clamped_x else cam.offset.x,
+		rest_offset.y if was_clamped_y else cam.offset.y
+	)
+	_camera_shift_offset += delta
+	_camera_shift_offset.x = clampf(_camera_shift_offset.x, -1560.0, 1560.0)
+	_camera_shift_offset.y = clampf(_camera_shift_offset.y, -1560.0, 1560.0)
+	if absf(_camera_shift_offset.x) < 0.01:
+		_camera_shift_offset.x = 0.0
+	if absf(_camera_shift_offset.y) < 0.01:
+		_camera_shift_offset.y = 0.0
+	var zero_x := is_zero_approx(_camera_shift_offset.x)
+	var zero_y := is_zero_approx(_camera_shift_offset.y)
+
+	var target_offset := start_offset
+	if not is_zero_approx(delta.x):
+		if zero_x:
+			target_offset.x = rest_offset.x
+		else:
+			target_offset.x = _camera_shift_offset.x
+			if delta.x > 0.0 and target_offset.x < start_offset.x:
+				target_offset.x = start_offset.x
+			elif delta.x < 0.0 and target_offset.x > start_offset.x:
+				target_offset.x = start_offset.x
+	if not is_zero_approx(delta.y):
+		if zero_y:
+			target_offset.y = rest_offset.y
+		else:
+			target_offset.y = _camera_shift_offset.y
+			if delta.y > 0.0 and target_offset.y < start_offset.y:
+				target_offset.y = start_offset.y
+			elif delta.y < 0.0 and target_offset.y > start_offset.y:
+				target_offset.y = start_offset.y
+
+	var need_unclamp_x := (not zero_x) or (not was_clamped_x)
+	var need_unclamp_y := (not zero_y) or (not was_clamped_y)
+	MapDirector.apply_camera_limits(not need_unclamp_x, not need_unclamp_y)
+	cam.offset = Vector2(
+		start_offset.x if need_unclamp_x else 0.0,
+		start_offset.y if need_unclamp_y else 0.0
+	)
+	var tween_target := Vector2(
+		target_offset.x if need_unclamp_x else 0.0,
+		target_offset.y if need_unclamp_y else 0.0
+	)
+
+	if _pre_fade_intro_active or dur <= 0.001 or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		cam.offset = tween_target
+	else:
+		var tw := create_tween().set_trans(Tween.TRANS_LINEAR)
+		_active_camera_shift_tween = tw
+		tw.tween_property(cam, "offset", tween_target, dur)
+		await tw.finished
+		if _active_camera_shift_tween == tw:
+			_active_camera_shift_tween = null
+
+	MapDirector.apply_camera_limits(zero_x, zero_y)
+	if zero_x:
+		cam.offset.x = 0.0
+	if zero_y:
+		cam.offset.y = 0.0
 
 
 func reset_camera_shift() -> void:
@@ -507,15 +590,55 @@ func reset_camera_shift() -> void:
 	var cam := vp.get_camera_2d() if vp != null else null
 	if cam == null:
 		return
-	var px_dist := absf(cam.offset.x) + absf(cam.offset.y)
+	if _active_camera_shift_tween != null and _active_camera_shift_tween.is_valid():
+		_active_camera_shift_tween.kill()
+		_active_camera_shift_tween = null
+	if not MapDirector.should_allow_camera_shift_beyond_bounds():
+		var clamped_dist := absf(cam.offset.x) + absf(cam.offset.y)
+		_camera_shift_offset = Vector2.ZERO
+		var per_tile_c := camera_shift_sec_per_tile if camera_shift_sec_per_tile > 0.0 else camera_shift_sec
+		var dur_c := (clamped_dist / float(maxi(1, PartyCaterpillar.tile_size))) * maxf(0.01, per_tile_c)
+		if _pre_fade_intro_active or dur_c <= 0.001 or DisplayServer.get_name() == "headless" or not is_inside_tree():
+			cam.offset = Vector2.ZERO
+			return
+		var tw_c := create_tween().set_trans(Tween.TRANS_LINEAR)
+		_active_camera_shift_tween = tw_c
+		tw_c.tween_property(cam, "offset", Vector2.ZERO, dur_c)
+		await tw_c.finished
+		if _active_camera_shift_tween == tw_c:
+			_active_camera_shift_tween = null
+		return
+
+	var was_clamped_x := MapDirector.is_camera_axis_clamped(0)
+	var was_clamped_y := MapDirector.is_camera_axis_clamped(1)
+	var rest_offset := MapDirector.get_clamped_camera_rest_offset(cam.global_position)
+	var start_offset := Vector2(
+		rest_offset.x if was_clamped_x else cam.offset.x,
+		rest_offset.y if was_clamped_y else cam.offset.y
+	)
+	var px_dist := absf(_camera_shift_offset.x) + absf(_camera_shift_offset.y)
+	if px_dist <= 0.001:
+		px_dist = absf(start_offset.x - rest_offset.x) + absf(start_offset.y - rest_offset.y)
+	_camera_shift_offset = Vector2.ZERO
 	var per_tile := camera_shift_sec_per_tile if camera_shift_sec_per_tile > 0.0 else camera_shift_sec
 	var dur := (px_dist / float(maxi(1, PartyCaterpillar.tile_size))) * maxf(0.01, per_tile)
 	if _pre_fade_intro_active or dur <= 0.001 or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		MapDirector.apply_camera_limits(true, true)
 		cam.offset = Vector2.ZERO
 		return
-	var tw := create_tween().set_trans(Tween.TRANS_LINEAR)
-	tw.tween_property(cam, "offset", Vector2.ZERO, dur)
-	await tw.finished
+	if not was_clamped_x or not was_clamped_y:
+		var target_offset := Vector2(
+			rest_offset.x if not was_clamped_x else 0.0,
+			rest_offset.y if not was_clamped_y else 0.0
+		)
+		var tw := create_tween().set_trans(Tween.TRANS_LINEAR)
+		_active_camera_shift_tween = tw
+		tw.tween_property(cam, "offset", target_offset, dur)
+		await tw.finished
+		if _active_camera_shift_tween == tw:
+			_active_camera_shift_tween = null
+	MapDirector.apply_camera_limits(true, true)
+	cam.offset = Vector2.ZERO
 
 
 func flash_screen(flash_color: Color = Color.WHITE, duration_sec: float = 0.2) -> void:
@@ -541,7 +664,18 @@ func swing_screen() -> void:
 		return
 	if _active_shake_tween != null and _active_shake_tween.is_valid():
 		_active_shake_tween.kill()
+	var allow_unclamp := MapDirector.should_allow_camera_shift_beyond_bounds()
+	var was_clamped_x := MapDirector.is_camera_axis_clamped(0)
+	var was_clamped_y := MapDirector.is_camera_axis_clamped(1)
 	var origin := cam.offset
+	if allow_unclamp:
+		var rest_offset := MapDirector.get_clamped_camera_rest_offset(cam.global_position)
+		origin = Vector2(
+			rest_offset.x if was_clamped_x else cam.offset.x,
+			rest_offset.y if was_clamped_y else cam.offset.y
+		)
+		MapDirector.apply_camera_limits(false, false)
+		cam.offset = origin
 	var frame_dt := 1.0 / 60.0
 	for _i in range(maxi(1, swing_screen_frames)):
 		cam.offset = origin + Vector2(
@@ -549,7 +683,14 @@ func swing_screen() -> void:
 			float(randi_range(swing_screen_min_px, swing_screen_max_px))
 		)
 		await get_tree().create_timer(frame_dt).timeout
-	cam.offset = origin
+	if allow_unclamp:
+		MapDirector.apply_camera_limits(was_clamped_x, was_clamped_y)
+		cam.offset = Vector2(
+			0.0 if was_clamped_x else origin.x,
+			0.0 if was_clamped_y else origin.y
+		)
+	else:
+		cam.offset = origin
 	shake_completed.emit()
 
 
@@ -562,7 +703,18 @@ func shake_screen(intensity_px: float = 6.0, duration_sec: float = 0.55) -> void
 		return
 	if _active_shake_tween != null and _active_shake_tween.is_valid():
 		_active_shake_tween.kill()
+	var allow_unclamp := MapDirector.should_allow_camera_shift_beyond_bounds()
+	var was_clamped_x := MapDirector.is_camera_axis_clamped(0)
+	var was_clamped_y := MapDirector.is_camera_axis_clamped(1)
 	var origin := cam.offset
+	if allow_unclamp:
+		var rest_offset := MapDirector.get_clamped_camera_rest_offset(cam.global_position)
+		origin = Vector2(
+			rest_offset.x if was_clamped_x else cam.offset.x,
+			rest_offset.y if was_clamped_y else cam.offset.y
+		)
+		MapDirector.apply_camera_limits(false, false)
+		cam.offset = origin
 	_active_shake_tween = create_tween()
 	var steps := maxi(2, int(duration_sec / 0.04))
 	for i in range(steps):
@@ -571,6 +723,12 @@ func shake_screen(intensity_px: float = 6.0, duration_sec: float = 0.55) -> void
 		_active_shake_tween.tween_property(cam, "offset", origin + Vector2(dx, dy), 0.04)
 	_active_shake_tween.tween_property(cam, "offset", origin, 0.02)
 	await _active_shake_tween.finished
+	if allow_unclamp:
+		MapDirector.apply_camera_limits(was_clamped_x, was_clamped_y)
+		cam.offset = Vector2(
+			0.0 if was_clamped_x else origin.x,
+			0.0 if was_clamped_y else origin.y
+		)
 	shake_completed.emit()
 
 

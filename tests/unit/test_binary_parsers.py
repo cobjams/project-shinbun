@@ -1138,6 +1138,41 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(frame.getpixel((2, 20)), border_colors[7])
         self.assertEqual(frame.getpixel((16, 16)), (10, 20, 30, 255))
 
+    def test_runtime_message_sfx_and_camera_shift_bounds(self) -> None:
+        menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
+        self.assertIn("func _play_message_sfx() -> void:", menu_text)
+        self.assertIn('GameRegistry.config.get("message_sfx", 0)', menu_text)
+        self.assertGreaterEqual(menu_text.count("_play_message_sfx()"), 4)
+        show_msg_block = menu_text.split("func show_message(", 1)[1].split("if style == 4:", 1)[0]
+        self.assertNotIn("AudioDirector.play_sfx", show_msg_block)
+        unhandled_block = menu_text.split("func _unhandled_input(event: InputEvent) -> void:", 1)[1]
+        dialogue_block = unhandled_block.split('if _mode == "inn"', 1)[0]
+        self.assertNotIn("choice_confirm_sfx", dialogue_block)
+
+        reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
+        self.assertIn('var lu_sfx := int(config.get("level_up_sfx", 0))', reg_text)
+        self.assertIn("if lu_sfx > 0:", reg_text)
+
+        main_text = Path("runtime/addons/shinbun_runtime/scenes/Main.gd").read_text(encoding="utf-8")
+        self.assertIn("@export var clamp_camera_to_map: bool = true", main_text)
+        self.assertIn("@export var allow_camera_shift_beyond_bounds: bool = true", main_text)
+        self.assertIn("func apply_camera_limits(", main_text)
+        self.assertIn("func get_clamped_camera_rest_offset(", main_text)
+
+        md_text = Path("runtime/addons/shinbun_runtime/autoloads/MapDirector.gd").read_text(encoding="utf-8")
+        for fn in (
+            "func apply_camera_limits(",
+            "func get_clamped_camera_rest_offset(",
+            "func is_camera_axis_clamped(",
+            "func should_allow_camera_shift_beyond_bounds(",
+        ):
+            self.assertIn(fn, md_text)
+
+        sfx_text = Path("runtime/addons/shinbun_runtime/autoloads/ScreenFX.gd").read_text(encoding="utf-8")
+        self.assertIn("func clear_camera_shift_state() -> void:", sfx_text)
+        self.assertIn("var _camera_shift_offset: Vector2 = Vector2.ZERO", sfx_text)
+        self.assertIn("MapDirector.apply_camera_limits(", sfx_text)
+
 
 if __name__ == "__main__":
     unittest.main()

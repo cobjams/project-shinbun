@@ -19,6 +19,29 @@ func get_current_map_node() -> Node2D:
 	return null
 
 
+func apply_camera_limits(clamp_x: bool = true, clamp_y: bool = true) -> void:
+	if _host != null and _host.has_method("apply_camera_limits"):
+		_host.apply_camera_limits(clamp_x, clamp_y)
+
+
+func get_clamped_camera_rest_offset(cam_global_pos: Vector2) -> Vector2:
+	if _host != null and _host.has_method("get_clamped_camera_rest_offset"):
+		return _host.get_clamped_camera_rest_offset(cam_global_pos)
+	return Vector2.ZERO
+
+
+func is_camera_axis_clamped(axis: int) -> bool:
+	if _host != null and _host.has_method("is_camera_axis_clamped"):
+		return bool(_host.is_camera_axis_clamped(axis))
+	return false
+
+
+func should_allow_camera_shift_beyond_bounds() -> bool:
+	if _host != null and _host.has_method("should_allow_camera_shift_beyond_bounds"):
+		return bool(_host.should_allow_camera_shift_beyond_bounds())
+	return true
+
+
 func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> void:
 	if _host != null and _host.has_method("enter_field_map"):
 		await _host.enter_field_map(field_id, town_idx, transition)

@@ -787,8 +787,9 @@ func apply_hero_level_ups(hero: Dictionary) -> bool:
 				if not mgs.has(mid):
 					mgs.append(mid)
 	if leveled:
-		var lu_sfx := int(config.get("level_up_sfx", 75))
-		AudioDirector.play_sfx(lu_sfx, 10)
+		var lu_sfx := int(config.get("level_up_sfx", 0))
+		if lu_sfx > 0:
+			AudioDirector.play_sfx(lu_sfx, 10)
 		party_changed.emit(party)
 	return leveled
 

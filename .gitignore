@@ -4,6 +4,7 @@
 *.godot/
 *.import
 /build/
+/.shinbun-build.git/
 /dist/
 /output/
 /tests/output_project/

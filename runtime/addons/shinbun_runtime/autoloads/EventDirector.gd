@@ -922,6 +922,8 @@ func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: Stri
 
 
 func reset_camera() -> void:
+	ScreenFX.clear_camera_shift_state()
+	MapDirector.apply_camera_limits(true, true)
 	var vp := get_viewport()
 	if vp != null:
 		var cam := vp.get_camera_2d()

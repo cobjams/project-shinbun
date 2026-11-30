@@ -14,6 +14,15 @@ const DEFAULT_ENCOUNTER_PROB_TABLE: Array = [
 	[0, 0, 0, 6, 12, 12, 12, 12, 48, 48, 48, 48, 48, 96, 96, 96, 96, 192],
 	[0, 0, 0, 6, 13, 13, 13, 13, 52, 52, 52, 52, 52, 104, 104, 104, 104, 208],
 ]
+const CAMERA_UNCLAMPED_LIMIT: int = 10000000
+
+@export_group("Camera Settings")
+@export var clamp_camera_to_map: bool = true:
+	set(val):
+		clamp_camera_to_map = val
+		if is_inside_tree():
+			apply_camera_limits(_cam_clamp_x, _cam_clamp_y)
+@export var allow_camera_shift_beyond_bounds: bool = true
 
 @onready var map_container: Node2D = $MapContainer
 @onready var actor_container: Node2D = $ActorContainer
@@ -40,6 +49,9 @@ var _active_field_data: Dictionary = {}
 var _active_town_idx: int = 0
 var _field_tileset_tex: Texture2D = null
 var _field_tex_loaded: bool = false
+var _map_pixel_size: Vector2 = Vector2.ZERO
+var _cam_clamp_x: bool = true
+var _cam_clamp_y: bool = true
 
 
 func _ready() -> void:
@@ -68,6 +80,51 @@ func _apply_main_ui_theme() -> void:
 
 func get_current_map_node() -> Node2D:
 	return current_map_node
+
+
+func apply_camera_limits(clamp_x: bool = true, clamp_y: bool = true) -> void:
+	_cam_clamp_x = clamp_x
+	_cam_clamp_y = clamp_y
+	if camera == null:
+		return
+	if clamp_camera_to_map and (clamp_x or not allow_camera_shift_beyond_bounds) and _map_pixel_size.x > 0.0:
+		camera.limit_left = 0
+		camera.limit_right = int(_map_pixel_size.x)
+	else:
+		camera.limit_left = -CAMERA_UNCLAMPED_LIMIT
+		camera.limit_right = CAMERA_UNCLAMPED_LIMIT
+	if clamp_camera_to_map and (clamp_y or not allow_camera_shift_beyond_bounds) and _map_pixel_size.y > 0.0:
+		camera.limit_top = 0
+		camera.limit_bottom = int(_map_pixel_size.y)
+	else:
+		camera.limit_top = -CAMERA_UNCLAMPED_LIMIT
+		camera.limit_bottom = CAMERA_UNCLAMPED_LIMIT
+
+
+func get_clamped_camera_rest_offset(cam_global_pos: Vector2) -> Vector2:
+	if not clamp_camera_to_map or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
+		return Vector2.ZERO
+	var vp := get_viewport()
+	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(312.0, 224.0)
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		vp_size = Vector2(312.0, 224.0)
+	if camera != null and camera.zoom.x > 0.0 and camera.zoom.y > 0.0:
+		vp_size = Vector2(vp_size.x / camera.zoom.x, vp_size.y / camera.zoom.y)
+	var half_w := vp_size.x * 0.5
+	var half_h := vp_size.y * 0.5
+	var cx: float = half_w if _map_pixel_size.x <= half_w * 2.0 else clampf(cam_global_pos.x, half_w, _map_pixel_size.x - half_w)
+	var cy: float = half_h if _map_pixel_size.y <= half_h * 2.0 else clampf(cam_global_pos.y, half_h, _map_pixel_size.y - half_h)
+	return Vector2(cx - cam_global_pos.x, cy - cam_global_pos.y)
+
+
+func is_camera_axis_clamped(axis: int) -> bool:
+	if not clamp_camera_to_map or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
+		return false
+	return _cam_clamp_x if axis == 0 else _cam_clamp_y
+
+
+func should_allow_camera_shift_beyond_bounds() -> bool:
+	return (not clamp_camera_to_map) or allow_camera_shift_beyond_bounds
 
 
 func _setup_title_ui() -> void:
@@ -151,8 +208,11 @@ func return_to_title() -> void:
 	ScreenFX.reset_pre_fade_intro()
 	ScreenFX.set_blackout_immediate(false)
 	ScreenFX.cleanup_title_animation(_title_lbl)
+	ScreenFX.clear_camera_shift_state()
+	_map_pixel_size = Vector2.ZERO
 	if camera != null:
 		camera.offset = Vector2.ZERO
+	apply_camera_limits(true, true)
 	if _field_layer != null:
 		_field_layer.visible = false
 	if current_map_node != null:
@@ -416,10 +476,9 @@ func load_map_scene(
 
 	var mw := maxi(1, int(current_map_node.get("map_width")))
 	var mh := maxi(1, int(current_map_node.get("map_height")))
-	camera.limit_left = 0
-	camera.limit_top = 0
-	camera.limit_right = mw * PartyCaterpillar.tile_size
-	camera.limit_bottom = mh * PartyCaterpillar.tile_size
+	ScreenFX.clear_camera_shift_state()
+	_map_pixel_size = Vector2(float(mw * PartyCaterpillar.tile_size), float(mh * PartyCaterpillar.tile_size))
+	apply_camera_limits(true, true)
 	camera.offset = Vector2.ZERO
 
 	var clamped := Vector2i(clampi(spawn_tile.x, 0, mw - 1), clampi(spawn_tile.y, 0, mh - 1))
