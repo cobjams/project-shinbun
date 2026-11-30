@@ -2,7 +2,15 @@
   <img src="docs/images/ps1-rpg-maker-to-godot.png" alt="PlayStation 1 RPG Maker to Godot 4" width="760">
 </p>
 
-# Project Shinbun
+<h1 align="center">Project Shinbun</h1>
+
+<p align="center">
+  <!-- Uncomment once .github/workflows/ci.yml is added on GitHub: <a href="https://github.com/cobjams/project-shinbun/actions/workflows/ci.yml"><img src="https://github.com/cobjams/project-shinbun/actions/workflows/ci.yml/badge.svg" alt="CI"></a> -->
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Godot-4.3%2B-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.3+">
+  <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white" alt="Python 3.8+">
+  <a href="converter/unhandled_opcodes_audit.md"><img src="https://img.shields.io/badge/PS1%20Opcodes-92%2F92%20Mapped-2ea44f" alt="92/92 Opcodes Mapped"></a>
+</p>
 
 **Project Shinbun** is an open-source, deterministic transcoder that turns your PlayStation 1 **RPG Maker (USA)** (`SLUS-00640`) memory card games into standalone, editable **Godot 4.3+** projects.
 
@@ -84,6 +92,23 @@ shinbun convert --game "MyRPG" --out build/MyRPG
 
 *(Every `shinbun <command>` can also be run as `python3 -m converter <command>`.)*
 
+<details>
+<summary>See sample CLI output</summary>
+
+```text
+$ shinbun convert --slot A
+[1/6] Reading and validating ROM image: input/rom/RPG Maker (USA).bin
+[2/6] Discovering and pairing .mcr saves (2 cards)...
+Selected game 'MyRPG' (slot=A, sig=00100080...) -> build/MyRPG
+[3/6] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...
+[4/6] Extracting Anime Maker assets and COMDATA.BIN graphics (17 referenced tilesets)...
+[5/6] Extracting SOUND0.BIN SPU ADPCM SFX & pQES MIDI/BGM audio...
+[6/6] Exporting databases/maps/opcodes & emitting Godot 4 project...
+Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
+```
+
+</details>
+
 ### 4. Play or Edit in Godot 4
 
 1. Open **Godot 4.3+** and import `build/<game_title>/project.godot`.
@@ -92,6 +117,20 @@ shinbun convert --game "MyRPG" --out build/MyRPG
    - **Confirm / Talk / Interact:** `Enter` or `Space` (Left Mouse Click works on menus, dialogue, choices, and battle prompts)
    - **Pause Menu / Cancel / Back:** `Esc` or `M`
 3. Want to customize your game? Open any map under `scenes/maps/` and use the **Shinbun Events** bottom dock, or inspect `resources/system_database.tres` and the `shinbun_runtime` autoloads. See the [Godot Editing Guide](docs/GODOT_GUIDE.md).
+
+---
+
+## Roadmap
+
+### Supported Today
+- Full deterministic transcoding for **RPG Maker (USA)** (`SLUS-00640`)
+- All **92/92** event opcodes, Anime Maker assets (`C_*`, `M_*`, `B_*`, `P_*`), 381-tile Field/World maps, CLUT-animated tiles, SPU audio + `.ogg` BGM synthesis, and the **Shinbun Events** Godot Editor dock
+
+### Planned & Exploring
+- **Built-in Sample Game Mode (`--sample-game`):** Transcode the disc's built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing a `.mcr` memory card.
+- **Zero-Dependency Desktop GUI Launcher:** A lightweight `tkinter` wizard so non-technical users can pick their ROM, `.mcr` folder, and game slot with a few clicks.
+- **Godot 4 HD-2D Conversion Pipeline:** An experimental 3D diorama mode projecting transcoded tile layers and pixel sprites into Godot 3D scenes (`Sprite3D` billboards, extruded wall/floor geometry, tilted camera, depth-of-field, and dynamic lighting).
+- **Additional Regional Releases:** Investigating support for Japanese *RPG Tsukūru 3* (`SLPS-01110`).
 
 ---
 
@@ -122,3 +161,11 @@ To verify a newly generated game project headlessly:
 ```bash
 godot --headless --path build/<game_title> --quit
 ```
+
+---
+
+## Contributing & License
+
+Contributions, bug reports, and `.mcr` edge-case findings are very welcome—see [`CONTRIBUTING.md`](CONTRIBUTING.md) to get started.
+
+Released under the [MIT License](LICENSE).

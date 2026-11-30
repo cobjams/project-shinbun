@@ -7,10 +7,21 @@ name = "project-shinbun"
 version = "0.2.0"
 description = "Deterministic PS1 RPG Maker (SLUS-00640) ROM + .mcr to Godot 4 transcoder and runtime framework"
 readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.8"
 dependencies = [
     "Pillow>=7.0",
     "numpy>=1.17",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment",
+    "Topic :: Games/Entertainment :: Role-Playing",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +31,11 @@ binary = [
 dev = [
     "pytest>=7.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/cobjams/project-shinbun"
+Repository = "https://github.com/cobjams/project-shinbun"
+Issues = "https://github.com/cobjams/project-shinbun/issues"
 
 [project.scripts]
 shinbun = "converter.cli:main"

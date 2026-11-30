@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a converter bug, opcode mismatch, audio issue, or Godot runtime discrepancy.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **Project Shinbun**!
+        **Important:** Never attach copyrighted PlayStation 1 disc images (`.bin`/`.iso`), BIOS files, or extracted RTP assets to GitHub issues.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component / Area
+      options:
+        - Converter / CLI
+        - Godot Runtime (shinbun_runtime)
+        - Shinbun Events Editor Dock
+        - Audio / BGM Synthesis
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly. If it is an opcode or PS1 accuracy mismatch, tell us what happens on PS1 vs. in Godot 4.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps / Command to Reproduce
+      placeholder: |
+        1. Run `shinbun convert ...`
+        2. Open generated project in Godot 4.3
+        3. Trigger event / enter battle ...
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include OS, Python version, Godot version, and whether FFmpeg is installed.
+      placeholder: |
+        - OS: Linux / Windows / macOS
+        - Python: 3.x
+        - Godot: 4.3
+        - FFmpeg: installed / not installed
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs / Audit Output
+      description: Paste any terminal error, Godot console output, or `# TODO [UNHANDLED OPCODE]` lines (no ROMs/binaries).
+      render: shell
+    validations:
+      required: false

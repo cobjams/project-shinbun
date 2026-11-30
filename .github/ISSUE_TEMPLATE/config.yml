@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions & Showcases (GitHub Discussions)
+    url: https://github.com/cobjams/project-shinbun/discussions
+    about: Ask setup questions, share rescued PS1 RPG Maker games, or discuss Godot 4 mods.
+  - name: User Guide & Troubleshooting
+    url: https://github.com/cobjams/project-shinbun/blob/main/docs/USER_GUIDE.md
+    about: Plain-English setup instructions, controls, and common troubleshooting steps.
