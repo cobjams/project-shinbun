@@ -168,4 +168,6 @@ godot --headless --path build/<game_title> --quit
 
 Contributions, bug reports, and `.mcr` edge-case findings are very welcome—see [`CONTRIBUTING.md`](CONTRIBUTING.md) to get started.
 
+Built with AI-assisted development using **Google Antigravity** (see [`AGENTS.md`](AGENTS.md) for the project's agent engineering standards).
+
 Released under the [MIT License](LICENSE).
