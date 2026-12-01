@@ -5,7 +5,7 @@
 <h1 align="center">Project Shinbun</h1>
 
 <p align="center">
-  <!-- Uncomment once .github/workflows/ci.yml is added on GitHub: <a href="https://github.com/cobjams/project-shinbun/actions/workflows/ci.yml"><img src="https://github.com/cobjams/project-shinbun/actions/workflows/ci.yml/badge.svg" alt="CI"></a> -->
+  <a href="https://github.com/cobjams/project-shinbun/actions/workflows/ci.yml"><img src="https://github.com/cobjams/project-shinbun/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Godot-4.3%2B-478CBF?logo=godotengine&logoColor=white" alt="Godot 4.3+">
   <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white" alt="Python 3.8+">
