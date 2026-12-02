@@ -779,9 +779,9 @@ class TestBinaryParsers(unittest.TestCase):
             emit_godot_project(out_dir, runtime_dir, sys_json, {}, {"formulas_and_timings": {"screen_width": 312, "screen_height": 224}})
             pg_text = (out_dir / "project.godot").read_text(encoding="utf-8")
             self.assertIn("window/size/viewport_width=312", pg_text)
-            self.assertIn("window/size/viewport_height=224", pg_text)
+            self.assertIn("window/size/viewport_height=208", pg_text)
             self.assertIn("window/size/window_width_override=936", pg_text)
-            self.assertIn("window/size/window_height_override=672", pg_text)
+            self.assertIn("window/size/window_height_override=624", pg_text)
             self.assertIn('window/stretch/aspect="keep"', pg_text)
 
         self.assertEqual(clean_ascii(b"  My  Game  \x00"), "My  Game")

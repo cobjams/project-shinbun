@@ -17,7 +17,7 @@ signal ui_theme_changed()
 	set(val):
 		use_psx_window_skin = val
 		_refresh_ui_theme()
-@export_enum("Dark Mosaic (PS1 In-Game)", "Blue Riveted", "Silver Granite", "Classic Bevel (OVL[15])") var psx_window_skin_style: int = 0:
+@export_enum("Tinted Translucent (PS1 Authentic)", "Dark Mosaic", "Blue Riveted", "Silver Granite") var psx_window_skin_style: int = 0:
 	set(val):
 		psx_window_skin_style = val
 		_refresh_ui_theme()
@@ -28,6 +28,30 @@ signal ui_theme_changed()
 @export var psx_bitmap_font_shadow: bool = true:
 	set(val):
 		psx_bitmap_font_shadow = val
+		_refresh_ui_theme()
+@export var dialogue_font_size: int = 11:
+	set(val):
+		dialogue_font_size = clampi(val, 8, 16)
+		_refresh_ui_theme()
+@export var menu_font_size: int = 10:
+	set(val):
+		menu_font_size = clampi(val, 8, 16)
+		_refresh_ui_theme()
+@export var dialogue_bg_color: Color = Color(0.05, 0.05, 0.07, 0.72):
+	set(val):
+		dialogue_bg_color = val
+		_refresh_ui_theme()
+@export var menu_window_bg_color: Color = Color(0.03, 0.06, 0.04, 0.62):
+	set(val):
+		menu_window_bg_color = val
+		_refresh_ui_theme()
+@export var menu_backdrop_color: Color = Color(0.08, 0.56, 0.08, 1.0):
+	set(val):
+		menu_backdrop_color = val
+		_refresh_ui_theme()
+@export var selection_highlight_color: Color = Color(0.76, 0.84, 0.88, 0.42):
+	set(val):
+		selection_highlight_color = val
 		_refresh_ui_theme()
 @export var window_bg_color: Color = Color(0.06, 0.11, 0.28, 0.94):
 	set(val):
@@ -80,6 +104,9 @@ var _choice_box: PanelContainer
 var _choice_label: Label
 
 var _overlay_root: Control
+var _menu_bg_rect: ColorRect
+var _menu_bg_shader: Shader = null
+var _menu_windows_root: Control
 
 # Pause / Inn / Shop state
 var _pause_tab: String = "main"
@@ -93,6 +120,8 @@ var _inn_cursor: int = 0
 
 var _shop_items: Array[int] = []
 var _shop_mode: String = "item" # "item" | "skill" | "trade"
+var _shop_stage: String = "root" # "root" | "buy" | "sell"
+var _shop_root_cur: int = 0
 var _shop_sell_tab: bool = false
 var _shop_hero_idx: int = 0
 var _shop_trade_offer_idx: int = 0
@@ -122,24 +151,51 @@ func _make_window_style(gold_border: bool = false) -> StyleBoxFlat:
 
 
 func get_default_text_color() -> Color:
-	if use_psx_window_skin and psx_window_skin_style == 2:
+	if use_psx_window_skin and psx_window_skin_style == 3:
 		return Color(0.08, 0.10, 0.14, 1.0)
 	return Color(1.0, 1.0, 1.0, 1.0)
 
 
+func make_tinted_window_style(bg_color: Color, gold_border: bool = false, pad_x: float = 6.0, pad_y: float = 4.0) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg_color
+	style.border_color = highlight_color if gold_border else Color(0.62, 0.62, 0.66, 1.0)
+	style.set_border_width_all(2)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.90)
+	style.shadow_size = 1
+	style.shadow_offset = Vector2(1.0, 1.0)
+	style.content_margin_left = pad_x
+	style.content_margin_top = pad_y
+	style.content_margin_right = pad_x
+	style.content_margin_bottom = pad_y
+	return style
+
+
+func make_selection_row_style(selected: bool) -> StyleBox:
+	if selected:
+		var style := StyleBoxFlat.new()
+		style.bg_color = selection_highlight_color
+		style.content_margin_left = 3.0
+		style.content_margin_top = 1.0
+		style.content_margin_right = 3.0
+		style.content_margin_bottom = 1.0
+		return style
+	var empty := StyleBoxEmpty.new()
+	empty.content_margin_left = 3.0
+	empty.content_margin_top = 1.0
+	empty.content_margin_right = 3.0
+	empty.content_margin_bottom = 1.0
+	return empty
+
+
 func get_window_style(gold_border: bool = false) -> StyleBox:
 	if use_psx_window_skin:
-		if psx_window_skin_style == 3:
-			var bevel := StyleBoxFlat.new()
-			bevel.bg_color = Color(0.18, 0.18, 0.22, 0.86)
-			bevel.border_color = highlight_color if gold_border else Color(0.75, 0.75, 0.75, 1.0)
-			bevel.set_border_width_all(2)
-			bevel.set_content_margin_all(5)
-			return bevel
+		if psx_window_skin_style == 0:
+			return make_tinted_window_style(dialogue_bg_color, gold_border, 6.0, 5.0)
 		var frame_path := "res://assets/ui/ui_window_frame_dark.png"
-		if psx_window_skin_style == 1:
+		if psx_window_skin_style == 2:
 			frame_path = "res://assets/ui/ui_window_frame_blue.png"
-		elif psx_window_skin_style == 2:
+		elif psx_window_skin_style == 3:
 			frame_path = "res://assets/ui/ui_window_frame_silver.png"
 		if not _window_frame_tex_cache.has(frame_path):
 			_window_frame_tex_cache[frame_path] = GameRegistry.load_texture(frame_path)
@@ -276,11 +332,13 @@ func _refresh_ui_theme() -> void:
 	_apply_panel_style(_dialogue_box, false)
 	_apply_panel_style(_choice_box, true)
 	_apply_panel_style(_panel_box, true)
+	if _menu_bg_rect != null and _menu_bg_rect.material is ShaderMaterial:
+		(_menu_bg_rect.material as ShaderMaterial).set_shader_parameter("base_color", menu_backdrop_color)
 
-	apply_ui_font_to_label(_dialogue_label, 9, false, true)
+	apply_ui_font_to_label(_dialogue_label, dialogue_font_size, false, true)
 	_dialogue_label.add_theme_color_override("font_color", text_col)
 	apply_ui_font_to_label(_dialogue_hint, 8, false, true)
-	apply_ui_font_to_label(_choice_label, 9, false, true)
+	apply_ui_font_to_label(_choice_label, dialogue_font_size, false, true)
 	_choice_label.add_theme_color_override("font_color", text_col)
 	apply_ui_font_to_label(_balloon_label, 9, false, false)
 	apply_ui_font_to_label(_scroll_label, 10, false, false)
@@ -398,6 +456,38 @@ func _build_overlay_panels() -> void:
 	_overlay_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_overlay_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_overlay_root)
+
+	_menu_bg_rect = ColorRect.new()
+	_menu_bg_rect.name = "MenuBackdrop"
+	_menu_bg_rect.visible = false
+	_menu_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_menu_bg_shader = Shader.new()
+	_menu_bg_shader.code = """shader_type canvas_item;
+uniform vec4 base_color : source_color = vec4(0.08, 0.56, 0.08, 1.0);
+void fragment() {
+	vec2 center = vec2(0.36, 0.16);
+	float d = distance(UV * vec2(1.25, 1.0), center * vec2(1.25, 1.0));
+	float spot = clamp(1.0 - d * 1.15, 0.0, 1.0);
+	float vig_x = smoothstep(0.0, 0.055, UV.x) * smoothstep(1.0, 0.945, UV.x);
+	float vig_y = smoothstep(0.0, 0.055, UV.y) * smoothstep(1.0, 0.945, UV.y);
+	float vig = mix(0.22, 1.0, vig_x * vig_y);
+	vec3 col = base_color.rgb * (0.28 + 0.95 * pow(spot, 1.35)) * vig;
+	COLOR = vec4(col, base_color.a);
+}
+"""
+	var bg_mat := ShaderMaterial.new()
+	bg_mat.shader = _menu_bg_shader
+	bg_mat.set_shader_parameter("base_color", menu_backdrop_color)
+	_menu_bg_rect.material = bg_mat
+	_overlay_root.add_child(_menu_bg_rect)
+
+	_menu_windows_root = Control.new()
+	_menu_windows_root.name = "MenuWindowsRoot"
+	_menu_windows_root.visible = false
+	_menu_windows_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu_windows_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay_root.add_child(_menu_windows_root)
 
 	_panel_box = PanelContainer.new()
 	_panel_box.name = "MenuPanelBox"
@@ -561,23 +651,23 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 
 
 func _fit_dialogue_box_for_chunk(chunk: String, vp: Vector2) -> void:
-	var bottom_margin := 8.0
-	var top_margin := 8.0
-	var box_w := maxf(120.0, vp.x - 16.0)
+	var bottom_margin := 6.0
+	var top_margin := 6.0
+	var box_w := maxf(140.0, vp.x - 24.0)
 	var inner_w := maxf(80.0, box_w - 16.0)
-	_dialogue_box.size = Vector2(box_w, 66.0)
+	_dialogue_box.size = Vector2(box_w, 54.0)
 	_dialogue_label.custom_minimum_size = Vector2(inner_w, 0.0)
-	_dialogue_label.size = Vector2(inner_w, 40.0)
+	_dialogue_label.size = Vector2(inner_w, 34.0)
 	_dialogue_label.text = chunk
-	var text_sz := _measure_text_size(_dialogue_label, chunk, HORIZONTAL_ALIGNMENT_LEFT, inner_w, 9)
-	var hint_h := maxf(10.0, _dialogue_hint.get_combined_minimum_size().y)
+	var text_sz := _measure_text_size(_dialogue_label, chunk, HORIZONTAL_ALIGNMENT_LEFT, inner_w, dialogue_font_size)
+	var hint_h := maxf(8.0, _dialogue_hint.get_combined_minimum_size().y)
 	var panel_min_h := _dialogue_box.get_combined_minimum_size().y
-	var min_h := 66.0
+	var min_h := 54.0
 	var max_h := maxf(min_h, vp.y - top_margin - bottom_margin)
-	var desired_h := maxf(maxf(min_h, panel_min_h), ceilf(text_sz.y) + ceilf(hint_h) + 18.0)
+	var desired_h := maxf(maxf(min_h, panel_min_h), ceilf(text_sz.y) + ceilf(hint_h) + 14.0)
 	var box_h := clampf(desired_h, min_h, max_h)
 	_dialogue_box.size = Vector2(box_w, box_h)
-	_dialogue_box.position = Vector2(8.0, maxf(top_margin, vp.y - bottom_margin - box_h))
+	_dialogue_box.position = Vector2(roundf((vp.x - box_w) * 0.5), maxf(top_margin, vp.y - bottom_margin - box_h))
 
 
 func _play_message_sfx() -> void:
@@ -647,8 +737,9 @@ func show_message(text: String, style: int = 0) -> void:
 		for i in range(0, maxi(1, lines.size()), 3):
 			chunks.append("\n".join(lines.slice(i, mini(lines.size(), i + 3))))
 	else:
-		var paginate_w := maxf(100.0, vp.x - 36.0)
-		chunks = _paginate_dialogue_text(text, paginate_w, 9, 4)
+		var paginate_w := maxf(100.0, vp.x - 42.0)
+		var max_dlg_lines := 3 if dialogue_font_size >= 11 else 4
+		chunks = _paginate_dialogue_text(text, paginate_w, dialogue_font_size, max_dlg_lines)
 		_fit_dialogue_box_for_chunk(chunks[0], vp)
 		_dialogue_box.visible = true
 
@@ -701,15 +792,15 @@ func show_choices(options: Array) -> int:
 	_mode = "choice"
 	_refresh_choice_label()
 	var vp := get_viewport().get_visible_rect().size
-	var box_w := maxf(120.0, vp.x - 16.0)
+	var box_w := maxf(140.0, vp.x - 24.0)
 	var inner_w := maxf(80.0, box_w - 16.0)
-	_choice_box.size = Vector2(box_w, 44.0)
+	_choice_box.size = Vector2(box_w, 42.0)
 	_choice_label.custom_minimum_size = Vector2(inner_w, 0.0)
-	_choice_label.size = Vector2(inner_w, 32.0)
-	var c_sz := _measure_text_size(_choice_label, _choice_label.text, HORIZONTAL_ALIGNMENT_LEFT, inner_w, 9)
-	var c_h := clampf(maxf(_choice_box.get_combined_minimum_size().y, ceilf(c_sz.y) + 16.0), 44.0, maxf(44.0, vp.y - 16.0))
+	_choice_label.size = Vector2(inner_w, 30.0)
+	var c_sz := _measure_text_size(_choice_label, _choice_label.text, HORIZONTAL_ALIGNMENT_LEFT, inner_w, dialogue_font_size)
+	var c_h := clampf(maxf(_choice_box.get_combined_minimum_size().y, ceilf(c_sz.y) + 14.0), 42.0, maxf(42.0, vp.y - 12.0))
 	_choice_box.size = Vector2(box_w, c_h)
-	_choice_box.position = Vector2(8.0, maxf(8.0, vp.y - 8.0 - c_h))
+	_choice_box.position = Vector2(roundf((vp.x - box_w) * 0.5), maxf(6.0, vp.y - 6.0 - c_h))
 	_choice_box.visible = true
 	var selected: int = await choice_selected
 	_choice_box.visible = false
@@ -726,15 +817,184 @@ func _refresh_choice_label() -> void:
 	_choice_label.text = "\n".join(lines)
 
 
+func _clear_menu_windows() -> void:
+	if _menu_windows_root == null:
+		return
+	for ch in _menu_windows_root.get_children():
+		_menu_windows_root.remove_child(ch)
+		ch.queue_free()
+
+
+func _hide_menu_overlay() -> void:
+	if _panel_box != null:
+		_panel_box.visible = false
+	if _menu_bg_rect != null:
+		_menu_bg_rect.visible = false
+	if _menu_windows_root != null:
+		_menu_windows_root.visible = false
+	_clear_menu_windows()
+
+
+func _create_menu_window(pos: Vector2, sz: Vector2, gold_border: bool = false, pad_x: float = 5.0, pad_y: float = 3.0) -> PanelContainer:
+	var win := PanelContainer.new()
+	win.position = pos
+	win.size = sz
+	win.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if use_psx_window_skin and psx_window_skin_style == 0:
+		win.add_theme_stylebox_override("panel", make_tinted_window_style(menu_window_bg_color, gold_border, pad_x, pad_y))
+		win.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+	else:
+		_apply_panel_style(win, gold_border)
+	_menu_windows_root.add_child(win)
+	return win
+
+
+func _create_selectable_row(selected: bool, min_h: float = 13.0) -> PanelContainer:
+	var row := PanelContainer.new()
+	row.custom_minimum_size = Vector2(0.0, min_h)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_stylebox_override("panel", make_selection_row_style(selected))
+	return row
+
+
+func _make_menu_label(
+	text: String,
+	fsize: int = -1,
+	color: Color = Color(-1.0, -1.0, -1.0, -1.0),
+	align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT
+) -> Label:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = align
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sz := fsize if fsize > 0 else menu_font_size
+	apply_ui_font_to_label(lbl, sz, false, true)
+	var col := color if color.a >= 0.0 else get_default_text_color()
+	lbl.add_theme_color_override("font_color", col)
+	return lbl
+
+
+func _add_scrollbar_to_hbox(hbox: HBoxContainer, total: int, visible_rows: int, scroll_start: int) -> void:
+	if total <= visible_rows or visible_rows <= 0:
+		return
+	var track := ColorRect.new()
+	track.custom_minimum_size = Vector2(5.0, 0.0)
+	track.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	track.color = Color(0.68, 0.70, 0.72, 0.90)
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(track)
+
+	var frac_h := clampf(float(visible_rows) / float(total), 0.12, 1.0)
+	var max_start := maxi(1, total - visible_rows)
+	var frac_y := clampf(float(scroll_start) / float(max_start), 0.0, 1.0) * (1.0 - frac_h)
+	var thumb := ColorRect.new()
+	thumb.color = Color(0.24, 0.26, 0.30, 1.0)
+	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	thumb.anchor_left = 0.0
+	thumb.anchor_right = 1.0
+	thumb.anchor_top = frac_y
+	thumb.anchor_bottom = clampf(frac_y + frac_h, frac_y + 0.08, 1.0)
+	track.add_child(thumb)
+
+
+func _create_currency_window(pos: Vector2, sz: Vector2) -> void:
+	var cur_win := _create_menu_window(pos, sz, false, 6.0, 2.0)
+	var hb := HBoxContainer.new()
+	cur_win.add_child(hb)
+	var gname_lbl := _make_menu_label(GameRegistry.get_term("currency", "Gold"), menu_font_size)
+	gname_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(gname_lbl)
+	var gval_lbl := _make_menu_label(str(GameRegistry.currency), menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+	hb.add_child(gval_lbl)
+
+
+func _format_item_effect(it: Dictionary) -> String:
+	if it.is_empty():
+		return ""
+	var itype := int(it.get("item_type", 0))
+	var pwr := int(it.get("power", 0))
+	var sub := int(it.get("sub_type", 0))
+	var hp_term := GameRegistry.get_term("hp", "HP")
+	var mp_term := GameRegistry.get_term("mp", "MP")
+	var str_term := GameRegistry.get_term("str", "STR")
+	var def_term := GameRegistry.get_term("def", "DEF")
+	var agi_term := GameRegistry.get_term("agi", "AGI")
+	var luck_term := GameRegistry.get_term("luck", "Luck")
+	var mdef_term := GameRegistry.get_term("m_def", "M DEF")
+	match itype:
+		1:
+			return "%s: +%d" % [str_term, pwr]
+		2, 3, 4:
+			return "%s: +%d" % [def_term, pwr]
+		5:
+			match sub:
+				1: return "%s: +%d" % [str_term, pwr]
+				2: return "%s: +%d" % [def_term, pwr]
+				3: return "%s: +%d" % [agi_term, pwr]
+				4: return "%s: +%d" % [luck_term, pwr]
+				5: return "%s: +%d" % [mdef_term, pwr]
+				6, 7, 8, 9: return "Resist: +%d%%" % pwr
+				_: return "Accessory"
+		6:
+			var mid := int(it.get("attached_magic_id", 0))
+			if mid > 0:
+				var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
+				if not mg.is_empty():
+					return "%s: %s" % [GameRegistry.get_term("magic", "Magic"), String(mg.get("name", ""))]
+			return "Magic Item"
+		7:
+			if sub == 1:
+				return "%s: +%d" % [mp_term, absi(pwr)]
+			if sub == 8:
+				return "Revive Party"
+			if sub in [2, 3, 4, 5, 6, 7, 9]:
+				return "Cure Status"
+			return "%s: +%d" % [hp_term, absi(pwr)]
+		10:
+			var skeys := [str_term, def_term, hp_term, mp_term, agi_term, luck_term, mdef_term]
+			var sname := String(skeys[clampi(sub, 0, skeys.size() - 1)])
+			return "%s: +%d" % [sname, maxi(1, pwr)]
+	return "Key Item" if not bool(it.get("can_drop", true)) else ""
+
+
+func _format_magic_effect(mg: Dictionary) -> String:
+	if mg.is_empty():
+		return ""
+	var eff := int(mg.get("effect_id", 0))
+	var pwr := int(mg.get("power", 0))
+	var rng := int(mg.get("range", 0))
+	var scope := "All" if rng >= 1 else "Single"
+	var hp_term := GameRegistry.get_term("hp", "HP")
+	var mp_term := GameRegistry.get_term("mp", "MP")
+	match eff:
+		1: return "Power: %d (%s)" % [pwr, scope]
+		2: return "%s +%d (%s)" % [hp_term, pwr, scope]
+		3, 4, 5, 6, 7, 8: return "Cure Status (%s)" % scope
+		10: return "Revive (%s)" % scope
+		11: return "Full Restore (%s)" % scope
+		12, 13, 14: return "Debuff (%s)" % scope
+		15, 16, 17, 18, 19, 20: return "Status (%s)" % scope
+		21: return "Instant KO (%s)" % scope
+		22, 23, 24: return "Buff +%d (%s)" % [pwr, scope]
+		25: return "Drain %d (%s)" % [pwr, scope]
+		26, 27, 28, 29: return "Barrier (%s)" % scope
+		30: return "Scan Enemy"
+		31: return "Escape"
+		36: return "%s +%d (%s)" % [mp_term, pwr, scope]
+	return "Power: %d" % pwr
+
+
 func _get_pause_tabs() -> Array:
 	var tabs := [["item", GameRegistry.get_term("item", "Item")]]
 	if GameRegistry.is_game_system_enabled(0):
 		tabs.append(["magic", GameRegistry.get_term("magic", "Magic")])
+	tabs.append(["status", "Status"])
+	tabs.append(["equip", GameRegistry.get_term("equip", "Equip")])
 	if GameRegistry.is_game_system_enabled(10):
 		tabs.append(["satk", GameRegistry.get_term("s_atk", "S ATK")])
-	tabs.append(["equip", GameRegistry.get_term("equip", "Equip")])
-	tabs.append(["status", "Status"])
-	tabs.append(["system", "System"])
+	tabs.append(["system", "Settings"])
 	return tabs
 
 
@@ -751,6 +1011,7 @@ func open_pause_menu() -> void:
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	_render_pause_menu()
 	await modal_closed
+	_hide_menu_overlay()
 	pop_menu()
 	_mode = ""
 
@@ -762,49 +1023,6 @@ func _windowed_slice_bounds(total: int, cursor: int, max_rows: int) -> Vector2i:
 	return Vector2i(start, start + max_rows)
 
 
-func _render_pause_menu() -> void:
-	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(8.0, 8.0)
-	_panel_box.size = Vector2(vp.x - 16.0, vp.y - 16.0)
-	_panel_box.visible = true
-	for ch in _panel_vbox.get_children():
-		ch.queue_free()
-
-	var hdr := Label.new()
-	var gold_part := "%s: %d | " % [GameRegistry.get_term("currency", "Gold"), GameRegistry.currency] if GameRegistry.is_game_system_enabled(9) else ""
-	hdr.text = "MENU | %sMap #%02d (Esc/M)" % [gold_part, GameRegistry.current_map_id]
-	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	apply_ui_font_to_label(hdr, 9, false, true)
-	hdr.add_theme_color_override("font_color", highlight_color)
-	_panel_vbox.add_child(hdr)
-
-	var tabs := _get_pause_tabs()
-	var tab_line := PackedStringArray()
-	for i in range(tabs.size()):
-		var active: bool = (_pause_tab == String(tabs[i][0])) or (_pause_tab == "main" and _pause_main_cur == i)
-		tab_line.append(("[%s]" if active else " %s ") % String(tabs[i][1]))
-	var t_lbl := Label.new()
-	t_lbl.text = " ".join(tab_line)
-	t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	apply_ui_font_to_label(t_lbl, 8, false, true)
-	t_lbl.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
-	_panel_vbox.add_child(t_lbl)
-
-	var body := Label.new()
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	apply_ui_font_to_label(body, 8, false, true)
-	body.add_theme_color_override("font_color", get_default_text_color())
-	body.text = _build_pause_body_text()
-	_panel_vbox.add_child(body)
-
-	var msg_lbl := Label.new()
-	msg_lbl.text = _pause_msg
-	apply_ui_font_to_label(msg_lbl, 8, false, true)
-	msg_lbl.add_theme_color_override("font_color", highlight_color)
-	_panel_vbox.add_child(msg_lbl)
-
-
 func _status_badges(flags: int) -> String:
 	var b := PackedStringArray()
 	if (flags & 0x01) != 0: b.append("PSN")
@@ -813,79 +1031,206 @@ func _status_badges(flags: int) -> String:
 	return "[%s]" % "/".join(b) if not b.is_empty() else ""
 
 
-func _build_pause_body_text() -> String:
-	var lines := PackedStringArray()
+func _render_pause_menu() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	_panel_box.visible = false
+	if _menu_bg_rect != null:
+		_menu_bg_rect.visible = true
+	if _menu_windows_root != null:
+		_menu_windows_root.visible = true
+	_clear_menu_windows()
+
+	var tabs := _get_pause_tabs()
 	var hp_term := GameRegistry.get_term("hp", "HP")
 	var mp_term := GameRegistry.get_term("mp", "MP")
 	var lv_term := GameRegistry.get_term("level", "Lv")
 
 	if _pause_tab == "main":
-		lines.append("Party (%d members):" % GameRegistry.party.size())
+		var cmd_h := float(tabs.size()) * 15.0 + 10.0
+		var cmd_win := _create_menu_window(Vector2(24.0, 26.0), Vector2(88.0, cmd_h), false, 4.0, 4.0)
+		var cmd_vb := VBoxContainer.new()
+		cmd_vb.add_theme_constant_override("separation", 1)
+		cmd_win.add_child(cmd_vb)
+		for i in range(tabs.size()):
+			var row := _create_selectable_row(i == _pause_main_cur, 14.0)
+			row.add_child(_make_menu_label(String(tabs[i][1]), menu_font_size))
+			cmd_vb.add_child(row)
+
+		if GameRegistry.is_game_system_enabled(9):
+			_create_currency_window(Vector2(vp.x - 118.0, 12.0), Vector2(104.0, 22.0))
+
+		var party_win := _create_menu_window(Vector2(122.0, 40.0), Vector2(vp.x - 136.0, vp.y - 54.0), false, 6.0, 5.0)
+		var pvb := VBoxContainer.new()
+		pvb.add_theme_constant_override("separation", 4)
+		party_win.add_child(pvb)
 		for p in GameRegistry.party:
+			var card := VBoxContainer.new()
+			card.add_theme_constant_override("separation", 1)
+			pvb.add_child(card)
+			var top_hb := HBoxContainer.new()
+			card.add_child(top_hb)
+			var nm := _make_menu_label(String(p.get("name", "")), menu_font_size, highlight_color)
+			nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			top_hb.add_child(nm)
 			var badge := _status_badges(int(p.get("status_flags", 0)))
-			lines.append("  %s (%s)  %s.%d   %s %d/%d   %s %d/%d   %s" % [
-				String(p.get("name", "")), String(p.get("class_name", "")),
-				lv_term, int(p.get("level", 1)),
-				hp_term, int(p.get("hp", 0)), int(p.get("maxHp", 0)),
-				mp_term, int(p.get("mp", 0)), int(p.get("maxMp", 0)),
-				badge,
-			])
-	elif _pause_tab == "item":
-		lines.append("[Enter=Use, X=Drop, S=Sort]")
+			var cls_txt := "%s %s.%d%s" % [String(p.get("class_name", "")), lv_term, int(p.get("level", 1)), (" " + badge) if not badge.is_empty() else ""]
+			top_hb.add_child(_make_menu_label(cls_txt, 8, Color(0.82, 0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+			var stat_hb := HBoxContainer.new()
+			card.add_child(stat_hb)
+			var hp_lbl := _make_menu_label("%s %d/%d" % [hp_term, int(p.get("hp", 0)), int(p.get("maxHp", 0))], 8)
+			hp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			stat_hb.add_child(hp_lbl)
+			stat_hb.add_child(_make_menu_label("%s %d/%d" % [mp_term, int(p.get("mp", 0)), int(p.get("maxMp", 0))], 8, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+		return
+
+	var tab_title := "Menu"
+	for t in tabs:
+		if String(t[0]) == _pause_tab:
+			tab_title = String(t[1])
+			break
+	var title_win := _create_menu_window(Vector2(14.0, 10.0), Vector2(82.0, 22.0), false, 6.0, 2.0)
+	title_win.add_child(_make_menu_label(tab_title, menu_font_size, highlight_color))
+
+	if _pause_tab == "item":
+		if GameRegistry.is_game_system_enabled(9):
+			_create_currency_window(Vector2(vp.x - 118.0, 10.0), Vector2(104.0, 22.0))
+	elif _pause_tab in ["magic", "satk", "equip", "status"]:
+		var hero := _selected_pause_hero()
+		var hero_win := _create_menu_window(Vector2(vp.x - 154.0, 10.0), Vector2(140.0, 22.0), false, 6.0, 2.0)
+		var htxt := ("< %s >" if GameRegistry.party.size() > 1 else "%s") % String(hero.get("name", "Hero"))
+		hero_win.add_child(_make_menu_label(htxt, menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_CENTER))
+
+	var body_win := _create_menu_window(Vector2(14.0, 36.0), Vector2(vp.x - 28.0, vp.y - 68.0), false, 6.0, 4.0)
+	var footer_text := _pause_msg
+
+	if _pause_tab == "item":
 		var ids := GameRegistry.get_positive_inventory_ids()
+		var hb := HBoxContainer.new()
+		hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		hb.add_theme_constant_override("separation", 4)
+		body_win.add_child(hb)
+		var grid := GridContainer.new()
+		grid.columns = 2
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		grid.add_theme_constant_override("h_separation", 8)
+		grid.add_theme_constant_override("v_separation", 1)
+		hb.add_child(grid)
 		if ids.is_empty():
-			lines.append("(Inventory is empty)")
+			grid.add_child(_make_menu_label("(Inventory is empty)", menu_font_size))
+			if footer_text.is_empty():
+				footer_text = "[Esc: Back]"
 		else:
-			var win := _windowed_slice_bounds(ids.size(), _pause_sub_cur, 8)
-			for i in range(win.x, win.y):
+			_pause_sub_cur = clampi(_pause_sub_cur, 0, ids.size() - 1)
+			var total_rows := (ids.size() + 1) / 2
+			var row_cur := _pause_sub_cur / 2
+			var rwin := _windowed_slice_bounds(total_rows, row_cur, 7)
+			for i in range(rwin.x * 2, mini(ids.size(), rwin.y * 2)):
 				var iid := ids[i]
 				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-				var pre := "▶ " if i == _pause_sub_cur else "  "
-				var flag_note := "" if bool(it.get("can_drop", true)) else " [Key]"
-				lines.append("%s%s x%d%s" % [pre, String(it.get("name", "Item#%d" % iid)), GameRegistry.get_item_count(iid), flag_note])
+				var row := _create_selectable_row(i == _pause_sub_cur, 15.0)
+				var rhb := HBoxContainer.new()
+				row.add_child(rhb)
+				var nm_lbl := _make_menu_label(String(it.get("name", "Item#%d" % iid)), menu_font_size)
+				nm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				nm_lbl.clip_text = true
+				rhb.add_child(nm_lbl)
+				var suffix := "%d%s" % [GameRegistry.get_item_count(iid), " K" if not bool(it.get("can_drop", true)) else ""]
+				rhb.add_child(_make_menu_label(suffix, menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+				grid.add_child(row)
+			_add_scrollbar_to_hbox(hb, total_rows, 7, rwin.x)
+			if footer_text.is_empty():
+				var sel_it: Dictionary = GameRegistry.items_by_id.get(ids[_pause_sub_cur], {})
+				var eff := _format_item_effect(sel_it)
+				footer_text = "%s   [Enter:Use  X:Drop  S:Sort]" % eff if not eff.is_empty() else "[Enter:Use  X:Drop  S:Sort]"
 	elif _pause_tab in ["magic", "satk"]:
 		var hero: Dictionary = _selected_pause_hero()
 		var satk_only := (_pause_tab == "satk")
-		lines.append("< %s >" % String(hero.get("name", "Hero")))
 		var mgs := _get_pause_spell_ids(hero, satk_only)
+		var hb := HBoxContainer.new()
+		hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		hb.add_theme_constant_override("separation", 4)
+		body_win.add_child(hb)
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 1)
+		hb.add_child(vb)
 		if mgs.is_empty():
-			lines.append("(None learned)")
+			vb.add_child(_make_menu_label("(None learned)", menu_font_size))
 		else:
-			var win := _windowed_slice_bounds(mgs.size(), _pause_sub_cur, 8)
+			_pause_sub_cur = clampi(_pause_sub_cur, 0, mgs.size() - 1)
+			var win := _windowed_slice_bounds(mgs.size(), _pause_sub_cur, 7)
 			for i in range(win.x, win.y):
 				var mid := mgs[i]
 				var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
-				var pre := "▶ " if i == _pause_sub_cur else "  "
 				var cost_lbl := hp_term if bool(mg.get("is_special_attack", false)) else mp_term
-				lines.append("%s%s (%s %d)" % [pre, String(mg.get("name", "Magic#%d" % mid)), cost_lbl, int(mg.get("mp_cost", 0))])
+				var row := _create_selectable_row(i == _pause_sub_cur, 15.0)
+				var rhb := HBoxContainer.new()
+				row.add_child(rhb)
+				var nm := _make_menu_label(String(mg.get("name", "Magic#%d" % mid)), menu_font_size)
+				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				rhb.add_child(nm)
+				rhb.add_child(_make_menu_label("%s %d" % [cost_lbl, int(mg.get("mp_cost", 0))], menu_font_size, highlight_color, HORIZONTAL_ALIGNMENT_RIGHT))
+				vb.add_child(row)
+			_add_scrollbar_to_hbox(hb, mgs.size(), 7, win.x)
+			if footer_text.is_empty():
+				var sel_mg: Dictionary = GameRegistry.magics_by_id.get(mgs[_pause_sub_cur], {})
+				footer_text = _format_magic_effect(sel_mg)
 	elif _pause_tab == "equip":
 		var hero: Dictionary = _selected_pause_hero()
-		lines.append("< %s >" % String(hero.get("name", "Hero")))
 		var eq: Dictionary = hero.get("equip", {})
+		var vb := VBoxContainer.new()
+		vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 2)
+		body_win.add_child(vb)
+		var slot_grid := GridContainer.new()
+		slot_grid.columns = 2
+		slot_grid.add_theme_constant_override("h_separation", 8)
+		slot_grid.add_theme_constant_override("v_separation", 1)
+		vb.add_child(slot_grid)
 		var slot_flags := [["head", 2], ["body", 3], ["rhand", 4], ["lhand", 5], ["acc1", 6], ["acc2", 7]]
-		var slot_parts := PackedStringArray()
 		for sp in slot_flags:
 			var sk := String(sp[0])
 			var enabled := GameRegistry.is_game_system_enabled(int(sp[1]))
 			var eiid := int(eq.get(sk, 0))
 			var ename := "Off" if not enabled else (String(GameRegistry.items_by_id.get(eiid, {}).get("name", "-")) if eiid > 0 else "-")
-			slot_parts.append("%s:%s" % [sk.to_upper(), ename])
-		for pair_i in range(0, slot_parts.size(), 2):
-			if pair_i + 1 < slot_parts.size():
-				lines.append(" %s | %s" % [slot_parts[pair_i], slot_parts[pair_i + 1]])
-			else:
-				lines.append(" %s" % slot_parts[pair_i])
-		lines.append("Gear (Enter=Equip):")
+			var slbl := _make_menu_label("%s: %s" % [sk.to_upper(), ename], 8, Color(0.75, 0.88, 0.96, 1.0))
+			slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			slbl.clip_text = true
+			slot_grid.add_child(slbl)
+		var sep := ColorRect.new()
+		sep.custom_minimum_size = Vector2(0.0, 1.0)
+		sep.color = Color(0.55, 0.58, 0.62, 0.7)
+		vb.add_child(sep)
 		var gears := _get_equippable_inventory_ids()
+		var ghb := HBoxContainer.new()
+		ghb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vb.add_child(ghb)
+		var gvb := VBoxContainer.new()
+		gvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gvb.add_theme_constant_override("separation", 1)
+		ghb.add_child(gvb)
 		if gears.is_empty():
-			lines.append(" (None)")
+			gvb.add_child(_make_menu_label("(No equippable gear)", 8))
 		else:
-			var win := _windowed_slice_bounds(gears.size(), _pause_sub_cur, 5)
+			_pause_sub_cur = clampi(_pause_sub_cur, 0, gears.size() - 1)
+			var win := _windowed_slice_bounds(gears.size(), _pause_sub_cur, 4)
 			for i in range(win.x, win.y):
 				var giid := gears[i]
 				var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
-				var pre := "▶ " if i == _pause_sub_cur else "  "
-				lines.append("%s%s (Pwr %d)" % [pre, String(git.get("name", "Gear#%d" % giid)), int(git.get("power", 0))])
+				var can_eq := GameRegistry.can_hero_equip(hero, git)
+				var tcol := get_default_text_color() if can_eq else Color(0.55, 0.56, 0.60, 0.85)
+				var row := _create_selectable_row(i == _pause_sub_cur, 14.0)
+				var rhb := HBoxContainer.new()
+				row.add_child(rhb)
+				var nm := _make_menu_label(String(git.get("name", "Gear#%d" % giid)), 9, tcol)
+				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				rhb.add_child(nm)
+				rhb.add_child(_make_menu_label(_format_item_effect(git), 8, tcol, HORIZONTAL_ALIGNMENT_RIGHT))
+				gvb.add_child(row)
+			_add_scrollbar_to_hbox(ghb, gears.size(), 4, win.x)
+			if footer_text.is_empty():
+				footer_text = "[Enter: Equip   L/R: Hero   Esc: Back]"
 	elif _pause_tab == "status":
 		var hero: Dictionary = _selected_pause_hero()
 		var cstats := GameRegistry.get_hero_combat_stats(hero)
@@ -893,32 +1238,73 @@ func _build_pause_body_text() -> String:
 		var sk_lv := int(hero.get("skill_levels", {}).get(str(cid), 1))
 		var lv := int(hero.get("level", 1))
 		var next_exp := maxi(0, GameRegistry.get_exp_for_level(lv + 1) - int(hero.get("exp", 0))) if lv < 99 else 0
-		lines.append("< %s >  (%s Lv.%d | %s.%d)  %s" % [
-			String(hero.get("name", "")), String(hero.get("class_name", "")), sk_lv,
-			lv_term, lv, _status_badges(int(hero.get("status_flags", 0))),
-		])
-		lines.append("  %s: %d/%d   %s: %d/%d" % [
-			hp_term, int(hero.get("hp", 0)), int(hero.get("maxHp", 0)),
-			mp_term, int(hero.get("mp", 0)), int(hero.get("maxMp", 0)),
-		])
-		lines.append("  %s(R/L): %d/%d   %s: %d   %s: %d   %s: %d   %s: %d" % [
-			GameRegistry.get_term("str", "STR"), int(cstats["atk_r"]), int(cstats["atk_l"]),
-			GameRegistry.get_term("def", "DEF"), int(cstats["guard"]),
-			GameRegistry.get_term("agi", "AGI"), int(cstats["agi"]),
-			GameRegistry.get_term("luck", "Luck"), int(cstats["luck"]),
-			GameRegistry.get_term("m_def", "M DEF"), int(cstats["mdef"]),
-		])
-		lines.append("  %s: %d   Next Lv: %d" % [GameRegistry.get_term("exp", "EXP"), int(hero.get("exp", 0)), next_exp])
+		var main_hb := HBoxContainer.new()
+		main_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		main_hb.add_theme_constant_override("separation", 8)
+		body_win.add_child(main_hb)
+		var sfile := String(hero.get("sprite_file", ""))
+		var stex := GameRegistry.load_texture("res://assets/sprites/" + sfile) if not sfile.is_empty() else null
+		if stex != null:
+			var spr_rect := TextureRect.new()
+			spr_rect.custom_minimum_size = Vector2(30.0, 40.0)
+			spr_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			spr_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			var at := AtlasTexture.new()
+			at.atlas = stex
+			at.region = Rect2(24.0, 0.0, 24.0, 32.0)
+			spr_rect.texture = at
+			main_hb.add_child(spr_rect)
+		var svb := VBoxContainer.new()
+		svb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		svb.add_theme_constant_override("separation", 3)
+		main_hb.add_child(svb)
+		var badge := _status_badges(int(hero.get("status_flags", 0)))
+		svb.add_child(_make_menu_label("%s   %s Lv.%d   %s.%d %s" % [
+			String(hero.get("name", "")), String(hero.get("class_name", "")), sk_lv, lv_term, lv, badge
+		], menu_font_size, highlight_color))
+		var sgrid := GridContainer.new()
+		sgrid.columns = 2
+		sgrid.add_theme_constant_override("h_separation", 10)
+		sgrid.add_theme_constant_override("v_separation", 2)
+		svb.add_child(sgrid)
+		var stat_entries := [
+			"%s: %d/%d" % [hp_term, int(hero.get("hp", 0)), int(hero.get("maxHp", 0))],
+			"%s: %d/%d" % [mp_term, int(hero.get("mp", 0)), int(hero.get("maxMp", 0))],
+			"%s(R/L): %d/%d" % [GameRegistry.get_term("str", "STR"), int(cstats["atk_r"]), int(cstats["atk_l"])],
+			"%s: %d" % [GameRegistry.get_term("def", "DEF"), int(cstats["guard"])],
+			"%s: %d" % [GameRegistry.get_term("agi", "AGI"), int(cstats["agi"])],
+			"%s: %d" % [GameRegistry.get_term("luck", "Luck"), int(cstats["luck"])],
+			"%s: %d" % [GameRegistry.get_term("m_def", "M DEF"), int(cstats["mdef"])],
+			"%s: %d" % [GameRegistry.get_term("exp", "EXP"), int(hero.get("exp", 0))],
+			"Next Lv: %d" % next_exp,
+		]
+		for se in stat_entries:
+			var sl := _make_menu_label(se, 9)
+			sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sgrid.add_child(sl)
+		if footer_text.is_empty():
+			footer_text = "[L/R: Switch Hero   Esc: Back]"
 	elif _pause_tab == "system":
 		var opts := [
 			"Save Game (Slot 0)",
 			"Load Game (Slot 0)",
 			"Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF"),
 			"Encounters: %s" % ("ON" if GameRegistry.encounters_enabled else "OFF"),
+			"Return to Title",
 		]
+		var svb := VBoxContainer.new()
+		svb.add_theme_constant_override("separation", 2)
+		body_win.add_child(svb)
 		for i in range(opts.size()):
-			lines.append(("▶ " if i == _pause_sub_cur else "   ") + opts[i])
-	return "\n".join(lines)
+			var row := _create_selectable_row(i == _pause_sub_cur, 16.0)
+			row.add_child(_make_menu_label(opts[i], menu_font_size))
+			svb.add_child(row)
+		if footer_text.is_empty():
+			footer_text = "[Enter: Select   Esc: Back]"
+
+	var footer_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+	var fcol := highlight_color if not _pause_msg.is_empty() else get_default_text_color()
+	footer_win.add_child(_make_menu_label(footer_text, 9, fcol))
 
 
 func _get_pause_spell_ids(hero: Dictionary, satk_only: bool) -> Array[int]:
@@ -992,6 +1378,8 @@ func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell:
 		_shop_mode = String(shop_mode_or_flag)
 	else:
 		_shop_mode = "trade" if legacy_sell else "item"
+	_shop_stage = "root" if _shop_mode == "item" else "buy"
+	_shop_root_cur = 0
 	_shop_sell_tab = false
 	_shop_hero_idx = 0
 	_shop_trade_offer_idx = 0
@@ -999,6 +1387,7 @@ func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell:
 	_shop_msg = ""
 	_render_shop()
 	await modal_closed
+	_hide_menu_overlay()
 	pop_menu()
 	_mode = ""
 
@@ -1014,78 +1403,222 @@ func _get_sellable_inventory_ids() -> Array[int]:
 
 func _render_shop() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(8.0, 8.0)
-	_panel_box.size = Vector2(vp.x - 16.0, vp.y - 16.0)
-	_panel_box.visible = true
-	for ch in _panel_vbox.get_children():
-		ch.queue_free()
+	_panel_box.visible = false
+	if _menu_bg_rect != null:
+		_menu_bg_rect.visible = true
+	if _menu_windows_root != null:
+		_menu_windows_root.visible = true
+	_clear_menu_windows()
 
-	var hdr := Label.new()
-	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var gname := GameRegistry.get_term("currency", "Gold")
-	if _shop_mode == "skill":
-		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
-		hdr.text = "GUILD | <%s> (L/R Hero, Enter, Esc)" % String(hero.get("name", ""))
-	elif _shop_mode == "trade":
-		hdr.text = "TRADE | %s: %d (L/R Offer, Enter, Esc)" % [gname, GameRegistry.currency]
-	else:
-		var mode_lbl := "[BUY] Sell" if not _shop_sell_tab else "Buy [SELL]"
-		hdr.text = "SHOP | %s | %s: %d" % [mode_lbl, gname, GameRegistry.currency]
-	apply_ui_font_to_label(hdr, 9, false, true)
-	hdr.add_theme_color_override("font_color", highlight_color)
-	_panel_vbox.add_child(hdr)
+	var cur_x := vp.x - 122.0
+	var cur_w := 104.0
 
-	var body := Label.new()
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	apply_ui_font_to_label(body, 8, false, true)
-	body.add_theme_color_override("font_color", get_default_text_color())
-	var lines := PackedStringArray()
+	if _shop_mode == "item":
+		if _shop_stage == "root":
+			var root_win := _create_menu_window(Vector2(18.0, 14.0), Vector2(80.0, 22.0), false, 4.0, 2.0)
+			var rhb := HBoxContainer.new()
+			rhb.add_theme_constant_override("separation", 4)
+			root_win.add_child(rhb)
+			var buy_cell := _create_selectable_row(_shop_root_cur == 0, 14.0)
+			buy_cell.add_child(_make_menu_label("Buy", menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_CENTER))
+			rhb.add_child(buy_cell)
+			var sell_cell := _create_selectable_row(_shop_root_cur == 1, 14.0)
+			sell_cell.add_child(_make_menu_label("Sell", menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_CENTER))
+			rhb.add_child(sell_cell)
+			_create_currency_window(Vector2(cur_x, 14.0), Vector2(cur_w, 22.0))
+			if not _shop_msg.is_empty():
+				var msg_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+				msg_win.add_child(_make_menu_label(_shop_msg, 9, highlight_color))
+			return
 
-	if _shop_mode == "skill":
-		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
-		var win := _windowed_slice_bounds(_shop_items.size(), _shop_cursor, 8)
-		for i in range(win.x, win.y):
-			var sid := _shop_items[i]
-			var sk: Dictionary = GameRegistry.classes_by_id.get(sid, {})
-			var ok := GameRegistry.can_hero_change_skill(hero, sid)
-			var pre := "▶ " if i == _shop_cursor else "  "
-			lines.append("%s%s [%s]" % [pre, String(sk.get("name", "Skill#%d" % sid)), "OK" if ok else "Req"])
-	elif _shop_mode == "item" and _shop_sell_tab:
+		if _shop_stage == "buy":
+			var badge_win := _create_menu_window(Vector2(18.0, 14.0), Vector2(40.0, 22.0), false, 6.0, 2.0)
+			badge_win.add_child(_make_menu_label("Buy", menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_CENTER))
+			_create_currency_window(Vector2(cur_x, 14.0), Vector2(cur_w, 22.0))
+
+			var tbl_w := minf(234.0, vp.x - 32.0)
+			var tbl_x := roundf((vp.x - tbl_w) * 0.5)
+			var tbl_win := _create_menu_window(Vector2(tbl_x, 40.0), Vector2(tbl_w, vp.y - 72.0), false, 6.0, 4.0)
+			var thb := HBoxContainer.new()
+			thb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			thb.add_theme_constant_override("separation", 4)
+			tbl_win.add_child(thb)
+			var tvb := VBoxContainer.new()
+			tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tvb.add_theme_constant_override("separation", 1)
+			thb.add_child(tvb)
+
+			var hdr_row := HBoxContainer.new()
+			hdr_row.add_theme_constant_override("separation", 4)
+			tvb.add_child(hdr_row)
+			var h_name := _make_menu_label("Name", menu_font_size)
+			h_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			hdr_row.add_child(h_name)
+			var h_price := _make_menu_label("Price", menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+			h_price.custom_minimum_size = Vector2(44.0, 0.0)
+			hdr_row.add_child(h_price)
+			var h_owned := _make_menu_label("Owned", menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+			h_owned.custom_minimum_size = Vector2(36.0, 0.0)
+			hdr_row.add_child(h_owned)
+
+			var footer_txt := _shop_msg
+			if _shop_items.is_empty():
+				tvb.add_child(_make_menu_label("(Nothing for sale)", menu_font_size))
+			else:
+				_shop_cursor = clampi(_shop_cursor, 0, _shop_items.size() - 1)
+				var win := _windowed_slice_bounds(_shop_items.size(), _shop_cursor, 7)
+				for i in range(win.x, win.y):
+					var iid := _shop_items[i]
+					var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+					var price := int(it.get("price", 0))
+					var owned := GameRegistry.get_item_count(iid)
+					var afford := GameRegistry.currency >= price
+					var tcol := get_default_text_color() if afford else Color(0.55, 0.56, 0.60, 0.85)
+					var row := _create_selectable_row(i == _shop_cursor, 14.0)
+					var rhb := HBoxContainer.new()
+					rhb.add_theme_constant_override("separation", 4)
+					row.add_child(rhb)
+					var c_name := _make_menu_label(String(it.get("name", "Item#%d" % iid)), menu_font_size, tcol)
+					c_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					c_name.clip_text = true
+					rhb.add_child(c_name)
+					var c_price := _make_menu_label(str(price), menu_font_size, tcol, HORIZONTAL_ALIGNMENT_RIGHT)
+					c_price.custom_minimum_size = Vector2(44.0, 0.0)
+					rhb.add_child(c_price)
+					var c_owned := _make_menu_label(str(owned), menu_font_size, tcol, HORIZONTAL_ALIGNMENT_RIGHT)
+					c_owned.custom_minimum_size = Vector2(36.0, 0.0)
+					rhb.add_child(c_owned)
+					tvb.add_child(row)
+				_add_scrollbar_to_hbox(thb, _shop_items.size(), 7, win.x)
+				if footer_txt.is_empty():
+					var sel_it: Dictionary = GameRegistry.items_by_id.get(_shop_items[_shop_cursor], {})
+					footer_txt = _format_item_effect(sel_it)
+
+			var desc_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+			var fcol := highlight_color if not _shop_msg.is_empty() else get_default_text_color()
+			desc_win.add_child(_make_menu_label(footer_txt, menu_font_size, fcol))
+			return
+
+		# _shop_stage == "sell"
+		var sbadge_win := _create_menu_window(Vector2(18.0, 14.0), Vector2(40.0, 22.0), false, 6.0, 2.0)
+		sbadge_win.add_child(_make_menu_label("Sell", menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_CENTER))
+		_create_currency_window(Vector2(cur_x, 14.0), Vector2(cur_w, 22.0))
+
+		var sell_win := _create_menu_window(Vector2(18.0, 40.0), Vector2(vp.x - 36.0, vp.y - 72.0), false, 6.0, 4.0)
+		var shb := HBoxContainer.new()
+		shb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		shb.add_theme_constant_override("separation", 4)
+		sell_win.add_child(shb)
+		var sgrid := GridContainer.new()
+		sgrid.columns = 2
+		sgrid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sgrid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		sgrid.add_theme_constant_override("h_separation", 8)
+		sgrid.add_theme_constant_override("v_separation", 1)
+		shb.add_child(sgrid)
+
 		var sids := _get_sellable_inventory_ids()
+		var s_footer := _shop_msg
 		if sids.is_empty():
-			lines.append("(No sellable items)")
+			sgrid.add_child(_make_menu_label("(No sellable items)", menu_font_size))
+			if s_footer.is_empty():
+				s_footer = "[Esc: Back]"
 		else:
-			var win := _windowed_slice_bounds(sids.size(), _shop_cursor, 8)
-			for i in range(win.x, win.y):
+			_shop_cursor = clampi(_shop_cursor, 0, sids.size() - 1)
+			var total_rows := (sids.size() + 1) / 2
+			var row_cur := _shop_cursor / 2
+			var rwin := _windowed_slice_bounds(total_rows, row_cur, 7)
+			for i in range(rwin.x * 2, mini(sids.size(), rwin.y * 2)):
 				var iid := sids[i]
 				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-				var pre := "▶ " if i == _shop_cursor else "  "
-				lines.append("%s%s (x%d) +%d" % [pre, String(it.get("name", "")), GameRegistry.get_item_count(iid), int(it.get("price", 0)) / 2])
+				var row := _create_selectable_row(i == _shop_cursor, 15.0)
+				var rhb := HBoxContainer.new()
+				row.add_child(rhb)
+				var nm_lbl := _make_menu_label(String(it.get("name", "")), menu_font_size)
+				nm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				nm_lbl.clip_text = true
+				rhb.add_child(nm_lbl)
+				rhb.add_child(_make_menu_label(str(GameRegistry.get_item_count(iid)), menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+				sgrid.add_child(row)
+			_add_scrollbar_to_hbox(shb, total_rows, 7, rwin.x)
+			if s_footer.is_empty():
+				var sit: Dictionary = GameRegistry.items_by_id.get(sids[_shop_cursor], {})
+				var eff := _format_item_effect(sit)
+				var sell_val := int(sit.get("price", 0)) / 2
+				s_footer = "%s   Sell: %d" % [eff, sell_val] if not eff.is_empty() else ("Sell: %d" % sell_val)
+
+		var sdesc_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+		var sfcol := highlight_color if not _shop_msg.is_empty() else get_default_text_color()
+		sdesc_win.add_child(_make_menu_label(s_footer, menu_font_size, sfcol))
+		return
+
+	# _shop_mode == "skill" | "trade"
+	var mode_title := "Guild" if _shop_mode == "skill" else "Trade"
+	var m_win := _create_menu_window(Vector2(18.0, 14.0), Vector2(68.0, 22.0), false, 6.0, 2.0)
+	m_win.add_child(_make_menu_label(mode_title, menu_font_size, highlight_color))
+	if _shop_mode == "skill":
+		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
+		var h_win := _create_menu_window(Vector2(vp.x - 154.0, 14.0), Vector2(136.0, 22.0), false, 6.0, 2.0)
+		h_win.add_child(_make_menu_label("< %s >" % String(hero.get("name", "")), menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_CENTER))
 	else:
-		if _shop_mode == "trade":
-			var offers := _get_sellable_inventory_ids()
-			if offers.is_empty():
-				lines.append("Offer: <None>")
-			else:
-				var oid := offers[clampi(_shop_trade_offer_idx, 0, offers.size() - 1)]
-				var oit: Dictionary = GameRegistry.items_by_id.get(oid, {})
-				lines.append("Offer: <%s (+%d)>" % [String(oit.get("name", "")), int(oit.get("price", 0)) / 2])
-		var win := _windowed_slice_bounds(_shop_items.size(), _shop_cursor, 7)
+		_create_currency_window(Vector2(cur_x, 14.0), Vector2(cur_w, 22.0))
+
+	var body_win := _create_menu_window(Vector2(18.0, 40.0), Vector2(vp.x - 36.0, vp.y - 72.0), false, 6.0, 4.0)
+	var bhb := HBoxContainer.new()
+	bhb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bhb.add_theme_constant_override("separation", 4)
+	body_win.add_child(bhb)
+	var bvb := VBoxContainer.new()
+	bvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bvb.add_theme_constant_override("separation", 1)
+	bhb.add_child(bvb)
+
+	var m_footer := _shop_msg
+	if _shop_mode == "trade":
+		var offers := _get_sellable_inventory_ids()
+		var offer_txt := "Offer: <None>"
+		if not offers.is_empty():
+			var oid := offers[clampi(_shop_trade_offer_idx, 0, offers.size() - 1)]
+			var oit: Dictionary = GameRegistry.items_by_id.get(oid, {})
+			offer_txt = "Offer (L/R): <%s (+%d)>" % [String(oit.get("name", "")), int(oit.get("price", 0)) / 2]
+		bvb.add_child(_make_menu_label(offer_txt, 9, highlight_color))
+
+	if _shop_items.is_empty():
+		bvb.add_child(_make_menu_label("(Empty)", menu_font_size))
+	else:
+		_shop_cursor = clampi(_shop_cursor, 0, _shop_items.size() - 1)
+		var max_r := 6 if _shop_mode == "trade" else 7
+		var win := _windowed_slice_bounds(_shop_items.size(), _shop_cursor, max_r)
+		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
 		for i in range(win.x, win.y):
-			var iid := _shop_items[i]
-			var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-			var pre := "▶ " if i == _shop_cursor else "  "
-			lines.append("%s%s - %d" % [pre, String(it.get("name", "Item#%d" % iid)), int(it.get("price", 0))])
+			var row := _create_selectable_row(i == _shop_cursor, 14.0)
+			var rhb := HBoxContainer.new()
+			row.add_child(rhb)
+			if _shop_mode == "skill":
+				var sid := _shop_items[i]
+				var sk: Dictionary = GameRegistry.classes_by_id.get(sid, {})
+				var ok := GameRegistry.can_hero_change_skill(hero, sid)
+				var nm := _make_menu_label(String(sk.get("name", "Skill#%d" % sid)), menu_font_size)
+				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				rhb.add_child(nm)
+				rhb.add_child(_make_menu_label("OK" if ok else "Req", menu_font_size, Color(0.55, 0.95, 0.6) if ok else Color(0.75, 0.55, 0.55), HORIZONTAL_ALIGNMENT_RIGHT))
+			else:
+				var iid := _shop_items[i]
+				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+				var nm := _make_menu_label(String(it.get("name", "Item#%d" % iid)), menu_font_size)
+				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				rhb.add_child(nm)
+				rhb.add_child(_make_menu_label(str(int(it.get("price", 0))), menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+			bvb.add_child(row)
+		_add_scrollbar_to_hbox(bhb, _shop_items.size(), max_r, win.x)
+		if m_footer.is_empty() and _shop_mode == "trade":
+			var sel_it: Dictionary = GameRegistry.items_by_id.get(_shop_items[_shop_cursor], {})
+			m_footer = _format_item_effect(sel_it)
+		elif m_footer.is_empty():
+			m_footer = "[L/R: Hero   Enter: Learn   Esc: Exit]"
 
-	body.text = "\n".join(lines)
-	_panel_vbox.add_child(body)
-
-	var m := Label.new()
-	m.text = _shop_msg
-	apply_ui_font_to_label(m, 8, false, true)
-	m.add_theme_color_override("font_color", highlight_color)
-	_panel_vbox.add_child(m)
+	var mdesc := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+	mdesc.add_child(_make_menu_label(m_footer, 9, highlight_color if not _shop_msg.is_empty() else get_default_text_color()))
 
 
 func open_save_menu() -> void:
@@ -1297,7 +1830,7 @@ func _handle_pause_input(event: InputEvent) -> void:
 			_render_pause_menu()
 		else:
 			AudioDirector.play_sfx(cursor_move_sfx)
-			_panel_box.visible = false
+			_hide_menu_overlay()
 			modal_closed.emit()
 		return
 
@@ -1310,6 +1843,8 @@ func _handle_pause_input(event: InputEvent) -> void:
 				if bool(it.get("can_drop", true)):
 					GameRegistry.add_item(iid, -1)
 					_pause_msg = "Dropped %s." % String(it.get("name", ""))
+					var next_len := GameRegistry.get_positive_inventory_ids().size()
+					_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, next_len - 1))
 				else:
 					_pause_msg = "Cannot drop this item!"
 				_render_pause_menu()
@@ -1325,6 +1860,13 @@ func _handle_pause_input(event: InputEvent) -> void:
 		if _pause_tab in ["magic", "satk", "equip", "status"] and not GameRegistry.party.is_empty():
 			_pause_hero_idx = (_pause_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
 			_pause_sub_cur = 0
+			_pause_msg = ""
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+		elif _pause_tab == "item":
+			var ilen := _pause_list_len()
+			_pause_sub_cur = (_pause_sub_cur + dx + ilen) % ilen
+			_pause_msg = ""
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_pause_menu()
 		elif _pause_tab == "main":
@@ -1339,8 +1881,24 @@ func _handle_pause_input(event: InputEvent) -> void:
 		var max_len := _pause_list_len()
 		if _pause_tab == "main":
 			_pause_main_cur = (_pause_main_cur + dy + max_len) % max_len
+		elif _pause_tab == "item":
+			var step := 2 if max_len > 2 else 1
+			var cand := _pause_sub_cur + dy * step
+			if cand >= max_len:
+				cand = _pause_sub_cur % 2
+				if cand >= max_len:
+					cand = 0
+			elif cand < 0:
+				var col := _pause_sub_cur % 2
+				var last_row := (max_len - 1) / 2
+				cand = last_row * 2 + col
+				if cand >= max_len:
+					cand = max_len - 1
+			_pause_sub_cur = cand
+			_pause_msg = ""
 		else:
 			_pause_sub_cur = (_pause_sub_cur + dy + max_len) % max_len
+			_pause_msg = ""
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_pause_menu()
 		return
@@ -1364,7 +1922,7 @@ func _pause_list_len() -> int:
 		"equip":
 			return maxi(1, _get_equippable_inventory_ids().size())
 		"system":
-			return 4
+			return 5
 	return 1
 
 
@@ -1383,7 +1941,7 @@ func _confirm_pause_action() -> void:
 		var iid := ids[clampi(_pause_sub_cur, 0, ids.size() - 1)]
 		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
 		if await EventDirector.trigger_use_item_at(PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, iid):
-			_panel_box.visible = false
+			_hide_menu_overlay()
 			modal_closed.emit()
 			return
 		var itype := int(it.get("item_type", 0))
@@ -1434,7 +1992,7 @@ func _confirm_pause_action() -> void:
 			var ex := int(minfo.get("escape_x", -1))
 			var ey := int(minfo.get("escape_y", -1))
 			if ex >= 0 and ey >= 0:
-				_panel_box.visible = false
+				_hide_menu_overlay()
 				modal_closed.emit()
 				await MapDirector.change_map(GameRegistry.current_map_id, Vector2i(ex, ey), 0)
 				return
@@ -1478,7 +2036,7 @@ func _confirm_pause_action() -> void:
 				_pause_msg = "Saved to slot 0!" if ok else "Save failed."
 			1:
 				if GameRegistry.has_save_game(0):
-					_panel_box.visible = false
+					_hide_menu_overlay()
 					modal_closed.emit()
 					load_save_requested.emit(0)
 					await MapDirector.load_saved_game(0)
@@ -1488,40 +2046,90 @@ func _confirm_pause_action() -> void:
 				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
 			3:
 				GameRegistry.encounters_enabled = not GameRegistry.encounters_enabled
+			4:
+				_hide_menu_overlay()
+				modal_closed.emit()
+				MapDirector.return_to_title()
 
 
 func _handle_shop_input(event: InputEvent) -> void:
+	if _shop_mode == "item" and _shop_stage == "root":
+		if event.is_action_pressed("ui_cancel"):
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_hide_menu_overlay()
+			modal_closed.emit()
+		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+			_shop_root_cur = 1 - _shop_root_cur
+			_shop_msg = ""
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_shop()
+		elif event.is_action_pressed("ui_accept"):
+			_shop_stage = "sell" if _shop_root_cur == 1 else "buy"
+			_shop_sell_tab = (_shop_stage == "sell")
+			_shop_cursor = 0
+			_shop_msg = ""
+			AudioDirector.play_sfx(choice_confirm_sfx)
+			_render_shop()
+		return
+
 	if event.is_action_pressed("ui_cancel"):
 		AudioDirector.play_sfx(cursor_move_sfx)
-		_panel_box.visible = false
-		modal_closed.emit()
+		if _shop_mode == "item" and _shop_stage != "root":
+			_shop_stage = "root"
+			_shop_sell_tab = false
+			_shop_cursor = 0
+			_shop_msg = ""
+			_render_shop()
+		else:
+			_hide_menu_overlay()
+			modal_closed.emit()
 		return
 
 	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
 		var dx := 1 if event.is_action_pressed("ui_right") else -1
-		if _shop_mode == "item":
-			_shop_sell_tab = not _shop_sell_tab
-			_shop_cursor = 0
+		if _shop_mode == "item" and _shop_stage == "sell":
+			var sids := _get_sellable_inventory_ids()
+			if not sids.is_empty():
+				_shop_cursor = (_shop_cursor + dx + sids.size()) % sids.size()
+				_shop_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_shop()
+			return
 		elif _shop_mode == "skill" and not GameRegistry.party.is_empty():
 			_shop_hero_idx = (_shop_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
+			_shop_msg = ""
 		elif _shop_mode == "trade":
 			var offers := _get_sellable_inventory_ids()
 			if not offers.is_empty():
 				_shop_trade_offer_idx = (_shop_trade_offer_idx + dx + offers.size()) % offers.size()
+				_shop_msg = ""
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_shop()
 		return
 
-	var list_len := _get_sellable_inventory_ids().size() if (_shop_mode == "item" and _shop_sell_tab) else _shop_items.size()
+	var is_sell_view := (_shop_mode == "item" and _shop_stage == "sell")
+	var list_len := _get_sellable_inventory_ids().size() if is_sell_view else _shop_items.size()
 	if list_len <= 0:
 		return
 
-	if event.is_action_pressed("ui_up"):
-		_shop_cursor = (_shop_cursor - 1 + list_len) % list_len
-		AudioDirector.play_sfx(cursor_move_sfx)
-		_render_shop()
-	elif event.is_action_pressed("ui_down"):
-		_shop_cursor = (_shop_cursor + 1) % list_len
+	if event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down"):
+		var dy := 1 if event.is_action_pressed("ui_down") else -1
+		if is_sell_view and list_len > 2:
+			var cand := _shop_cursor + dy * 2
+			if cand >= list_len:
+				cand = _shop_cursor % 2
+				if cand >= list_len:
+					cand = 0
+			elif cand < 0:
+				var col := _shop_cursor % 2
+				var last_row := (list_len - 1) / 2
+				cand = last_row * 2 + col
+				if cand >= list_len:
+					cand = list_len - 1
+			_shop_cursor = cand
+		else:
+			_shop_cursor = (_shop_cursor + dy + list_len) % list_len
+		_shop_msg = ""
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_shop()
 	elif event.is_action_pressed("ui_accept"):
@@ -1546,7 +2154,7 @@ func _confirm_shop_action() -> void:
 			AudioDirector.play_sfx(3, 8)
 		return
 
-	if _shop_mode == "item" and _shop_sell_tab:
+	if _shop_mode == "item" and _shop_stage == "sell":
 		var sids := _get_sellable_inventory_ids()
 		if sids.is_empty():
 			return
@@ -1555,6 +2163,8 @@ func _confirm_shop_action() -> void:
 		GameRegistry.add_item(iid, -1)
 		GameRegistry.change_currency(int(it.get("price", 0)) / 2)
 		_shop_msg = "Sold %s!" % String(it.get("name", ""))
+		var next_sids := _get_sellable_inventory_ids()
+		_shop_cursor = clampi(_shop_cursor, 0, maxi(0, next_sids.size() - 1))
 		AudioDirector.play_sfx(11, 10)
 		return
 

@@ -3,7 +3,7 @@
 [ext_resource type="Script" path="res://addons/shinbun_runtime/scenes/Main.gd" id="1_main"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_player"]
-size = Vector2(24, 24)
+size = Vector2(16, 16)
 
 [node name="Main" type="Node2D"]
 y_sort_enabled = true

@@ -347,7 +347,7 @@ void fragment() {
 	float col_id = floor(UV.x * 312.0);
 	float t_step = floor(TIME * 60.0);
 	float h = fract(sin(col_id * 12.9898 + t_step * 78.233) * 43758.5453);
-	float jitter = (h * 2.0 - 1.0) * (2.0 / 224.0) * (0.4 + 0.6 * (1.0 - progress));
+	float jitter = (h * 2.0 - 1.0) * (2.0 / 208.0) * (0.4 + 0.6 * (1.0 - progress));
 	vec4 src = texture(TEXTURE, vec2(UV.x, clamp(UV.y + jitter, 0.0, 1.0)));
 	COLOR = vec4(mix(src.rgb, target_color, progress), 1.0);
 }
@@ -1054,14 +1054,14 @@ func get_psx_title_color(color_idx: int) -> Color:
 			return Color(0.38, 0.68, 1.00, 1.0)
 
 
-func get_psx_title_y(place_idx: int, vp_height: float = 224.0) -> float:
+func get_psx_title_y(place_idx: int, vp_height: float = 208.0) -> float:
 	match place_idx & 3:
 		1:
-			return vp_height * (44.0 / 224.0)
+			return vp_height * (40.0 / 208.0)
 		2:
-			return vp_height * (156.0 / 224.0)
+			return vp_height * (144.0 / 208.0)
 		_:
-			return vp_height * (100.0 / 224.0)
+			return vp_height * (92.0 / 208.0)
 
 
 func format_psx_title_text(raw_text: String) -> String:

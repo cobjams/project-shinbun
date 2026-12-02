@@ -232,6 +232,13 @@ func _on_event_area_entered(other_area: Area2D, ev_idx: int) -> void:
 	if not _event_states.has(ev_idx):
 		return
 	var st: Dictionary = _event_states[ev_idx]
+	if bool(st.get("hidden", false)):
+		return
+	var occ: Array = st.get("occupied_tiles", [])
+	if occ.is_empty():
+		occ = [st["grid_pos"]]
+	if not occ.has(PartyCaterpillar.leader_tile):
+		return
 	var ev_def: Dictionary = st["def"]
 	if bool(GameRegistry.disabled_events.get(ev_idx, false)):
 		return
@@ -586,6 +593,9 @@ func check_blocking_touch_at(target_tile: Vector2i, move_dir: int) -> bool:
 	var blocked := not is_tile_passable(target_tile)
 	for h in _find_events_at(target_tile):
 		var eidx := int(h["idx"])
+		var st: Dictionary = h["state"]
+		if bool(GameRegistry.disabled_events.get(eidx, false)) or bool(st.get("hidden", false)):
+			continue
 		var pg: Dictionary = h["pg"]
 		if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 1 and _trigger_dir_allows(pg, move_dir):
 			if blocked or _is_event_blocking(eidx, target_tile.x):
@@ -599,6 +609,9 @@ func trigger_touch_at(tile_pos: Vector2i, move_dir: int) -> bool:
 		return false
 	for h in _find_events_at(tile_pos):
 		var eidx := int(h["idx"])
+		var st: Dictionary = h["state"]
+		if bool(GameRegistry.disabled_events.get(eidx, false)) or bool(st.get("hidden", false)):
+			continue
 		var pg: Dictionary = h["pg"]
 		if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 1 and _trigger_dir_allows(pg, move_dir):
 			_last_touch_step_token = "%d:%d,%d" % [eidx, tile_pos.x, tile_pos.y]

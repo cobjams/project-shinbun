@@ -1,16 +1,16 @@
 [gd_scene load_steps=2 format=3]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_battlewin"]
-bg_color = Color(0.06, 0.11, 0.28, 0.94)
+bg_color = Color(0.05, 0.05, 0.07, 0.72)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.88, 0.9, 0.96, 1)
+border_color = Color(0.62, 0.62, 0.66, 1)
 content_margin_left = 5.0
-content_margin_top = 5.0
+content_margin_top = 4.0
 content_margin_right = 5.0
-content_margin_bottom = 5.0
+content_margin_bottom = 4.0
 
 [node name="BattleUI" type="Control"]
 visible = false
@@ -20,6 +20,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 
 [node name="DimRect" type="ColorRect" parent="."]
 layout_mode = 1
@@ -28,29 +29,43 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 color = Color(0, 0, 0, 0.5)
 
 [node name="BattleBG" type="TextureRect" parent="."]
 visible = false
 layout_mode = 1
+anchors_preset = 15
 anchor_right = 1.0
-anchor_bottom = 0.62
-offset_left = 12.0
-offset_top = 4.0
-offset_right = -12.0
-offset_bottom = 0.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="EnemiesHBox" type="HBoxContainer" parent="."]
-layout_mode = 1
-anchor_right = 1.0
-anchor_bottom = 0.6
-offset_left = 12.0
-offset_top = 10.0
-offset_right = -12.0
-offset_bottom = 0.0
+[node name="PartyBarPanel" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 8.0
+offset_top = 4.0
+offset_right = 304.0
+offset_bottom = 38.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
+
+[node name="PartyHBox" type="HBoxContainer" parent="PartyBarPanel"]
+layout_mode = 2
+mouse_filter = 2
 theme_override_constants/separation = 6
+
+[node name="EnemiesHBox" type="HBoxContainer" parent="."]
+layout_mode = 0
+offset_left = 12.0
+offset_top = 40.0
+offset_right = 300.0
+offset_bottom = 134.0
+mouse_filter = 2
+theme_override_constants/separation = 8
 alignment = 1
 
 [node name="BattleFXLayer" type="Control" parent="."]
@@ -62,35 +77,57 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="BattleWindow" type="PanelContainer" parent="."]
-layout_mode = 1
-anchor_top = 0.62
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 6.0
-offset_top = 2.0
-offset_right = -6.0
-offset_bottom = -4.0
+[node name="CommandPanel" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 8.0
+offset_top = 138.0
+offset_right = 96.0
+offset_bottom = 202.0
+mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 
-[node name="VBoxContainer" type="VBoxContainer" parent="BattleWindow"]
+[node name="CommandHBox" type="HBoxContainer" parent="CommandPanel"]
 layout_mode = 2
-theme_override_constants/separation = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
 
-[node name="InfoLabel" type="Label" parent="BattleWindow/VBoxContainer"]
+[node name="CommandVBox" type="VBoxContainer" parent="CommandPanel/CommandHBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.97, 0.82, 0.28, 1)
-theme_override_font_sizes/font_size = 8
-autowrap_mode = 3
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
 
-[node name="LogLabel" type="Label" parent="BattleWindow/VBoxContainer"]
-layout_mode = 2
-size_flags_vertical = 3
-theme_override_font_sizes/font_size = 8
-autowrap_mode = 3
+[node name="DetailPanel" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 100.0
+offset_top = 138.0
+offset_right = 304.0
+offset_bottom = 202.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 
-[node name="CmdLabel" type="Label" parent="BattleWindow/VBoxContainer"]
+[node name="DetailHBox" type="HBoxContainer" parent="DetailPanel"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.91, 0.98, 1)
-theme_override_font_sizes/font_size = 8
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="DetailVBox" type="VBoxContainer" parent="DetailPanel/DetailHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="MessagePanel" type="PanelContainer" parent="."]
+visible = false
+layout_mode = 0
+offset_left = 8.0
+offset_top = 140.0
+offset_right = 304.0
+offset_bottom = 202.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
+
+[node name="MessageLabel" type="Label" parent="MessagePanel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
 autowrap_mode = 3

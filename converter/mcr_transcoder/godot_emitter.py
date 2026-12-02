@@ -888,7 +888,7 @@ def _emit_map_scene(
         lines.extend([
             "",
             '[sub_resource type="RectangleShape2D" id="RectangleShape2D_ev24"]',
-            "size = Vector2(24, 24)",
+            "size = Vector2(16, 16)",
         ])
     lines.extend([
         "",
@@ -1012,9 +1012,9 @@ MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
 [display]
 
 window/size/viewport_width=312
-window/size/viewport_height=224
+window/size/viewport_height=208
 window/size/window_width_override=936
-window/size/window_height_override=672
+window/size/window_height_override=624
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 

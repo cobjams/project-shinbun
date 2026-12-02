@@ -105,9 +105,9 @@ func get_clamped_camera_rest_offset(cam_global_pos: Vector2) -> Vector2:
 	if not clamp_camera_to_map or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
 		return Vector2.ZERO
 	var vp := get_viewport()
-	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(312.0, 224.0)
+	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(312.0, 208.0)
 	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
-		vp_size = Vector2(312.0, 224.0)
+		vp_size = Vector2(312.0, 208.0)
 	if camera != null and camera.zoom.x > 0.0 and camera.zoom.y > 0.0:
 		vp_size = Vector2(vp_size.x / camera.zoom.x, vp_size.y / camera.zoom.y)
 	var half_w := vp_size.x * 0.5
@@ -148,8 +148,8 @@ func _setup_title_ui() -> void:
 		if _title_lbl.visible:
 			ScreenFX.apply_psx_title_label_style(_title_lbl, String(te.get("title_text", menu_title)), color_idx)
 			_title_lbl.modulate = Color(0.90, 0.92, 0.96, 0.82)
-			var vp_rect := get_viewport().get_visible_rect() if get_viewport() != null else Rect2(0.0, 0.0, 312.0, 224.0)
-			var vp := vp_rect.size if vp_rect.size.x > 0.0 and vp_rect.size.y > 0.0 else Vector2(312.0, 224.0)
+			var vp_rect := get_viewport().get_visible_rect() if get_viewport() != null else Rect2(0.0, 0.0, 312.0, 208.0)
+			var vp := vp_rect.size if vp_rect.size.x > 0.0 and vp_rect.size.y > 0.0 else Vector2(312.0, 208.0)
 			var target_y := minf(ScreenFX.get_psx_title_y(place_idx, vp.y) - 12.0, vp.y - 68.0)
 			_title_lbl.size = Vector2(vp.x, 28.0)
 			_title_lbl.position = Vector2(0.0, maxf(12.0, target_y))
