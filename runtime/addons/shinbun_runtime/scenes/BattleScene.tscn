@@ -80,9 +80,9 @@ mouse_filter = 2
 [node name="CommandPanel" type="PanelContainer" parent="."]
 layout_mode = 0
 offset_left = 8.0
-offset_top = 138.0
+offset_top = 136.0
 offset_right = 96.0
-offset_bottom = 202.0
+offset_bottom = 200.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 
@@ -100,9 +100,9 @@ theme_override_constants/separation = 1
 [node name="DetailPanel" type="PanelContainer" parent="."]
 layout_mode = 0
 offset_left = 100.0
-offset_top = 138.0
+offset_top = 136.0
 offset_right = 304.0
-offset_bottom = 202.0
+offset_bottom = 200.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 
@@ -121,9 +121,9 @@ theme_override_constants/separation = 1
 visible = false
 layout_mode = 0
 offset_left = 8.0
-offset_top = 140.0
+offset_top = 170.0
 offset_right = 304.0
-offset_bottom = 202.0
+offset_bottom = 200.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 

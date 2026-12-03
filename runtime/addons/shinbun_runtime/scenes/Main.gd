@@ -105,9 +105,9 @@ func get_clamped_camera_rest_offset(cam_global_pos: Vector2) -> Vector2:
 	if not clamp_camera_to_map or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
 		return Vector2.ZERO
 	var vp := get_viewport()
-	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(312.0, 208.0)
+	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(312.0, 204.0)
 	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
-		vp_size = Vector2(312.0, 208.0)
+		vp_size = Vector2(312.0, 204.0)
 	if camera != null and camera.zoom.x > 0.0 and camera.zoom.y > 0.0:
 		vp_size = Vector2(vp_size.x / camera.zoom.x, vp_size.y / camera.zoom.y)
 	var half_w := vp_size.x * 0.5
@@ -148,8 +148,8 @@ func _setup_title_ui() -> void:
 		if _title_lbl.visible:
 			ScreenFX.apply_psx_title_label_style(_title_lbl, String(te.get("title_text", menu_title)), color_idx)
 			_title_lbl.modulate = Color(0.90, 0.92, 0.96, 0.82)
-			var vp_rect := get_viewport().get_visible_rect() if get_viewport() != null else Rect2(0.0, 0.0, 312.0, 208.0)
-			var vp := vp_rect.size if vp_rect.size.x > 0.0 and vp_rect.size.y > 0.0 else Vector2(312.0, 208.0)
+			var vp_rect := get_viewport().get_visible_rect() if get_viewport() != null else Rect2(0.0, 0.0, 312.0, 204.0)
+			var vp := vp_rect.size if vp_rect.size.x > 0.0 and vp_rect.size.y > 0.0 else Vector2(312.0, 204.0)
 			var target_y := minf(ScreenFX.get_psx_title_y(place_idx, vp.y) - 12.0, vp.y - 68.0)
 			_title_lbl.size = Vector2(vp.x, 28.0)
 			_title_lbl.position = Vector2(0.0, maxf(12.0, target_y))
@@ -207,6 +207,7 @@ func return_to_title() -> void:
 	in_field_map = false
 	ScreenFX.reset_pre_fade_intro()
 	ScreenFX.set_blackout_immediate(false)
+	ScreenFX.reset_screen_colors_immediate()
 	ScreenFX.cleanup_title_animation(_title_lbl)
 	ScreenFX.clear_camera_shift_state()
 	_map_pixel_size = Vector2.ZERO
@@ -235,6 +236,7 @@ func return_to_title() -> void:
 
 func start_new_game() -> void:
 	GameRegistry.reset_for_new_game()
+	ScreenFX.reset_screen_colors_immediate()
 	PartyCaterpillar.set_hero_visible(true)
 	var su := GameRegistry.startup
 	await load_map_scene(
@@ -250,6 +252,8 @@ func load_saved_game(slot: int = 0) -> void:
 	var loaded := GameRegistry.load_game(slot)
 	if loaded.is_empty():
 		return
+	var saved_colors: Variant = loaded.get("screen_colors", {})
+	ScreenFX.restore_persisted_color_state(saved_colors if typeof(saved_colors) == TYPE_DICTIONARY else {})
 	PartyCaterpillar.set_hero_visible(bool(loaded.get("hero_visible", true)))
 	await load_map_scene(
 		int(loaded.get("map_id", 1)),
@@ -440,25 +444,38 @@ func load_map_scene(
 	var scene_path := GameRegistry.get_map_scene_path(map_id)
 	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
 		return
-	var packed := ResourceLoader.load(scene_path)
-	if not (packed is PackedScene):
-		return
+	var is_headless := (DisplayServer.get_name() == "headless")
 	var old_map := current_map_node
 	var had_map := old_map != null
+	if not is_headless:
+		ResourceLoader.load_threaded_request(scene_path)
 	if had_map and transition >= 0:
-		if is_inside_tree() and DisplayServer.get_name() != "headless":
+		if is_inside_tree() and not is_headless:
 			await get_tree().process_frame
 		await ScreenFX.play_teleport_out(transition, ScreenFX.teleport_fade_sec)
 	else:
 		ScreenFX.set_blackout_immediate(true)
+
+	var packed: Resource = null
+	if not is_headless:
+		while ResourceLoader.load_threaded_get_status(scene_path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			if not is_inside_tree():
+				break
+			await get_tree().process_frame
+		if ResourceLoader.load_threaded_get_status(scene_path) == ResourceLoader.THREAD_LOAD_LOADED:
+			packed = ResourceLoader.load_threaded_get(scene_path)
+	if packed == null:
+		packed = ResourceLoader.load(scene_path)
+	if not (packed is PackedScene):
+		ScreenFX.reset_pre_fade_intro()
+		ScreenFX.set_blackout_immediate(false)
+		return
 	var cover_col := Color(1.0, 1.0, 1.0, 1.0) if (had_map and ScreenFX.is_white_transition(transition)) else Color(0.0, 0.0, 0.0, 1.0)
 	on_title = false
 	title_layer.visible = false
 	ScreenFX.cleanup_title_animation(_title_lbl)
 	player_leader.visible = true
-	player_leader.modulate = Color.WHITE
 	actor_container.visible = true
-	actor_container.modulate = Color.WHITE
 	if old_map != null and is_instance_valid(old_map):
 		if old_map.get_parent() == map_container:
 			map_container.remove_child(old_map)
@@ -485,6 +502,7 @@ func load_map_scene(
 	PartyCaterpillar.reset_trail(clamped, facing if (facing >= 0 and facing <= 3) else PartyCaterpillar.leader_facing)
 	camera.reset_smoothing()
 	EventDirector.bind_map(current_map_node)
+	ScreenFX.apply_persisted_colors_to_current_map()
 	MapDirector.notify_map_changed(map_id, current_map_node)
 	var map_bgm := int(current_map_node.get("bgm_id"))
 	if map_bgm > 0:

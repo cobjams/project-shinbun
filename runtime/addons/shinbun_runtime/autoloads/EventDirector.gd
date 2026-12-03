@@ -202,6 +202,7 @@ func bind_map(map_node: Node2D) -> void:
 			"applied_pos": Vector2(-999999.0, -999999.0),
 			"applied_z": -999,
 			"applied_layer_bucket": "",
+			"applied_color_group": "",
 			"applied_monitoring": false,
 			"applied_visible": false,
 			"applied_modulate": Color(1.0, 1.0, 1.0, 1.0),
@@ -379,6 +380,23 @@ func _rebuild_moving_list() -> void:
 				_moving_event_indices.append(ev_idx)
 
 
+func get_event_nodes_by_color_group(group: String) -> Array[CanvasItem]:
+	var res: Array[CanvasItem] = []
+	for ev_idx in _event_states.keys():
+		var st: Dictionary = _event_states[ev_idx]
+		var ev_area := st.get("node") as CanvasItem
+		if ev_area == null or not is_instance_valid(ev_area):
+			continue
+		var pg: Dictionary = st.get("active_page", {})
+		var ov_type := String(st.get("sprite_type", ""))
+		var stype := ov_type if ov_type != "" else (String(pg.get("sprite_type", "none")) if not pg.is_empty() else "none")
+		if group == "map" and stype == "map_object":
+			res.append(ev_area)
+		elif group == "char" and (stype == "builtin_char" or stype == "custom_char"):
+			res.append(ev_area)
+	return res
+
+
 func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 	if _active_map == null or not _event_states.has(ev_idx):
 		return
@@ -425,6 +443,15 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 			st["applied_monitoring"] = should_monitor
 		if not vis_init and ev_area.monitorable:
 			ev_area.monitorable = false
+		var color_group := "map" if stype == "map_object" else ("char" if (stype == "builtin_char" or stype == "custom_char") else "")
+		if not vis_init or String(st.get("applied_color_group", "")) != color_group:
+			if color_group == "map":
+				ev_area.modulate = ScreenFX.get_map_color()
+			elif color_group == "char":
+				ev_area.modulate = ScreenFX.get_char_color()
+			else:
+				ev_area.modulate = Color.WHITE
+			st["applied_color_group"] = color_group
 
 	if ev_spr != null:
 		var sfile := String(st.get("sprite_file", "")) if ov_type != "" else String(pg.get("sprite_file", ""))
@@ -992,6 +1019,96 @@ func eval_rand_branch_3(chance1: int, chance2: int) -> int:
 	return 2
 
 
+func _append_unique_dir(arr: Array[int], d: int) -> void:
+	if d >= 0 and d <= 3 and not arr.has(d):
+		arr.append(d)
+
+
+func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: Dictionary) -> int:
+	var dx := target_pos.x - gpos.x
+	var dy := target_pos.y - gpos.y
+	var dist := absi(dx) + absi(dy)
+	var last_dir := int(st.get("last_move_dir", -1))
+	var rev_last := ((last_dir + 2) & 3) if last_dir >= 0 else -1
+
+	if dist <= 1:
+		var pref := int(st.get("follow_lat_pref", 0)) & 1
+		st["follow_lat_pref"] = 1 - pref
+		st["follow_yield_ticks"] = 1
+		var cands_adj: Array[int] = []
+		if absi(dy) >= absi(dx):
+			var lat_pair := [1, 3] if pref == 0 else [3, 1]
+			for ld in lat_pair:
+				_append_unique_dir(cands_adj, ld)
+			_append_unique_dir(cands_adj, 0 if dy > 0 else 2)
+		else:
+			var lat_pair2 := [0, 2] if pref == 0 else [2, 0]
+			for ld in lat_pair2:
+				_append_unique_dir(cands_adj, ld)
+			_append_unique_dir(cands_adj, 3 if dx > 0 else 1)
+		for d in cands_adj:
+			var np := gpos + PS1_DIRS[d]
+			if np != target_pos and is_tile_passable(np, ev_idx):
+				return d
+		return -1
+
+	var yield_ticks := int(st.get("follow_yield_ticks", 0))
+	if yield_ticks > 0:
+		st["follow_yield_ticks"] = yield_ticks - 1
+		if dist <= 2:
+			var away_x := 3 if dx > 0 else (1 if dx < 0 else -1)
+			var away_y := 0 if dy > 0 else (2 if dy < 0 else -1)
+			var cands_yield: Array[int] = []
+			_append_unique_dir(cands_yield, away_x)
+			_append_unique_dir(cands_yield, away_y)
+			for d in range(4):
+				if d != rev_last:
+					_append_unique_dir(cands_yield, d)
+			for d in cands_yield:
+				var np := gpos + PS1_DIRS[d]
+				if np != target_pos and is_tile_passable(np, ev_idx) and (absi(target_pos.x - np.x) + absi(target_pos.y - np.y)) >= dist:
+					return d
+
+	var x_dir := 1 if dx > 0 else (3 if dx < 0 else -1)
+	var y_dir := 2 if dy > 0 else (0 if dy < 0 else -1)
+	var cands: Array[int] = []
+	if absi(dx) >= absi(dy):
+		_append_unique_dir(cands, x_dir)
+		_append_unique_dir(cands, y_dir)
+	else:
+		_append_unique_dir(cands, y_dir)
+		_append_unique_dir(cands, x_dir)
+	for side in range(4):
+		if side != rev_last:
+			_append_unique_dir(cands, side)
+	_append_unique_dir(cands, rev_last)
+
+	for d in cands:
+		var np := gpos + PS1_DIRS[d]
+		if np != target_pos and is_tile_passable(np, ev_idx):
+			return d
+	return -1
+
+
+func _choose_flee_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i) -> int:
+	var dx := target_pos.x - gpos.x
+	var dy := target_pos.y - gpos.y
+	var x_dir := 3 if dx > 0 else (1 if dx < 0 else -1)
+	var y_dir := 0 if dy > 0 else (2 if dy < 0 else -1)
+	var cands: Array[int] = []
+	if absi(dx) >= absi(dy):
+		_append_unique_dir(cands, x_dir)
+		_append_unique_dir(cands, y_dir)
+	else:
+		_append_unique_dir(cands, y_dir)
+		_append_unique_dir(cands, x_dir)
+	for d in cands:
+		var np := gpos + PS1_DIRS[d]
+		if np != target_pos and is_tile_passable(np, ev_idx):
+			return d
+	return -1
+
+
 func _process(delta: float) -> void:
 	if _active_map == null or is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping:
 		return
@@ -1010,7 +1127,7 @@ func _process(delta: float) -> void:
 		st["move_timer"] = float(st.get("move_timer", 0.5)) - delta
 		if float(st["move_timer"]) > 0.0:
 			continue
-		st["move_timer"] = 0.26 if mt == 6 else (0.30 if mt == 7 else 0.65 + randf() * 0.55)
+		st["move_timer"] = 0.26 if mt == 6 else (0.30 if mt == 7 else (0.48 + randf() * 0.28 if mt == 4 else 0.65 + randf() * 0.55))
 		if mt == 6:
 			var next_phase := (int(st.get("walk_phase", 0)) + 1) & 3
 			st["walk_phase"] = next_phase
@@ -1035,20 +1152,19 @@ func _process(delta: float) -> void:
 			3:
 				var md3 := int(st.get("move_dir", 2))
 				dir = md3 if (md3 == 0 or md3 == 2) else 2
-			4, 5:
-				var dx := PartyCaterpillar.leader_tile.x - gpos.x
-				var dy := PartyCaterpillar.leader_tile.y - gpos.y
-				var sgn := 1 if mt == 4 else -1
-				if absi(dx) > absi(dy):
-					dir = 1 if (dx * sgn) > 0 else 3
-				elif dy != 0:
-					dir = 2 if (dy * sgn) > 0 else 0
-				else:
+			4:
+				dir = _choose_follow_dir(ev_idx, gpos, PartyCaterpillar.leader_tile, st)
+				if dir < 0:
+					continue
+			5:
+				dir = _choose_flee_dir(ev_idx, gpos, PartyCaterpillar.leader_tile)
+				if dir < 0:
 					continue
 
 		var np := gpos + PS1_DIRS[dir & 3]
 		st["facing"] = dir & 3
 		if np != PartyCaterpillar.leader_tile and is_tile_passable(np, ev_idx):
+			st["last_move_dir"] = dir & 3
 			_step_event_one(ev_idx, dir, npc_step_duration_sec)
 		elif mt == 2:
 			st["move_dir"] = 3 if dir == 1 else 1

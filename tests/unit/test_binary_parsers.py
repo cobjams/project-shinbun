@@ -779,9 +779,9 @@ class TestBinaryParsers(unittest.TestCase):
             emit_godot_project(out_dir, runtime_dir, sys_json, {}, {"formulas_and_timings": {"screen_width": 312, "screen_height": 224}})
             pg_text = (out_dir / "project.godot").read_text(encoding="utf-8")
             self.assertIn("window/size/viewport_width=312", pg_text)
-            self.assertIn("window/size/viewport_height=208", pg_text)
+            self.assertIn("window/size/viewport_height=204", pg_text)
             self.assertIn("window/size/window_width_override=936", pg_text)
-            self.assertIn("window/size/window_height_override=624", pg_text)
+            self.assertIn("window/size/window_height_override=612", pg_text)
             self.assertIn('window/stretch/aspect="keep"', pg_text)
 
         self.assertEqual(clean_ascii(b"  My  Game  \x00"), "My  Game")
@@ -1172,6 +1172,82 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn("func clear_camera_shift_state() -> void:", sfx_text)
         self.assertIn("var _camera_shift_offset: Vector2 = Vector2.ZERO", sfx_text)
         self.assertIn("MapDirector.apply_camera_limits(", sfx_text)
+
+    def test_item_u24_price_and_attached_magic_id_parsing(self) -> None:
+        from converter.binary_structs import PSX_EXE_HEADER, RPG3_BYTECODE_LEN_TABLE_RAM
+        from converter.mcr_transcoder.data_exporter import export_game_data
+
+        # Build minimal synthetic EXE with valid header + 92-byte bytecode length table.
+        t_addr = 0x80010000
+        len_off = (RPG3_BYTECODE_LEN_TABLE_RAM - t_addr) + 0x800
+        exe_buf = bytearray(len_off + 256)
+        exe_buf[0:8] = b"PS-X EXE"
+        struct.pack_into("<I", exe_buf, 0x18, t_addr)
+
+        # Magic slots: 2 slots (slot 0 unused, slot 1 = "ZapSpell"), 40B each
+        mag_rec0 = bytearray(40)
+        mag_rec0[0] = 0xDB
+        mag_rec1 = bytearray(40)
+        mag_rec1[0:8] = b"ZapSpell"
+        mag_bytes = bytes(mag_rec0 + mag_rec1)
+
+        # Item slots: 2 slots (slot 0 unused, slot 1 = Magic item price=10, rec[15]=30)
+        itm_rec0 = bytearray(24)
+        itm_rec0[0] = 0xDB
+        itm_rec1 = bytearray(24)
+        itm_rec1[0:9] = b"Test Band"
+        itm_rec1[12] = 10   # price low byte
+        itm_rec1[13] = 0    # price mid byte
+        itm_rec1[14] = 0    # price high byte (u24 = 10)
+        itm_rec1[15] = 30   # attached_magic_id (must NOT pollute price!)
+        struct.pack_into("<h", itm_rec1, 16, 0)
+        itm_rec1[18] = 0x76  # break rate 7, item_type 6 (tool/magic)
+        struct.pack_into("<H", itm_rec1, 19, 0xFFFF)
+        itm_rec1[21] = 0x40
+        itm_rec1[22] = 0x38
+        itm_rec1[23] = 0x33
+        itm_bytes = bytes(itm_rec0 + itm_rec1)
+
+        her_bytes = bytearray(0x7C)
+        base = 0x15B4
+        world_off = base + len(mag_bytes) + len(itm_bytes) + len(her_bytes)
+        sys_buf = bytearray(world_off)
+        sys_buf[0x0006:0x0010] = b"SynthTest\x00"
+        struct.pack_into("<I", sys_buf, 0x0224, len(mag_bytes))
+        struct.pack_into("<H", sys_buf, 0x0228, 2)
+        sys_buf[0x022A] = 0
+        sys_buf[0x022B] = 1
+        struct.pack_into("<I", sys_buf, 0x0318, len(itm_bytes))
+        struct.pack_into("<H", sys_buf, 0x031C, 2)
+        sys_buf[0x031E] = 0
+        sys_buf[0x031F] = 1
+        struct.pack_into("<I", sys_buf, 0x0420, len(her_bytes))
+
+        p = base
+        sys_buf[p : p + len(mag_bytes)] = mag_bytes
+        p += len(mag_bytes)
+        sys_buf[p : p + len(itm_bytes)] = itm_bytes
+
+        sce_buf = bytearray(0x82C)
+        sce_buf[0x0004:0x0014] = b"\x00" * 16
+        struct.pack_into("<H", sce_buf, 0x07F8, 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            assets_dir = out_dir / "assets"
+            (assets_dir / "tilesets").mkdir(parents=True)
+            (assets_dir / "sprites").mkdir(parents=True)
+            (assets_dir / "monsters").mkdir(parents=True)
+            (assets_dir / "tilesets" / "manifest.json").write_text('{"primary_tilesets": {}, "sub_tilesets": {}}', encoding="utf-8")
+            (assets_dir / "sprites" / "manifest.json").write_text('{"map_objects": {}, "builtin_characters": {}, "custom_characters": {}}', encoding="utf-8")
+            (assets_dir / "monsters" / "manifest.json").write_text('[]', encoding="utf-8")
+
+            res = export_game_data(bytes(exe_buf), b"", bytes(sys_buf), bytes(sce_buf), out_dir)
+            items = res["system"]["items"]
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["name"], "Test Band")
+            self.assertEqual(items[0]["price"], 10)
+            self.assertEqual(items[0]["attached_magic_id"], 30)
 
 
 if __name__ == "__main__":

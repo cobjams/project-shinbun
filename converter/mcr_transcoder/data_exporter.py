@@ -930,12 +930,14 @@ def export_game_data(
         flags_b21 = rec[21]
         sub_type = flags_b21 & 0x0F
         extra_b22 = rec[22]
-        attached_magic_id = rec[23]
+        # RMSYS item record +12..+14 is a 24-bit unsigned little-endian price; +15 is attached_magic_id.
+        price = rec[12] | (rec[13] << 8) | (rec[14] << 16)
+        attached_magic_id = rec[15]
         it_obj = {
             "id": log_id,
             "physical_index": phys_id,
             "name": clean_ascii(rec[:12]),
-            "price": struct.unpack_from("<I", rec, 12)[0],
+            "price": price,
             "power": struct.unpack_from("<h", rec, 16)[0],
             "type": item_byte,
             "item_type": item_type,

@@ -924,6 +924,7 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 		"inventory": inventory,
 		"disabled_events": disabled_events,
 		"party": party,
+		"screen_colors": ScreenFX.get_persisted_color_state(),
 	}
 	sf.store_string(JSON.stringify(payload))
 	game_saved.emit(slot)
@@ -981,4 +982,5 @@ func load_game(slot: int = 0) -> Dictionary:
 		"tile": Vector2i(int(data.get("x", 0)), int(data.get("y", 0))),
 		"facing": int(data.get("facing", 2)),
 		"hero_visible": bool(data.get("hero_visible", true)),
+		"screen_colors": data.get("screen_colors", {}),
 	}

@@ -54,6 +54,10 @@ var _shimmer_shader: Shader = null
 var _title_font_var: FontVariation = null
 var _psx_title_bitmap_fonts: Dictionary = {}
 var _current_tint: Color = Color(0.0, 0.0, 0.0, 0.0)
+var _map_rgb: Vector3i = Vector3i(128, 128, 128)
+var _char_rgb: Vector3i = Vector3i(128, 128, 128)
+var _party_rgb: Vector3i = Vector3i(128, 128, 128)
+var _color_tweens: Dictionary = {}
 var _active_shake_tween: Tween
 var _camera_shift_offset: Vector2 = Vector2.ZERO
 var _active_camera_shift_tween: Tween = null
@@ -347,7 +351,7 @@ void fragment() {
 	float col_id = floor(UV.x * 312.0);
 	float t_step = floor(TIME * 60.0);
 	float h = fract(sin(col_id * 12.9898 + t_step * 78.233) * 43758.5453);
-	float jitter = (h * 2.0 - 1.0) * (2.0 / 208.0) * (0.4 + 0.6 * (1.0 - progress));
+	float jitter = (h * 2.0 - 1.0) * (2.0 / 204.0) * (0.4 + 0.6 * (1.0 - progress));
 	vec4 src = texture(TEXTURE, vec2(UV.x, clamp(UV.y + jitter, 0.0, 1.0)));
 	COLOR = vec4(mix(src.rgb, target_color, progress), 1.0);
 }
@@ -419,38 +423,147 @@ func _resolve_psx_tint_color(r_byte: int, g_byte: int, b_byte: int) -> Color:
 	)
 
 
-func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade: bool) -> void:
-	var dur := 0.0 if (_pre_fade_intro_active or not fade) else color_fade_sec
-	var mod_col := Color(
-		clampf(float(r_byte) / 128.0, 0.0, 2.0),
-		clampf(float(g_byte) / 128.0, 0.0, 2.0),
-		clampf(float(b_byte) / 128.0, 0.0, 2.0),
+static func psx_rgb_to_modulate(rgb: Vector3i) -> Color:
+	return Color(
+		clampf(float(rgb.x) / 128.0, 0.0, 2.0),
+		clampf(float(rgb.y) / 128.0, 0.0, 2.0),
+		clampf(float(rgb.z) / 128.0, 0.0, 2.0),
 		1.0
 	)
-	var applied_to_node := false
+
+
+func get_map_color() -> Color:
+	return psx_rgb_to_modulate(_map_rgb)
+
+
+func get_char_color() -> Color:
+	return psx_rgb_to_modulate(_char_rgb)
+
+
+func get_party_color() -> Color:
+	return psx_rgb_to_modulate(_party_rgb)
+
+
+func get_persisted_color_state() -> Dictionary:
+	return {
+		"map": [_map_rgb.x, _map_rgb.y, _map_rgb.z],
+		"char": [_char_rgb.x, _char_rgb.y, _char_rgb.z],
+		"party": [_party_rgb.x, _party_rgb.y, _party_rgb.z],
+	}
+
+
+func _vec3i_from_color_entry(raw: Variant) -> Vector3i:
+	if typeof(raw) == TYPE_ARRAY and (raw as Array).size() >= 3:
+		var arr: Array = raw
+		return Vector3i(
+			clampi(int(arr[0]), 0, 255),
+			clampi(int(arr[1]), 0, 255),
+			clampi(int(arr[2]), 0, 255)
+		)
+	return Vector3i(128, 128, 128)
+
+
+func restore_persisted_color_state(state: Dictionary) -> void:
+	_kill_all_color_tweens()
+	if state.is_empty():
+		_map_rgb = Vector3i(128, 128, 128)
+		_char_rgb = Vector3i(128, 128, 128)
+		_party_rgb = Vector3i(128, 128, 128)
+	else:
+		_map_rgb = _vec3i_from_color_entry(state.get("map", [128, 128, 128]))
+		_char_rgb = _vec3i_from_color_entry(state.get("char", [128, 128, 128]))
+		_party_rgb = _vec3i_from_color_entry(state.get("party", [128, 128, 128]))
+	apply_persisted_colors_to_current_map()
+
+
+func reset_screen_colors_immediate() -> void:
+	_kill_all_color_tweens()
+	_map_rgb = Vector3i(128, 128, 128)
+	_char_rgb = Vector3i(128, 128, 128)
+	_party_rgb = Vector3i(128, 128, 128)
+	apply_persisted_colors_to_current_map()
+
+
+func _kill_color_group_tweens(group: String) -> void:
+	if not _color_tweens.has(group):
+		return
+	var arr: Variant = _color_tweens[group]
+	if typeof(arr) == TYPE_ARRAY:
+		for raw_tw in (arr as Array):
+			var tw := raw_tw as Tween
+			if tw != null and tw.is_valid():
+				tw.kill()
+	_color_tweens.erase(group)
+
+
+func _kill_all_color_tweens() -> void:
+	for grp in _color_tweens.keys().duplicate():
+		_kill_color_group_tweens(String(grp))
+
+
+func apply_persisted_colors_to_current_map() -> void:
+	var map_col := get_map_color()
+	var char_col := get_char_color()
+	var party_col := get_party_color()
 	var cur_map := MapDirector.get_current_map_node()
 	if cur_map != null:
-		if (target_mask & 0x01) != 0:
+		for lname in ["SubGroundLayer0", "GroundLayer1", "ObjectLayer2", "YSortLayer2", "OverheadLayer2"]:
+			var lyr := cur_map.get_node_or_null(lname) as CanvasItem
+			if lyr != null:
+				lyr.modulate = map_col
+	for mev in EventDirector.get_event_nodes_by_color_group("map"):
+		mev.modulate = map_col
+	for cev in EventDirector.get_event_nodes_by_color_group("char"):
+		cev.modulate = char_col
+	if PartyCaterpillar.leader_node != null:
+		PartyCaterpillar.leader_node.modulate = party_col
+	if PartyCaterpillar.followers_container != null:
+		PartyCaterpillar.followers_container.modulate = party_col
+
+
+func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade: bool) -> void:
+	var rb := clampi(r_byte, 0, 255)
+	var gb := clampi(g_byte, 0, 255)
+	var bb := clampi(b_byte, 0, 255)
+	var rgb := Vector3i(rb, gb, bb)
+	var is_headless := (DisplayServer.get_name() == "headless")
+	var dur := 0.0 if (_pre_fade_intro_active or not fade or is_headless or not is_inside_tree()) else color_fade_sec
+	var mod_col := psx_rgb_to_modulate(rgb)
+	var applied_to_node := false
+	var cur_map := MapDirector.get_current_map_node()
+
+	if (target_mask & 0x01) != 0:
+		_map_rgb = rgb
+		_kill_color_group_tweens("map")
+		if cur_map != null:
 			for lname in ["SubGroundLayer0", "GroundLayer1", "ObjectLayer2", "YSortLayer2", "OverheadLayer2"]:
 				var lyr := cur_map.get_node_or_null(lname) as CanvasItem
 				if lyr != null:
 					applied_to_node = true
-					_apply_canvas_modulate(lyr, mod_col, dur)
-		if (target_mask & 0x02) != 0:
-			for ev_lname in ["Events", "FloorEvents", "GhostEvents"]:
-				var ev_root := cur_map.get_node_or_null(ev_lname) as CanvasItem
-				if ev_root != null:
-					applied_to_node = true
-					_apply_canvas_modulate(ev_root, mod_col, dur)
+					_apply_canvas_modulate(lyr, mod_col, dur, "map")
+		for mev in EventDirector.get_event_nodes_by_color_group("map"):
+			applied_to_node = true
+			_apply_canvas_modulate(mev, mod_col, dur, "map")
+
+	if (target_mask & 0x02) != 0:
+		_char_rgb = rgb
+		_kill_color_group_tweens("char")
+		for cev in EventDirector.get_event_nodes_by_color_group("char"):
+			applied_to_node = true
+			_apply_canvas_modulate(cev, mod_col, dur, "char")
+
 	if (target_mask & 0x04) != 0:
+		_party_rgb = rgb
+		_kill_color_group_tweens("party")
 		if PartyCaterpillar.leader_node != null:
 			applied_to_node = true
-			_apply_canvas_modulate(PartyCaterpillar.leader_node, mod_col, dur)
+			_apply_canvas_modulate(PartyCaterpillar.leader_node, mod_col, dur, "party")
 		if PartyCaterpillar.followers_container != null:
 			applied_to_node = true
-			_apply_canvas_modulate(PartyCaterpillar.followers_container, mod_col, dur)
+			_apply_canvas_modulate(PartyCaterpillar.followers_container, mod_col, dur, "party")
+
 	if (target_mask & 0x01) != 0 and not applied_to_node:
-		_current_tint = _resolve_psx_tint_color(r_byte, g_byte, b_byte)
+		_current_tint = _resolve_psx_tint_color(rb, gb, bb)
 		if dur > 0.0:
 			await _tween_overlay_color(_tint_rect, _current_tint, dur)
 		else:
@@ -469,12 +582,18 @@ func default_color(fade: bool) -> void:
 		_sync_rect_visibility(_tint_rect)
 
 
-func _apply_canvas_modulate(node: CanvasItem, target_col: Color, dur: float) -> void:
-	if dur <= 0.01 or not is_inside_tree():
+func _apply_canvas_modulate(node: CanvasItem, target_col: Color, dur: float, group: String = "") -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if dur <= 0.01 or not is_inside_tree() or DisplayServer.get_name() == "headless":
 		node.modulate = target_col
 		return
 	var tw := create_tween()
 	tw.tween_property(node, "modulate", target_col, dur)
+	if not group.is_empty():
+		if not _color_tweens.has(group):
+			_color_tweens[group] = []
+		(_color_tweens[group] as Array).append(tw)
 
 
 func set_screen_tint(_mode: int, r_byte: int, g_byte: int, b_byte: int) -> void:
@@ -1054,14 +1173,14 @@ func get_psx_title_color(color_idx: int) -> Color:
 			return Color(0.38, 0.68, 1.00, 1.0)
 
 
-func get_psx_title_y(place_idx: int, vp_height: float = 208.0) -> float:
+func get_psx_title_y(place_idx: int, vp_height: float = 204.0) -> float:
 	match place_idx & 3:
 		1:
-			return vp_height * (40.0 / 208.0)
+			return vp_height * (40.0 / 204.0)
 		2:
-			return vp_height * (144.0 / 208.0)
+			return vp_height * (142.0 / 204.0)
 		_:
-			return vp_height * (92.0 / 208.0)
+			return vp_height * (90.0 / 204.0)
 
 
 func format_psx_title_text(raw_text: String) -> String:

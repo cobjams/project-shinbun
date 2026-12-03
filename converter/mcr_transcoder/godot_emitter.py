@@ -558,7 +558,7 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         mids = ", ".join(str(int(m)) for m in cmd.get("monster_ids", []))
         bgm_id = int(cmd.get("battle_bgm_id", 0))
         tlimit = int(cmd.get("turn_limit", 0))
-        return [f"{indent}var _won: bool = await BattleSystem.run_battle([{mids}], {bgm_id}, true, {tlimit})"]
+        return [f"{indent}var _won: bool = await BattleSystem.run_battle([{mids}], {bgm_id}, true, {tlimit}, false)"]
     if op == "SAVE_POINT":
         return [f"{indent}await MenuStack.open_save_menu()"]
     if op == "DISPLAY_TITLE":
@@ -673,6 +673,20 @@ def _emit_cmd_range(
                     arm_lines.append(f"{indent}\t\tpass")
                 lines.extend(arm_lines)
             return lines
+
+        if op in ("BATTLE", "TURN_LIMIT_BATTLE"):
+            mids = ", ".join(str(int(m)) for m in cmd.get("monster_ids", []))
+            bgm_id = int(cmd.get("battle_bgm_id", 0))
+            tlimit = int(cmd.get("turn_limit", 0))
+            allow_loss = idx + 1 < end and str(cmds[idx + 1].get("op", "")) == "CHOICE_WIN_LOSS"
+            lines.append(
+                f"{indent}var _won: bool = await BattleSystem.run_battle([{mids}], {bgm_id}, true, {tlimit}, {'true' if allow_loss else 'false'})"
+            )
+            if not allow_loss:
+                lines.append(f"{indent}if not _won:")
+                lines.append(f"{indent}\treturn")
+            idx += 1
+            continue
 
         lines.extend(_emit_cmd_gdscript(cmd, indent))
         if op in ("END", "END_BRANCH", "ELSE_BRANCH", "UNABLE_TO_EXECUTE", "LOOP_EVENT", "GAME_OVER", "TELEPORT", "CALL_EVENT"):
@@ -1012,9 +1026,9 @@ MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
 [display]
 
 window/size/viewport_width=312
-window/size/viewport_height=208
+window/size/viewport_height=204
 window/size/window_width_override=936
-window/size/window_height_override=624
+window/size/window_height_override=612
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 

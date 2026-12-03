@@ -62,6 +62,15 @@ signal ui_theme_changed()
 		window_border_color = val
 		_refresh_ui_theme()
 @export var highlight_color: Color = Color(0.97, 0.82, 0.28, 1.0)
+@export var dialogue_box_height_px: float = 54.0
+@export var show_dialogue_continue_arrow: bool = true:
+	set(val):
+		show_dialogue_continue_arrow = val
+		_refresh_ui_theme()
+@export var dialogue_hint_color: Color = Color(1.0, 1.0, 1.0, 0.45):
+	set(val):
+		dialogue_hint_color = val
+		_refresh_ui_theme()
 @export var typewriter_cps: float = 55.0
 @export var message1_scroll_px_per_sec: float = 22.0
 @export var scrolling_width_ratio: float = 0.67
@@ -337,7 +346,9 @@ func _refresh_ui_theme() -> void:
 
 	apply_ui_font_to_label(_dialogue_label, dialogue_font_size, false, true)
 	_dialogue_label.add_theme_color_override("font_color", text_col)
-	apply_ui_font_to_label(_dialogue_hint, 8, false, true)
+	apply_ui_font_to_label(_dialogue_hint, 8, false, false)
+	_dialogue_hint.add_theme_color_override("font_color", dialogue_hint_color)
+	_dialogue_hint.visible = show_dialogue_continue_arrow and _dialogue_box.visible
 	apply_ui_font_to_label(_choice_label, dialogue_font_size, false, true)
 	_choice_label.add_theme_color_override("font_color", text_col)
 	apply_ui_font_to_label(_balloon_label, 9, false, false)
@@ -350,26 +361,44 @@ func _build_dialogue_and_choice_ui() -> void:
 	_dialogue_box = PanelContainer.new()
 	_dialogue_box.name = "PSXDialogueWindow"
 	_dialogue_box.visible = false
+	_dialogue_box.clip_contents = true
 	_dialogue_box.add_theme_stylebox_override("panel", _make_window_style())
 	add_child(_dialogue_box)
 
-	var dvbox := VBoxContainer.new()
-	dvbox.add_theme_constant_override("separation", 1)
-	_dialogue_box.add_child(dvbox)
+	var dcontent := Control.new()
+	dcontent.name = "DialogueContent"
+	dcontent.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dcontent.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dcontent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dialogue_box.add_child(dcontent)
 
 	_dialogue_label = Label.new()
 	_dialogue_label.name = "DialogueText"
+	_dialogue_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dialogue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_dialogue_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_dialogue_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_dialogue_label.clip_text = true
+	_dialogue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialogue_label.add_theme_font_size_override("font_size", 9)
-	dvbox.add_child(_dialogue_label)
+	dcontent.add_child(_dialogue_label)
 
 	_dialogue_hint = Label.new()
+	_dialogue_hint.name = "DialogueContinueHint"
+	_dialogue_hint.anchor_left = 1.0
+	_dialogue_hint.anchor_right = 1.0
+	_dialogue_hint.anchor_top = 1.0
+	_dialogue_hint.anchor_bottom = 1.0
+	_dialogue_hint.offset_left = -10.0
+	_dialogue_hint.offset_right = 0.0
+	_dialogue_hint.offset_top = -10.0
+	_dialogue_hint.offset_bottom = 2.0
 	_dialogue_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_dialogue_hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_dialogue_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialogue_hint.text = "▼"
 	_dialogue_hint.add_theme_font_size_override("font_size", 8)
-	_dialogue_hint.add_theme_color_override("font_color", highlight_color)
-	dvbox.add_child(_dialogue_hint)
+	_dialogue_hint.add_theme_color_override("font_color", dialogue_hint_color)
+	dcontent.add_child(_dialogue_hint)
 
 	_choice_box = PanelContainer.new()
 	_choice_box.name = "PSXChoiceWindow"
@@ -650,24 +679,15 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 		target_node.size = Vector2(bw, bh)
 
 
-func _fit_dialogue_box_for_chunk(chunk: String, vp: Vector2) -> void:
+func _fit_dialogue_box_for_chunk(_chunk: String, vp: Vector2) -> void:
 	var bottom_margin := 6.0
 	var top_margin := 6.0
 	var box_w := maxf(140.0, vp.x - 24.0)
-	var inner_w := maxf(80.0, box_w - 16.0)
-	_dialogue_box.size = Vector2(box_w, 54.0)
-	_dialogue_label.custom_minimum_size = Vector2(inner_w, 0.0)
-	_dialogue_label.size = Vector2(inner_w, 34.0)
-	_dialogue_label.text = chunk
-	var text_sz := _measure_text_size(_dialogue_label, chunk, HORIZONTAL_ALIGNMENT_LEFT, inner_w, dialogue_font_size)
-	var hint_h := maxf(8.0, _dialogue_hint.get_combined_minimum_size().y)
-	var panel_min_h := _dialogue_box.get_combined_minimum_size().y
-	var min_h := 54.0
-	var max_h := maxf(min_h, vp.y - top_margin - bottom_margin)
-	var desired_h := maxf(maxf(min_h, panel_min_h), ceilf(text_sz.y) + ceilf(hint_h) + 14.0)
-	var box_h := clampf(desired_h, min_h, max_h)
+	var box_h := clampf(dialogue_box_height_px, 46.0, maxf(46.0, vp.y - top_margin - bottom_margin))
+	var box_y := clampf(vp.y - bottom_margin - box_h, top_margin, maxf(top_margin, vp.y - bottom_margin - box_h))
+	_dialogue_box.custom_minimum_size = Vector2(box_w, box_h)
 	_dialogue_box.size = Vector2(box_w, box_h)
-	_dialogue_box.position = Vector2(roundf((vp.x - box_w) * 0.5), maxf(top_margin, vp.y - bottom_margin - box_h))
+	_dialogue_box.position = Vector2(roundf((vp.x - box_w) * 0.5), box_y)
 
 
 func _play_message_sfx() -> void:
@@ -738,7 +758,7 @@ func show_message(text: String, style: int = 0) -> void:
 			chunks.append("\n".join(lines.slice(i, mini(lines.size(), i + 3))))
 	else:
 		var paginate_w := maxf(100.0, vp.x - 42.0)
-		var max_dlg_lines := 3 if dialogue_font_size >= 11 else 4
+		var max_dlg_lines := 3 if dialogue_font_size >= 10 else 4
 		chunks = _paginate_dialogue_text(text, paginate_w, dialogue_font_size, max_dlg_lines)
 		_fit_dialogue_box_for_chunk(chunks[0], vp)
 		_dialogue_box.visible = true
@@ -751,6 +771,8 @@ func show_message(text: String, style: int = 0) -> void:
 		if use_balloon:
 			_layout_speech_balloon(chunk, anchor, sprite_h, vp)
 			_balloon_root.visible = true
+			if _dialogue_hint != null:
+				_dialogue_hint.visible = false
 		else:
 			_fit_dialogue_box_for_chunk(chunk, vp)
 		target_lbl.text = chunk
@@ -758,12 +780,19 @@ func show_message(text: String, style: int = 0) -> void:
 		var total_chars := chunk.length()
 		if _typewriter_tween != null and _typewriter_tween.is_valid():
 			_typewriter_tween.kill()
-		if total_chars > 0 and is_inside_tree():
+		if total_chars > 0 and is_inside_tree() and DisplayServer.get_name() != "headless":
+			if not use_balloon and _dialogue_hint != null:
+				_dialogue_hint.visible = false
 			var dur := clampf(float(total_chars) / maxf(10.0, typewriter_cps), 0.08, 2.2)
 			_typewriter_tween = create_tween()
 			_typewriter_tween.tween_property(target_lbl, "visible_characters", total_chars, dur)
+			_typewriter_tween.finished.connect(func() -> void:
+				if not use_balloon and _dialogue_hint != null:
+					_dialogue_hint.visible = show_dialogue_continue_arrow, CONNECT_ONE_SHOT)
 		else:
 			target_lbl.visible_characters = -1
+			if not use_balloon and _dialogue_hint != null:
+				_dialogue_hint.visible = show_dialogue_continue_arrow
 		await message_dismissed
 
 	if _typewriter_tween != null and _typewriter_tween.is_valid():
@@ -1348,8 +1377,8 @@ func open_inn(cost: int) -> void:
 
 func _render_inn() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(24.0, 56.0)
-	_panel_box.size = Vector2(vp.x - 48.0, 124.0)
+	_panel_box.position = Vector2(24.0, 44.0)
+	_panel_box.size = Vector2(vp.x - 48.0, 116.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
@@ -1626,8 +1655,8 @@ func open_save_menu() -> void:
 	_mode = "save"
 	AudioDirector.save_bgm()
 	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(24.0, 56.0)
-	_panel_box.size = Vector2(vp.x - 48.0, 124.0)
+	_panel_box.position = Vector2(24.0, 44.0)
+	_panel_box.size = Vector2(vp.x - 48.0, 116.0)
 	_panel_box.visible = true
 	for ch in _panel_vbox.get_children():
 		ch.queue_free()
@@ -1705,14 +1734,29 @@ func show_credits(bgm_id: int = 255) -> void:
 func show_game_over() -> void:
 	push_menu("gameover")
 	_mode = "modal"
-	_modal_rect.color = Color(0.09, 0.02, 0.03, 1.0)
-	_modal_label.text = "GAME OVER\n\n[Press Enter / Space]"
+	_dialogue_box.visible = false
+	_balloon_root.visible = false
+	_choice_box.visible = false
+	_hide_menu_overlay()
+	EventDirector.reset_runtime_state()
+	AudioDirector.play_bgm(0)
+	var has_save := GameRegistry.has_save_game(0)
+	var return_msg := "Returning to last save..." if has_save else "Returning to title screen..."
+	_modal_rect.color = Color(0.08, 0.01, 0.02, 1.0)
+	apply_ui_font_to_label(_modal_label, 12, false, true)
+	_modal_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.90, 1.0))
+	_modal_label.text = "GAME OVER\n\n%s\n\n[Press Enter / Space]" % return_msg
 	_modal_rect.visible = true
 	await modal_closed
 	_modal_rect.visible = false
+	apply_ui_font_to_label(_modal_label, 10, false, true)
+	_modal_label.add_theme_color_override("font_color", get_default_text_color())
 	pop_menu()
 	_mode = ""
-	MapDirector.return_to_title()
+	if has_save:
+		await MapDirector.load_saved_game(0)
+	else:
+		MapDirector.return_to_title()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1752,6 +1796,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_dialogue_label.visible_characters = -1
 				if _balloon_label != null:
 					_balloon_label.visible_characters = -1
+				if _dialogue_hint != null and _dialogue_box.visible:
+					_dialogue_hint.visible = show_dialogue_continue_arrow
 			else:
 				_play_message_sfx()
 				message_dismissed.emit()
