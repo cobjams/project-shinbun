@@ -828,6 +828,22 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn("4/12 -\n  'We have made much progress at the MAIN PLANT, over the past few months.", scroll_out)
         self.assertIn("-----\n\n- Manager", scroll_out)
 
+        banner_scroll = [
+            "",
+            "          DAILY BULLETIN",
+            "",
+            "   A Notice From the",
+            "       Head Office:",
+            "",
+            "  'Please keep all",
+            "hallways clear.",
+        ]
+        banner_out = format_scrolling_text(banner_scroll)
+        self.assertEqual(
+            banner_out,
+            "DAILY BULLETIN\n\nA Notice From the Head Office:\n\n  'Please keep all hallways clear.",
+        )
+
     def test_speech_balloon_asset_stitching(self) -> None:
         from PIL import Image
 
@@ -1337,6 +1353,41 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertEqual(mons[2]["actions_per_turn"], 1)
             self.assertTrue(mons[2]["auto_ai"])
             self.assertTrue(mons[2]["magic_2x"])
+
+    def test_shop_sfx_negative_items_equip_slots_and_scroll_headings(self) -> None:
+        menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
+        reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
+        battle_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+
+        # 1. Shop & UI SFX must use PS1 RPG3.EXE SFX 4 (not SFX 11)
+        self.assertIn("@export var shop_transaction_sfx: int = 4", menu_text)
+        shop_confirm_block = menu_text.split("func _confirm_shop_action() -> void:", 1)[1]
+        self.assertNotIn("AudioDirector.play_sfx(11", shop_confirm_block)
+        self.assertEqual(shop_confirm_block.count("AudioDirector.play_sfx(shop_transaction_sfx"), 4)
+
+        # 2. Negative item power & Food sub_type 0..7 (including EXP)
+        self.assertIn('return "consumable" if int(it.get("power", 0)) != 0 else "key_item"', reg_text)
+        self.assertIn('"exp":', reg_text)
+        self.assertNotIn("maxi(1, pwr)", menu_text)
+        self.assertNotIn("maxi(1, int(it.get(\"power\"", menu_text)
+        self.assertNotIn('absi(int(it.get("power"', menu_text)
+        self.assertNotIn('absi(int(it.get("power"', battle_text)
+        self.assertIn("func _format_signed_delta(val: int) -> String:", menu_text)
+
+        # 3. Equipped grey-out, bag swap, unequip, and R/L hand selection
+        self.assertIn("func get_equipped_count(item_id: int) -> int:", reg_text)
+        self.assertIn("func get_valid_equip_slots(item: Dictionary) -> Array[String]:", reg_text)
+        self.assertIn("func unequip_slot_on_hero(hero_idx: int, slot: String) -> bool:", reg_text)
+        self.assertIn("if get_item_count(item_id) <= 0:", reg_text)
+        self.assertIn("var avail := GameRegistry.get_item_count(giid)", menu_text)
+        self.assertIn("var can_eq := GameRegistry.can_hero_equip(hero, git) and avail > 0", menu_text)
+        self.assertIn("func _confirm_equip_slot_choice() -> void:", menu_text)
+        self.assertIn("elif lh_is_weap:", battle_text)
+
+        # 4. Scrolling headings centering
+        self.assertIn("@export var scrolling_center_headings: bool = true", menu_text)
+        self.assertIn("func is_scrolling_heading_line(", menu_text)
+        self.assertIn("HORIZONTAL_ALIGNMENT_CENTER if (scrolling_center_headings and is_scrolling_heading_line(", menu_text)
 
 
 if __name__ == "__main__":

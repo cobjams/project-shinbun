@@ -75,9 +75,13 @@ signal ui_theme_changed()
 @export var message1_scroll_px_per_sec: float = 22.0
 @export var scrolling_width_ratio: float = 0.67
 @export var scrolling_text_align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT
+@export var scrolling_center_headings: bool = true
 @export var balloon_expand_sec: float = 0.07
-@export var choice_confirm_sfx: int = 1
+@export var choice_confirm_sfx: int = 4
 @export var cursor_move_sfx: int = 2
+@export var cancel_sfx: int = 1
+@export var error_sfx: int = 3
+@export var shop_transaction_sfx: int = 4
 
 var _stack: Array[String] = []
 var _mode: String = ""
@@ -108,6 +112,7 @@ var _balloon_body_tex: Texture2D = null
 var _balloon_tail_tex: Texture2D = null
 var _balloon_tex_checked: bool = false
 var _scroll_clip: Control
+var _scroll_vbox: VBoxContainer
 var _scroll_label: Label
 var _choice_box: PanelContainer
 var _choice_label: Label
@@ -123,6 +128,10 @@ var _pause_main_cur: int = 0
 var _pause_sub_cur: int = 0
 var _pause_hero_idx: int = 0
 var _pause_msg: String = ""
+var _equip_slot_picking: bool = false
+var _equip_pending_item_id: int = 0
+var _equip_slot_choices: Array[String] = []
+var _equip_slot_cur: int = 0
 
 var _inn_cost: int = 0
 var _inn_cursor: int = 0
@@ -470,8 +479,15 @@ func _build_dialogue_and_choice_ui() -> void:
 	_scroll_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_scroll_clip)
 
+	_scroll_vbox = VBoxContainer.new()
+	_scroll_vbox.name = "Message1ScrollBox"
+	_scroll_vbox.add_theme_constant_override("separation", 0)
+	_scroll_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scroll_clip.add_child(_scroll_vbox)
+
 	_scroll_label = Label.new()
 	_scroll_label.name = "Message1ScrollText"
+	_scroll_label.visible = false
 	_scroll_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_scroll_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_scroll_label.add_theme_font_size_override("font_size", 10)
@@ -698,6 +714,50 @@ func _play_message_sfx() -> void:
 		AudioDirector.play_sfx(msg_sfx, 10)
 
 
+func _is_date_prefix(s: String) -> bool:
+	var slash := s.find("/")
+	if slash <= 0 or slash > 4:
+		return false
+	for i in range(slash):
+		var c := s.unicode_at(i)
+		if c < 48 or c > 57:
+			return false
+	if slash + 1 >= s.length():
+		return false
+	var next_c := s.unicode_at(slash + 1)
+	return (next_c >= 48 and next_c <= 57) or next_c == 63 # '0'-'9' or '?'
+
+
+func is_scrolling_heading_line(raw_line: String, idx: int, lines: PackedStringArray) -> bool:
+	var s := raw_line.strip_edges()
+	if s.is_empty() or raw_line.begins_with("  "):
+		return false
+	var letter_count := 0
+	var digit_count := 0
+	for i in range(s.length()):
+		var c := s.unicode_at(i)
+		if (c >= 65 and c <= 90) or (c >= 97 and c <= 122):
+			letter_count += 1
+		elif c >= 48 and c <= 57:
+			digit_count += 1
+	if letter_count == 0 and digit_count == 0:
+		return true
+	if _is_date_prefix(s):
+		return false
+	if s.length() <= 36 and letter_count >= 2:
+		var first_ch := s.substr(0, 1)
+		if first_ch in ["-", "=", "*", "~"] and s.ends_with(first_ch):
+			return true
+		if s == s.to_upper() and not s.ends_with(",") and not s.ends_with(";") and not s.ends_with("..."):
+			return true
+	var prev_blank := (idx <= 0) or lines[idx - 1].strip_edges().is_empty()
+	var next_blank := (idx >= lines.size() - 1) or lines[idx + 1].strip_edges().is_empty()
+	if prev_blank and next_blank and s.length() <= 44 and letter_count >= 2:
+		if not s.begins_with("'") and not s.begins_with("\"") and not s.begins_with("- ") and not s.ends_with(".") and not s.ends_with(" -"):
+			return true
+	return false
+
+
 func show_message(text: String, style: int = 0) -> void:
 	if ScreenFX.is_pre_fade_intro():
 		await ScreenFX.finish_pre_fade_intro()
@@ -716,25 +776,51 @@ func show_message(text: String, style: int = 0) -> void:
 	if style == 3:
 		var scroll_w := clampf(roundf(vp.x * scrolling_width_ratio), 120.0, maxf(120.0, vp.x - 16.0))
 		var scroll_x := roundf((vp.x - scroll_w) * 0.5)
-		_scroll_label.horizontal_alignment = scrolling_text_align
-		_scroll_label.text = text
-		_scroll_label.size = Vector2(scroll_w, 0.0)
-		var measured := _measure_text_size(_scroll_label, text, scrolling_text_align, scroll_w, 10)
-		var est_lines := maxi(1, int(ceilf(measured.y / 12.0)))
-		var label_h := maxf(measured.y + float(est_lines) * 2.0 + 16.0, _scroll_label.get_combined_minimum_size().y)
-		_scroll_label.size = Vector2(scroll_w, label_h)
-		_scroll_label.position = Vector2(scroll_x, vp.y + 8.0)
+		for ch in _scroll_vbox.get_children():
+			_scroll_vbox.remove_child(ch)
+			ch.queue_free()
+		var raw_lines := text.split("\n")
+		var total_h := 0.0
+		for i in range(raw_lines.size()):
+			var raw_line := String(raw_lines[i])
+			if raw_line.strip_edges().is_empty():
+				var spacer := Control.new()
+				spacer.custom_minimum_size = Vector2(scroll_w, 12.0)
+				spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				_scroll_vbox.add_child(spacer)
+				total_h += 12.0
+				continue
+			var align := HORIZONTAL_ALIGNMENT_CENTER if (scrolling_center_headings and is_scrolling_heading_line(raw_line, i, raw_lines)) else scrolling_text_align
+			var lbl := Label.new()
+			lbl.horizontal_alignment = align
+			lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl.custom_minimum_size = Vector2(scroll_w, 0.0)
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			apply_ui_font_to_label(lbl, 10, false, false)
+			lbl.add_theme_color_override("font_color", Color(0.96, 0.97, 1.0, 1.0))
+			lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
+			lbl.add_theme_constant_override("outline_size", 2)
+			lbl.text = raw_line.strip_edges() if align == HORIZONTAL_ALIGNMENT_CENTER else raw_line
+			var measured := _measure_text_size(lbl, lbl.text, align, scroll_w, 10)
+			var line_h := maxf(13.0, ceilf(measured.y) + 2.0)
+			lbl.custom_minimum_size = Vector2(scroll_w, line_h)
+			_scroll_vbox.add_child(lbl)
+			total_h += line_h
+		var box_h := maxf(24.0, total_h + 16.0)
+		_scroll_vbox.size = Vector2(scroll_w, box_h)
+		_scroll_vbox.position = Vector2(scroll_x, vp.y + 8.0)
 		_scroll_clip.visible = true
 		_dialogue_open = true
 		_mode = "message1"
 		if _scroll_tween != null and _scroll_tween.is_valid():
 			_scroll_tween.kill()
 		if DisplayServer.get_name() != "headless" and is_inside_tree():
-			var target_y := -label_h - 10.0
+			var target_y := -box_h - 8.0
 			var travel := (vp.y + 8.0) - target_y
 			var dur := maxf(2.0, travel / maxf(10.0, message1_scroll_px_per_sec))
 			_scroll_tween = create_tween()
-			_scroll_tween.tween_property(_scroll_label, "position:y", target_y, dur)
+			_scroll_tween.tween_property(_scroll_vbox, "position:y", target_y, dur)
 			_scroll_tween.finished.connect(_on_scroll_finished, CONNECT_ONE_SHOT)
 			await message_dismissed
 		if _scroll_tween != null and _scroll_tween.is_valid():
@@ -941,6 +1027,10 @@ func _create_currency_window(pos: Vector2, sz: Vector2) -> void:
 	hb.add_child(gval_lbl)
 
 
+func _format_signed_delta(val: int) -> String:
+	return "+%d" % val if val >= 0 else "%d" % val
+
+
 func _format_item_effect(it: Dictionary) -> String:
 	if it.is_empty():
 		return ""
@@ -951,22 +1041,26 @@ func _format_item_effect(it: Dictionary) -> String:
 	var mp_term := GameRegistry.get_term("mp", "MP")
 	var str_term := GameRegistry.get_term("str", "STR")
 	var def_term := GameRegistry.get_term("def", "DEF")
+	var sta_term := GameRegistry.get_term("sta", "STA")
+	var int_term := GameRegistry.get_term("int", "INT")
 	var agi_term := GameRegistry.get_term("agi", "AGI")
 	var luck_term := GameRegistry.get_term("luck", "Luck")
 	var mdef_term := GameRegistry.get_term("m_def", "M DEF")
+	var exp_term := GameRegistry.get_term("exp", "EXP")
+	var pwr_s := _format_signed_delta(pwr)
 	match itype:
 		1:
-			return "%s: +%d" % [str_term, pwr]
+			return "%s: %s" % [str_term, pwr_s]
 		2, 3, 4:
-			return "%s: +%d" % [def_term, pwr]
+			return "%s: %s" % [def_term, pwr_s]
 		5:
 			match sub:
-				1: return "%s: +%d" % [str_term, pwr]
-				2: return "%s: +%d" % [def_term, pwr]
-				3: return "%s: +%d" % [agi_term, pwr]
-				4: return "%s: +%d" % [luck_term, pwr]
-				5: return "%s: +%d" % [mdef_term, pwr]
-				6, 7, 8, 9: return "Resist: +%d%%" % pwr
+				1: return "%s: %s" % [str_term, pwr_s]
+				2: return "%s: %s" % [def_term, pwr_s]
+				3: return "%s: %s" % [agi_term, pwr_s]
+				4: return "%s: %s" % [luck_term, pwr_s]
+				5: return "%s: %s" % [mdef_term, pwr_s]
+				6, 7, 8, 9: return "Resist: %s%%" % pwr_s
 				_: return "Accessory"
 		6:
 			var mid := int(it.get("attached_magic_id", 0))
@@ -977,16 +1071,16 @@ func _format_item_effect(it: Dictionary) -> String:
 			return "Magic Item"
 		7:
 			if sub == 1:
-				return "%s: +%d" % [mp_term, absi(pwr)]
+				return "%s: %s" % [mp_term, pwr_s]
 			if sub == 8:
 				return "Revive Party"
 			if sub in [2, 3, 4, 5, 6, 7, 9]:
 				return "Cure Status"
-			return "%s: +%d" % [hp_term, absi(pwr)]
+			return "%s: %s" % [hp_term, pwr_s]
 		10:
-			var skeys := [str_term, def_term, hp_term, mp_term, agi_term, luck_term, mdef_term]
+			var skeys := [str_term, def_term, sta_term, int_term, agi_term, luck_term, mdef_term, exp_term]
 			var sname := String(skeys[clampi(sub, 0, skeys.size() - 1)])
-			return "%s: +%d" % [sname, maxi(1, pwr)]
+			return "%s: %s" % [sname, pwr_s]
 	return "Key Item" if not bool(it.get("can_drop", true)) else ""
 
 
@@ -1039,6 +1133,10 @@ func open_pause_menu() -> void:
 	_pause_sub_cur = 0
 	_pause_hero_idx = 0
 	_pause_msg = ""
+	_equip_slot_picking = false
+	_equip_pending_item_id = 0
+	_equip_slot_choices.clear()
+	_equip_slot_cur = 0
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	_render_pause_menu()
 	await modal_closed
@@ -1219,13 +1317,17 @@ func _render_pause_menu() -> void:
 		slot_grid.add_theme_constant_override("h_separation", 8)
 		slot_grid.add_theme_constant_override("v_separation", 1)
 		vb.add_child(slot_grid)
+		var active_pick_slot := ""
+		if _equip_slot_picking and _equip_slot_cur >= 0 and _equip_slot_cur < _equip_slot_choices.size():
+			active_pick_slot = _equip_slot_choices[_equip_slot_cur]
 		var slot_flags := [["head", 2], ["body", 3], ["rhand", 4], ["lhand", 5], ["acc1", 6], ["acc2", 7]]
 		for sp in slot_flags:
 			var sk := String(sp[0])
 			var enabled := GameRegistry.is_game_system_enabled(int(sp[1]))
 			var eiid := int(eq.get(sk, 0))
 			var ename := "Off" if not enabled else (String(GameRegistry.items_by_id.get(eiid, {}).get("name", "-")) if eiid > 0 else "-")
-			var slbl := _make_menu_label("%s: %s" % [sk.to_upper(), ename], 8, Color(0.75, 0.88, 0.96, 1.0))
+			var scol := highlight_color if (_equip_slot_picking and sk == active_pick_slot) else Color(0.75, 0.88, 0.96, 1.0)
+			var slbl := _make_menu_label("%s: %s" % [_format_equip_slot_label(sk), ename], 8, scol)
 			slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			slbl.clip_text = true
 			slot_grid.add_child(slbl)
@@ -1249,19 +1351,57 @@ func _render_pause_menu() -> void:
 			for i in range(win.x, win.y):
 				var giid := gears[i]
 				var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
-				var can_eq := GameRegistry.can_hero_equip(hero, git)
+				var avail := GameRegistry.get_item_count(giid)
+				var eq_cnt := GameRegistry.get_equipped_count(giid)
+				var can_eq := GameRegistry.can_hero_equip(hero, git) and avail > 0
 				var tcol := get_default_text_color() if can_eq else Color(0.55, 0.56, 0.60, 0.85)
-				var row := _create_selectable_row(i == _pause_sub_cur, 14.0)
+				var row := _create_selectable_row(not _equip_slot_picking and i == _pause_sub_cur, 14.0)
 				var rhb := HBoxContainer.new()
 				row.add_child(rhb)
-				var nm := _make_menu_label(String(git.get("name", "Gear#%d" % giid)), 9, tcol)
+				var gname := String(git.get("name", "Gear#%d" % giid))
+				if avail <= 0 and eq_cnt > 0:
+					gname += " [E]"
+				elif avail > 1 and eq_cnt > 0:
+					gname += " x%d [E]" % avail
+				elif avail > 1:
+					gname += " x%d" % avail
+				elif avail == 1 and eq_cnt > 0:
+					gname += " x1 [E]"
+				var nm := _make_menu_label(gname, 9, tcol)
 				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				nm.clip_text = true
 				rhb.add_child(nm)
 				rhb.add_child(_make_menu_label(_format_item_effect(git), 8, tcol, HORIZONTAL_ALIGNMENT_RIGHT))
 				gvb.add_child(row)
 			_add_scrollbar_to_hbox(ghb, gears.size(), 4, win.x)
+		if _equip_slot_picking and not _equip_slot_choices.is_empty():
+			_equip_slot_cur = clampi(_equip_slot_cur, 0, _equip_slot_choices.size() - 1)
+			var pending_it: Dictionary = GameRegistry.items_by_id.get(_equip_pending_item_id, {})
+			var pop_w := 168.0
+			var pop_h := 24.0 + float(_equip_slot_choices.size()) * 16.0
+			var pop_win := _create_menu_window(Vector2(roundf((vp.x - pop_w) * 0.5), 88.0), Vector2(pop_w, pop_h), true, 6.0, 4.0)
+			var pvb := VBoxContainer.new()
+			pvb.add_theme_constant_override("separation", 2)
+			pop_win.add_child(pvb)
+			pvb.add_child(_make_menu_label("Equip %s:" % String(pending_it.get("name", "")), 9, highlight_color))
+			for ci in range(_equip_slot_choices.size()):
+				var cslot := _equip_slot_choices[ci]
+				var cur_id := int(eq.get(cslot, 0))
+				var cur_name := String(GameRegistry.items_by_id.get(cur_id, {}).get("name", "-")) if cur_id > 0 else "-"
+				var crow := _create_selectable_row(ci == _equip_slot_cur, 14.0)
+				var chb := HBoxContainer.new()
+				crow.add_child(chb)
+				var c_lbl := _make_menu_label(_format_equip_slot_label(cslot), 9)
+				c_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				chb.add_child(c_lbl)
+				var v_lbl := _make_menu_label(cur_name, 8, Color(0.80, 0.88, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+				v_lbl.clip_text = true
+				chb.add_child(v_lbl)
+				pvb.add_child(crow)
 			if footer_text.is_empty():
-				footer_text = "[Enter: Equip   L/R: Hero   Esc: Back]"
+				footer_text = "[U/D: Slot  Enter: Confirm  Esc: Cancel]"
+		elif footer_text.is_empty():
+			footer_text = "[Enter:Equip  X:Unequip  L/R:Hero  Esc:Back]"
 	elif _pause_tab == "status":
 		var hero: Dictionary = _selected_pause_hero()
 		var cstats := GameRegistry.get_hero_combat_stats(hero)
@@ -1357,12 +1497,31 @@ func _selected_pause_hero() -> Dictionary:
 	return GameRegistry.party[clampi(_pause_hero_idx, 0, GameRegistry.party.size() - 1)]
 
 
+func _format_equip_slot_label(slot: String) -> String:
+	match slot:
+		"head": return "Head"
+		"body": return "Body"
+		"rhand": return "R Hand"
+		"lhand": return "L Hand"
+		"acc1": return "Acc 1"
+		"acc2": return "Acc 2"
+	return slot.to_upper()
+
+
 func _get_equippable_inventory_ids() -> Array[int]:
-	var res: Array[int] = []
+	var seen: Dictionary = {}
 	for iid in GameRegistry.get_positive_inventory_ids():
 		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
 		if GameRegistry.is_equippable_slot(GameRegistry.get_item_slot_kind(it)):
-			res.append(iid)
+			seen[iid] = true
+	for iid in GameRegistry.get_equipped_item_ids():
+		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+		if GameRegistry.is_equippable_slot(GameRegistry.get_item_slot_kind(it)):
+			seen[iid] = true
+	var res: Array[int] = []
+	for k in seen.keys():
+		res.append(int(k))
+	res.sort()
 	return res
 
 
@@ -1502,7 +1661,7 @@ func _render_shop() -> void:
 					var iid := _shop_items[i]
 					var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
 					var price := int(it.get("price", 0))
-					var owned := GameRegistry.get_item_count(iid)
+					var owned := GameRegistry.get_item_count(iid) + GameRegistry.get_equipped_count(iid)
 					var afford := GameRegistry.currency >= price
 					var tcol := get_default_text_color() if afford else Color(0.55, 0.56, 0.60, 0.85)
 					var row := _create_selectable_row(i == _shop_cursor, 14.0)
@@ -1824,11 +1983,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _mode == "save":
 		if event.is_action_pressed("ui_accept"):
 			GameRegistry.save_game(0, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible)
-			AudioDirector.play_sfx(choice_confirm_sfx, 12)
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			_panel_box.visible = false
 			modal_closed.emit()
 		elif event.is_action_pressed("ui_cancel"):
-			AudioDirector.play_sfx(cursor_move_sfx)
+			AudioDirector.play_sfx(cancel_sfx, 10)
 			_panel_box.visible = false
 			modal_closed.emit()
 		get_viewport().set_input_as_handled()
@@ -1850,7 +2009,7 @@ func _handle_inn_input(event: InputEvent) -> void:
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_inn()
 	elif event.is_action_pressed("ui_cancel"):
-		AudioDirector.play_sfx(cursor_move_sfx)
+		AudioDirector.play_sfx(cancel_sfx, 10)
 		_panel_box.visible = false
 		modal_closed.emit()
 	elif event.is_action_pressed("ui_accept"):
@@ -1862,25 +2021,75 @@ func _handle_inn_input(event: InputEvent) -> void:
 			_panel_box.visible = false
 			modal_closed.emit()
 		elif _inn_cursor == 1:
-			AudioDirector.play_sfx(cursor_move_sfx)
+			AudioDirector.play_sfx(cancel_sfx, 10)
 			_panel_box.visible = false
 			modal_closed.emit()
 		else:
-			AudioDirector.play_sfx(3, 8)
+			AudioDirector.play_sfx(error_sfx, 10)
 
 
 func _handle_pause_input(event: InputEvent) -> void:
+	if _pause_tab == "equip" and _equip_slot_picking:
+		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+			_equip_slot_picking = false
+			_pause_msg = ""
+			AudioDirector.play_sfx(cancel_sfx, 10)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_up") or event.is_action_pressed("ui_left"):
+			var n := maxi(1, _equip_slot_choices.size())
+			_equip_slot_cur = (_equip_slot_cur - 1 + n) % n
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_down") or event.is_action_pressed("ui_right"):
+			var n := maxi(1, _equip_slot_choices.size())
+			_equip_slot_cur = (_equip_slot_cur + 1) % n
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_accept"):
+			_confirm_equip_slot_choice()
+			_render_pause_menu()
+		return
+
 	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
 		if _pause_tab != "main":
 			_pause_tab = "main"
 			_pause_msg = ""
-			AudioDirector.play_sfx(cursor_move_sfx)
+			_equip_slot_picking = false
+			AudioDirector.play_sfx(cancel_sfx, 10)
 			_render_pause_menu()
 		else:
-			AudioDirector.play_sfx(cursor_move_sfx)
+			AudioDirector.play_sfx(cancel_sfx, 10)
 			_hide_menu_overlay()
 			modal_closed.emit()
 		return
+
+	if _pause_tab == "equip" and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_X or event.keycode == KEY_DELETE:
+			var gears := _get_equippable_inventory_ids()
+			if not gears.is_empty():
+				var giid := gears[clampi(_pause_sub_cur, 0, gears.size() - 1)]
+				var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
+				var hero := _selected_pause_hero()
+				var eq: Dictionary = hero.get("equip", {})
+				var found_slot := ""
+				for slot in ["lhand", "rhand", "acc2", "acc1", "head", "body"]:
+					if int(eq.get(slot, 0)) == giid:
+						found_slot = slot
+						break
+				if found_slot.is_empty():
+					_pause_msg = "Not equipped on %s." % String(hero.get("name", "Hero"))
+					AudioDirector.play_sfx(error_sfx, 10)
+				elif GameRegistry.is_slot_cursed(hero, found_slot):
+					_pause_msg = "Item is cursed!"
+					AudioDirector.play_sfx(error_sfx, 10)
+				elif GameRegistry.unequip_slot_on_hero(_pause_hero_idx, found_slot):
+					_pause_msg = "Unequipped %s." % String(git.get("name", ""))
+					AudioDirector.play_sfx(choice_confirm_sfx, 10)
+				else:
+					_pause_msg = "Cannot unequip!"
+					AudioDirector.play_sfx(error_sfx, 10)
+				_render_pause_menu()
+			return
 
 	if _pause_tab == "item" and event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_X or event.keycode == KEY_DELETE:
@@ -1996,22 +2205,29 @@ func _confirm_pause_action() -> void:
 		var h := _selected_pause_hero()
 		if itype == 10:
 			var s_idx := int(it.get("sub_type", 0))
-			var skeys: Array[String] = ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef"]
-			var sname: String = skeys[clampi(s_idx, 0, skeys.size() - 1)]
-			var boost := maxi(1, int(it.get("power", 1)))
-			GameRegistry.change_hero_stat(int(h.get("id", 1)), sname, boost)
-			GameRegistry.add_item(iid, -1)
-			_pause_msg = "Used %s: %s +%d!" % [String(it.get("name", "")), sname.to_upper(), boost]
-			AudioDirector.play_sfx(10, 10)
+			var skeys: Array[String] = ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef", "exp"]
+			var term_keys: Array[String] = ["str", "def", "sta", "int", "agi", "luck", "m_def", "exp"]
+			var term_fallbacks: Array[String] = ["STR", "DEF", "STA", "INT", "AGI", "Luck", "M DEF", "EXP"]
+			var clamped_idx := clampi(s_idx, 0, skeys.size() - 1)
+			var sname: String = skeys[clamped_idx]
+			var slabel := GameRegistry.get_term(term_keys[clamped_idx], term_fallbacks[clamped_idx])
+			var delta := int(it.get("power", 0))
+			GameRegistry.change_hero_stat(int(h.get("id", 1)), sname, delta)
+			var brk := int(it.get("break_rate_pct", 100))
+			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
+				GameRegistry.add_item(iid, -1)
+			_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), slabel, _format_signed_delta(delta)]
+			AudioDirector.play_sfx(10, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
 		elif itype == 7:
 			var brk := int(it.get("break_rate_pct", 100))
 			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
 				GameRegistry.add_item(iid, -1)
-			var pwr := absi(int(it.get("power", 25)))
+			var pwr := int(it.get("power", 0))
+			var pwr_str := _format_signed_delta(pwr)
 			var sub := int(it.get("sub_type", 0))
 			if sub == 1:
 				GameRegistry.change_party_mp(pwr)
-				_pause_msg = "Used %s: +%d MP!" % [String(it.get("name", "")), pwr]
+				_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), GameRegistry.get_term("mp", "MP"), pwr_str]
 			elif sub in [2, 3, 4, 5, 6, 7, 9]:
 				GameRegistry.cure_party_status()
 				_pause_msg = "Used %s: Status cured!" % String(it.get("name", ""))
@@ -2020,8 +2236,8 @@ func _confirm_pause_action() -> void:
 				_pause_msg = "Used %s: Revived!" % String(it.get("name", ""))
 			else:
 				GameRegistry.change_party_hp(pwr)
-				_pause_msg = "Used %s: +%d HP!" % [String(it.get("name", "")), pwr]
-			AudioDirector.play_sfx(10, 10)
+				_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), GameRegistry.get_term("hp", "HP"), pwr_str]
+			AudioDirector.play_sfx(10, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
 		else:
 			_pause_msg = "Used %s, nothing happened." % String(it.get("name", ""))
 	elif _pause_tab in ["magic", "satk"]:
@@ -2058,25 +2274,48 @@ func _confirm_pause_action() -> void:
 			AudioDirector.play_sfx(10, 10)
 		else:
 			_pause_msg = "Cannot use right now."
-			AudioDirector.play_sfx(3, 10)
+			AudioDirector.play_sfx(error_sfx, 10)
 	elif _pause_tab == "equip":
 		var gears := _get_equippable_inventory_ids()
 		if gears.is_empty():
 			return
 		var giid := gears[clampi(_pause_sub_cur, 0, gears.size() - 1)]
 		var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
-		var sk := GameRegistry.get_item_slot_kind(git)
-		var gsf_map := {"head": 2, "body": 3, "rhand": 4, "lhand": 5, "acc": 6}
-		if not GameRegistry.is_game_system_enabled(int(gsf_map.get(sk, 4))):
-			_pause_msg = "Equipment slot disabled!"
-			AudioDirector.play_sfx(3, 10)
+		var hero := _selected_pause_hero()
+		if GameRegistry.get_item_count(giid) <= 0:
+			_pause_msg = "Already equipped! (No spare copy)"
+			AudioDirector.play_sfx(error_sfx, 10)
 			return
-		if GameRegistry.equip_item_on_hero(_pause_hero_idx, giid):
-			_pause_msg = "Equipped %s!" % String(git.get("name", ""))
-			AudioDirector.play_sfx(1, 12)
-		else:
+		if not GameRegistry.can_hero_equip(hero, git):
 			_pause_msg = "Cannot equip that item!"
-			AudioDirector.play_sfx(3, 10)
+			AudioDirector.play_sfx(error_sfx, 10)
+			return
+		var valid_slots := GameRegistry.get_valid_equip_slots(git)
+		if valid_slots.is_empty():
+			_pause_msg = "Equipment slot disabled!"
+			AudioDirector.play_sfx(error_sfx, 10)
+			return
+		if valid_slots.size() > 1:
+			var eq: Dictionary = hero.get("equip", {})
+			var def_cur := 0
+			if valid_slots == ["rhand", "lhand"]:
+				if int(git.get("item_type", 0)) == 1:
+					if (int(eq.get("rhand", 0)) > 0 and int(eq.get("lhand", 0)) == 0) or int(eq.get("rhand", 0)) == giid:
+						def_cur = 1
+				elif int(git.get("item_type", 0)) == 3:
+					if not ((int(eq.get("lhand", 0)) > 0 and int(eq.get("rhand", 0)) == 0) or int(eq.get("lhand", 0)) == giid):
+						def_cur = 1
+			elif valid_slots == ["acc1", "acc2"]:
+				if (int(eq.get("acc1", 0)) > 0 and int(eq.get("acc2", 0)) == 0) or int(eq.get("acc1", 0)) == giid:
+					def_cur = 1
+			_equip_slot_picking = true
+			_equip_pending_item_id = giid
+			_equip_slot_choices = valid_slots
+			_equip_slot_cur = def_cur
+			_pause_msg = ""
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			return
+		_apply_equip_to_slot(giid, valid_slots[0])
 	elif _pause_tab == "system":
 		match _pause_sub_cur:
 			0:
@@ -2100,10 +2339,39 @@ func _confirm_pause_action() -> void:
 				MapDirector.return_to_title()
 
 
+func _confirm_equip_slot_choice() -> void:
+	if _equip_slot_choices.is_empty():
+		_equip_slot_picking = false
+		return
+	var slot := _equip_slot_choices[clampi(_equip_slot_cur, 0, _equip_slot_choices.size() - 1)]
+	_apply_equip_to_slot(_equip_pending_item_id, slot)
+
+
+func _apply_equip_to_slot(item_id: int, slot: String) -> void:
+	_equip_slot_picking = false
+	var hero := _selected_pause_hero()
+	var it: Dictionary = GameRegistry.items_by_id.get(item_id, {})
+	if GameRegistry.is_slot_cursed(hero, slot):
+		_pause_msg = "Slot item is cursed!"
+		AudioDirector.play_sfx(error_sfx, 10)
+		return
+	var eq: Dictionary = hero.get("equip", {})
+	if int(eq.get(slot, 0)) == item_id:
+		_pause_msg = "Already in %s!" % _format_equip_slot_label(slot)
+		AudioDirector.play_sfx(error_sfx, 10)
+		return
+	if GameRegistry.equip_item_on_hero(_pause_hero_idx, item_id, slot):
+		_pause_msg = "Equipped %s (%s)!" % [String(it.get("name", "")), _format_equip_slot_label(slot)]
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+	else:
+		_pause_msg = "Cannot equip that item!"
+		AudioDirector.play_sfx(error_sfx, 10)
+
+
 func _handle_shop_input(event: InputEvent) -> void:
 	if _shop_mode == "item" and _shop_stage == "root":
 		if event.is_action_pressed("ui_cancel"):
-			AudioDirector.play_sfx(cursor_move_sfx)
+			AudioDirector.play_sfx(cancel_sfx, 10)
 			_hide_menu_overlay()
 			modal_closed.emit()
 		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
@@ -2116,12 +2384,12 @@ func _handle_shop_input(event: InputEvent) -> void:
 			_shop_sell_tab = (_shop_stage == "sell")
 			_shop_cursor = 0
 			_shop_msg = ""
-			AudioDirector.play_sfx(choice_confirm_sfx)
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			_render_shop()
 		return
 
 	if event.is_action_pressed("ui_cancel"):
-		AudioDirector.play_sfx(cursor_move_sfx)
+		AudioDirector.play_sfx(cancel_sfx, 10)
 		if _shop_mode == "item" and _shop_stage != "root":
 			_shop_stage = "root"
 			_shop_sell_tab = false
@@ -2196,10 +2464,10 @@ func _confirm_shop_action() -> void:
 				GameRegistry.add_item(req_item, -1)
 			GameRegistry.change_hero_skill(int(hero.get("id", 1)), sid)
 			_shop_msg = "%s learned %s!" % [String(hero.get("name", "")), String(sk.get("name", ""))]
-			AudioDirector.play_sfx(11, 10)
+			AudioDirector.play_sfx(shop_transaction_sfx, 10)
 		else:
 			_shop_msg = "Requirements not met."
-			AudioDirector.play_sfx(3, 8)
+			AudioDirector.play_sfx(error_sfx, 10)
 		return
 
 	if _shop_mode == "item" and _shop_stage == "sell":
@@ -2213,7 +2481,7 @@ func _confirm_shop_action() -> void:
 		_shop_msg = "Sold %s!" % String(it.get("name", ""))
 		var next_sids := _get_sellable_inventory_ids()
 		_shop_cursor = clampi(_shop_cursor, 0, maxi(0, next_sids.size() - 1))
-		AudioDirector.play_sfx(11, 10)
+		AudioDirector.play_sfx(shop_transaction_sfx, 10)
 		return
 
 	var buy_iid := _shop_items[clampi(_shop_cursor, 0, _shop_items.size() - 1)]
@@ -2224,7 +2492,7 @@ func _confirm_shop_action() -> void:
 		var offers := _get_sellable_inventory_ids()
 		if offers.is_empty():
 			_shop_msg = "No item to trade."
-			AudioDirector.play_sfx(3, 8)
+			AudioDirector.play_sfx(error_sfx, 10)
 			return
 		var oid := offers[clampi(_shop_trade_offer_idx, 0, offers.size() - 1)]
 		var oit: Dictionary = GameRegistry.items_by_id.get(oid, {})
@@ -2236,17 +2504,17 @@ func _confirm_shop_action() -> void:
 				GameRegistry.change_currency(-diff)
 			GameRegistry.add_item(buy_iid, 1)
 			_shop_msg = "Traded for %s!" % String(bit.get("name", ""))
-			AudioDirector.play_sfx(11, 10)
+			AudioDirector.play_sfx(shop_transaction_sfx, 10)
 		else:
 			_shop_msg = "Not enough %s!" % GameRegistry.get_term("currency", "Gold")
-			AudioDirector.play_sfx(3, 8)
+			AudioDirector.play_sfx(error_sfx, 10)
 		return
 
 	if GameRegistry.currency >= bprice:
 		GameRegistry.change_currency(-bprice)
 		GameRegistry.add_item(buy_iid, 1)
 		_shop_msg = "Bought %s!" % String(bit.get("name", ""))
-		AudioDirector.play_sfx(11, 10)
+		AudioDirector.play_sfx(shop_transaction_sfx, 10)
 	else:
 		_shop_msg = "Not enough %s!" % GameRegistry.get_term("currency", "Gold")
-		AudioDirector.play_sfx(3, 8)
+		AudioDirector.play_sfx(error_sfx, 10)

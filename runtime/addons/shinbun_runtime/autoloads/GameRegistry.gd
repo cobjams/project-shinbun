@@ -17,6 +17,14 @@ const DEFAULT_EXP_TABLE: Array[int] = [
 	2456, 3690, 5541, 8317, 12481, 18727, 28096, 42149, 63228, 94846,
 ]
 const EQUIP_SLOT_NAMES: Array[String] = ["head", "body", "rhand", "lhand", "acc1", "acc2"]
+const EQUIP_SLOT_SYS_FLAGS: Dictionary = {
+	"head": 2,
+	"body": 3,
+	"rhand": 4,
+	"lhand": 5,
+	"acc1": 6,
+	"acc2": 7,
+}
 
 @export_group("Unrestricted Engine Settings")
 @export var enforce_ps1_party_cap: bool = false
@@ -610,11 +618,73 @@ func get_item_slot_kind(it: Dictionary) -> String:
 		return "acc"
 	if lo == 6 or lo == 7 or lo == 10:
 		return "consumable"
-	return "consumable" if int(it.get("power", 0)) > 0 else "key_item"
+	return "consumable" if int(it.get("power", 0)) != 0 else "key_item"
 
 
 func is_equippable_slot(kind: String) -> bool:
 	return kind in ["rhand", "body", "lhand", "head", "acc"]
+
+
+func get_equipped_count(item_id: int) -> int:
+	if item_id <= 0:
+		return 0
+	var cnt := 0
+	for member in party:
+		var eq: Variant = member.get("equip", {})
+		if typeof(eq) == TYPE_DICTIONARY:
+			for slot in (eq as Dictionary).keys():
+				if int((eq as Dictionary)[slot]) == item_id:
+					cnt += 1
+	return cnt
+
+
+func get_equipped_item_ids() -> Array[int]:
+	var seen: Dictionary = {}
+	for member in party:
+		var eq: Variant = member.get("equip", {})
+		if typeof(eq) == TYPE_DICTIONARY:
+			for slot in (eq as Dictionary).keys():
+				var iid := int((eq as Dictionary)[slot])
+				if iid > 0:
+					seen[iid] = true
+	var res: Array[int] = []
+	for k in seen.keys():
+		res.append(int(k))
+	res.sort()
+	return res
+
+
+func get_valid_equip_slots(item: Dictionary) -> Array[String]:
+	if item.is_empty():
+		return []
+	var itype := int(item.get("item_type", 0))
+	var kind := get_item_slot_kind(item)
+	var candidates: Array[String] = []
+	if itype == 1 or kind == "rhand":
+		candidates = ["rhand", "lhand"]
+	elif itype == 3 or kind == "lhand":
+		candidates = ["rhand", "lhand"]
+	elif itype == 2 or kind == "body":
+		candidates = ["body"]
+	elif itype == 4 or kind == "head":
+		candidates = ["head"]
+	elif itype == 5 or kind == "acc":
+		candidates = ["acc1", "acc2"]
+	var valid: Array[String] = []
+	for s in candidates:
+		if is_game_system_enabled(int(EQUIP_SLOT_SYS_FLAGS.get(s, 4))):
+			valid.append(s)
+	return valid
+
+
+func is_slot_cursed(hero: Dictionary, slot: String) -> bool:
+	var eq_var: Variant = hero.get("equip", {})
+	if typeof(eq_var) != TYPE_DICTIONARY:
+		return false
+	var old_id := int((eq_var as Dictionary).get(slot, 0))
+	if old_id <= 0:
+		return false
+	return bool(items_by_id.get(old_id, {}).get("cursed", false))
 
 
 func can_hero_equip(hero: Dictionary, item: Dictionary) -> bool:
@@ -628,19 +698,58 @@ func can_hero_equip(hero: Dictionary, item: Dictionary) -> bool:
 	return (mask & (1 << (int(hero.get("id", 1)) - 1))) != 0
 
 
-func equip_item_on_hero(hero_idx: int, item_id: int) -> bool:
+func equip_item_on_hero(hero_idx: int, item_id: int, target_slot: String = "") -> bool:
 	if hero_idx < 0 or hero_idx >= party.size():
+		return false
+	if get_item_count(item_id) <= 0:
 		return false
 	var hero := party[hero_idx]
 	var item: Dictionary = items_by_id.get(item_id, {})
 	if not can_hero_equip(hero, item):
 		return false
-	var kind := get_item_slot_kind(item)
+	var valid_slots := get_valid_equip_slots(item)
+	if valid_slots.is_empty():
+		return false
 	var eq: Dictionary = hero.get("equip", {})
-	var slot := kind
-	if kind == "acc":
-		slot = "acc2" if (int(eq.get("acc1", 0)) > 0 and int(eq.get("acc2", 0)) == 0) else "acc1"
+	var slot := ""
+	if target_slot != "":
+		if not (target_slot in valid_slots):
+			return false
+		slot = target_slot
+	elif valid_slots.size() == 1:
+		slot = valid_slots[0]
+	elif get_item_slot_kind(item) == "acc":
+		slot = "acc2" if (int(eq.get("acc1", 0)) > 0 and int(eq.get("acc2", 0)) == 0 and "acc2" in valid_slots) else valid_slots[0]
+	elif int(item.get("item_type", 0)) == 3:
+		slot = "lhand" if ("lhand" in valid_slots) else valid_slots[0]
+	else:
+		slot = "rhand" if ("rhand" in valid_slots) else valid_slots[0]
+	if is_slot_cursed(hero, slot):
+		return false
+	var old_id := int(eq.get(slot, 0))
+	if old_id == item_id:
+		return false
+	add_item(item_id, -1)
+	if old_id > 0:
+		add_item(old_id, 1)
 	eq[slot] = item_id
+	hero["equip"] = eq
+	party_changed.emit(party)
+	return true
+
+
+func unequip_slot_on_hero(hero_idx: int, slot: String) -> bool:
+	if hero_idx < 0 or hero_idx >= party.size():
+		return false
+	if not (slot in EQUIP_SLOT_NAMES):
+		return false
+	var hero := party[hero_idx]
+	var eq: Dictionary = hero.get("equip", {})
+	var old_id := int(eq.get(slot, 0))
+	if old_id <= 0 or is_slot_cursed(hero, slot):
+		return false
+	add_item(old_id, 1)
+	eq[slot] = 0
 	hero["equip"] = eq
 	party_changed.emit(party)
 	return true
@@ -818,23 +927,36 @@ func change_hero_stat(hero_id: int, stat_name: String, delta: int) -> void:
 		if int(p.get("id", -1)) == hero_id:
 			match stat_name:
 				"str":
-					p["str"] = maxi(1, int(p.get("str", 10)) + delta)
+					p["str"] = clampi(int(p.get("str", 10)) + delta, 0, max_stat_cap)
 				"def":
-					p["def"] = maxi(1, int(p.get("def", 10)) + delta)
+					p["def"] = clampi(int(p.get("def", 10)) + delta, 0, max_stat_cap)
 				"maxHp", "sta":
-					p["maxHp"] = maxi(1, int(p.get("maxHp", 30)) + delta)
-					p["hp"] = mini(int(p["maxHp"]), int(p.get("hp", 1)) + delta)
-					p["sta"] = int(p["maxHp"])
+					var next_hp_max := clampi(int(p.get("maxHp", 30)) + delta, 1, max_stat_cap)
+					p["maxHp"] = next_hp_max
+					p["sta"] = next_hp_max
+					if delta > 0:
+						p["hp"] = mini(next_hp_max, int(p.get("hp", 1)) + delta)
+					else:
+						p["hp"] = clampi(int(p.get("hp", 1)), 1, next_hp_max)
 				"maxMp", "int":
-					p["maxMp"] = maxi(0, int(p.get("maxMp", 0)) + delta)
-					p["mp"] = mini(int(p["maxMp"]), int(p.get("mp", 0)) + delta)
-					p["int"] = int(p["maxMp"])
+					var next_mp_max := clampi(int(p.get("maxMp", 0)) + delta, 0, max_stat_cap)
+					p["maxMp"] = next_mp_max
+					p["int"] = next_mp_max
+					if delta > 0:
+						p["mp"] = mini(next_mp_max, int(p.get("mp", 0)) + delta)
+					else:
+						p["mp"] = clampi(int(p.get("mp", 0)), 0, next_mp_max)
 				"agi":
-					p["agi"] = maxi(1, int(p.get("agi", 5)) + delta)
+					p["agi"] = clampi(int(p.get("agi", 5)) + delta, 0, max_stat_cap)
 				"luck":
-					p["luck"] = maxi(0, int(p.get("luck", 0)) + delta)
+					p["luck"] = clampi(int(p.get("luck", 0)) + delta, 0, max_stat_cap)
 				"mdef":
-					p["mdef"] = maxi(0, int(p.get("mdef", 0)) + delta)
+					p["mdef"] = clampi(int(p.get("mdef", 0)) + delta, 0, max_stat_cap)
+				"exp":
+					var max_exp := get_exp_for_level(99)
+					p["exp"] = clampi(int(p.get("exp", 0)) + delta, 0, max_exp)
+					if delta > 0:
+						apply_hero_level_ups(p)
 	party_changed.emit(party)
 
 

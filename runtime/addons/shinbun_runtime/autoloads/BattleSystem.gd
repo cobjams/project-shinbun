@@ -1525,10 +1525,16 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 	var stats := GameRegistry.get_hero_combat_stats(h)
 	var rh: Dictionary = stats["rhand_item"]
 	var lh: Dictionary = stats["lhand_item"]
+	var rh_is_weap := not rh.is_empty() and int(rh.get("item_type", 0)) == 1
+	var lh_is_weap := not lh.is_empty() and int(lh.get("item_type", 0)) == 1
 	var atk_hands: Array = []
-	atk_hands.append({"atk": int(stats["atk_r"]), "item": rh})
-	if not lh.is_empty() and int(lh.get("item_type", 0)) == 1:
+	if rh_is_weap and lh_is_weap:
+		atk_hands.append({"atk": int(stats["atk_r"]), "item": rh})
 		atk_hands.append({"atk": int(stats["atk_l"]), "item": lh})
+	elif lh_is_weap:
+		atk_hands.append({"atk": int(stats["atk_l"]), "item": lh})
+	else:
+		atk_hands.append({"atk": int(stats["atk_r"]), "item": rh if rh_is_weap else {}})
 
 	var tidx := int(q.get("target_idx", _first_alive_enemy_idx()))
 	for hand in atk_hands:
@@ -2290,13 +2296,14 @@ func _apply_offensive_magic_to_actor(
 
 
 func _apply_cure_item_to_party(it: Dictionary, log_lines: Array[String]) -> void:
-	var pwr := absi(int(it.get("power", 25)))
+	var pwr := int(it.get("power", 0))
+	var pwr_str := "+%d" % pwr if pwr >= 0 else "%d" % pwr
 	var sub := int(it.get("sub_type", 0))
 	AudioDirector.play_sfx(10, 11)
 	match sub:
 		1:
 			GameRegistry.change_party_mp(pwr)
-			await _push_battle_log("Used %s! +%d MP!" % [String(it["name"]), pwr], log_lines, 0.26)
+			await _push_battle_log("Used %s! %s MP!" % [String(it["name"]), pwr_str], log_lines, 0.26)
 		2, 3, 4, 5, 6, 7, 9:
 			GameRegistry.cure_party_status()
 			await _push_battle_log("Used %s! Status cured!" % String(it["name"]), log_lines, 0.26)
@@ -2305,7 +2312,7 @@ func _apply_cure_item_to_party(it: Dictionary, log_lines: Array[String]) -> void
 			await _push_battle_log("Used %s! Party revived!" % String(it["name"]), log_lines, 0.26)
 		_:
 			GameRegistry.change_party_hp(pwr)
-			await _push_battle_log("Used %s! +%d HP!" % [String(it["name"]), pwr], log_lines, 0.26)
+			await _push_battle_log("Used %s! %s HP!" % [String(it["name"]), pwr_str], log_lines, 0.26)
 
 
 func _resolve_enemy_targets(pref_idx: int, rng: int) -> Array[int]:

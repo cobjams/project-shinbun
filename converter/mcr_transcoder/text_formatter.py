@@ -149,13 +149,26 @@ def format_scrolling_text(lines: List[str]) -> str:
             out.append("  " + _normalize_prose(cur))
             cur = ""
 
-    for raw in lines:
+    for idx, raw in enumerate(lines):
         stripped = raw.strip()
         if not stripped:
             flush_para()
             if out and out[-1] != "":
                 out.append("")
             continue
+        if (
+            cur
+            and not cur.lstrip().startswith(("'", '"'))
+            and not cur.rstrip().endswith(_TERMINAL_PUNCT)
+            and stripped.endswith(":")
+            and not _DIVIDER_RE.match(stripped)
+            and (idx + 1 >= len(lines) or not lines[idx + 1].strip())
+        ):
+            combined = _normalize_prose(_dehyphenate_and_join(cur, stripped))
+            if len(combined) <= 44:
+                cur = ""
+                out.append(combined)
+                continue
         if _is_standalone_scroll_line(stripped):
             flush_para()
             out.append(_normalize_prose(stripped))
