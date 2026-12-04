@@ -11,6 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from converter.binary_structs import (
     ITEM_BREAK_RATE_TABLE,
     MONSTER_DROP_RATE_TABLE,
+    MONSTER_GFX_ATTACK_SUBTYPE_TABLE,
     OFFICIAL_TERMINOLOGY_DEFAULTS,
     OFFICIAL_TERMINOLOGY_KEYS,
     PSX_EXE_HEADER,
@@ -1049,6 +1050,11 @@ def export_game_data(
         drop_rate_idx = (flags16 >> 10) & 7
         drop_rate_pct = MONSTER_DROP_RATE_TABLE[min(drop_rate_idx, len(MONSTER_DROP_RATE_TABLE) - 1)]
         abilities_mask = rec[34]
+        attack_sub_type = (
+            MONSTER_GFX_ATTACK_SUBTYPE_TABLE[gfx_id]
+            if 0 <= gfx_id < len(MONSTER_GFX_ATTACK_SUBTYPE_TABLE)
+            else 10
+        )
         raw_actions = list(rec[35:43])
         raw_probs = list(rec[43:51])
         m_art = mon_manifest_by_phys.get(phys_id, {})
@@ -1057,6 +1063,7 @@ def export_game_data(
             "physical_index": phys_id,
             "name": clean_ascii(rec[:12]),
             "gfx_id": gfx_id,
+            "attack_sub_type": attack_sub_type,
             "palette_idx": pal_idx,
             "reverse_180": reverse_180,
             "magic_class": magic_class,
@@ -1064,6 +1071,12 @@ def export_game_data(
             "drop_rate_idx": drop_rate_idx,
             "drop_rate_pct": drop_rate_pct,
             "abilities_mask": abilities_mask,
+            "actions_per_turn": 3 if (abilities_mask & 0x20) else (2 if (abilities_mask & 0x10) else 1),
+            "no_crit": bool(abilities_mask & 0x01),
+            "crit_up": bool(abilities_mask & 0x02),
+            "miss_half": bool(abilities_mask & 0x04),
+            "magic_2x": bool(abilities_mask & 0x08),
+            "auto_ai": bool(abilities_mask & 0x40),
             "is_custom": gfx_id >= 0x64,
             "is_empty": m_art.get("is_empty", False),
             "sprite_file": m_art.get("sprite_file", ""),

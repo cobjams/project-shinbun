@@ -230,6 +230,72 @@ RPG3_CAM_SHIFT_TABLE_RAM = 0x800942F4
 MONSTER_DROP_RATE_TABLE: Tuple[int, ...] = (0, 1, 5, 10, 30, 50, 80, 100)
 ITEM_BREAK_RATE_TABLE: Tuple[int, ...] = (0, 5, 10, 20, 30, 50, 80, 100)
 
+# OVL[15] 0x80130048: Built-in Monster gfx_id (0..99) -> Attack Animation/SFX SubType (0..10).
+# Custom Monster graphics (gfx_id >= 100) default to sub_type 10 per OVL[15] 0x80119910.
+MONSTER_GFX_ATTACK_SUBTYPE_TABLE: Tuple[int, ...] = (
+    3, 3, 3, 3, 3, 3, 3, 9, 3, 3,
+    3, 9, 7, 3, 1, 3, 3, 9, 3, 3,
+    9, 3, 3, 1, 3, 3, 3, 3, 3, 3,
+    9, 1, 3, 6, 3, 3, 3, 3, 3, 3,
+    3, 9, 3, 3, 9, 3, 9, 1, 3, 3,
+    9, 3, 2, 7, 3, 1, 3, 3, 4, 8,
+    3, 3, 3, 3, 3, 3, 3, 3, 4, 3,
+    6, 9, 3, 3, 2, 9, 9, 4, 9, 3,
+    3, 3, 3, 9, 4, 9, 9, 3, 3, 3,
+    3, 1, 5, 3, 9, 9, 10, 10, 3, 10,
+)
+
+# RPG3.EXE 0x80099200 (read via 0x80077610): Weapon/Monster sub_type (0..10) -> 7-byte anim stages.
+WEAPON_SUBTYPE_ANIM_STAGES: Dict[int, Tuple[Dict[str, int], ...]] = {
+    0: ({"sfx_id": 0, "arrange": 0, "pattern_id": 0, "move_mode": 18, "size_byte": 17, "pos_byte": 0, "rot_shake": 0},),
+    1: (
+        {"sfx_id": 47, "arrange": 1, "pattern_id": 32, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 33, "move_mode": 18, "size_byte": 170, "pos_byte": 8, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 34, "move_mode": 18, "size_byte": 187, "pos_byte": 7, "rot_shake": 0},
+    ),
+    2: (
+        {"sfx_id": 48, "arrange": 1, "pattern_id": 35, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 36, "move_mode": 18, "size_byte": 119, "pos_byte": 8, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 37, "move_mode": 18, "size_byte": 136, "pos_byte": 7, "rot_shake": 0},
+    ),
+    3: (
+        {"sfx_id": 49, "arrange": 1, "pattern_id": 38, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 39, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+    ),
+    4: (
+        {"sfx_id": 50, "arrange": 1, "pattern_id": 40, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 41, "move_mode": 18, "size_byte": 119, "pos_byte": 8, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 42, "move_mode": 18, "size_byte": 119, "pos_byte": 7, "rot_shake": 0},
+    ),
+    5: (
+        {"sfx_id": 57, "arrange": 1, "pattern_id": 43, "move_mode": 18, "size_byte": 17, "pos_byte": 10, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 44, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 45, "move_mode": 18, "size_byte": 153, "pos_byte": 7, "rot_shake": 0},
+    ),
+    6: (
+        {"sfx_id": 51, "arrange": 1, "pattern_id": 46, "move_mode": 17, "size_byte": 17, "pos_byte": 59, "rot_shake": 0},
+        {"sfx_id": 52, "arrange": 1, "pattern_id": 46, "move_mode": 18, "size_byte": 17, "pos_byte": 11, "rot_shake": 0},
+    ),
+    7: (
+        {"sfx_id": 42, "arrange": 1, "pattern_id": 47, "move_mode": 17, "size_byte": 17, "pos_byte": 27, "rot_shake": 0},
+        {"sfx_id": 53, "arrange": 1, "pattern_id": 47, "move_mode": 18, "size_byte": 17, "pos_byte": 11, "rot_shake": 0},
+    ),
+    8: (
+        {"sfx_id": 54, "arrange": 1, "pattern_id": 48, "move_mode": 17, "size_byte": 17, "pos_byte": 21, "rot_shake": 0},
+        {"sfx_id": 68, "arrange": 1, "pattern_id": 48, "move_mode": 18, "size_byte": 17, "pos_byte": 11, "rot_shake": 0},
+    ),
+    9: (
+        {"sfx_id": 55, "arrange": 1, "pattern_id": 49, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 50, "move_mode": 18, "size_byte": 17, "pos_byte": 8, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 51, "move_mode": 18, "size_byte": 119, "pos_byte": 7, "rot_shake": 0},
+    ),
+    10: (
+        {"sfx_id": 56, "arrange": 1, "pattern_id": 52, "move_mode": 18, "size_byte": 17, "pos_byte": 9, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 53, "move_mode": 18, "size_byte": 170, "pos_byte": 8, "rot_shake": 0},
+        {"sfx_id": 0, "arrange": 1, "pattern_id": 54, "move_mode": 18, "size_byte": 187, "pos_byte": 7, "rot_shake": 0},
+    ),
+}
+
 COMDATA_INDEX_ENTRY = StructLayout("ComdataIndexEntry", "<II", ("offset", "size"))
 OVERLAY_HEADER = StructLayout(
     "OverlayTableHeader",

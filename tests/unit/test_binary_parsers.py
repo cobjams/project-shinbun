@@ -1249,6 +1249,95 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertEqual(items[0]["price"], 10)
             self.assertEqual(items[0]["attached_magic_id"], 30)
 
+    def test_rom_monster_subtype_weapon_anim_tables_and_abilities(self) -> None:
+        from converter.binary_structs import (
+            MONSTER_GFX_ATTACK_SUBTYPE_TABLE,
+            RPG3_BYTECODE_LEN_TABLE_RAM,
+            WEAPON_SUBTYPE_ANIM_STAGES,
+        )
+        from converter.mcr_transcoder.data_exporter import export_game_data
+
+        # 1. Verify ROM table dimensions and representative PSX OVL[15] / RPG3.EXE entries.
+        self.assertEqual(len(MONSTER_GFX_ATTACK_SUBTYPE_TABLE), 100)
+        self.assertEqual(MONSTER_GFX_ATTACK_SUBTYPE_TABLE[0], 3)
+        self.assertEqual(MONSTER_GFX_ATTACK_SUBTYPE_TABLE[7], 9)
+        self.assertEqual(MONSTER_GFX_ATTACK_SUBTYPE_TABLE[92], 5)
+        self.assertEqual(MONSTER_GFX_ATTACK_SUBTYPE_TABLE[96], 10)
+        self.assertEqual(list(WEAPON_SUBTYPE_ANIM_STAGES.keys()), list(range(11)))
+        self.assertEqual(WEAPON_SUBTYPE_ANIM_STAGES[1][0]["sfx_id"], 47)
+        self.assertEqual(WEAPON_SUBTYPE_ANIM_STAGES[5][0]["sfx_id"], 57)
+        self.assertEqual(WEAPON_SUBTYPE_ANIM_STAGES[8][0]["sfx_id"], 54)
+        self.assertEqual(WEAPON_SUBTYPE_ANIM_STAGES[8][1]["sfx_id"], 68)
+        self.assertEqual(WEAPON_SUBTYPE_ANIM_STAGES[10][0]["sfx_id"], 56)
+
+        # 2. Synthetic export verifying monster ability bits (0x01..0x40) & attack_sub_type.
+        t_addr = 0x80010000
+        len_off = (RPG3_BYTECODE_LEN_TABLE_RAM - t_addr) + 0x800
+        exe_buf = bytearray(len_off + 256)
+        exe_buf[0:8] = b"PS-X EXE"
+        struct.pack_into("<I", exe_buf, 0x18, t_addr)
+
+        mon0 = bytearray(52)
+        mon0[0] = 0xDB
+
+        def _mk_mon(name: bytes, gfx_id: int, abi: int) -> bytes:
+            m = bytearray(52)
+            m[: len(name)] = name
+            m[12] = gfx_id
+            struct.pack_into("<8H", m, 14, 100, 10, 20, 10, 12, 8, 5, 5)
+            m[34] = abi
+            m[35] = 231
+            m[43] = 100
+            return bytes(m)
+
+        # gfx=7 -> subtype 9, abi=0x22 -> ATK 3x + CRT UP
+        # gfx=105 (custom >=100) -> subtype 10, abi=0x15 -> ATK 2x + Miss1/2 + NO CRT
+        # gfx=12 -> subtype 7, abi=0x48 -> Auto AI + MG 2x
+        mon_bytes = bytes(mon0) + _mk_mon(b"MonA", 7, 0x22) + _mk_mon(b"MonB", 105, 0x15) + _mk_mon(b"MonC", 12, 0x48)
+        her_bytes = bytearray(0x7C)
+        base = 0x15B4
+        world_off = base + len(her_bytes) + len(mon_bytes)
+        sys_buf = bytearray(world_off)
+        sys_buf[0x0006:0x0010] = b"MonTest\x00"
+        struct.pack_into("<I", sys_buf, 0x0420, len(her_bytes))
+        struct.pack_into("<I", sys_buf, 0x0458, len(mon_bytes))
+        struct.pack_into("<H", sys_buf, 0x045C, 4)
+        for i in range(4):
+            sys_buf[0x045E + i] = i
+        sys_buf[base + len(her_bytes) : world_off] = mon_bytes
+
+        sce_buf = bytearray(0x82C)
+        sce_buf[0x0004:0x0014] = b"\x00" * 16
+        struct.pack_into("<H", sce_buf, 0x07F8, 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            assets_dir = out_dir / "assets"
+            (assets_dir / "tilesets").mkdir(parents=True)
+            (assets_dir / "sprites").mkdir(parents=True)
+            (assets_dir / "monsters").mkdir(parents=True)
+            (assets_dir / "tilesets" / "manifest.json").write_text('{"primary_tilesets": {}, "sub_tilesets": {}}', encoding="utf-8")
+            (assets_dir / "sprites" / "manifest.json").write_text('{"map_objects": {}, "builtin_characters": {}, "custom_characters": {}}', encoding="utf-8")
+            (assets_dir / "monsters" / "manifest.json").write_text('[]', encoding="utf-8")
+
+            res = export_game_data(bytes(exe_buf), b"", bytes(sys_buf), bytes(sce_buf), out_dir)
+            mons = res["system"]["monsters"]
+            self.assertEqual(len(mons), 3)
+            self.assertEqual(mons[0]["attack_sub_type"], 9)
+            self.assertEqual(mons[0]["actions_per_turn"], 3)
+            self.assertTrue(mons[0]["crit_up"])
+            self.assertFalse(mons[0]["no_crit"])
+
+            self.assertEqual(mons[1]["attack_sub_type"], 10)
+            self.assertEqual(mons[1]["actions_per_turn"], 2)
+            self.assertTrue(mons[1]["miss_half"])
+            self.assertTrue(mons[1]["no_crit"])
+
+            self.assertEqual(mons[2]["attack_sub_type"], 7)
+            self.assertEqual(mons[2]["actions_per_turn"], 1)
+            self.assertTrue(mons[2]["auto_ai"])
+            self.assertTrue(mons[2]["magic_2x"])
+
 
 if __name__ == "__main__":
     unittest.main()

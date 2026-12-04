@@ -58,15 +58,13 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 6
 
-[node name="EnemiesHBox" type="HBoxContainer" parent="."]
+[node name="EnemiesHBox" type="Control" parent="."]
 layout_mode = 0
-offset_left = 12.0
+offset_left = 0.0
 offset_top = 40.0
-offset_right = 300.0
+offset_right = 312.0
 offset_bottom = 134.0
 mouse_filter = 2
-theme_override_constants/separation = 8
-alignment = 1
 
 [node name="BattleFXLayer" type="Control" parent="."]
 layout_mode = 1

@@ -62,7 +62,7 @@ signal ui_theme_changed()
 		window_border_color = val
 		_refresh_ui_theme()
 @export var highlight_color: Color = Color(0.97, 0.82, 0.28, 1.0)
-@export var dialogue_box_height_px: float = 54.0
+@export var dialogue_box_height_px: float = 62.0
 @export var show_dialogue_continue_arrow: bool = true:
 	set(val):
 		show_dialogue_continue_arrow = val
@@ -346,6 +346,7 @@ func _refresh_ui_theme() -> void:
 
 	apply_ui_font_to_label(_dialogue_label, dialogue_font_size, false, true)
 	_dialogue_label.add_theme_color_override("font_color", text_col)
+	_dialogue_label.add_theme_constant_override("line_spacing", 2)
 	apply_ui_font_to_label(_dialogue_hint, 8, false, false)
 	_dialogue_hint.add_theme_color_override("font_color", dialogue_hint_color)
 	_dialogue_hint.visible = show_dialogue_continue_arrow and _dialogue_box.visible
@@ -380,6 +381,7 @@ func _build_dialogue_and_choice_ui() -> void:
 	_dialogue_label.clip_text = true
 	_dialogue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialogue_label.add_theme_font_size_override("font_size", 9)
+	_dialogue_label.add_theme_constant_override("line_spacing", 2)
 	dcontent.add_child(_dialogue_label)
 
 	_dialogue_hint = Label.new()
