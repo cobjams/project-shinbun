@@ -1070,11 +1070,26 @@ def extract_backgrounds_and_ui(
         w1, h1 = p1["pw"] * 4, p1["ph"]
         slash_sheet = Image.new("RGBA", (w1, h1), (0, 0, 0, 0))
         stride_c = t1["clut"]["cw"]
-        for cy_row in range(h1 // 32):
-            pal_off = (cy_row % max(1, t1["clut"]["ch"])) * stride_c * 2
+        # RPG3.EXE 0x80067F48..0x80067FA4 & 0x80098568: 24-entry per-cell CLUT index table
+        # for COMDATA[853] TIM[1] cells 0..23 (pattern_id 32..55), mapping to VRAM (832+grp*16, 480+row).
+        battle_slash_cell_cluts = (
+            0, 0, 0, 0, 0, 0, 1, 1,
+            2, 2, 2, 3, 3, 3, 4, 5,
+            6, 7, 7, 7, 8, 8, 8, 0,
+        )
+        cols_w = w1 // 32
+        rows_h = h1 // 32
+        for cell_idx in range(min(len(battle_slash_cell_cluts), cols_w * rows_h)):
+            cx, cy = (cell_idx % cols_w) * 32, (cell_idx // cols_w) * 32
+            clut_idx = battle_slash_cell_cluts[cell_idx]
+            pal_off = ((clut_idx >> 2) * stride_c + (clut_idx & 3) * 16) * 2
+            if pal_off + 32 > len(c1):
+                pal_off = 0
             pal = decode_palette(c1[pal_off : pal_off + 32], 16, transparent_zero=True)
-            strip = render_4bpp_tile(p1["raw"], p1["pw"] * 2, 0, cy_row * 32, w1, 32, pal, transparent_zero=True)
-            slash_sheet.paste(strip, (0, cy_row * 32))
+            cell_img = render_4bpp_tile(
+                p1["raw"], p1["pw"] * 2, cx, cy, 32, 32, pal, transparent_zero=True
+            )
+            slash_sheet.paste(cell_img, (cx, cy))
         save_png_if_changed(slash_sheet, out_fx_dir / "battle_slashes.png")
         fx_manifest["battle_slashes"] = {
             "file": "battle_slashes.png",
@@ -1082,6 +1097,7 @@ def extract_backgrounds_and_ui(
             "height": h1,
             "cell_w": 32,
             "cell_h": 32,
+            "cell_cluts": list(battle_slash_cell_cluts),
         }
 
     fx852_tims = parse_tim_stream(get_comdata_entry(exe, com, 852))

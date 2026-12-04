@@ -161,6 +161,18 @@ func pop_battle_bgm() -> void:
 	recall_bgm()
 
 
+func discard_battle_bgm() -> void:
+	saved_bgm_id = 0
+	saved_bgm_volume = 1.0
+	if _vol_tween != null and _vol_tween.is_valid():
+		_vol_tween.kill()
+	if _bgm_player != null:
+		_bgm_player.stop()
+	current_bgm_id = 0
+	current_bgm_volume = 1.0
+	bgm_changed.emit(0)
+
+
 func play_bgm(bgm_id: int, preserve_if_zero: bool = false) -> void:
 	if bgm_id <= 0:
 		if preserve_if_zero:

@@ -76,12 +76,21 @@ signal ui_theme_changed()
 @export var scrolling_width_ratio: float = 0.67
 @export var scrolling_text_align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT
 @export var scrolling_center_headings: bool = true
+@export var scrolling_line_spacing_px: int = 5
+@export var allow_dpad_quick_scroll: bool = true
+@export var quick_scroll_speed_multiplier: float = 4.0
 @export var balloon_expand_sec: float = 0.07
 @export var choice_confirm_sfx: int = 4
 @export var cursor_move_sfx: int = 2
 @export var cancel_sfx: int = 1
 @export var error_sfx: int = 3
 @export var shop_transaction_sfx: int = 4
+
+@export_group("Game Over")
+@export var game_over_enter_sec: float = 1.2
+@export var game_over_exit_sec: float = 0.85
+@export var game_over_color_idx: int = 3
+@export var game_over_auto_load_save: bool = false
 
 var _stack: Array[String] = []
 var _mode: String = ""
@@ -157,6 +166,12 @@ func _ready() -> void:
 	_build_dialogue_and_choice_ui()
 	_build_overlay_panels()
 	_refresh_ui_theme()
+
+
+func _process(_delta: float) -> void:
+	if _mode == "message1" and _dialogue_open and _scroll_tween != null and _scroll_tween.is_valid() and _scroll_tween.is_running():
+		var mult := maxf(1.0, quick_scroll_speed_multiplier) if (allow_dpad_quick_scroll and _is_any_dpad_pressed()) else 1.0
+		_scroll_tween.set_speed_scale(mult)
 
 
 func _make_window_style(gold_border: bool = false) -> StyleBoxFlat:
@@ -776,6 +791,8 @@ func show_message(text: String, style: int = 0) -> void:
 	if style == 3:
 		var scroll_w := clampf(roundf(vp.x * scrolling_width_ratio), 120.0, maxf(120.0, vp.x - 16.0))
 		var scroll_x := roundf((vp.x - scroll_w) * 0.5)
+		var spacing_px := maxi(0, scrolling_line_spacing_px)
+		_scroll_vbox.add_theme_constant_override("separation", spacing_px)
 		for ch in _scroll_vbox.get_children():
 			_scroll_vbox.remove_child(ch)
 			ch.queue_free()
@@ -785,10 +802,10 @@ func show_message(text: String, style: int = 0) -> void:
 			var raw_line := String(raw_lines[i])
 			if raw_line.strip_edges().is_empty():
 				var spacer := Control.new()
-				spacer.custom_minimum_size = Vector2(scroll_w, 12.0)
+				spacer.custom_minimum_size = Vector2(scroll_w, 14.0)
 				spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				_scroll_vbox.add_child(spacer)
-				total_h += 12.0
+				total_h += 14.0 + float(spacing_px)
 				continue
 			var align := HORIZONTAL_ALIGNMENT_CENTER if (scrolling_center_headings and is_scrolling_heading_line(raw_line, i, raw_lines)) else scrolling_text_align
 			var lbl := Label.new()
@@ -798,15 +815,17 @@ func show_message(text: String, style: int = 0) -> void:
 			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			apply_ui_font_to_label(lbl, 10, false, false)
+			lbl.add_theme_constant_override("line_spacing", spacing_px)
 			lbl.add_theme_color_override("font_color", Color(0.96, 0.97, 1.0, 1.0))
 			lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
 			lbl.add_theme_constant_override("outline_size", 2)
 			lbl.text = raw_line.strip_edges() if align == HORIZONTAL_ALIGNMENT_CENTER else raw_line
 			var measured := _measure_text_size(lbl, lbl.text, align, scroll_w, 10)
-			var line_h := maxf(13.0, ceilf(measured.y) + 2.0)
+			var est_lines := maxi(1, int(ceil(measured.y / 12.0)))
+			var line_h := maxf(13.0, ceilf(measured.y) + float(est_lines - 1) * float(spacing_px) + 2.0)
 			lbl.custom_minimum_size = Vector2(scroll_w, line_h)
 			_scroll_vbox.add_child(lbl)
-			total_h += line_h
+			total_h += line_h + float(spacing_px)
 		var box_h := maxf(24.0, total_h + 16.0)
 		_scroll_vbox.size = Vector2(scroll_w, box_h)
 		_scroll_vbox.position = Vector2(scroll_x, vp.y + 8.0)
@@ -821,6 +840,7 @@ func show_message(text: String, style: int = 0) -> void:
 			var dur := maxf(2.0, travel / maxf(10.0, message1_scroll_px_per_sec))
 			_scroll_tween = create_tween()
 			_scroll_tween.tween_property(_scroll_vbox, "position:y", target_y, dur)
+			_scroll_tween.set_speed_scale(maxf(1.0, quick_scroll_speed_multiplier) if (allow_dpad_quick_scroll and _is_any_dpad_pressed()) else 1.0)
 			_scroll_tween.finished.connect(_on_scroll_finished, CONNECT_ONE_SHOT)
 			await message_dismissed
 		if _scroll_tween != null and _scroll_tween.is_valid():
@@ -868,7 +888,7 @@ func show_message(text: String, style: int = 0) -> void:
 		var total_chars := chunk.length()
 		if _typewriter_tween != null and _typewriter_tween.is_valid():
 			_typewriter_tween.kill()
-		if total_chars > 0 and is_inside_tree() and DisplayServer.get_name() != "headless":
+		if total_chars > 0 and is_inside_tree() and DisplayServer.get_name() != "headless" and not (allow_dpad_quick_scroll and _is_any_dpad_pressed()):
 			if not use_balloon and _dialogue_hint != null:
 				_dialogue_hint.visible = false
 			var dur := clampf(float(total_chars) / maxf(10.0, typewriter_cps), 0.08, 2.2)
@@ -1894,27 +1914,50 @@ func show_credits(bgm_id: int = 255) -> void:
 
 func show_game_over() -> void:
 	push_menu("gameover")
-	_mode = "modal"
+	_mode = ""
 	_dialogue_box.visible = false
 	_balloon_root.visible = false
 	_choice_box.visible = false
 	_hide_menu_overlay()
 	EventDirector.reset_runtime_state()
 	AudioDirector.play_bgm(0)
-	var has_save := GameRegistry.has_save_game(0)
-	var return_msg := "Returning to last save..." if has_save else "Returning to title screen..."
-	_modal_rect.color = Color(0.08, 0.01, 0.02, 1.0)
-	apply_ui_font_to_label(_modal_label, 12, false, true)
-	_modal_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.90, 1.0))
-	_modal_label.text = "GAME OVER\n\n%s\n\n[Press Enter / Space]" % return_msg
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(312.0, 204.0)
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(312.0, 204.0)
+	_modal_rect.color = Color(0.0, 0.0, 0.0, 1.0)
 	_modal_rect.visible = true
-	await modal_closed
-	_modal_rect.visible = false
+	ScreenFX.set_blackout_immediate(false)
+
+	_modal_label.anchor_left = 0.0
+	_modal_label.anchor_top = 0.0
+	_modal_label.anchor_right = 0.0
+	_modal_label.anchor_bottom = 0.0
+	var target_y := roundf(vp.y * 0.5 - 14.0)
+	_modal_label.size = Vector2(vp.x, 28.0)
+	_modal_label.position = Vector2(0.0, target_y)
+	ScreenFX.apply_psx_title_label_style(_modal_label, "Game Over", game_over_color_idx)
+
+	if DisplayServer.get_name() != "headless" and is_inside_tree():
+		var tw := ScreenFX.animate_psx_title_label(_modal_label, 7, target_y, vp, game_over_enter_sec)
+		if tw != null and tw.is_valid():
+			await tw.finished
+		_mode = "modal"
+		await modal_closed
+		_mode = ""
+		await ScreenFX.animate_psx_title_label_exit_split(_modal_label, vp, game_over_exit_sec)
+		await get_tree().create_timer(0.25).timeout
+
+	ScreenFX.cleanup_title_animation(_modal_label)
+	_modal_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_modal_label.scale = Vector2.ONE
+	_modal_label.modulate = Color.WHITE
+	_modal_label.visible = true
 	apply_ui_font_to_label(_modal_label, 10, false, true)
 	_modal_label.add_theme_color_override("font_color", get_default_text_color())
+	_modal_rect.visible = false
 	pop_menu()
 	_mode = ""
-	if has_save:
+	if game_over_auto_load_save and GameRegistry.has_save_game(0):
 		await MapDirector.load_saved_game(0)
 	else:
 		MapDirector.return_to_title()
@@ -1942,6 +1985,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if _mode == "message1" and _dialogue_open:
+		if allow_dpad_quick_scroll and _is_dpad_event_pressed(event):
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") or _is_left_click(event):
 			if _scroll_tween != null and _scroll_tween.is_valid():
 				_scroll_tween.kill()
@@ -1951,15 +1997,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if _mode == "dialogue" and _dialogue_open:
+		if allow_dpad_quick_scroll and _is_dpad_event_pressed(event):
+			_finish_dialogue_typewriter()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("ui_accept") or _is_left_click(event):
-			if _typewriter_tween != null and _typewriter_tween.is_valid() and _typewriter_tween.is_running():
-				_typewriter_tween.kill()
-				_dialogue_label.visible_characters = -1
-				if _balloon_label != null:
-					_balloon_label.visible_characters = -1
-				if _dialogue_hint != null and _dialogue_box.visible:
-					_dialogue_hint.visible = show_dialogue_continue_arrow
-			else:
+			if not _finish_dialogue_typewriter():
 				_play_message_sfx()
 				message_dismissed.emit()
 			get_viewport().set_input_as_handled()
@@ -2001,6 +2044,26 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _is_left_click(event: InputEvent) -> bool:
 	return event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT
+
+
+func _is_any_dpad_pressed() -> bool:
+	return Input.is_action_pressed("ui_up") or Input.is_action_pressed("ui_down") or Input.is_action_pressed("ui_left") or Input.is_action_pressed("ui_right")
+
+
+func _is_dpad_event_pressed(event: InputEvent) -> bool:
+	return event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down") or event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right")
+
+
+func _finish_dialogue_typewriter() -> bool:
+	if _typewriter_tween != null and _typewriter_tween.is_valid() and _typewriter_tween.is_running():
+		_typewriter_tween.kill()
+		_dialogue_label.visible_characters = -1
+		if _balloon_label != null:
+			_balloon_label.visible_characters = -1
+		if _dialogue_hint != null and _dialogue_box.visible:
+			_dialogue_hint.visible = show_dialogue_continue_arrow
+		return true
+	return false
 
 
 func _handle_inn_input(event: InputEvent) -> void:

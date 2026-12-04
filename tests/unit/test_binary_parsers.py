@@ -1389,6 +1389,98 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn("func is_scrolling_heading_line(", menu_text)
         self.assertIn("HORIZONTAL_ALIGNMENT_CENTER if (scrolling_center_headings and is_scrolling_heading_line(", menu_text)
 
+    def test_battle_slashes_per_cell_cluts_and_ps1_battle_ui_flow(self) -> None:
+        from PIL import Image
+
+        # 1. COMDATA[853] TIM[1] per-cell CLUT mapping (RPG3.EXE 0x80098568)
+        def make_4bpp_tim_multi_clut(w: int, h: int, clut_rows: list[list[int]]) -> bytes:
+            cw = len(clut_rows[0])
+            ch = len(clut_rows)
+            clut_data = bytearray()
+            for r in clut_rows:
+                for c in r:
+                    clut_data += struct.pack("<H", c)
+            clut_blk = struct.pack("<IHHHH", 12 + len(clut_data), 832, 480, cw, ch) + bytes(clut_data)
+            pw = w // 4
+            pix_data = bytearray([0x11] * (pw * 2 * h))  # every pixel uses palette index 1
+            pix_blk = struct.pack("<IHHHH", 12 + len(pix_data), 704, 256, pw, h) + bytes(pix_data)
+            return struct.pack("<II", 0x10, 0x08) + clut_blk + pix_blk
+
+        clut_row0 = [0] * 64
+        clut_row0[1] = 0x7FFF          # grp 0 idx 1 = white (greyscale group)
+        clut_row0[16 + 1] = 0x001F      # grp 1 idx 1 = pure red-orange (cell 6/7 blunt starburst)
+        clut_row1 = [0] * 64
+        clut_row1[32 + 1] = 0x03E0      # grp 2 idx 1 = green
+        clut_row2 = [0] * 64
+        clut_row2[1] = 0x7C00           # row 2 grp 0 idx 1 = blue (cells 20..22)
+
+        tim0 = make_4bpp_tim_multi_clut(32, 32, [[0] * 16])
+        tim1 = make_4bpp_tim_multi_clut(256, 96, [clut_row0, clut_row1, clut_row2])
+
+        exe = bytearray(0x089C + 899 * 8)
+        com = bytearray()
+
+        def add_com(idx: int, blob: bytes) -> None:
+            off = len(com)
+            com.extend(blob)
+            struct.pack_into("<II", exe, 0x089C + idx * 8, off, len(blob))
+
+        for b in range(10):
+            base = 867 + b * 3
+            add_com(base, bytes(512))
+            add_com(base + 1, bytes(288 * 104))
+            add_com(base + 2, bytes(288 * 104))
+        add_com(802, tim0)
+        add_com(803, tim0)
+        add_com(866, tim0)
+        add_com(853, tim0 + tim1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            assets_dir = Path(tmp) / "assets"
+            extract_backgrounds_and_ui(bytes(exe), bytes(com), assets_dir)
+            with Image.open(assets_dir / "effects" / "battle_slashes.png") as slash_img:
+                self.assertEqual(slash_img.size, (256, 96))
+                # Cell 0 (pattern 32) uses CLUT 0 -> white
+                self.assertEqual(slash_img.getpixel((0, 0))[:3], (255, 255, 255))
+                # Cell 6 (pattern 38, x=192, y=0) uses CLUT 1 -> red-orange
+                self.assertEqual(slash_img.getpixel((192, 0))[:3], (255, 0, 0))
+                # Cell 20 (pattern 52, x=128, y=64) uses CLUT 8 -> blue
+                self.assertEqual(slash_img.getpixel((128, 64))[:3], (0, 0, 255))
+
+        # 2. BattleScene.tscn simplified PS1 hierarchy & FX layering
+        scene_text = Path("runtime/addons/shinbun_runtime/scenes/BattleScene.tscn").read_text(encoding="utf-8")
+        for node_name in ('[node name="ActionStripPanel"', '[node name="PartyCardsContainer"', '[node name="SubMenuPanel"', '[node name="BattleFXLayer"'):
+            self.assertIn(node_name, scene_text)
+        self.assertLess(scene_text.index('[node name="PartyCardsContainer"'), scene_text.index('[node name="BattleFXLayer"'))
+
+        # 3. BattleSystem.gd party bar, cyan target label, ui_digits popup, dual-wield mirroring + retargeting, defeat flow
+        battle_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+        self.assertIn('return ["fight", "auto", "flee", "plan", "config"]', battle_text)
+        self.assertIn("func _find_next_alive_enemy_idx(", battle_text)
+        self.assertIn("res://assets/ui/ui_digits.png", battle_text)
+        self.assertIn("rect.flip_h = flip_h", battle_text)
+        self.assertIn('"%s Has Been Defeated!"', battle_text)
+        self.assertIn('"%s\'s Party was Defeated.."', battle_text)
+        self.assertIn("AudioDirector.discard_battle_bgm()", battle_text)
+
+        # 4. Game Over metallic blue zoom + scanline split exit
+        sfx_text = Path("runtime/addons/shinbun_runtime/autoloads/ScreenFX.gd").read_text(encoding="utf-8")
+        menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
+        audio_text = Path("runtime/addons/shinbun_runtime/autoloads/AudioDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("func animate_psx_title_label_exit_split(", sfx_text)
+        self.assertIn("func discard_battle_bgm(", audio_text)
+        self.assertIn("game_over_color_idx: int = 3", menu_text)
+        self.assertIn('apply_psx_title_label_style(_modal_label, "Game Over"', menu_text)
+        self.assertIn("animate_psx_title_label_exit_split(", menu_text)
+
+        # 5. D-pad quick scroll & scrolling line spacing
+        self.assertIn("@export var scrolling_line_spacing_px: int = 5", menu_text)
+        self.assertIn("@export var allow_dpad_quick_scroll: bool = true", menu_text)
+        self.assertIn("@export var quick_scroll_speed_multiplier: float = 4.0", menu_text)
+        self.assertIn("func _is_any_dpad_pressed() -> bool:", menu_text)
+        self.assertIn("func _finish_dialogue_typewriter() -> bool:", menu_text)
+        self.assertIn("_scroll_tween.set_speed_scale(", menu_text)
+
 
 if __name__ == "__main__":
     unittest.main()

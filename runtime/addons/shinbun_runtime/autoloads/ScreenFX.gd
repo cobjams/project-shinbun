@@ -1293,7 +1293,7 @@ func cleanup_title_animation(lbl: Label = null) -> void:
 		lbl.material = null
 
 
-func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_size: Vector2) -> Tween:
+func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_size: Vector2, duration_sec: float = -1.0) -> Tween:
 	if lbl == null:
 		return null
 	lbl.visible = false
@@ -1312,27 +1312,28 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 	if eff == 0:
 		lbl.visible = true
 		return null
+	var dur := default_fade_sec if duration_sec < 0.0 else maxf(0.05, duration_sec)
 	var tw := create_tween()
 	match eff:
 		1:  # Fade In
 			lbl.modulate.a = 0.0
 			lbl.visible = true
-			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
+			tw.tween_property(lbl, "modulate:a", 1.0, dur)
 		2:  # Fade From Top
 			lbl.modulate.a = 0.0
 			lbl.position.y = -32.0
 			lbl.visible = true
 			tw.set_parallel(true)
-			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
-			tw.tween_property(lbl, "position:y", target_y, default_fade_sec)
+			tw.tween_property(lbl, "modulate:a", 1.0, dur)
+			tw.tween_property(lbl, "position:y", target_y, dur)
 		3:  # Top
 			lbl.position.y = -32.0
 			lbl.visible = true
-			tw.tween_property(lbl, "position:y", target_y, default_fade_sec)
+			tw.tween_property(lbl, "position:y", target_y, dur)
 		4:  # Right
 			lbl.position.x = target_x + vp_size.x
 			lbl.visible = true
-			tw.tween_property(lbl, "position:x", target_x, default_fade_sec)
+			tw.tween_property(lbl, "position:x", target_x, dur)
 		5:  # Left & Right (RPG3.EXE 0x8006DB9C: even/odd scanlines converge from +-vp_size.x)
 			var slide_dist := vp_size.x
 			var sh := _get_title_scanline_shader()
@@ -1377,25 +1378,85 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 			if _title_converge_twin != null:
 				_title_converge_twin.visible = true
 			tw.set_parallel(true).set_trans(Tween.TRANS_LINEAR)
-			tw.tween_property(lbl, "position:x", target_x, default_fade_sec)
+			tw.tween_property(lbl, "position:x", target_x, dur)
 			if _title_converge_twin != null:
-				tw.tween_property(_title_converge_twin, "position:x", target_x, default_fade_sec)
+				tw.tween_property(_title_converge_twin, "position:x", target_x, dur)
 			tw.finished.connect(func() -> void: cleanup_title_animation(lbl))
 		6:  # Background (zoom in)
 			lbl.scale = Vector2(0.15, 0.15)
 			lbl.modulate.a = 0.0
 			lbl.visible = true
 			tw.set_parallel(true)
-			tw.tween_property(lbl, "scale", Vector2.ONE, default_fade_sec)
-			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
+			tw.tween_property(lbl, "scale", Vector2.ONE, dur)
+			tw.tween_property(lbl, "modulate:a", 1.0, dur)
 		7:  # Foreground (zoom out / slam)
-			lbl.scale = Vector2(2.4, 2.4)
-			lbl.modulate.a = 0.2
+			lbl.scale = Vector2(2.8, 2.8)
+			lbl.modulate.a = 0.0
 			lbl.visible = true
 			tw.set_parallel(true)
-			tw.tween_property(lbl, "scale", Vector2.ONE, default_fade_sec)
-			tw.tween_property(lbl, "modulate:a", 1.0, default_fade_sec)
+			tw.tween_property(lbl, "scale", Vector2.ONE, dur)
+			tw.tween_property(lbl, "modulate:a", 1.0, dur)
 	return tw
+
+
+func animate_psx_title_label_exit_split(lbl: Label, vp_size: Vector2, duration_sec: float = -1.0) -> void:
+	if lbl == null:
+		return
+	cleanup_title_animation(lbl)
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		lbl.visible = false
+		return
+	var dur := default_fade_sec if duration_sec < 0.0 else maxf(0.05, duration_sec)
+	var target_x := 0.0 if lbl.size.x >= vp_size.x - 1.0 else lbl.position.x
+	var target_y := lbl.position.y
+	var slide_dist := vp_size.x
+	var sh := _get_title_scanline_shader()
+	var mat_even := ShaderMaterial.new()
+	mat_even.shader = sh
+	mat_even.set_shader_parameter("parity", 0.0)
+	lbl.material = mat_even
+	lbl.position = Vector2(target_x, target_y)
+
+	var twin := Label.new()
+	twin.name = "TitleExitSplitTwin"
+	twin.text = lbl.text
+	twin.horizontal_alignment = lbl.horizontal_alignment
+	twin.vertical_alignment = lbl.vertical_alignment
+	twin.anchor_left = lbl.anchor_left
+	twin.anchor_right = lbl.anchor_right
+	twin.anchor_top = lbl.anchor_top
+	twin.anchor_bottom = lbl.anchor_bottom
+	twin.grow_horizontal = lbl.grow_horizontal
+	twin.grow_vertical = lbl.grow_vertical
+	twin.size = lbl.size
+	twin.position = Vector2(target_x, target_y)
+	var custom_font := lbl.get_theme_font("font")
+	if custom_font != null:
+		twin.add_theme_font_override("font", custom_font)
+	twin.add_theme_font_size_override("font_size", lbl.get_theme_font_size("font_size"))
+	twin.add_theme_color_override("font_color", lbl.get_theme_color("font_color"))
+	twin.add_theme_color_override("font_outline_color", lbl.get_theme_color("font_outline_color"))
+	twin.add_theme_constant_override("outline_size", lbl.get_theme_constant("outline_size"))
+	twin.texture_filter = lbl.texture_filter
+	var mat_odd := ShaderMaterial.new()
+	mat_odd.shader = sh
+	mat_odd.set_shader_parameter("parity", 1.0)
+	twin.material = mat_odd
+	var parent_node := lbl.get_parent()
+	if parent_node != null:
+		parent_node.add_child(twin)
+		parent_node.move_child(twin, lbl.get_index() + 1)
+		_title_converge_twin = twin
+
+	var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_LINEAR)
+	tw.tween_property(lbl, "position:x", target_x - slide_dist, dur)
+	tw.tween_property(lbl, "modulate:a", 0.0, dur)
+	if _title_converge_twin != null:
+		tw.tween_property(_title_converge_twin, "position:x", target_x + slide_dist, dur)
+		tw.tween_property(_title_converge_twin, "modulate:a", 0.0, dur)
+	await tw.finished
+	lbl.visible = false
+	cleanup_title_animation(lbl)
 
 
 func apply_psx_title_label_style(lbl: Label, title_txt: String, color_idx: int) -> void:
