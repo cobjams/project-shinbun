@@ -57,6 +57,9 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 @export var show_max_hp_in_cards: bool = false
 @export var show_enemy_hp_on_target: bool = false
 @export var battle_speed_mult: float = 1.0
+@export var battle_bar_font_size: int = 12
+@export var battle_card_font_size: int = 12
+@export var battle_submenu_font_size: int = 10
 
 @export_group("Battle Audio & Styling")
 @export var battle_scene_path: String = "res://addons/shinbun_runtime/scenes/BattleScene.tscn"
@@ -88,6 +91,8 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 @export var enemy_drop_offset_px: float = 52.0
 @export var enemy_drop_duration_sec: float = 0.27
 @export var enemy_drop_stagger_sec: float = 0.12
+@export var attacker_step_px: float = 8.0
+@export var attacker_step_sec: float = 0.08
 
 var _active: bool = false
 var _resolving_round: bool = false
@@ -210,7 +215,7 @@ func _apply_battle_panel_style(panel: PanelContainer, pad_x: float = 5.0, pad_y:
 func _apply_battle_ui_theme() -> void:
 	_apply_battle_panel_style(_action_strip_panel, 4.0, 1.0)
 	_apply_battle_panel_style(_sub_menu_panel, 5.0, 3.0)
-	MenuStack.apply_ui_font_to_label(_action_banner_label, 9, false, true)
+	MenuStack.apply_ui_font_to_label(_action_banner_label, battle_bar_font_size, false, true)
 	if _action_banner_label != null:
 		_action_banner_label.add_theme_color_override("font_color", MenuStack.get_default_text_color())
 	if _active:
@@ -308,6 +313,8 @@ func run_battle(
 		"party_cmd_cursor": 0,
 		"party_page": 0,
 		"active_fx_hero_idx": -1,
+		"stepping_hero_idx": -1,
+		"stepping_enemy_idx": -1,
 		"cmd_hero_idx": 0,
 		"cmd_cursor": 0,
 		"target_idx": 0,
@@ -520,19 +527,19 @@ func _make_strip_item(label_txt: String, selected: bool, text_col: Color) -> Pan
 	if selected:
 		var st := StyleBoxFlat.new()
 		st.bg_color = MenuStack.selection_highlight_color
-		st.content_margin_left = 3.0
-		st.content_margin_right = 3.0
+		st.content_margin_left = 2.0
+		st.content_margin_right = 2.0
 		st.content_margin_top = 0.0
 		st.content_margin_bottom = 0.0
 		item.add_theme_stylebox_override("panel", st)
 	else:
 		var empty := StyleBoxEmpty.new()
-		empty.content_margin_left = 3.0
-		empty.content_margin_right = 3.0
+		empty.content_margin_left = 2.0
+		empty.content_margin_right = 2.0
 		empty.content_margin_top = 0.0
 		empty.content_margin_bottom = 0.0
 		item.add_theme_stylebox_override("panel", empty)
-	item.add_child(_make_battle_label(label_txt, 9, text_col, HORIZONTAL_ALIGNMENT_CENTER))
+	item.add_child(_make_battle_label(label_txt, battle_bar_font_size, text_col, HORIZONTAL_ALIGNMENT_CENTER))
 	return item
 
 
@@ -678,8 +685,8 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 	var enemies: Array = _battle_state.get("enemies", [])
 	var n := enemies.size()
 	var vp := _get_battle_vp()
-	var arena_top := 14.0
-	var arena_h := maxf(88.0, vp.y - 96.0)
+	var arena_top := 8.0
+	var arena_h := maxf(86.0, vp.y - 98.0)
 	if _battle_enemies_stage != null:
 		_battle_enemies_stage.position = Vector2(0.0, arena_top)
 		_battle_enemies_stage.size = Vector2(vp.x, arena_h)
@@ -734,7 +741,7 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 					etr.size = sz
 				if ename != null and is_instance_valid(ename):
 					ename.position = Vector2(roundf((sz.x - lbl_w) * 0.5), sprite_y + sz.y + 1.0)
-					ename.size = Vector2(lbl_w, 14.0)
+					ename.size = Vector2(lbl_w, 15.0)
 				existing["base_y"] = sprite_y
 				_enemy_slot_nodes[i] = existing
 			else:
@@ -764,14 +771,14 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 
 				var name_lbl := _make_battle_label(
 					String(mon.get("name", "Monster")),
-					10,
+					battle_bar_font_size,
 					Color(0.35, 0.88, 1.0, 1.0),
 					HORIZONTAL_ALIGNMENT_CENTER
 				)
 				name_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
 				name_lbl.add_theme_constant_override("outline_size", 2)
 				name_lbl.position = Vector2(roundf((sz.x - lbl_w) * 0.5), sprite_y + sz.y + 1.0)
-				name_lbl.size = Vector2(lbl_w, 14.0)
+				name_lbl.size = Vector2(lbl_w, 15.0)
 				name_lbl.visible = false
 				slot_root.add_child(name_lbl)
 
@@ -842,6 +849,8 @@ func _sync_enemy_slots_visuals() -> void:
 				name_lbl.text = "%s (%d/%d)" % [base_name, int(en["hp"]), int(en["maxHp"])] if show_enemy_hp_on_target else base_name
 				name_lbl.visible = is_tgt
 			if tr != null and is_instance_valid(tr) and phase != "intro":
+				var base_y := float(entry.get("base_y", 12.0))
+				tr.position.y = base_y + (attacker_step_px if i == int(_battle_state.get("stepping_enemy_idx", -1)) else 0.0)
 				var cur_a := tr.modulate.a
 				if is_tgt:
 					tr.modulate = Color(1.22, 1.15, 0.85, cur_a)
@@ -868,30 +877,30 @@ func _render_battle() -> void:
 	var vp := _get_battle_vp()
 	var phase := String(_battle_state.get("phase", "party_cmd"))
 
-	var arena_top := 14.0
-	var arena_h := maxf(88.0, vp.y - 96.0)
+	var arena_top := 8.0
+	var arena_h := maxf(86.0, vp.y - 98.0)
 	if _battle_enemies_stage != null:
 		_battle_enemies_stage.position = Vector2(0.0, arena_top)
 		_battle_enemies_stage.size = Vector2(vp.x, arena_h)
 
-	var strip_y := maxf(104.0, vp.y - 80.0)
+	var strip_y := maxf(98.0, vp.y - 86.0)
 	if _action_strip_panel != null:
-		_action_strip_panel.position = Vector2(14.0, strip_y)
-		_action_strip_panel.size = Vector2(maxf(160.0, vp.x - 28.0), 18.0)
+		_action_strip_panel.position = Vector2(10.0, strip_y)
+		_action_strip_panel.size = Vector2(maxf(180.0, vp.x - 20.0), 20.0)
 		_action_strip_panel.pivot_offset = _action_strip_panel.size * 0.5
 		if _action_banner_tween == null or not _action_banner_tween.is_valid() or not _action_banner_tween.is_running():
 			_action_strip_panel.scale = Vector2.ONE
 
-	var cards_y := maxf(126.0, vp.y - 58.0)
-	var card_h := 52.0
+	var cards_y := maxf(122.0, vp.y - 60.0)
+	var card_h := 56.0
 	if _party_cards_container != null:
 		_party_cards_container.position = Vector2(0.0, cards_y)
 		_party_cards_container.size = Vector2(vp.x, card_h + 2.0)
 
 	if _sub_menu_panel != null:
-		var sub_w := clampf(vp.x - 72.0, 180.0, 260.0)
-		var sub_h := 74.0
-		_sub_menu_panel.position = Vector2(roundf((vp.x - sub_w) * 0.5), maxf(20.0, strip_y - sub_h - 4.0))
+		var sub_w := clampf(vp.x - 64.0, 192.0, 268.0)
+		var sub_h := 80.0
+		_sub_menu_panel.position = Vector2(roundf((vp.x - sub_w) * 0.5), maxf(16.0, strip_y - sub_h - 4.0))
 		_sub_menu_panel.size = Vector2(sub_w, sub_h)
 
 	var cur_hi := int(_battle_state.get("cmd_hero_idx", 0))
@@ -918,13 +927,14 @@ func _render_battle() -> void:
 		var p_start := page * 4
 		var p_end := mini(total_party, p_start + 4)
 		var shown_count := maxi(1, p_end - p_start)
-		var card_w := clampf(66.0, 56.0, (vp.x - 20.0) / float(shown_count) - 6.0)
-		var card_gap := clampf((vp.x - float(shown_count) * card_w) / float(shown_count + 1), 6.0, 26.0)
+		var card_w := clampf(70.0, 58.0, (vp.x - 16.0) / float(shown_count) - 4.0)
+		var card_gap := clampf((vp.x - float(shown_count) * card_w) / float(shown_count + 1), 4.0, 26.0)
 		var span_cards := float(shown_count) * card_w + float(maxi(0, shown_count - 1)) * card_gap
 		var cur_card_x := roundf((vp.x - span_cards) * 0.5)
 
 		if _party_cards_container != null:
 			_clear_children(_party_cards_container)
+		var step_hi := int(_battle_state.get("stepping_hero_idx", -1))
 		for idx_off in range(shown_count):
 			var hi := p_start + idx_off
 			if hi >= total_party:
@@ -932,13 +942,14 @@ func _render_battle() -> void:
 			var p: Dictionary = GameRegistry.party[hi]
 			var is_cur := (hi == cur_hi and phase in ["command", "magic", "satk", "item"])
 			var is_ally_tgt := (phase == "target" and tgt_scope == "ally" and hi == ally_tgt)
-			var card_rect := Rect2(cur_card_x, cards_y, card_w, card_h)
+			var step_y := -attacker_step_px if hi == step_hi else 0.0
+			var card_rect := Rect2(cur_card_x, cards_y + step_y, card_w, card_h)
 			_hero_slot_rects[hi] = card_rect
 
 			if _party_cards_container != null:
 				var card := PanelContainer.new()
 				card.name = "PartyCard_%d" % hi
-				card.position = Vector2(cur_card_x, 0.0)
+				card.position = Vector2(cur_card_x, step_y)
 				card.size = Vector2(card_w, card_h)
 				card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				card.add_theme_stylebox_override("panel", _make_party_card_style(is_cur or is_ally_tgt))
@@ -963,29 +974,29 @@ func _render_battle() -> void:
 					card_col = Color(0.96, 0.90, 0.25, 1.0)
 
 				var nm_txt := ("%s%s" % ["▶" if is_ally_tgt else "", String(p.get("name", ""))])
-				vb.add_child(_make_battle_label(nm_txt, 9, MenuStack.highlight_color if is_ally_tgt else card_col, HORIZONTAL_ALIGNMENT_LEFT, true))
+				vb.add_child(_make_battle_label(nm_txt, battle_card_font_size, MenuStack.highlight_color if is_ally_tgt else card_col, HORIZONTAL_ALIGNMENT_LEFT, true))
 
 				var hp_hb := HBoxContainer.new()
 				hp_hb.add_theme_constant_override("separation", 2)
 				hp_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				vb.add_child(hp_hb)
-				var hp_lbl := _make_battle_label(hp_term, 9, card_col, HORIZONTAL_ALIGNMENT_LEFT, true)
+				var hp_lbl := _make_battle_label(hp_term, battle_card_font_size, card_col, HORIZONTAL_ALIGNMENT_LEFT, true)
 				hp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				hp_hb.add_child(hp_lbl)
 				var hp_val_txt := ("%d/%d" % [cur_hp, max_hp]) if show_max_hp_in_cards else str(cur_hp)
-				hp_hb.add_child(_make_battle_label(hp_val_txt, 9, card_col, HORIZONTAL_ALIGNMENT_RIGHT, true))
+				hp_hb.add_child(_make_battle_label(hp_val_txt, battle_card_font_size, card_col, HORIZONTAL_ALIGNMENT_RIGHT, true))
 
 				var mp_hb := HBoxContainer.new()
 				mp_hb.add_theme_constant_override("separation", 2)
 				mp_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				vb.add_child(mp_hb)
-				var mp_lbl := _make_battle_label(mp_term, 9, card_col, HORIZONTAL_ALIGNMENT_LEFT, true)
+				var mp_lbl := _make_battle_label(mp_term, battle_card_font_size, card_col, HORIZONTAL_ALIGNMENT_LEFT, true)
 				mp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				mp_hb.add_child(mp_lbl)
-				mp_hb.add_child(_make_battle_label(str(int(p.get("mp", 0))), 9, card_col, HORIZONTAL_ALIGNMENT_RIGHT, true))
+				mp_hb.add_child(_make_battle_label(str(int(p.get("mp", 0))), battle_card_font_size, card_col, HORIZONTAL_ALIGNMENT_RIGHT, true))
 
 				var st_txt := "DTH" if cur_hp <= 0 else _status_tag(st_flags)
-				vb.add_child(_make_battle_label(st_txt, 9, card_col, HORIZONTAL_ALIGNMENT_LEFT, true))
+				vb.add_child(_make_battle_label(st_txt, battle_card_font_size, card_col, HORIZONTAL_ALIGNMENT_LEFT, true))
 			cur_card_x += card_w + card_gap
 
 		if total_party > 4 and _party_cards_container != null:
@@ -1040,7 +1051,7 @@ func _render_battle() -> void:
 				_action_strip_hbox.visible = true
 				_clear_children(_action_strip_hbox)
 				if total_party > 1:
-					var htag := _make_battle_label("%s:" % String(hero.get("name", "Hero")), 9, MenuStack.highlight_color)
+					var htag := _make_battle_label("%s:" % String(hero.get("name", "Hero")), battle_bar_font_size, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_LEFT, true)
 					_action_strip_hbox.add_child(htag)
 				var opts := _get_cmd_options(hero)
 				var cur := clampi(int(_battle_state.get("cmd_cursor", 0)), 0, opts.size() - 1)
@@ -1068,14 +1079,14 @@ func _render_battle() -> void:
 			var log_lines := raw_log.split("\n", false)
 			var tail := log_lines.slice(maxi(0, log_lines.size() - 3))
 			for ln in tail:
-				_sub_menu_vbox.add_child(_make_battle_label(ln, 9))
-			_sub_menu_vbox.add_child(_make_battle_label("[Press Enter / Space]", 8, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_CENTER))
+				_sub_menu_vbox.add_child(_make_battle_label(ln, battle_submenu_font_size))
+			_sub_menu_vbox.add_child(_make_battle_label("[Press Enter / Space]", 9, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_CENTER))
 		elif phase == "magic" or phase == "satk":
 			var hdr_t := "%s  (Esc: Back)" % (GameRegistry.get_term("s_atk", "S ATK") if phase == "satk" else GameRegistry.get_term("magic", "Magic"))
-			_sub_menu_vbox.add_child(_make_battle_label(hdr_t, 8, MenuStack.highlight_color))
+			_sub_menu_vbox.add_child(_make_battle_label(hdr_t, 9, MenuStack.highlight_color))
 			var list_ids := _get_hero_spell_list(hero, phase == "satk")
 			if list_ids.is_empty():
-				_sub_menu_vbox.add_child(_make_battle_label("(None learned)", 9))
+				_sub_menu_vbox.add_child(_make_battle_label("(None learned)", battle_submenu_font_size))
 			else:
 				var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, list_ids.size() - 1)
 				var swin := _windowed_bounds(list_ids.size(), sc, 4)
@@ -1086,54 +1097,54 @@ func _render_battle() -> void:
 					var is_sa := bool(mg.get("is_special_attack", false))
 					var can_pay := (int(hero.get("hp", 0)) > cost) if is_sa else (int(hero.get("mp", 0)) >= cost)
 					var tcol := MenuStack.get_default_text_color() if can_pay else Color(0.55, 0.56, 0.60, 0.85)
-					var row := _make_battle_row(i == sc, 12.0)
+					var row := _make_battle_row(i == sc, 13.0)
 					var rhb := HBoxContainer.new()
 					row.add_child(rhb)
-					var nm := _make_battle_label(String(mg.get("name", "Magic")), 9, tcol)
+					var nm := _make_battle_label(String(mg.get("name", "Magic")), battle_submenu_font_size, tcol)
 					nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 					rhb.add_child(nm)
-					rhb.add_child(_make_battle_label("%s %d" % ["HP" if is_sa else mp_term, cost], 8, MenuStack.highlight_color if can_pay else tcol, HORIZONTAL_ALIGNMENT_RIGHT))
+					rhb.add_child(_make_battle_label("%s %d" % ["HP" if is_sa else mp_term, cost], 9, MenuStack.highlight_color if can_pay else tcol, HORIZONTAL_ALIGNMENT_RIGHT))
 					_sub_menu_vbox.add_child(row)
 				_add_battle_scrollbar(_sub_menu_hbox, list_ids.size(), 4, swin.x)
 		elif phase == "item":
-			_sub_menu_vbox.add_child(_make_battle_label("%s  (Esc: Back)" % GameRegistry.get_term("item", "Item"), 8, MenuStack.highlight_color))
+			_sub_menu_vbox.add_child(_make_battle_label("%s  (Esc: Back)" % GameRegistry.get_term("item", "Item"), 9, MenuStack.highlight_color))
 			var usable := _get_usable_inventory_ids()
 			if usable.is_empty():
-				_sub_menu_vbox.add_child(_make_battle_label("(No usable items)", 9))
+				_sub_menu_vbox.add_child(_make_battle_label("(No usable items)", battle_submenu_font_size))
 			else:
 				var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, usable.size() - 1)
 				var iwin := _windowed_bounds(usable.size(), sc, 4)
 				for i in range(iwin.x, iwin.y):
 					var iid := usable[i]
 					var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-					var row := _make_battle_row(i == sc, 12.0)
+					var row := _make_battle_row(i == sc, 13.0)
 					var rhb := HBoxContainer.new()
 					row.add_child(rhb)
-					var nm := _make_battle_label(String(it.get("name", "Item")), 9)
+					var nm := _make_battle_label(String(it.get("name", "Item")), battle_submenu_font_size)
 					nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 					rhb.add_child(nm)
-					rhb.add_child(_make_battle_label("x%d" % GameRegistry.get_item_count(iid), 8, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+					rhb.add_child(_make_battle_label("x%d" % GameRegistry.get_item_count(iid), 9, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
 					_sub_menu_vbox.add_child(row)
 				_add_battle_scrollbar(_sub_menu_hbox, usable.size(), 4, iwin.x)
 		elif phase == "plan":
-			_sub_menu_vbox.add_child(_make_battle_label("Plan  (Enter: Toggle | Esc: Back)", 8, MenuStack.highlight_color))
+			_sub_menu_vbox.add_child(_make_battle_label("Plan  (Enter: Toggle | Esc: Back)", 9, MenuStack.highlight_color))
 			var plans: Array = _battle_state.get("hero_plans", [])
 			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, maxi(0, total_party - 1))
 			var pwin := _windowed_bounds(total_party, sc, 4)
 			for i in range(pwin.x, pwin.y):
 				var hp_hero: Dictionary = GameRegistry.party[i]
 				var is_h_auto := i < plans.size() and bool(plans[i])
-				var row := _make_battle_row(i == sc, 12.0)
+				var row := _make_battle_row(i == sc, 13.0)
 				var rhb := HBoxContainer.new()
 				row.add_child(rhb)
-				var nm := _make_battle_label(String(hp_hero.get("name", "Hero")), 9)
+				var nm := _make_battle_label(String(hp_hero.get("name", "Hero")), battle_submenu_font_size)
 				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				rhb.add_child(nm)
-				rhb.add_child(_make_battle_label("Auto" if is_h_auto else "Manual", 8, MenuStack.highlight_color if is_h_auto else Color(0.85, 0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+				rhb.add_child(_make_battle_label("Auto" if is_h_auto else "Manual", 9, MenuStack.highlight_color if is_h_auto else Color(0.85, 0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
 				_sub_menu_vbox.add_child(row)
 			_add_battle_scrollbar(_sub_menu_hbox, total_party, 4, pwin.x)
 		elif phase == "config":
-			_sub_menu_vbox.add_child(_make_battle_label("Config  (Enter: Change | Esc: Back)", 8, MenuStack.highlight_color))
+			_sub_menu_vbox.add_child(_make_battle_label("Config  (Enter: Change | Esc: Back)", 9, MenuStack.highlight_color))
 			var spd_txt := "Fast" if battle_speed_mult < 0.85 else ("Slow" if battle_speed_mult > 1.2 else "Normal")
 			var cfg_rows := [
 				["Battle Speed", spd_txt],
@@ -1143,13 +1154,13 @@ func _render_battle() -> void:
 			]
 			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, cfg_rows.size() - 1)
 			for i in range(cfg_rows.size()):
-				var row := _make_battle_row(i == sc, 12.0)
+				var row := _make_battle_row(i == sc, 13.0)
 				var rhb := HBoxContainer.new()
 				row.add_child(rhb)
-				var nm := _make_battle_label(String(cfg_rows[i][0]), 9)
+				var nm := _make_battle_label(String(cfg_rows[i][0]), battle_submenu_font_size)
 				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				rhb.add_child(nm)
-				rhb.add_child(_make_battle_label(String(cfg_rows[i][1]), 8, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_RIGHT))
+				rhb.add_child(_make_battle_label(String(cfg_rows[i][1]), 9, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_RIGHT))
 				_sub_menu_vbox.add_child(row)
 
 
@@ -1699,6 +1710,43 @@ func _flash_enemy(en_idx: int) -> void:
 			tw_c.tween_property(tr, "modulate", Color.WHITE, 0.22)
 
 
+func _step_hero_card(hero_idx: int, forward: bool) -> void:
+	_battle_state["stepping_hero_idx"] = hero_idx if forward else -1
+	if forward:
+		_ensure_hero_card_visible(hero_idx)
+	var target_y := -attacker_step_px if forward else 0.0
+	if _hero_slot_rects.has(hero_idx):
+		var hr: Rect2 = _hero_slot_rects[hero_idx]
+		var cards_y := maxf(122.0, _get_battle_vp().y - 60.0)
+		_hero_slot_rects[hero_idx] = Rect2(hr.position.x, cards_y + target_y, hr.size.x, hr.size.y)
+	if _party_slot_by_idx.has(hero_idx):
+		var card := _party_slot_by_idx[hero_idx] as Control
+		if card != null and is_instance_valid(card):
+			if DisplayServer.get_name() == "headless" or not is_inside_tree():
+				card.position.y = target_y
+			else:
+				var tw := create_tween()
+				tw.tween_property(card, "position:y", target_y, _speed_dt(attacker_step_sec)).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				await tw.finished
+
+
+func _step_enemy_sprite(en_idx: int, forward: bool) -> void:
+	_battle_state["stepping_enemy_idx"] = en_idx if forward else -1
+	if not _enemy_slot_nodes.has(en_idx):
+		return
+	var entry: Dictionary = _enemy_slot_nodes[en_idx]
+	var tr := entry.get("tex") as TextureRect
+	var base_y := float(entry.get("base_y", 12.0))
+	var target_y := base_y + (attacker_step_px if forward else 0.0)
+	if tr != null and is_instance_valid(tr):
+		if DisplayServer.get_name() == "headless" or not is_inside_tree():
+			tr.position.y = target_y
+		else:
+			var tw := create_tween()
+			tw.tween_property(tr, "position:y", target_y, _speed_dt(attacker_step_sec)).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			await tw.finished
+
+
 func _shake_party_card(hero_idx: int) -> void:
 	if DisplayServer.get_name() == "headless" or not is_inside_tree():
 		return
@@ -1839,6 +1887,8 @@ func _resolve_battle_round() -> void:
 					_sync_enemy_slots_visuals()
 
 	_battle_state["active_fx_hero_idx"] = -1
+	_battle_state["stepping_hero_idx"] = -1
+	_battle_state["stepping_enemy_idx"] = -1
 	_resolving_round = false
 	if bool(_battle_state.get("fled", false)):
 		return
@@ -1922,9 +1972,11 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 		q = {"kind": "attack", "target_idx": _first_alive_enemy_idx()}
 
 	if kind == "guard":
+		await _step_hero_card(hi, true)
 		hs["guarding"] = true
 		AudioDirector.play_sfx(battle_guard_sfx, 10)
 		await _show_action_banner("%s has begun guarding!" % hname, 0.34, true)
+		await _step_hero_card(hi, false)
 		return
 
 	if kind == "use_item":
@@ -1933,6 +1985,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 		if it.is_empty():
 			return
 		var itype := int(it.get("item_type", 0))
+		await _step_hero_card(hi, true)
 		if itype == 7 and GameRegistry.get_item_count(iid) > 0:
 			var brk := int(it.get("break_rate_pct", 100))
 			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
@@ -1948,6 +2001,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				if not mg.is_empty():
 					await _show_action_banner("%s uses %s!" % [hname, String(it.get("name", "Item"))], 0.34, true)
 					await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, false)
+		await _step_hero_card(hi, false)
 		return
 
 	if kind == "cast_magic":
@@ -1958,8 +2012,10 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 		if (st & 0x08) != 0 and not bool(mg.get("is_special_attack", false)):
 			await _show_action_banner("%s is silenced!" % hname, 0.36, true)
 			return
+		await _step_hero_card(hi, true)
 		await _show_action_banner("%s casts %s!" % [hname, String(mg.get("name", "Magic"))], 0.34, true)
 		await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, true)
+		await _step_hero_card(hi, false)
 		return
 
 	# Physical attack (with R hand + L hand + multi-hits + weapon range + mirrored slash + retargeting)
@@ -1977,6 +2033,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 	else:
 		atk_hands.append({"atk": int(stats["atk_r"]), "item": rh if rh_is_weap else {}, "flip_h": true})
 
+	await _step_hero_card(hi, true)
 	await _show_action_banner("%s's Attack!" % hname, 0.38, true)
 
 	var cur_tidx := int(q.get("target_idx", _first_alive_enemy_idx()))
@@ -2059,6 +2116,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				_sync_enemy_slots_visuals()
 				if DisplayServer.get_name() != "headless" and is_inside_tree():
 					await get_tree().create_timer(_speed_dt(0.16)).timeout
+	await _step_hero_card(hi, false)
 	hs["charge"] = false
 
 
@@ -2118,12 +2176,15 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 		await _show_action_banner("%s has begun guarding!" % mname, 0.34, true)
 		return
 	if act_id == 240:
+		await _step_enemy_sprite(ei, true)
 		en["charge"] = true
 		AudioDirector.play_sfx(battle_charge_sfx, 10)
 		await _show_action_banner("%s gathers power!" % mname, 0.34, true)
+		await _step_enemy_sprite(ei, false)
 		return
 	if act_id == 241:
 		# OVL[15] 0x80117814 / 0x80128f04: Self-Destruct!
+		await _step_enemy_sprite(ei, true)
 		await _show_action_banner("%s Has Self-Destruct!" % mname, 0.38, true)
 		AudioDirector.play_sfx(battle_self_destruct_sfx, 10)
 		var alive_sd := _get_alive_hero_indices()
@@ -2149,6 +2210,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 			if not _is_hero_alive(h):
 				fallen_heroes.append(th)
 		en["hp"] = 0
+		_battle_state["stepping_enemy_idx"] = -1
 		_sync_enemy_slots_visuals()
 		_render_battle()
 		if DisplayServer.get_name() != "headless" and is_inside_tree():
@@ -2160,6 +2222,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 		return
 	if act_id == 242:
 		# OVL[15] 0x80117814: Call Ally!
+		await _step_enemy_sprite(ei, true)
 		if enemies.size() < 6:
 			var new_idx := enemies.size()
 			enemies.append(_make_enemy_actor(mon, new_idx))
@@ -2169,6 +2232,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 			await _show_action_banner("%s Has Appeared!" % mname, 0.38, true)
 		else:
 			await _show_action_banner("%s called out, but no one came." % mname, 0.34, true)
+		await _step_enemy_sprite(ei, false)
 		return
 	if act_id == 243:
 		en["fled"] = true
@@ -2186,8 +2250,10 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 			var alive_hs := _get_alive_hero_indices()
 			if not alive_hs.is_empty():
 				var th := alive_hs[randi() % alive_hs.size()]
+				await _step_enemy_sprite(ei, true)
 				await _show_action_banner("%s casts %s!" % [mname, String(mg.get("name", "Magic"))], 0.34, true)
 				await _execute_magic_action(false, ei, mg, th, log_lines, false, (m_abi & 0x08) != 0)
+				await _step_enemy_sprite(ei, false)
 			return
 
 	# Physical & Status Enemy Action (231..237 per OVL[15] 0x80117874 & 0x801279b0)
@@ -2205,6 +2271,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 	var m_sub := _get_monster_attack_sub_type(mon)
 	var hname := String(h.get("name", "Hero"))
 
+	await _step_enemy_sprite(ei, true)
 	await _show_action_banner("Charge Attack by %s!" % mname if is_crit_blow else "%s's Attack!" % mname, 0.38, true)
 	_ensure_hero_card_visible(th)
 	var hpos := _get_hero_fx_pos(th)
@@ -2299,6 +2366,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 			if not _is_enemy_alive(en):
 				AudioDirector.play_sfx(battle_enemy_defeat_sfx, 10)
 				_sync_enemy_slots_visuals()
+	await _step_enemy_sprite(ei, false)
 	en["charge"] = false
 
 

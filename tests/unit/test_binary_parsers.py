@@ -1481,6 +1481,34 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn("func _finish_dialogue_typewriter() -> bool:", menu_text)
         self.assertIn("_scroll_tween.set_speed_scale(", menu_text)
 
+    def test_battle_fonts_step_forward_equip_shift_no_k_and_shop_confirm(self) -> None:
+        battle_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+        reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
+        menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
+
+        # 1. Larger Battle UI fonts + step-forward animations
+        self.assertIn("@export var battle_bar_font_size: int = 12", battle_text)
+        self.assertIn("@export var battle_card_font_size: int = 12", battle_text)
+        self.assertIn("@export var attacker_step_px: float = 8.0", battle_text)
+        self.assertIn("func _step_hero_card(hero_idx: int, forward: bool) -> void:", battle_text)
+        self.assertIn("func _step_enemy_sprite(en_idx: int, forward: bool) -> void:", battle_text)
+
+        # 2. Equip hand-shifting & clear R/L hand popup
+        self.assertIn("func get_other_hand_slot(slot: String) -> String:", reg_text)
+        self.assertIn("func can_shift_hand_item_to_other(hero: Dictionary, slot: String) -> bool:", reg_text)
+        self.assertIn('"[E] %s"', menu_text)
+        self.assertIn('"(Empty)"', menu_text)
+
+        # 3. Inventory "K" artifact removed
+        self.assertNotIn('" K"', menu_text)
+
+        # 4. PS1-style shop buy/sell confirmation UI
+        self.assertIn('"buy_confirm"', menu_text)
+        self.assertIn('"sell_confirm"', menu_text)
+        self.assertIn('"Balance of %s"', menu_text)
+        self.assertIn('"Quantity"', menu_text)
+        self.assertIn('"Total"', menu_text)
+
 
 if __name__ == "__main__":
     unittest.main()

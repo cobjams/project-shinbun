@@ -47,35 +47,35 @@ stretch_mode = 5
 [node name="EnemiesHBox" type="Control" parent="."]
 layout_mode = 0
 offset_left = 0.0
-offset_top = 14.0
+offset_top = 8.0
 offset_right = 312.0
-offset_bottom = 122.0
+offset_bottom = 114.0
 mouse_filter = 2
 
 [node name="ActionStripPanel" type="PanelContainer" parent="."]
 layout_mode = 0
-offset_left = 14.0
-offset_top = 124.0
-offset_right = 298.0
-offset_bottom = 142.0
+offset_left = 10.0
+offset_top = 118.0
+offset_right = 302.0
+offset_bottom = 138.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 
 [node name="ActionStripHBox" type="HBoxContainer" parent="ActionStripPanel"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 3
 
 [node name="ActionBannerLabel" type="Label" parent="ActionStripPanel"]
 visible = false
 layout_mode = 2
 mouse_filter = 2
-theme_override_font_sizes/font_size = 9
+theme_override_font_sizes/font_size = 12
 
 [node name="PartyCardsContainer" type="Control" parent="."]
 layout_mode = 0
 offset_left = 0.0
-offset_top = 146.0
+offset_top = 142.0
 offset_right = 312.0
 offset_bottom = 200.0
 mouse_filter = 2
@@ -83,10 +83,10 @@ mouse_filter = 2
 [node name="SubMenuPanel" type="PanelContainer" parent="."]
 visible = false
 layout_mode = 0
-offset_left = 44.0
-offset_top = 60.0
-offset_right = 268.0
-offset_bottom = 142.0
+offset_left = 36.0
+offset_top = 34.0
+offset_right = 276.0
+offset_bottom = 116.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_battlewin")
 

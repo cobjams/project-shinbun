@@ -147,13 +147,16 @@ var _inn_cursor: int = 0
 
 var _shop_items: Array[int] = []
 var _shop_mode: String = "item" # "item" | "skill" | "trade"
-var _shop_stage: String = "root" # "root" | "buy" | "sell"
+var _shop_stage: String = "root" # "root" | "buy" | "buy_confirm" | "sell" | "sell_confirm"
 var _shop_root_cur: int = 0
 var _shop_sell_tab: bool = false
 var _shop_hero_idx: int = 0
 var _shop_trade_offer_idx: int = 0
 var _shop_cursor: int = 0
 var _shop_msg: String = ""
+var _shop_confirm_item_id: int = 0
+var _shop_confirm_qty: int = 1
+var _shop_confirm_max_qty: int = 1
 
 var _panel_box: PanelContainer
 var _panel_vbox: VBoxContainer
@@ -1284,7 +1287,7 @@ func _render_pause_menu() -> void:
 				nm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				nm_lbl.clip_text = true
 				rhb.add_child(nm_lbl)
-				var suffix := "%d%s" % [GameRegistry.get_item_count(iid), " K" if not bool(it.get("can_drop", true)) else ""]
+				var suffix := str(GameRegistry.get_item_count(iid))
 				rhb.add_child(_make_menu_label(suffix, menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
 				grid.add_child(row)
 			_add_scrollbar_to_hbox(hb, total_rows, 7, rwin.x)
@@ -1397,27 +1400,43 @@ func _render_pause_menu() -> void:
 		if _equip_slot_picking and not _equip_slot_choices.is_empty():
 			_equip_slot_cur = clampi(_equip_slot_cur, 0, _equip_slot_choices.size() - 1)
 			var pending_it: Dictionary = GameRegistry.items_by_id.get(_equip_pending_item_id, {})
-			var pop_w := 168.0
-			var pop_h := 24.0 + float(_equip_slot_choices.size()) * 16.0
-			var pop_win := _create_menu_window(Vector2(roundf((vp.x - pop_w) * 0.5), 88.0), Vector2(pop_w, pop_h), true, 6.0, 4.0)
+			var pop_w := clampf(vp.x - 36.0, 210.0, 264.0)
+			var pop_h := 40.0 + float(_equip_slot_choices.size()) * 16.0
+			var pop_win := _create_menu_window(Vector2(roundf((vp.x - pop_w) * 0.5), 74.0), Vector2(pop_w, pop_h), true, 6.0, 4.0)
 			var pvb := VBoxContainer.new()
 			pvb.add_theme_constant_override("separation", 2)
 			pop_win.add_child(pvb)
-			pvb.add_child(_make_menu_label("Equip %s:" % String(pending_it.get("name", "")), 9, highlight_color))
+			pvb.add_child(_make_menu_label("Equip %s to:" % String(pending_it.get("name", "")), 9, highlight_color))
 			for ci in range(_equip_slot_choices.size()):
 				var cslot := _equip_slot_choices[ci]
 				var cur_id := int(eq.get(cslot, 0))
-				var cur_name := String(GameRegistry.items_by_id.get(cur_id, {}).get("name", "-")) if cur_id > 0 else "-"
+				var cur_name := String(GameRegistry.items_by_id.get(cur_id, {}).get("name", "-")) if cur_id > 0 else ""
+				var status_txt := ("[E] %s" % cur_name) if cur_id > 0 else "(Empty)"
+				var status_col := Color(1.0, 0.88, 0.55, 1.0) if cur_id > 0 else Color(0.68, 0.74, 0.80, 0.90)
 				var crow := _create_selectable_row(ci == _equip_slot_cur, 14.0)
 				var chb := HBoxContainer.new()
 				crow.add_child(chb)
 				var c_lbl := _make_menu_label(_format_equip_slot_label(cslot), 9)
-				c_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				c_lbl.custom_minimum_size = Vector2(46.0, 0.0)
 				chb.add_child(c_lbl)
-				var v_lbl := _make_menu_label(cur_name, 8, Color(0.80, 0.88, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+				var v_lbl := _make_menu_label(status_txt, 8, status_col, HORIZONTAL_ALIGNMENT_RIGHT)
+				v_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				v_lbl.clip_text = true
 				chb.add_child(v_lbl)
 				pvb.add_child(crow)
+			var sel_slot := _equip_slot_choices[_equip_slot_cur]
+			var sel_cur_id := int(eq.get(sel_slot, 0))
+			var sel_cur_name := String(GameRegistry.items_by_id.get(sel_cur_id, {}).get("name", "")) if sel_cur_id > 0 else ""
+			var preview_txt := "-> Equips to %s" % _format_equip_slot_label(sel_slot)
+			if sel_cur_id > 0:
+				if GameRegistry.can_shift_hand_item_to_other(hero, sel_slot):
+					var other_lbl := _format_equip_slot_label(GameRegistry.get_other_hand_slot(sel_slot))
+					preview_txt = "-> %s moves to %s" % [sel_cur_name, other_lbl]
+				else:
+					preview_txt = "-> Swaps with %s" % sel_cur_name
+			var prev_lbl := _make_menu_label(preview_txt, 8, Color(0.75, 0.92, 1.0, 1.0))
+			prev_lbl.clip_text = true
+			pvb.add_child(prev_lbl)
 			if footer_text.is_empty():
 				footer_text = "[U/D: Slot  Enter: Confirm  Esc: Cancel]"
 		elif footer_text.is_empty():
@@ -1595,6 +1614,9 @@ func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell:
 	_shop_trade_offer_idx = 0
 	_shop_cursor = 0
 	_shop_msg = ""
+	_shop_confirm_item_id = 0
+	_shop_confirm_qty = 1
+	_shop_confirm_max_qty = 1
 	_render_shop()
 	await modal_closed
 	_hide_menu_overlay()
@@ -1707,6 +1729,63 @@ func _render_shop() -> void:
 			var desc_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
 			var fcol := highlight_color if not _shop_msg.is_empty() else get_default_text_color()
 			desc_win.add_child(_make_menu_label(footer_txt, menu_font_size, fcol))
+			return
+
+		if _shop_stage == "buy_confirm" or _shop_stage == "sell_confirm":
+			var is_buy := (_shop_stage == "buy_confirm")
+			var it: Dictionary = GameRegistry.items_by_id.get(_shop_confirm_item_id, {})
+			var unit_price := int(it.get("price", 0)) if is_buy else (int(it.get("price", 0)) / 2)
+			var qty := clampi(_shop_confirm_qty, 1, maxi(1, _shop_confirm_max_qty))
+			var total_cost := unit_price * qty
+			var after_balance := (GameRegistry.currency - total_cost) if is_buy else (GameRegistry.currency + total_cost)
+			var owned := (GameRegistry.get_item_count(_shop_confirm_item_id) + GameRegistry.get_equipped_count(_shop_confirm_item_id)) if is_buy else GameRegistry.get_item_count(_shop_confirm_item_id)
+
+			var cbadge_win := _create_menu_window(Vector2(16.0, 14.0), Vector2(40.0, 22.0), false, 6.0, 2.0)
+			cbadge_win.add_child(_make_menu_label("Buy" if is_buy else "Sell", menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_CENTER))
+
+			var item_win := _create_menu_window(Vector2(60.0, 14.0), Vector2(maxf(90.0, vp.x - 186.0), 22.0), false, 6.0, 2.0)
+			var ihb := HBoxContainer.new()
+			ihb.add_theme_constant_override("separation", 4)
+			item_win.add_child(ihb)
+			var iname := _make_menu_label(String(it.get("name", "Item#%d" % _shop_confirm_item_id)), menu_font_size)
+			iname.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			iname.clip_text = true
+			ihb.add_child(iname)
+			ihb.add_child(_make_menu_label(str(owned), menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+
+			_create_currency_window(Vector2(cur_x, 14.0), Vector2(cur_w, 22.0))
+
+			var cdesc_win := _create_menu_window(Vector2(16.0, 40.0), Vector2(vp.x - 32.0, 20.0), false, 6.0, 2.0)
+			var eff_txt := _format_item_effect(it)
+			if eff_txt.is_empty():
+				eff_txt = String(it.get("name", ""))
+			cdesc_win.add_child(_make_menu_label(eff_txt, menu_font_size))
+
+			var conf_w := minf(206.0, vp.x - 36.0)
+			var conf_x := roundf((vp.x - conf_w) * 0.5)
+			var conf_win := _create_menu_window(Vector2(conf_x, 74.0), Vector2(conf_w, 74.0), false, 6.0, 4.0)
+			var cvb := VBoxContainer.new()
+			cvb.add_theme_constant_override("separation", 2)
+			conf_win.add_child(cvb)
+			var cur_term := GameRegistry.get_term("currency", "Gold")
+			var conf_rows := [
+				["Price", str(unit_price)],
+				["Quantity", str(qty)],
+				["Total", str(total_cost)],
+				["Balance of %s" % cur_term, str(after_balance)],
+			]
+			for ri in range(conf_rows.size()):
+				var crow := _create_selectable_row(ri == 1, 14.0)
+				var chb := HBoxContainer.new()
+				crow.add_child(chb)
+				var klbl := _make_menu_label(String(conf_rows[ri][0]), menu_font_size, highlight_color if ri == 1 else Color(-1.0, -1.0, -1.0, -1.0))
+				klbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				chb.add_child(klbl)
+				chb.add_child(_make_menu_label(String(conf_rows[ri][1]), menu_font_size, highlight_color if ri == 1 else Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+				cvb.add_child(crow)
+
+			var hint_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+			hint_win.add_child(_make_menu_label("[U/D: Qty  L/R: +/-10  Enter: %s  Esc: Back]" % ("Buy" if is_buy else "Sell"), 9, get_default_text_color()))
 			return
 
 		# _shop_stage == "sell"
@@ -2419,12 +2498,19 @@ func _apply_equip_to_slot(item_id: int, slot: String) -> void:
 		AudioDirector.play_sfx(error_sfx, 10)
 		return
 	var eq: Dictionary = hero.get("equip", {})
-	if int(eq.get(slot, 0)) == item_id:
+	var old_id := int(eq.get(slot, 0))
+	var will_shift := (old_id > 0 and GameRegistry.can_shift_hand_item_to_other(hero, slot))
+	if old_id == item_id and not will_shift:
 		_pause_msg = "Already in %s!" % _format_equip_slot_label(slot)
 		AudioDirector.play_sfx(error_sfx, 10)
 		return
+	var old_name := String(GameRegistry.items_by_id.get(old_id, {}).get("name", "")) if old_id > 0 else ""
+	var other_slot := GameRegistry.get_other_hand_slot(slot)
 	if GameRegistry.equip_item_on_hero(_pause_hero_idx, item_id, slot):
-		_pause_msg = "Equipped %s (%s)!" % [String(it.get("name", "")), _format_equip_slot_label(slot)]
+		if will_shift and not other_slot.is_empty():
+			_pause_msg = "Equipped %s (%s); %s -> %s!" % [String(it.get("name", "")), _format_equip_slot_label(slot), old_name, _format_equip_slot_label(other_slot)]
+		else:
+			_pause_msg = "Equipped %s (%s)!" % [String(it.get("name", "")), _format_equip_slot_label(slot)]
 		AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	else:
 		_pause_msg = "Cannot equip that item!"
@@ -2432,6 +2518,35 @@ func _apply_equip_to_slot(item_id: int, slot: String) -> void:
 
 
 func _handle_shop_input(event: InputEvent) -> void:
+	if _shop_mode == "item" and _shop_stage in ["buy_confirm", "sell_confirm"]:
+		if event.is_action_pressed("ui_cancel"):
+			_shop_stage = "buy" if _shop_stage == "buy_confirm" else "sell"
+			_shop_msg = ""
+			AudioDirector.play_sfx(cancel_sfx, 10)
+			_render_shop()
+		elif event.is_action_pressed("ui_up"):
+			_shop_confirm_qty = 1 if _shop_confirm_qty >= _shop_confirm_max_qty else (_shop_confirm_qty + 1)
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_shop()
+		elif event.is_action_pressed("ui_down"):
+			_shop_confirm_qty = _shop_confirm_max_qty if _shop_confirm_qty <= 1 else (_shop_confirm_qty - 1)
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_shop()
+		elif event.is_action_pressed("ui_right"):
+			var step := 10 if _shop_confirm_max_qty > 10 else 1
+			_shop_confirm_qty = mini(_shop_confirm_max_qty, _shop_confirm_qty + step)
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_shop()
+		elif event.is_action_pressed("ui_left"):
+			var step := 10 if _shop_confirm_max_qty > 10 else 1
+			_shop_confirm_qty = maxi(1, _shop_confirm_qty - step)
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_shop()
+		elif event.is_action_pressed("ui_accept"):
+			_confirm_shop_action()
+			_render_shop()
+		return
+
 	if _shop_mode == "item" and _shop_stage == "root":
 		if event.is_action_pressed("ui_cancel"):
 			AudioDirector.play_sfx(cancel_sfx, 10)
@@ -2512,6 +2627,42 @@ func _handle_shop_input(event: InputEvent) -> void:
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_shop()
 	elif event.is_action_pressed("ui_accept"):
+		if _shop_mode == "item" and _shop_stage == "buy":
+			var buy_iid := _shop_items[clampi(_shop_cursor, 0, _shop_items.size() - 1)]
+			var bit: Dictionary = GameRegistry.items_by_id.get(buy_iid, {})
+			var unit_price := int(bit.get("price", 0))
+			if GameRegistry.currency < unit_price:
+				_shop_msg = "Not enough %s!" % GameRegistry.get_term("currency", "Gold")
+				AudioDirector.play_sfx(error_sfx, 10)
+			else:
+				var max_stack_room := maxi(0, GameRegistry.max_inventory_stack - GameRegistry.get_item_count(buy_iid))
+				if max_stack_room <= 0:
+					_shop_msg = "Inventory full!"
+					AudioDirector.play_sfx(error_sfx, 10)
+				else:
+					var max_afford := (GameRegistry.currency / unit_price) if unit_price > 0 else 99
+					_shop_confirm_max_qty = maxi(1, mini(max_stack_room, max_afford))
+					_shop_confirm_item_id = buy_iid
+					_shop_confirm_qty = 1
+					_shop_stage = "buy_confirm"
+					_shop_msg = ""
+					AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			_render_shop()
+			return
+		elif _shop_mode == "item" and _shop_stage == "sell":
+			var sids := _get_sellable_inventory_ids()
+			if not sids.is_empty():
+				var sell_iid := sids[clampi(_shop_cursor, 0, sids.size() - 1)]
+				var owned := GameRegistry.get_item_count(sell_iid)
+				if owned > 0:
+					_shop_confirm_item_id = sell_iid
+					_shop_confirm_qty = 1
+					_shop_confirm_max_qty = owned
+					_shop_stage = "sell_confirm"
+					_shop_msg = ""
+					AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			_render_shop()
+			return
 		_confirm_shop_action()
 		_render_shop()
 
@@ -2533,21 +2684,29 @@ func _confirm_shop_action() -> void:
 			AudioDirector.play_sfx(error_sfx, 10)
 		return
 
-	if _shop_mode == "item" and _shop_stage == "sell":
+	if _shop_mode == "item" and _shop_stage in ["sell", "sell_confirm"]:
 		var sids := _get_sellable_inventory_ids()
 		if sids.is_empty():
+			_shop_stage = "sell"
 			return
-		var iid := sids[clampi(_shop_cursor, 0, sids.size() - 1)]
+		var iid := _shop_confirm_item_id if (_shop_stage == "sell_confirm" and _shop_confirm_item_id > 0) else sids[clampi(_shop_cursor, 0, sids.size() - 1)]
+		var owned := GameRegistry.get_item_count(iid)
+		if owned <= 0:
+			_shop_stage = "sell"
+			return
+		var qty := clampi(_shop_confirm_qty, 1, owned) if _shop_stage == "sell_confirm" else 1
 		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-		GameRegistry.add_item(iid, -1)
-		GameRegistry.change_currency(int(it.get("price", 0)) / 2)
-		_shop_msg = "Sold %s!" % String(it.get("name", ""))
+		var sname := String(it.get("name", ""))
+		GameRegistry.add_item(iid, -qty)
+		GameRegistry.change_currency((int(it.get("price", 0)) / 2) * qty)
+		_shop_msg = ("Sold %s x%d!" % [sname, qty]) if qty > 1 else ("Sold %s!" % sname)
+		_shop_stage = "sell"
 		var next_sids := _get_sellable_inventory_ids()
 		_shop_cursor = clampi(_shop_cursor, 0, maxi(0, next_sids.size() - 1))
 		AudioDirector.play_sfx(shop_transaction_sfx, 10)
 		return
 
-	var buy_iid := _shop_items[clampi(_shop_cursor, 0, _shop_items.size() - 1)]
+	var buy_iid := _shop_confirm_item_id if (_shop_stage == "buy_confirm" and _shop_confirm_item_id > 0) else _shop_items[clampi(_shop_cursor, 0, _shop_items.size() - 1)]
 	var bit: Dictionary = GameRegistry.items_by_id.get(buy_iid, {})
 	var bprice := int(bit.get("price", 0))
 
@@ -2573,10 +2732,15 @@ func _confirm_shop_action() -> void:
 			AudioDirector.play_sfx(error_sfx, 10)
 		return
 
-	if GameRegistry.currency >= bprice:
-		GameRegistry.change_currency(-bprice)
-		GameRegistry.add_item(buy_iid, 1)
-		_shop_msg = "Bought %s!" % String(bit.get("name", ""))
+	var buy_qty := maxi(1, _shop_confirm_qty) if _shop_stage == "buy_confirm" else 1
+	var total_price := bprice * buy_qty
+	if _shop_mode == "item":
+		_shop_stage = "buy"
+	if GameRegistry.currency >= total_price:
+		GameRegistry.change_currency(-total_price)
+		GameRegistry.add_item(buy_iid, buy_qty)
+		var bname := String(bit.get("name", ""))
+		_shop_msg = ("Bought %s x%d!" % [bname, buy_qty]) if buy_qty > 1 else ("Bought %s!" % bname)
 		AudioDirector.play_sfx(shop_transaction_sfx, 10)
 	else:
 		_shop_msg = "Not enough %s!" % GameRegistry.get_term("currency", "Gold")

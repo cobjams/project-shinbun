@@ -698,6 +698,33 @@ func can_hero_equip(hero: Dictionary, item: Dictionary) -> bool:
 	return (mask & (1 << (int(hero.get("id", 1)) - 1))) != 0
 
 
+func get_other_hand_slot(slot: String) -> String:
+	if slot == "rhand":
+		return "lhand"
+	if slot == "lhand":
+		return "rhand"
+	return ""
+
+
+func can_shift_hand_item_to_other(hero: Dictionary, slot: String) -> bool:
+	var other := get_other_hand_slot(slot)
+	if other.is_empty() or not is_game_system_enabled(int(EQUIP_SLOT_SYS_FLAGS.get(other, 5))):
+		return false
+	var eq_var: Variant = hero.get("equip", {})
+	if typeof(eq_var) != TYPE_DICTIONARY:
+		return false
+	var eq := eq_var as Dictionary
+	if int(eq.get(other, 0)) != 0:
+		return false
+	if is_slot_cursed(hero, slot):
+		return false
+	var old_id := int(eq.get(slot, 0))
+	if old_id <= 0:
+		return false
+	var old_item: Dictionary = items_by_id.get(old_id, {})
+	return other in get_valid_equip_slots(old_item)
+
+
 func equip_item_on_hero(hero_idx: int, item_id: int, target_slot: String = "") -> bool:
 	if hero_idx < 0 or hero_idx >= party.size():
 		return false
@@ -727,10 +754,14 @@ func equip_item_on_hero(hero_idx: int, item_id: int, target_slot: String = "") -
 	if is_slot_cursed(hero, slot):
 		return false
 	var old_id := int(eq.get(slot, 0))
-	if old_id == item_id:
+	var shift_to_other := (old_id > 0 and can_shift_hand_item_to_other(hero, slot))
+	if old_id == item_id and not shift_to_other:
 		return false
 	add_item(item_id, -1)
-	if old_id > 0:
+	if shift_to_other:
+		var other_slot := get_other_hand_slot(slot)
+		eq[other_slot] = old_id
+	elif old_id > 0:
 		add_item(old_id, 1)
 	eq[slot] = item_id
 	hero["equip"] = eq
