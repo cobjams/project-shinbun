@@ -544,16 +544,16 @@ def extract_all_audio(
             "instruments": vab_info["vags"],
         })
 
-    # Extract & synthesize SEP jingles (SND[2] with master VAB SND[3]/SND[4]):
+    sfx_vh = get_snd_entry(exe_data, snd_data, 0)
+    sfx_vb = get_snd_entry(exe_data, snd_data, 1)
+    sfx_vab = parse_vab_header(sfx_vh)
+    sfx_vags = extract_vags(sfx_vb, sfx_vab["vag_sizes"])
+
+    # Extract & synthesize SEP jingles (SND[2] opened against resident VAB 0 = SND[0]/SND[1],
+    # programs 11..14, per RPG3.EXE 0x80019584..0x8001962C):
     # 1=Defeat, 2=Victory, 3=Battle Intro, 4=Event Battle Intro, 5=Inn Rest.
     jingle_sep = get_snd_entry(exe_data, snd_data, 2)
-    jingle_vh = get_snd_entry(exe_data, snd_data, 3)
-    if jingle_sep.startswith(b"pQES") and jingle_vh.startswith(b"pBAV"):
-        jingle_vab = parse_vab_header(jingle_vh)
-        jingle_vags: Dict[int, Dict[str, Any]] = {}
-        if can_synth:
-            jingle_vb = get_snd_entry(exe_data, snd_data, 4)
-            jingle_vags = extract_vags(jingle_vb, jingle_vab["vag_sizes"])
+    if jingle_sep.startswith(b"pQES"):
         for idx, (seq_num, midi_bytes, seq_info) in enumerate(parse_sep(jingle_sep)):
             jingle_id = idx + 1
             j_midi_fname = f"jingle_{jingle_id:02d}.mid"
@@ -563,11 +563,11 @@ def extract_all_audio(
             j_ogg_synthesized = False
             if can_synth:
                 j_dur = synthesize_bgm_ogg(
-                    jingle_vab,
-                    jingle_vags,
+                    sfx_vab,
+                    sfx_vags,
                     seq_info,
                     bgm_dir / j_ogg_fname,
-                    tail_pad_sec=0.15,
+                    tail_pad_sec=0.5 if jingle_id == 5 else 0.15,
                 )
                 j_ogg_synthesized = True
             manifest["jingles"].append({
@@ -581,11 +581,6 @@ def extract_all_audio(
                 "duration_sec": j_dur,
                 "note_count": len(seq_info["voices"]),
             })
-
-    sfx_vh = get_snd_entry(exe_data, snd_data, 0)
-    sfx_vb = get_snd_entry(exe_data, snd_data, 1)
-    sfx_vab = parse_vab_header(sfx_vh)
-    sfx_vags = extract_vags(sfx_vb, sfx_vab["vag_sizes"])
 
     target_sfx_sr = 22050
     for sfx_id in range(1, RPG3_SFX_COUNT + 1):

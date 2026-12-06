@@ -92,6 +92,7 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 @export var battle_magic_stage_sec: float = 0.36
 @export var battle_beat_sec: float = 0.42
 @export var battle_damage_popup_sec: float = 0.68
+@export var dual_wield_hand_pause_sec: float = 0.28
 @export var enemy_drop_offset_px: float = 52.0
 @export var enemy_drop_duration_sec: float = 0.27
 @export var enemy_drop_stagger_sec: float = 0.12
@@ -100,6 +101,7 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 
 var _active: bool = false
 var _resolving_round: bool = false
+var _input_busy: bool = false
 var _battle_state: Dictionary = {}
 var _battle_finished_won: bool = true
 var _battle_ended_cleanly: bool = false
@@ -289,6 +291,7 @@ func run_battle(
 
 	_active = true
 	_resolving_round = false
+	_input_busy = false
 	_battle_finished_won = false
 	_battle_ended_cleanly = false
 	battle_started.emit(monster_ids)
@@ -381,6 +384,7 @@ func run_battle(
 		_rebuild_enemy_slots(false)
 		await _enter_round_selection()
 	_resolving_round = false
+	_input_busy = false
 	var fatal_defeat := bool(_battle_state.get("defeat", false)) and not allow_loss
 	if fatal_defeat:
 		AudioDirector.discard_battle_bgm()
@@ -1285,7 +1289,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 		if not _resolving_round:
 			_render_battle()
 		return
-	if _resolving_round:
+	if _resolving_round or _input_busy:
 		return
 	var mb := event as InputEventMouseButton
 	var is_left_click: bool = (mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT)
@@ -1321,13 +1325,19 @@ func _handle_battle_input(event: InputEvent) -> void:
 			match pkey:
 				"fight":
 					AudioDirector.play_sfx(choice_confirm_sfx, 10)
+					_input_busy = true
 					await _advance_to_next_controllable_hero(0)
+					_input_busy = false
 				"auto":
 					AudioDirector.play_sfx(choice_confirm_sfx, 10)
 					_battle_state["auto_battle"] = true
+					_input_busy = true
 					await _advance_to_next_controllable_hero(0)
+					_input_busy = false
 				"flee":
+					_input_busy = true
 					await _attempt_flee()
+					_input_busy = false
 				"plan":
 					_battle_state["phase"] = "plan"
 					_battle_state["sub_cursor"] = 0
@@ -1424,7 +1434,9 @@ func _handle_battle_input(event: InputEvent) -> void:
 			var param_id := int(_battle_state.get("pending_param", 0))
 			var pending_slot := String(_battle_state.get("pending_equip_slot", ""))
 			var chosen_tgt := int(_battle_state.get("ally_target_idx", cur_hi)) if tgt_scope == "ally" else int(_battle_state.get("target_idx", 0))
+			_input_busy = true
 			await _queue_hero_action(cur_hi, kind, param_id, chosen_tgt, pending_slot)
+			_input_busy = false
 		return
 
 	if phase in ["magic", "satk", "item"]:
@@ -1434,8 +1446,12 @@ func _handle_battle_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 			return
-		var spell_ids: Array[int] = _get_hero_spell_list(hero, phase == "satk") if phase in ["magic", "satk"] else []
-		var battle_items: Array[Dictionary] = _get_usable_battle_items(hero) if phase == "item" else []
+		var spell_ids: Array[int] = []
+		var battle_items: Array[Dictionary] = []
+		if phase in ["magic", "satk"]:
+			spell_ids = _get_hero_spell_list(hero, phase == "satk")
+		else:
+			battle_items = _get_usable_battle_items(hero)
 		var list_sz := maxi(1, spell_ids.size() if phase in ["magic", "satk"] else battle_items.size())
 		if event.is_action_pressed("ui_up"):
 			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + list_sz) % list_sz
@@ -1466,23 +1482,28 @@ func _handle_battle_input(event: InputEvent) -> void:
 					AudioDirector.play_sfx(choice_confirm_sfx)
 					_render_battle()
 				else:
+					_input_busy = true
 					await _queue_hero_action(cur_hi, "cast_magic", picked_id, cur_hi if _is_support_magic_effect(eff) else _first_alive_enemy_idx())
+					_input_busy = false
 			elif phase == "item" and not battle_items.is_empty():
 				var entry: Dictionary = battle_items[clampi(int(_battle_state.get("sub_cursor", 0)), 0, battle_items.size() - 1)]
 				var picked_id := int(entry["item_id"])
 				var equip_slot := String(entry.get("slot", ""))
 				var it: Dictionary = GameRegistry.items_by_id.get(picked_id, {})
+				var itype := int(it.get("item_type", 0))
 				var mag_id := int(it.get("attached_magic_id", 0))
-				if mag_id > 0:
+				var queue_tgt := cur_hi
+				if itype != 7 and mag_id > 0:
 					var img: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
 					var ieff := int(img.get("effect_id", 1))
 					var irng := int(img.get("range", 0))
-					if irng < 2 and ieff != 31 and (not _is_support_magic_effect(ieff) or irng == 0):
+					var is_sup := _is_support_magic_effect(ieff)
+					if irng < 2 and ieff != 31 and (not is_sup or irng == 0):
 						_battle_state["pending_kind"] = "use_item"
 						_battle_state["pending_param"] = picked_id
 						_battle_state["pending_equip_slot"] = equip_slot
 						_battle_state["pending_return_phase"] = "item"
-						_battle_state["target_scope"] = "ally" if _is_support_magic_effect(ieff) else "enemy"
+						_battle_state["target_scope"] = "ally" if is_sup else "enemy"
 						_battle_state["target_range"] = irng if _battle_state["target_scope"] == "enemy" else 0
 						if _battle_state["target_scope"] == "enemy":
 							_battle_state["target_idx"] = _first_alive_enemy_idx()
@@ -1492,7 +1513,14 @@ func _handle_battle_input(event: InputEvent) -> void:
 						AudioDirector.play_sfx(choice_confirm_sfx)
 						_render_battle()
 						return
-				await _queue_hero_action(cur_hi, "use_item", picked_id, cur_hi, equip_slot)
+					if not is_sup:
+						queue_tgt = _first_alive_enemy_idx()
+				_input_busy = true
+				await _queue_hero_action(cur_hi, "use_item", picked_id, queue_tgt, equip_slot)
+				_input_busy = false
+		return
+
+	if phase != "command":
 		return
 
 	# phase == "command"
@@ -1534,10 +1562,13 @@ func _handle_battle_input(event: InputEvent) -> void:
 					cur_t = _first_alive_enemy_idx()
 					_battle_state["target_idx"] = cur_t
 				if w_range >= 2:
+					_input_busy = true
 					await _queue_hero_action(cur_hi, "attack", 0, cur_t)
+					_input_busy = false
 				else:
 					_battle_state["pending_kind"] = "attack"
 					_battle_state["pending_param"] = 0
+					_battle_state["pending_equip_slot"] = ""
 					_battle_state["pending_return_phase"] = "command"
 					_battle_state["target_scope"] = "enemy"
 					_battle_state["target_range"] = w_range
@@ -1563,7 +1594,9 @@ func _handle_battle_input(event: InputEvent) -> void:
 				AudioDirector.play_sfx(choice_confirm_sfx)
 				_render_battle()
 			_:
+				_input_busy = true
 				await _queue_hero_action(cur_hi, key, 0, int(_battle_state.get("target_idx", 0)))
+				_input_busy = false
 
 
 func _queue_hero_action(hero_idx: int, kind: String, param_id: int, chosen_target: int = -1, equip_slot: String = "") -> void:
@@ -1808,6 +1841,10 @@ func _ensure_hit_flash_rect() -> ColorRect:
 	_hit_flash_rect = ColorRect.new()
 	_hit_flash_rect.name = "HeroHitFlash"
 	_hit_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hit_flash_rect.offset_left = -16.0
+	_hit_flash_rect.offset_top = -16.0
+	_hit_flash_rect.offset_right = 16.0
+	_hit_flash_rect.offset_bottom = 16.0
 	_hit_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hit_flash_rect.color = Color(0.88, 0.12, 0.10, 0.0)
 	_hit_flash_rect.visible = false
@@ -1856,6 +1893,8 @@ func _play_hero_hit_fx(hero_idx: int, dmg: int, is_magic: bool = false, slash_su
 
 
 func _resolve_battle_round() -> void:
+	if _resolving_round or not _active or _count_alive_heroes() == 0 or _count_alive_enemies() == 0 or bool(_battle_state.get("fled", false)):
+		return
 	_resolving_round = true
 	_battle_state["phase"] = "resolving"
 	_battle_state["banner_text"] = ""
@@ -1899,9 +1938,11 @@ func _resolve_battle_round() -> void:
 		else:
 			await _run_enemy_turn(int(act["idx"]), log_lines)
 
-	if not bool(_battle_state.get("fled", false)):
+	if not bool(_battle_state.get("fled", false)) and _count_alive_heroes() > 0 and _count_alive_enemies() > 0:
 		# Poison turn tick (4 HP per turn per PSX manual/MIPS)
 		for hi in range(GameRegistry.party.size()):
+			if _count_alive_heroes() == 0:
+				break
 			var h: Dictionary = GameRegistry.party[hi]
 			if _is_hero_alive(h) and (int(h.get("status_flags", 0)) & 0x01) != 0:
 				h["hp"] = maxi(0, int(h["hp"]) - 4)
@@ -1912,21 +1953,22 @@ func _resolve_battle_round() -> void:
 					AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 					_render_battle()
 					await _show_action_banner("%s Has Been Defeated!" % String(h.get("name", "")), 0.55, true)
-		for ei in range(enemies.size()):
-			var en: Dictionary = enemies[ei]
-			if _is_enemy_alive(en) and (int(en.get("status_flags", 0)) & 0x01) != 0:
-				en["hp"] = maxi(0, int(en["hp"]) - 4)
-				_spawn_damage_popup(_get_enemy_popup_pos(ei), "4", Color(0.75, 0.45, 1.0))
-				await _push_battle_log("%s takes 4 poison damage!" % String(en["mon"].get("name", "")), log_lines, 0.20)
-				if not _is_enemy_alive(en):
-					AudioDirector.play_sfx(battle_enemy_defeat_sfx, 10)
-					_sync_enemy_slots_visuals()
+		if _count_alive_heroes() > 0:
+			for ei in range(enemies.size()):
+				var en: Dictionary = enemies[ei]
+				if _is_enemy_alive(en) and (int(en.get("status_flags", 0)) & 0x01) != 0:
+					en["hp"] = maxi(0, int(en["hp"]) - 4)
+					_spawn_damage_popup(_get_enemy_popup_pos(ei), "4", Color(0.75, 0.45, 1.0))
+					await _push_battle_log("%s takes 4 poison damage!" % String(en["mon"].get("name", "")), log_lines, 0.20)
+					if not _is_enemy_alive(en):
+						AudioDirector.play_sfx(battle_enemy_defeat_sfx, 10)
+						_sync_enemy_slots_visuals()
 
 	_battle_state["active_fx_hero_idx"] = -1
 	_battle_state["stepping_hero_idx"] = -1
 	_battle_state["stepping_enemy_idx"] = -1
-	_resolving_round = false
 	if bool(_battle_state.get("fled", false)):
+		_resolving_round = false
 		return
 
 	_battle_state["turn_count"] = int(_battle_state.get("turn_count", 0)) + 1
@@ -1936,6 +1978,7 @@ func _resolve_battle_round() -> void:
 			GameRegistry.party[0]["hp"] = maxi(1, int(GameRegistry.party[0].get("hp", 0)))
 			GameRegistry.party[0]["status_flags"] = int(GameRegistry.party[0].get("status_flags", 0)) & ~0x04
 		_handle_victory(log_lines)
+		_resolving_round = false
 		return
 	if _count_alive_heroes() == 0:
 		_battle_state["defeat"] = true
@@ -1955,8 +1998,10 @@ func _resolve_battle_round() -> void:
 				ScreenFX.set_blackout_immediate(true)
 			_battle_finished_won = false
 			_battle_ended_cleanly = true
+			_resolving_round = false
 			_modal_closed.emit()
 		else:
+			_resolving_round = false
 			if DisplayServer.get_name() == "headless" or not is_inside_tree():
 				_battle_finished_won = false
 				_battle_ended_cleanly = true
@@ -1976,6 +2021,7 @@ func _resolve_battle_round() -> void:
 			_battle_state["sub_menu"] = ""
 			_battle_state["target_idx"] = _first_alive_enemy_idx()
 			break
+	_resolving_round = false
 
 
 func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
@@ -2076,9 +2122,10 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 	await _show_action_banner("%s's Attack!" % hname, 0.38, true)
 
 	var cur_tidx := int(q.get("target_idx", _first_alive_enemy_idx()))
-	for hand in atk_hands:
+	for hand_idx in range(atk_hands.size()):
 		if _count_alive_enemies() == 0:
 			break
+		var hand: Dictionary = atk_hands[hand_idx]
 		var weap: Dictionary = hand["item"]
 		var hits := maxi(1, int(weap.get("attack_hits", 1)))
 		var w_sub := int(weap.get("sub_type", 1)) if not weap.is_empty() else 3
@@ -2155,6 +2202,8 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				_sync_enemy_slots_visuals()
 				if DisplayServer.get_name() != "headless" and is_inside_tree():
 					await get_tree().create_timer(_speed_dt(0.16)).timeout
+		if hand_idx + 1 < atk_hands.size() and _count_alive_enemies() > 0 and dual_wield_hand_pause_sec > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
+			await get_tree().create_timer(_speed_dt(dual_wield_hand_pause_sec)).timeout
 	await _step_hero_card(hi, false)
 	hs["charge"] = false
 
@@ -2291,6 +2340,9 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 				var th := alive_hs[randi() % alive_hs.size()]
 				await _step_enemy_sprite(ei, true)
 				await _show_action_banner("%s casts %s!" % [mname, String(mg.get("name", "Magic"))], 0.34, true)
+				if not _active or _count_alive_heroes() == 0:
+					await _step_enemy_sprite(ei, false)
+					return
 				await _execute_magic_action(false, ei, mg, th, log_lines, false, (m_abi & 0x08) != 0)
 				await _step_enemy_sprite(ei, false)
 			return
@@ -2316,6 +2368,9 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 	var hpos := _get_hero_fx_pos(th)
 	var spos_arr: Array[Vector2] = [hpos]
 	await _play_battle_slash_anim(spos_arr, m_sub, false, false)
+	if not _active or _count_alive_heroes() == 0 or not _is_hero_alive(h):
+		await _step_enemy_sprite(ei, false)
+		return
 
 	var res := _calc_physical_damage(
 		int(mon.get("atk", 5)) + int(en.get("atk_mod", 0)),
@@ -2792,7 +2847,15 @@ func _execute_magic_action(
 				await _apply_support_magic_to_actor(eff, pwr, te, te, cname, mname, false, ai, log_lines)
 		return
 
-	var hostiles: Array[int] = _resolve_enemy_targets(tgt_idx, rng) if caster_is_hero else _resolve_ally_targets(true, tgt_idx, rng)
+	var hostiles: Array[int] = []
+	if caster_is_hero:
+		hostiles = _resolve_enemy_targets(tgt_idx, rng)
+	else:
+		for ti in _resolve_ally_targets(true, tgt_idx, rng):
+			if ti >= 0 and ti < GameRegistry.party.size() and _is_hero_alive(GameRegistry.party[ti]):
+				hostiles.append(ti)
+	if hostiles.is_empty():
+		return
 	var hostile_pos: Array[Vector2] = []
 	for ti in hostiles:
 		if not caster_is_hero:
@@ -2806,6 +2869,8 @@ func _execute_magic_action(
 				continue
 			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, en, false, ti, cname, mname, log_lines, caster_magic_2x)
 		else:
+			if _count_alive_heroes() == 0:
+				break
 			var h: Dictionary = GameRegistry.party[ti]
 			if not _is_hero_alive(h):
 				continue

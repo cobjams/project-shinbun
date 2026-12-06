@@ -1530,19 +1530,37 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(len(parsed[0][2]["voices"]), 1)
         self.assertEqual(parsed[1][2]["voices"][0]["n"], 64)
 
-        # 3. AudioDirector dual-deck BGM crossfades & jingles
+        # 3. AudioDirector sequential BGM fade-out & jingles (no crossfades)
         audio_text = Path("runtime/addons/shinbun_runtime/autoloads/AudioDirector.gd").read_text(encoding="utf-8")
-        self.assertIn("_bgm_decks", audio_text)
+        self.assertIn("func _transition_to_stream(", audio_text)
         self.assertIn("func play_jingle(", audio_text)
-        self.assertIn("@export var default_bgm_crossfade_sec: float = 0.45", audio_text)
+        self.assertIn("@export var bgm_fade_out_sec: float = 0.35", audio_text)
+        self.assertIn("@export var jingle_fade_out_sec: float = 0.15", audio_text)
+        self.assertNotIn("_bgm_decks", audio_text)
+        self.assertNotIn("default_bgm_crossfade_sec", audio_text)
 
-        # 4. BattleSystem jingles, stepped-down bar font, equipped battle items & break banner
+        # 3b. SEP jingles use resident VAB 0 (SND[0]/SND[1], programs 11..14), not SND[3]/SND[4]
+        audio_py = Path("converter/rom_extractor/audio_extractor.py").read_text(encoding="utf-8")
+        self.assertIn("sfx_vab,", audio_py)
+        self.assertIn("sfx_vags,", audio_py)
+        self.assertNotIn("jingle_vab", audio_py)
+        self.assertNotIn("jingle_vags", audio_py)
+
+        # 4. BattleSystem jingles, stepped-down bar font, item menu fix, defeat guard, dual-wield pause & shake overscan
         battle_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+        battle_tscn = Path("runtime/addons/shinbun_runtime/scenes/BattleScene.tscn").read_text(encoding="utf-8")
         self.assertIn("@export var battle_bar_font_size: int = 10", battle_text)
         self.assertIn("@export var battle_intro_jingle_id: int = 3", battle_text)
         self.assertIn("@export var battle_victory_jingle_id: int = 2", battle_text)
         self.assertIn("func _get_usable_battle_items(", battle_text)
         self.assertIn('"%s Was Broken!"', battle_text)
+        self.assertNotIn('if phase in ["magic", "satk"] else []', battle_text)
+        self.assertNotIn('if phase == "item" else []', battle_text)
+        self.assertIn("_input_busy", battle_text)
+        self.assertIn('if phase != "command":', battle_text)
+        self.assertIn("@export var dual_wield_hand_pause_sec: float = 0.28", battle_text)
+        self.assertIn("_hit_flash_rect.offset_left = -16.0", battle_text)
+        self.assertIn("offset_left = -16.0", battle_tscn)
 
         # 5. MenuStack & GameRegistry (gated encounters, usable equipped items, durability, clean equip popup)
         reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
@@ -1568,10 +1586,12 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn("2d/snap/snap_2d_transforms_to_pixel=true", proj_cfg)
         self.assertIn("2d/snap/snap_2d_transforms_to_pixel=true", emit_py)
 
-        # 7. Event graphic-aware collision bounds & moving touch triggers
+        # 7. Event graphic-aware collision bounds, moving touch triggers, & passable event tile overrides
         ev_text = Path("runtime/addons/shinbun_runtime/autoloads/EventDirector.gd").read_text(encoding="utf-8")
         self.assertIn("func get_event_occupied_cells(", ev_text)
         self.assertIn("func _update_event_collision_bounds(", ev_text)
+        self.assertIn("func _does_event_override_tile_passable(", ev_text)
+        self.assertIn("cell_pass_override", ev_text)
         self.assertIn("_collision_shape_cache", ev_text)
 
 

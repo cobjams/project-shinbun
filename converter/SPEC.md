@@ -135,7 +135,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `32`-byte header (`magic="pBAV"`, `programs_count`, `tones_count`, `vags_count`), `128 × 16`-byte program table, `ps × 512`-byte tone table (sparse active program blocks indexed via active `programs` order and `VagAtr.prog` at `+20`; each `32`-byte `VagAtr` carries `center` `+4`, unsigned `u8 shift` `+5`, `min`/`max` `+6..+7`, `pbmin`/`pbmax` `+12..+13`, `adsr1`/`adsr2` `+16..+19`, `prog` `+20..+21`, `vag` `+22..+23`; multiple matching tones layer simultaneously), and `256 × u16` VAG size table (`size_bytes = val * 8`).
 - **Sony SEQ / SEP (`pQES`)**:
   - `16`-byte header (`magic="pQES"`, `version`, `ppqn`, `24-bit BE tempo`, `rhythm`) followed by delta-time event stream (`0xFF 0x51` always stores 3 raw BE tempo bytes with no length prefix; `CC 99` values `20`/`30` mark sequence loop start/end).
-  - `SOUND0.BIN` `SND[2]` is a Sony SEP multi-sequence archive (`pQES` v0) containing `5` non-looping jingles (`1`=Defeat, `2`=Victory, `3`=Battle Intro, `4`=Event/Boss Battle Intro, `5`=Inn Rest) synthesized against the master VAB `SND[3]`/`SND[4]` and triggered via `RPG3.EXE 0x800198E0`.
+  - `SOUND0.BIN` `SND[2]` is a Sony SEP multi-sequence archive (`pQES` v0) containing `5` non-looping jingles (`1`=Defeat, `2`=Victory, `3`=Battle Intro, `4`=Event/Boss Battle Intro, `5`=Inn Rest) opened with `SsSepOpen(..., vab_id=0, 5)` against resident VAB `0` (`SND[0]`/`SND[1]`, programs `11..14`, `RPG3.EXE 0x80019584..0x8001962C`) and triggered via `RPG3.EXE 0x800198E0`.
 - **SPU ADPCM (`.vb`)**:
   - `16`-byte blocks (`[shift_filter, flags, 14B nibbles]`); `flags & 4` = loop start, `flags & 2` = repeat flag, `flags & 1` = loop end.
 

@@ -201,6 +201,7 @@ func bind_map(map_node: Node2D) -> void:
 			"occupied_tiles": [],
 			"occupied_offsets": [],
 			"cell_passable": {},
+			"cell_pass_override": {},
 			"applied_bounds_key": "",
 			"visual_initialized": false,
 			"applied_pos": Vector2(-999999.0, -999999.0),
@@ -350,16 +351,20 @@ func _update_event_tile_registration(ev_idx: int, gpos: Vector2i, cells: Array[D
 	var old_tiles: Array = st.get("occupied_tiles", [])
 	var new_tiles: Array[Vector2i] = []
 	var new_pass: Dictionary = {}
+	var new_override: Dictionary = {}
 	for cell in cells:
 		var tp := gpos + Vector2i(int(cell.get("dx", 0)), int(cell.get("dy", 0)))
 		if not new_tiles.has(tp):
 			new_tiles.append(tp)
 		new_pass[tp] = bool(cell.get("passable", true))
+		new_override[tp] = bool(new_override.get(tp, false)) or bool(cell.get("pass_override", false))
 	if new_tiles.is_empty():
 		new_tiles.append(gpos)
 		new_pass[gpos] = true
+		new_override[gpos] = false
 	st["occupied_offsets"] = cells
 	st["cell_passable"] = new_pass
+	st["cell_pass_override"] = new_override
 	if old_tiles.size() == new_tiles.size():
 		var same := true
 		for i in range(new_tiles.size()):
@@ -603,12 +608,18 @@ func get_event_occupied_cells(ev_idx: int, page: Dictionary) -> Array[Dictionary
 			var dx := int(cd.get("dx", 0))
 			var dy := int(cd.get("dy", 0))
 			var cpass := bool(cd.get("passable", true))
-			if (dx == 0 and dy == 0) or (not cpass) or is_interactive:
-				res.append({"dx": dx, "dy": dy, "passable": cpass})
-		return res if not res.is_empty() else [{"dx": 0, "dy": 0, "passable": bool(om.get("passable", false))}]
+			var has_pbyte := cd.has("pass_byte")
+			var pbyte := int(cd.get("pass_byte", 0))
+			var p_override := cpass and (((pbyte & 0x40) != 0) if has_pbyte else (dx == 0 and dy == 0))
+			if (dx == 0 and dy == 0) or (not cpass) or p_override or is_interactive:
+				res.append({"dx": dx, "dy": dy, "passable": cpass, "pass_override": p_override})
+		if res.is_empty():
+			var fb_pass := bool(om.get("passable", false))
+			return [{"dx": 0, "dy": 0, "passable": fb_pass, "pass_override": fb_pass}]
+		return res
 	var is_char := (stype == "builtin_char" or stype == "custom_char")
 	var solid_char := is_char and (tr != 3 and tr != 4)
-	return [{"dx": 0, "dy": 0, "passable": not solid_char}]
+	return [{"dx": 0, "dy": 0, "passable": not solid_char, "pass_override": false}]
 
 
 func get_event_footprint_tiles(ev_idx: int, page: Dictionary) -> int:
@@ -684,11 +695,41 @@ func _find_events_at(tile_pos: Vector2i) -> Array:
 	return hits
 
 
+func _does_event_override_tile_passable(ev_idx: int, check_tile: Vector2i) -> bool:
+	var st: Dictionary = _event_states.get(ev_idx, {})
+	if st.is_empty() or bool(st.get("hidden", false)) or bool(st.get("ghost_override", false)):
+		return false
+	var pg: Dictionary = st.get("active_page", {})
+	var ov_type := String(st.get("sprite_type", ""))
+	if pg.is_empty() and ov_type == "":
+		return false
+	if not pg.is_empty() and bool(pg.get("is_ghost", false)):
+		return false
+	var stype := ov_type if ov_type != "" else String(pg.get("sprite_type", "none"))
+	if stype != "map_object":
+		return false
+	var co_var: Variant = st.get("cell_pass_override", {})
+	if typeof(co_var) == TYPE_DICTIONARY and (co_var as Dictionary).has(check_tile):
+		return bool((co_var as Dictionary)[check_tile])
+	return false
+
+
 func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1) -> bool:
 	if _active_map == null:
 		return true
 	if tile_pos.x < 0 or tile_pos.y < 0 or tile_pos.x >= _map_size.x or tile_pos.y >= _map_size.y:
 		return false
+	var event_passable_override := false
+	for h in _find_events_at(tile_pos):
+		var eidx := int(h["idx"])
+		if eidx == ignore_event_idx:
+			continue
+		if _is_event_blocking(eidx, tile_pos):
+			return false
+		if _does_event_override_tile_passable(eidx, tile_pos):
+			event_passable_override = true
+	if event_passable_override:
+		return true
 	if _ground_layer != null:
 		var td1 := _ground_layer.get_cell_tile_data(tile_pos)
 		if td1 == null:
@@ -709,12 +750,6 @@ func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1) -> bool:
 		if not layer2_ok:
 			return false
 		if not has_bridge and not p1_ok:
-			return false
-	for h in _find_events_at(tile_pos):
-		var eidx := int(h["idx"])
-		if eidx == ignore_event_idx:
-			continue
-		if _is_event_blocking(eidx, tile_pos):
 			return false
 	return true
 

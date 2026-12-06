@@ -19,9 +19,8 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 @export var base_bgm_volume_db: float = -4.0
 
 @export_group("BGM Transitions")
-@export var default_bgm_crossfade_sec: float = 0.45
-@export var bgm_fade_in_sec: float = 0.25
 @export var bgm_fade_out_sec: float = 0.35
+@export var jingle_fade_out_sec: float = 0.15
 @export var jingle_enabled: bool = true
 
 @export_group("PSX SPU Pitch & Volume Tables")
@@ -33,14 +32,12 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 @export var bgm_loop_offsets: Dictionary = {}
 
 var _bgm_player: AudioStreamPlayer
-var _bgm_decks: Array[AudioStreamPlayer] = []
-var _active_deck: int = 0
-var _deck_tweens: Array[Tween] = [null, null]
-var _deck_scalars: Array[float] = [1.0, 0.0]
-var _deck_gens: Array[int] = [0, 0]
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _stream_cache: Dictionary = {}
 var _vol_tween: Tween
+var _fade_tween: Tween
+var _bgm_fade_scalar: float = 1.0
+var _bgm_transition_gen: int = 0
 var current_bgm_id: int = 0
 var saved_bgm_id: int = 0
 var saved_bgm_volume: float = 1.0
@@ -52,14 +49,10 @@ var _pending_bgm_after_jingle: int = 0
 
 
 func _ready() -> void:
-	for di in range(2):
-		var deck := AudioStreamPlayer.new()
-		deck.name = "BGMDeck_%d" % di
-		add_child(deck)
-		deck.finished.connect(_on_deck_finished.bind(di))
-		_bgm_decks.append(deck)
-	_active_deck = 0
-	_bgm_player = _bgm_decks[0]
+	_bgm_player = AudioStreamPlayer.new()
+	_bgm_player.name = "BGMPlayer"
+	add_child(_bgm_player)
+	_bgm_player.finished.connect(_on_bgm_finished)
 
 	for i in range(maxi(1, sfx_pool_size)):
 		var player := AudioStreamPlayer.new()
@@ -71,12 +64,10 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _vol_tween != null and _vol_tween.is_valid():
 		_vol_tween.kill()
-	for di in range(2):
-		_kill_deck_tween(di)
-	for deck in _bgm_decks:
-		if deck != null:
-			deck.stop()
-			deck.stream = null
+	_kill_fade_tween()
+	if _bgm_player != null:
+		_bgm_player.stop()
+		_bgm_player.stream = null
 	_bgm_player = null
 	for sp in _sfx_players:
 		if sp != null:
@@ -85,69 +76,54 @@ func _exit_tree() -> void:
 	_stream_cache.clear()
 
 
-func _kill_deck_tween(deck_idx: int) -> void:
-	if deck_idx >= 0 and deck_idx < _deck_tweens.size():
-		var tw := _deck_tweens[deck_idx]
-		if tw != null and tw.is_valid():
-			tw.kill()
-		_deck_tweens[deck_idx] = null
+func _kill_fade_tween() -> void:
+	if _fade_tween != null and _fade_tween.is_valid():
+		_fade_tween.kill()
+	_fade_tween = null
 
 
-func _set_deck_scalar(val: float, deck_idx: int) -> void:
-	if deck_idx >= 0 and deck_idx < _deck_scalars.size():
-		_deck_scalars[deck_idx] = val
-		_apply_deck_props(deck_idx)
+func _set_fade_scalar(val: float) -> void:
+	_bgm_fade_scalar = val
+	_apply_bgm_props()
 
 
-func _fade_out_deck(deck_idx: int, dur: float) -> void:
-	if deck_idx < 0 or deck_idx >= _bgm_decks.size():
+func _transition_to_stream(stream: AudioStream, fade_out_sec: float, play_if_enabled: bool) -> void:
+	_kill_fade_tween()
+	_bgm_transition_gen += 1
+	var my_gen := _bgm_transition_gen
+	if _bgm_player != null and _bgm_player.playing and fade_out_sec > 0.01 and DisplayServer.get_name() != "headless" and is_inside_tree():
+		_fade_tween = create_tween()
+		_fade_tween.tween_method(_set_fade_scalar, _bgm_fade_scalar, 0.0, fade_out_sec)
+		_fade_tween.finished.connect(func() -> void:
+			if _bgm_transition_gen != my_gen or not is_instance_valid(_bgm_player):
+				return
+			_bgm_player.stop()
+			_bgm_fade_scalar = 1.0
+			_bgm_player.stream = stream
+			_apply_bgm_props()
+			if play_if_enabled and audio_enabled and stream != null:
+				_bgm_player.play(), CONNECT_ONE_SHOT)
 		return
-	_kill_deck_tween(deck_idx)
-	_deck_gens[deck_idx] += 1
-	var my_gen := _deck_gens[deck_idx]
-	var deck := _bgm_decks[deck_idx]
-	if deck == null or not deck.playing or dur <= 0.01 or DisplayServer.get_name() == "headless" or not is_inside_tree():
-		if deck != null:
-			deck.stop()
-		_deck_scalars[deck_idx] = 0.0
-		_apply_deck_props(deck_idx)
-		return
-	var tw := create_tween()
-	_deck_tweens[deck_idx] = tw
-	tw.tween_method(_set_deck_scalar.bind(deck_idx), _deck_scalars[deck_idx], 0.0, dur)
-	tw.finished.connect(func() -> void:
-		if _deck_gens[deck_idx] == my_gen and is_instance_valid(deck):
-			deck.stop()
-			_deck_scalars[deck_idx] = 0.0
-			_apply_deck_props(deck_idx), CONNECT_ONE_SHOT)
+	if _bgm_player != null:
+		_bgm_player.stop()
+		_bgm_player.stream = stream
+	_bgm_fade_scalar = 1.0
+	_apply_bgm_props()
+	if play_if_enabled and audio_enabled and stream != null and _bgm_player != null and DisplayServer.get_name() != "headless":
+		_bgm_player.play()
 
 
-func _fade_in_deck(deck_idx: int, target_scalar: float, dur: float) -> void:
-	if deck_idx < 0 or deck_idx >= _bgm_decks.size():
-		return
-	_kill_deck_tween(deck_idx)
-	if dur <= 0.01 or DisplayServer.get_name() == "headless" or not is_inside_tree():
-		_deck_scalars[deck_idx] = target_scalar
-		_apply_deck_props(deck_idx)
-		return
-	var tw := create_tween()
-	_deck_tweens[deck_idx] = tw
-	tw.tween_method(_set_deck_scalar.bind(deck_idx), _deck_scalars[deck_idx], target_scalar, dur)
-
-
-func _on_deck_finished(deck_idx: int) -> void:
-	if deck_idx != _active_deck:
-		return
+func _on_bgm_finished() -> void:
 	if _playing_jingle_id > 0:
 		_playing_jingle_id = 0
 		var next_id := _pending_bgm_after_jingle
 		_pending_bgm_after_jingle = 0
 		if audio_enabled and next_id > 0:
-			play_bgm(next_id, false, 0.15)
+			play_bgm(next_id, false, 0.0)
 		return
-	if audio_enabled and current_bgm_id > 0 and _bgm_decks[deck_idx].stream != null:
+	if audio_enabled and current_bgm_id > 0 and _bgm_player != null and _bgm_player.stream != null:
 		if DisplayServer.get_name() != "headless":
-			_bgm_decks[deck_idx].play()
+			_bgm_player.play()
 
 
 func set_audio_enabled(enabled: bool) -> void:
@@ -155,15 +131,15 @@ func set_audio_enabled(enabled: bool) -> void:
 	if not audio_enabled:
 		_playing_jingle_id = 0
 		_pending_bgm_after_jingle = 0
-		for di in range(_bgm_decks.size()):
-			_kill_deck_tween(di)
-			_deck_gens[di] += 1
-			if _bgm_decks[di] != null:
-				_bgm_decks[di].stop()
+		_kill_fade_tween()
+		_bgm_transition_gen += 1
+		_bgm_fade_scalar = 1.0
+		if _bgm_player != null:
+			_bgm_player.stop()
 	elif current_bgm_id > 0:
 		var resume_id := current_bgm_id
 		current_bgm_id = 0
-		play_bgm(resume_id)
+		play_bgm(resume_id, false, 0.0)
 
 
 func apply_audio_config(cfg: Dictionary) -> bool:
@@ -245,11 +221,11 @@ func restore_map_bgm() -> void:
 func push_battle_bgm(battle_bgm_id: int) -> void:
 	if battle_bgm_id > 0:
 		save_bgm()
-		play_bgm(battle_bgm_id, false, default_bgm_crossfade_sec)
+		play_bgm(battle_bgm_id, false, bgm_fade_out_sec)
 
 
 func pop_battle_bgm() -> void:
-	recall_bgm(default_bgm_crossfade_sec)
+	recall_bgm(bgm_fade_out_sec)
 
 
 func discard_battle_bgm() -> void:
@@ -259,19 +235,18 @@ func discard_battle_bgm() -> void:
 	_pending_bgm_after_jingle = 0
 	if _vol_tween != null and _vol_tween.is_valid():
 		_vol_tween.kill()
-	for di in range(_bgm_decks.size()):
-		_kill_deck_tween(di)
-		_deck_gens[di] += 1
-		if _bgm_decks[di] != null:
-			_bgm_decks[di].stop()
-		_deck_scalars[di] = 1.0 if di == _active_deck else 0.0
+	_kill_fade_tween()
+	_bgm_transition_gen += 1
+	_bgm_fade_scalar = 1.0
+	if _bgm_player != null:
+		_bgm_player.stop()
 	current_bgm_id = 0
 	current_bgm_volume = 1.0
 	_apply_bgm_props()
 	bgm_changed.emit(0)
 
 
-func play_jingle(jingle_id: int, next_bgm_id: int = -1, prev_fade_sec: float = 0.18) -> bool:
+func play_jingle(jingle_id: int, next_bgm_id: int = -1, prev_fade_sec: float = -1.0) -> bool:
 	if not jingle_enabled or jingle_id <= 0:
 		return false
 	var path := "%s/jingle_%02d.ogg" % [bgm_dir, jingle_id]
@@ -282,11 +257,6 @@ func play_jingle(jingle_id: int, next_bgm_id: int = -1, prev_fade_sec: float = 0
 		var ogg := stream as AudioStreamOggVorbis
 		ogg.loop = false
 		ogg.loop_offset = 0.0
-	var old_deck := _active_deck
-	var new_deck := 1 - old_deck
-	_active_deck = new_deck
-	_bgm_player = _bgm_decks[new_deck]
-	_fade_out_deck(old_deck, prev_fade_sec)
 	if _vol_tween != null and _vol_tween.is_valid():
 		_vol_tween.kill()
 	current_bgm_volume = 1.0
@@ -294,115 +264,88 @@ func play_jingle(jingle_id: int, next_bgm_id: int = -1, prev_fade_sec: float = 0
 	current_bgm_id = 0
 	_playing_jingle_id = jingle_id
 	_pending_bgm_after_jingle = next_bgm_id if next_bgm_id > 0 else 0
-	_kill_deck_tween(new_deck)
-	_deck_gens[new_deck] += 1
-	_deck_scalars[new_deck] = 1.0
-	_bgm_decks[new_deck].stream = stream
-	_apply_deck_props(new_deck)
-	if audio_enabled and DisplayServer.get_name() != "headless":
-		_bgm_decks[new_deck].play()
+	var out_dur := jingle_fade_out_sec if prev_fade_sec < 0.0 else prev_fade_sec
+	_transition_to_stream(stream, out_dur, true)
 	return true
 
 
 func play_bgm(bgm_id: int, preserve_if_zero: bool = false, fade_sec: float = -1.0) -> void:
 	_playing_jingle_id = 0
 	_pending_bgm_after_jingle = 0
+	var out_dur := bgm_fade_out_sec if fade_sec < 0.0 else fade_sec
 	if bgm_id <= 0:
 		if preserve_if_zero:
 			return
 		save_bgm()
 		if _vol_tween != null and _vol_tween.is_valid():
 			_vol_tween.kill()
-		var out_dur := bgm_fade_out_sec if fade_sec < 0.0 else fade_sec
-		_fade_out_deck(_active_deck, out_dur)
 		current_bgm_id = 0
 		bgm_changed.emit(0)
+		_transition_to_stream(null, out_dur, false)
 		return
 	if current_bgm_id > 0 and current_bgm_id != bgm_id:
 		save_bgm()
 	if _vol_tween != null and _vol_tween.is_valid():
 		_vol_tween.kill()
-	if current_bgm_id == bgm_id and _bgm_player != null and _bgm_player.playing:
+	if current_bgm_id == bgm_id and _bgm_player != null and _bgm_player.playing and (_fade_tween == null or not _fade_tween.is_valid() or not _fade_tween.is_running()):
 		current_bgm_volume = 1.0
 		current_bgm_rate = 1.0
-		if _deck_scalars[_active_deck] < 0.99:
-			_fade_in_deck(_active_deck, 1.0, bgm_fade_in_sec if fade_sec < 0.0 else fade_sec)
-		else:
-			_apply_deck_props(_active_deck)
+		_bgm_fade_scalar = 1.0
+		_apply_bgm_props()
 		return
-	var old_deck := _active_deck
-	var was_playing := _bgm_decks[old_deck] != null and _bgm_decks[old_deck].playing
-	var new_deck := 1 - old_deck
-	_active_deck = new_deck
-	_bgm_player = _bgm_decks[new_deck]
-	var cross_dur := (default_bgm_crossfade_sec if was_playing else bgm_fade_in_sec) if fade_sec < 0.0 else fade_sec
-	_fade_out_deck(old_deck, cross_dur)
 	current_bgm_volume = 1.0
 	current_bgm_rate = 1.0
 	current_bgm_id = bgm_id
 	bgm_changed.emit(bgm_id)
 	if not audio_enabled:
+		_transition_to_stream(null, 0.0, false)
 		return
 	var path := "%s/bgm_%02d.ogg" % [bgm_dir, bgm_id]
 	var stream := _load_stream(path)
-	if stream != null:
-		if stream is AudioStreamOggVorbis:
-			var ogg := stream as AudioStreamOggVorbis
-			ogg.loop = true
-			var loop_off := float(bgm_loop_offsets.get(bgm_id, 0.0))
-			var stream_len := ogg.get_length()
-			if loop_off > 0.0 and (stream_len <= 0.0 or loop_off < stream_len - 0.05):
-				ogg.loop_offset = loop_off
-			else:
-				ogg.loop_offset = 0.0
-		_kill_deck_tween(new_deck)
-		_deck_gens[new_deck] += 1
-		_bgm_decks[new_deck].stream = stream
-		if DisplayServer.get_name() != "headless":
-			_deck_scalars[new_deck] = 0.0 if (cross_dur > 0.01 and is_inside_tree()) else 1.0
-			_apply_deck_props(new_deck)
-			_bgm_decks[new_deck].play()
-			_fade_in_deck(new_deck, 1.0, cross_dur)
+	if stream != null and stream is AudioStreamOggVorbis:
+		var ogg := stream as AudioStreamOggVorbis
+		ogg.loop = true
+		var loop_off := float(bgm_loop_offsets.get(bgm_id, 0.0))
+		var stream_len := ogg.get_length()
+		if loop_off > 0.0 and (stream_len <= 0.0 or loop_off < stream_len - 0.05):
+			ogg.loop_offset = loop_off
 		else:
-			_deck_scalars[new_deck] = 1.0
-			_apply_deck_props(new_deck)
+			ogg.loop_offset = 0.0
+	_transition_to_stream(stream, out_dur, true)
 
 
 func fade_out_bgm(duration_sec: float = 1.0) -> void:
 	_playing_jingle_id = 0
 	_pending_bgm_after_jingle = 0
-	for di in range(_bgm_decks.size()):
-		if di != _active_deck:
-			_fade_out_deck(di, 0.0)
+	_kill_fade_tween()
+	_bgm_transition_gen += 1
+	_bgm_fade_scalar = 1.0
 	if _bgm_player == null or not _bgm_player.playing:
 		if _bgm_player != null:
 			_bgm_player.stop()
 		current_bgm_id = 0
 		current_bgm_volume = 1.0
-		_deck_scalars[_active_deck] = 1.0
-		_apply_deck_props(_active_deck)
+		_apply_bgm_props()
 		bgm_changed.emit(0)
 		return
 	if _vol_tween != null and _vol_tween.is_valid():
 		_vol_tween.kill()
-	_kill_deck_tween(_active_deck)
-	_deck_gens[_active_deck] += 1
 	if duration_sec <= 0.01 or DisplayServer.get_name() == "headless" or not is_inside_tree():
 		_bgm_player.stop()
 		current_bgm_id = 0
 		current_bgm_volume = 1.0
-		_deck_scalars[_active_deck] = 1.0
-		_apply_deck_props(_active_deck)
+		_apply_bgm_props()
 		bgm_changed.emit(0)
 		return
 	_vol_tween = create_tween()
 	_vol_tween.tween_method(_set_bgm_vol_scalar, current_bgm_volume, 0.0, duration_sec)
 	await _vol_tween.finished
-	_bgm_player.stop()
+	if is_instance_valid(_bgm_player):
+		_bgm_player.stop()
 	current_bgm_id = 0
 	current_bgm_volume = 1.0
-	_deck_scalars[_active_deck] = 1.0
-	_apply_deck_props(_active_deck)
+	_bgm_fade_scalar = 1.0
+	_apply_bgm_props()
 	bgm_changed.emit(0)
 
 
@@ -467,23 +410,15 @@ func play_sfx(sfx_id: int, param: int = 10) -> void:
 	sfx_played.emit(sfx_id, pitch_scale)
 
 
-func _apply_deck_props(deck_idx: int) -> void:
-	if deck_idx < 0 or deck_idx >= _bgm_decks.size():
-		return
-	var deck := _bgm_decks[deck_idx]
-	if deck == null:
-		return
-	var scalar := current_bgm_volume * _deck_scalars[deck_idx]
-	if scalar <= 0.001:
-		deck.volume_db = -80.0
-	else:
-		deck.volume_db = base_bgm_volume_db + linear_to_db(scalar)
-	deck.pitch_scale = clampf(current_bgm_rate, 0.1, 4.0)
-
-
 func _apply_bgm_props() -> void:
-	for di in range(_bgm_decks.size()):
-		_apply_deck_props(di)
+	if _bgm_player == null:
+		return
+	var scalar := current_bgm_volume * _bgm_fade_scalar
+	if scalar <= 0.001:
+		_bgm_player.volume_db = -80.0
+	else:
+		_bgm_player.volume_db = base_bgm_volume_db + linear_to_db(scalar)
+	_bgm_player.pitch_scale = clampf(current_bgm_rate, 0.1, 4.0)
 
 
 func _load_stream(res_path: String) -> AudioStream:
