@@ -5,6 +5,7 @@ extends Node2D
 
 signal step_started(tile_pos: Vector2i, facing: int)
 signal step_completed(tile_pos: Vector2i, facing: int)
+signal _step_anim_finished()
 
 const PS1_DIRS: Array[Vector2i] = [
 	Vector2i(0, -1),  # 0: Up
@@ -38,10 +39,44 @@ var leader_node: Node2D = null
 var followers_container: Node2D = null
 var follower_nodes: Array[Sprite2D] = []
 
+var _step_active: bool = false
+var _step_elapsed: float = 0.0
+var _step_duration: float = 0.2
+var _step_carry_sec: float = 0.0
+var _step_actor: Node2D = null
+var _step_from: Vector2 = Vector2.ZERO
+var _step_to: Vector2 = Vector2.ZERO
+var _step_followers: Array[Dictionary] = []
+
 
 func _ready() -> void:
 	if not GameRegistry.party_changed.is_connected(_on_party_changed):
 		GameRegistry.party_changed.connect(_on_party_changed)
+
+
+func _process(delta: float) -> void:
+	if not _step_active:
+		return
+	_step_elapsed += delta
+	var t := clampf(_step_elapsed / maxf(0.001, _step_duration), 0.0, 1.0)
+	if _step_actor != null and is_instance_valid(_step_actor):
+		_step_actor.position = _step_from.lerp(_step_to, t).round()
+	for fd in _step_followers:
+		var fn := fd.get("node") as Node2D
+		if fn != null and is_instance_valid(fn):
+			fn.position = (fd["from"] as Vector2).lerp(fd["to"] as Vector2, t).round()
+	if _step_elapsed >= _step_duration:
+		_step_carry_sec = minf(_step_elapsed - _step_duration, _step_duration * 0.5)
+		_step_active = false
+		if _step_actor != null and is_instance_valid(_step_actor):
+			_step_actor.position = _step_to
+		for fd in _step_followers:
+			var fn2 := fd.get("node") as Node2D
+			if fn2 != null and is_instance_valid(fn2):
+				fn2.position = fd["to"] as Vector2
+		_step_followers.clear()
+		_step_actor = null
+		_step_anim_finished.emit()
 
 
 func _on_party_changed(_party: Array[Dictionary]) -> void:
@@ -60,6 +95,10 @@ func bind_actors(leader: Node2D, followers_parent: Node2D) -> void:
 
 func reset_trail(start_tile: Vector2i, facing: int = 2, follower_count: int = -1) -> void:
 	is_stepping = false
+	_step_active = false
+	_step_carry_sec = 0.0
+	_step_followers.clear()
+	_step_actor = null
 	leader_tile = start_tile
 	leader_facing = facing & 3
 	walk_phase = 0
@@ -131,6 +170,15 @@ func flash_party(duration_tenths: int = 10) -> void:
 			await get_tree().create_timer(0.1).timeout
 	hero_visible = prev_vis
 	hero_ghost = prev_ghost
+	sync_party_sprites()
+
+
+func reset_walk_idle() -> void:
+	_step_carry_sec = 0.0
+	if is_stepping:
+		return
+	walk_phase = 0
+	walk_frame = WALK_FRAME_CYCLE[0]
 	sync_party_sprites()
 
 
@@ -237,6 +285,7 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 			clampi(next_tile.y, 0, map_bounds.y - 1)
 		)
 	if next_tile == leader_tile:
+		_step_carry_sec = 0.0
 		sync_party_sprites()
 		return
 
@@ -264,8 +313,7 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 	var actor := target_node if target_node != null else leader_node
 
 	if actor != null and dur > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
-		var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_LINEAR)
-		tw.tween_property(actor, "position", Vector2(next_tile * tile_size), dur)
+		_step_followers.clear()
 		for i in range(follower_nodes.size()):
 			var fspr := follower_nodes[i]
 			var ftile := get_follower_tile(i + 1)
@@ -274,7 +322,11 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 			var mid := int(member.get("id", i + 2))
 			var tex := _load_sprite_tex(String(hero_gfx_override.get(mid, member.get("sprite_file", ""))))
 			apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)
-			tw.tween_property(fspr, "position", Vector2(ftile * tile_size), dur)
+			_step_followers.append({
+				"node": fspr,
+				"from": fspr.position,
+				"to": Vector2(ftile * tile_size),
+			})
 		if actor == leader_node:
 			var lspr := leader_node.get_node_or_null("LeaderSprite") as Sprite2D
 			if lspr != null and not GameRegistry.party.is_empty():
@@ -282,8 +334,22 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 				var lid := int(lead.get("id", 1))
 				var tex := _load_sprite_tex(String(hero_gfx_override.get(lid, lead.get("sprite_file", ""))))
 				apply_char_sprite_frame(lspr, tex, walk_frame, leader_facing)
-		await tw.finished
+		_step_from = actor.position
+		_step_to = Vector2(next_tile * tile_size)
+		_step_actor = actor
+		_step_duration = dur
+		_step_elapsed = clampf(_step_carry_sec, 0.0, dur * 0.45)
+		_step_carry_sec = 0.0
+		_step_active = true
+		var t0 := clampf(_step_elapsed / maxf(0.001, dur), 0.0, 1.0)
+		actor.position = _step_from.lerp(_step_to, t0).round()
+		for fd in _step_followers:
+			var fn0 := fd["node"] as Node2D
+			if fn0 != null:
+				fn0.position = (fd["from"] as Vector2).lerp(fd["to"] as Vector2, t0).round()
+		await _step_anim_finished
 	else:
+		_step_carry_sec = 0.0
 		if actor != null:
 			actor.position = Vector2(next_tile * tile_size)
 		if dur > 0.0 and is_inside_tree():

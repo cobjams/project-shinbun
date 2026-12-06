@@ -251,6 +251,7 @@ def synthesize_bgm_ogg(
     out_ogg: Path,
     out_sr: int = 44100,
     ogg_quality: int = 5,
+    tail_pad_sec: float = 0.5,
 ) -> float:
     """Synthesize a PS1 BGM track from pBAV tone tables, SPU ADPCM VAGs, ADSR, and pQES notes."""
     ok, reason = can_synthesize_bgm()
@@ -266,7 +267,7 @@ def synthesize_bgm_ogg(
         loop_len = total_samples - loop_start_samp
         loop_wrap = loop_len > 0
     else:
-        dur_sec = max(float(seq_info["duration_sec"]) + 0.5, 1.0)
+        dur_sec = max(float(seq_info["duration_sec"]) + max(0.0, float(tail_pad_sec)), 0.5)
         total_samples = int(math.ceil(dur_sec * out_sr))
         loop_start_samp = 0
         loop_len = 0

@@ -228,7 +228,7 @@ RPG3_WALK_VEL_TABLE_RAM = 0x800942D4
 RPG3_CAM_SHIFT_TABLE_RAM = 0x800942F4
 
 MONSTER_DROP_RATE_TABLE: Tuple[int, ...] = (0, 1, 5, 10, 30, 50, 80, 100)
-ITEM_BREAK_RATE_TABLE: Tuple[int, ...] = (0, 5, 10, 20, 30, 50, 80, 100)
+ITEM_BREAK_RATE_TABLE: Tuple[int, ...] = (0, 1, 5, 10, 30, 50, 80, 100)
 
 # OVL[15] 0x80130048: Built-in Monster gfx_id (0..99) -> Attack Animation/SFX SubType (0..10).
 # Custom Monster graphics (gfx_id >= 100) default to sub_type 10 per OVL[15] 0x80119910.

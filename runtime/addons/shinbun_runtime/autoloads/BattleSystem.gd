@@ -57,12 +57,16 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 @export var show_max_hp_in_cards: bool = false
 @export var show_enemy_hp_on_target: bool = false
 @export var battle_speed_mult: float = 1.0
-@export var battle_bar_font_size: int = 12
+@export var battle_bar_font_size: int = 10
 @export var battle_card_font_size: int = 12
 @export var battle_submenu_font_size: int = 10
 
 @export_group("Battle Audio & Styling")
 @export var battle_scene_path: String = "res://addons/shinbun_runtime/scenes/BattleScene.tscn"
+@export var battle_intro_jingle_id: int = 3
+@export var event_battle_intro_jingle_id: int = 4
+@export var battle_victory_jingle_id: int = 2
+@export var battle_defeat_jingle_id: int = 1
 @export var battle_enemy_drop_sfx: int = 34
 @export var battle_victory_sfx: int = 66
 @export var battle_flee_sfx: int = 26
@@ -288,7 +292,11 @@ func run_battle(
 	_battle_finished_won = false
 	_battle_ended_cleanly = false
 	battle_started.emit(monster_ids)
-	AudioDirector.push_battle_bgm(battle_bgm_id)
+	AudioDirector.save_bgm()
+	var intro_jingle := event_battle_intro_jingle_id if is_event_battle else battle_intro_jingle_id
+	if not AudioDirector.play_jingle(intro_jingle, battle_bgm_id):
+		if battle_bgm_id > 0:
+			AudioDirector.play_bgm(battle_bgm_id)
 
 	var hero_states: Array = []
 	var hero_plans: Array = []
@@ -1108,14 +1116,16 @@ func _render_battle() -> void:
 				_add_battle_scrollbar(_sub_menu_hbox, list_ids.size(), 4, swin.x)
 		elif phase == "item":
 			_sub_menu_vbox.add_child(_make_battle_label("%s  (Esc: Back)" % GameRegistry.get_term("item", "Item"), 9, MenuStack.highlight_color))
-			var usable := _get_usable_inventory_ids()
+			var usable := _get_usable_battle_items(hero)
 			if usable.is_empty():
 				_sub_menu_vbox.add_child(_make_battle_label("(No usable items)", battle_submenu_font_size))
 			else:
 				var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, usable.size() - 1)
 				var iwin := _windowed_bounds(usable.size(), sc, 4)
 				for i in range(iwin.x, iwin.y):
-					var iid := usable[i]
+					var entry: Dictionary = usable[i]
+					var iid := int(entry["item_id"])
+					var from_eq := bool(entry.get("from_equip", false))
 					var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
 					var row := _make_battle_row(i == sc, 13.0)
 					var rhb := HBoxContainer.new()
@@ -1123,7 +1133,9 @@ func _render_battle() -> void:
 					var nm := _make_battle_label(String(it.get("name", "Item")), battle_submenu_font_size)
 					nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 					rhb.add_child(nm)
-					rhb.add_child(_make_battle_label("x%d" % GameRegistry.get_item_count(iid), 9, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+					var qty_txt := "[E]" if from_eq else ("x%d" % GameRegistry.get_item_count(iid))
+					var qty_col := MenuStack.highlight_color if from_eq else Color(-1.0, -1.0, -1.0, -1.0)
+					rhb.add_child(_make_battle_label(qty_txt, 9, qty_col, HORIZONTAL_ALIGNMENT_RIGHT))
 					_sub_menu_vbox.add_child(row)
 				_add_battle_scrollbar(_sub_menu_hbox, usable.size(), 4, iwin.x)
 		elif phase == "plan":
@@ -1199,8 +1211,25 @@ func _get_usable_inventory_ids() -> Array[int]:
 	for iid in GameRegistry.get_positive_inventory_ids():
 		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
 		var itype := int(it.get("item_type", 0))
-		if itype in [6, 7]:
+		if itype in [6, 7] or (itype in [1, 2, 3, 4, 5] and int(it.get("attached_magic_id", 0)) > 0):
 			res.append(iid)
+	return res
+
+
+func _get_usable_battle_items(hero: Dictionary) -> Array[Dictionary]:
+	var res: Array[Dictionary] = []
+	var eq_var: Variant = hero.get("equip", {})
+	if typeof(eq_var) == TYPE_DICTIONARY:
+		var eq := eq_var as Dictionary
+		for slot in GameRegistry.EQUIP_SLOT_NAMES:
+			var eid := int(eq.get(slot, 0))
+			if eid <= 0:
+				continue
+			var eit: Dictionary = GameRegistry.items_by_id.get(eid, {})
+			if int(eit.get("attached_magic_id", 0)) > 0:
+				res.append({"item_id": eid, "from_equip": true, "slot": slot})
+	for iid in _get_usable_inventory_ids():
+		res.append({"item_id": iid, "from_equip": false, "slot": ""})
 	return res
 
 
@@ -1393,8 +1422,9 @@ func _handle_battle_input(event: InputEvent) -> void:
 		elif event.is_action_pressed("ui_accept"):
 			var kind := String(_battle_state.get("pending_kind", "attack"))
 			var param_id := int(_battle_state.get("pending_param", 0))
+			var pending_slot := String(_battle_state.get("pending_equip_slot", ""))
 			var chosen_tgt := int(_battle_state.get("ally_target_idx", cur_hi)) if tgt_scope == "ally" else int(_battle_state.get("target_idx", 0))
-			await _queue_hero_action(cur_hi, kind, param_id, chosen_tgt)
+			await _queue_hero_action(cur_hi, kind, param_id, chosen_tgt, pending_slot)
 		return
 
 	if phase in ["magic", "satk", "item"]:
@@ -1404,8 +1434,9 @@ func _handle_battle_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 			return
-		var list_ids: Array[int] = _get_hero_spell_list(hero, phase == "satk") if phase in ["magic", "satk"] else _get_usable_inventory_ids()
-		var list_sz := maxi(1, list_ids.size())
+		var spell_ids: Array[int] = _get_hero_spell_list(hero, phase == "satk") if phase in ["magic", "satk"] else []
+		var battle_items: Array[Dictionary] = _get_usable_battle_items(hero) if phase == "item" else []
+		var list_sz := maxi(1, spell_ids.size() if phase in ["magic", "satk"] else battle_items.size())
 		if event.is_action_pressed("ui_up"):
 			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + list_sz) % list_sz
 			AudioDirector.play_sfx(cursor_move_sfx)
@@ -1414,15 +1445,16 @@ func _handle_battle_input(event: InputEvent) -> void:
 			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % list_sz
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
-		elif event.is_action_pressed("ui_accept") and not list_ids.is_empty():
-			var picked_id := list_ids[clampi(int(_battle_state.get("sub_cursor", 0)), 0, list_ids.size() - 1)]
-			if phase in ["magic", "satk"]:
+		elif event.is_action_pressed("ui_accept"):
+			if phase in ["magic", "satk"] and not spell_ids.is_empty():
+				var picked_id := spell_ids[clampi(int(_battle_state.get("sub_cursor", 0)), 0, spell_ids.size() - 1)]
 				var mg: Dictionary = GameRegistry.magics_by_id.get(picked_id, {})
 				var eff := int(mg.get("effect_id", 1))
 				var rng := int(mg.get("range", 0))
 				if rng < 2 and eff != 31 and (not _is_support_magic_effect(eff) or rng == 0):
 					_battle_state["pending_kind"] = "cast_magic"
 					_battle_state["pending_param"] = picked_id
+					_battle_state["pending_equip_slot"] = ""
 					_battle_state["pending_return_phase"] = phase
 					_battle_state["target_scope"] = "ally" if _is_support_magic_effect(eff) else "enemy"
 					_battle_state["target_range"] = rng if _battle_state["target_scope"] == "enemy" else 0
@@ -1435,17 +1467,20 @@ func _handle_battle_input(event: InputEvent) -> void:
 					_render_battle()
 				else:
 					await _queue_hero_action(cur_hi, "cast_magic", picked_id, cur_hi if _is_support_magic_effect(eff) else _first_alive_enemy_idx())
-			else:
+			elif phase == "item" and not battle_items.is_empty():
+				var entry: Dictionary = battle_items[clampi(int(_battle_state.get("sub_cursor", 0)), 0, battle_items.size() - 1)]
+				var picked_id := int(entry["item_id"])
+				var equip_slot := String(entry.get("slot", ""))
 				var it: Dictionary = GameRegistry.items_by_id.get(picked_id, {})
-				var itype := int(it.get("item_type", 0))
 				var mag_id := int(it.get("attached_magic_id", 0))
-				if itype == 6 and mag_id > 0:
+				if mag_id > 0:
 					var img: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
 					var ieff := int(img.get("effect_id", 1))
 					var irng := int(img.get("range", 0))
 					if irng < 2 and ieff != 31 and (not _is_support_magic_effect(ieff) or irng == 0):
 						_battle_state["pending_kind"] = "use_item"
 						_battle_state["pending_param"] = picked_id
+						_battle_state["pending_equip_slot"] = equip_slot
 						_battle_state["pending_return_phase"] = "item"
 						_battle_state["target_scope"] = "ally" if _is_support_magic_effect(ieff) else "enemy"
 						_battle_state["target_range"] = irng if _battle_state["target_scope"] == "enemy" else 0
@@ -1457,7 +1492,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 						AudioDirector.play_sfx(choice_confirm_sfx)
 						_render_battle()
 						return
-				await _queue_hero_action(cur_hi, "use_item", picked_id, cur_hi)
+				await _queue_hero_action(cur_hi, "use_item", picked_id, cur_hi, equip_slot)
 		return
 
 	# phase == "command"
@@ -1531,7 +1566,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 				await _queue_hero_action(cur_hi, key, 0, int(_battle_state.get("target_idx", 0)))
 
 
-func _queue_hero_action(hero_idx: int, kind: String, param_id: int, chosen_target: int = -1) -> void:
+func _queue_hero_action(hero_idx: int, kind: String, param_id: int, chosen_target: int = -1, equip_slot: String = "") -> void:
 	var hstates: Array = _battle_state.get("hero_states", [])
 	var tgt := chosen_target if chosen_target >= 0 else int(_battle_state.get("target_idx", 0))
 	if hero_idx >= 0 and hero_idx < hstates.size():
@@ -1539,6 +1574,7 @@ func _queue_hero_action(hero_idx: int, kind: String, param_id: int, chosen_targe
 			"kind": kind,
 			"param_id": param_id,
 			"target_idx": tgt,
+			"equip_slot": equip_slot,
 		}
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	await _advance_to_next_controllable_hero(hero_idx + 1)
@@ -1908,10 +1944,11 @@ func _resolve_battle_round() -> void:
 		var defeat_msg := "%s's Party was Defeated.." % leader_name
 		log_lines.append(defeat_msg)
 		_battle_state["log"] = "\n".join(log_lines)
+		AudioDirector.play_jingle(battle_defeat_jingle_id, 0)
 		if not bool(_battle_state.get("allow_loss", false)):
 			await _show_action_banner(defeat_msg, 1.10, false)
 			if DisplayServer.get_name() != "headless" and is_inside_tree():
-				if AudioDirector.current_bgm_id > 0:
+				if AudioDirector.is_bgm_playing():
 					await AudioDirector.fade_out_bgm(0.55)
 				await ScreenFX.fade_to_black(0.65)
 			else:
@@ -1981,26 +2018,28 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 
 	if kind == "use_item":
 		var iid := int(q.get("param_id", 0))
+		var equip_slot := String(q.get("equip_slot", ""))
 		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
 		if it.is_empty():
 			return
 		var itype := int(it.get("item_type", 0))
+		var has_from_eq := (equip_slot != "" and int(h.get("equip", {}).get(equip_slot, 0)) == iid)
+		if not has_from_eq and GameRegistry.get_item_count(iid) <= 0:
+			return
 		await _step_hero_card(hi, true)
-		if itype == 7 and GameRegistry.get_item_count(iid) > 0:
-			var brk := int(it.get("break_rate_pct", 100))
-			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
-				GameRegistry.add_item(iid, -1)
+		var brk_res := GameRegistry.roll_item_break(iid, hi if has_from_eq else -1, equip_slot)
+		if itype == 7:
 			await _apply_cure_item_to_party(it, log_lines)
-		elif itype == 6 and GameRegistry.get_item_count(iid) > 0:
+		else:
 			var mag_id := int(it.get("attached_magic_id", 0))
-			var brk := int(it.get("break_rate_pct", 0))
-			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
-				GameRegistry.add_item(iid, -1)
 			if mag_id > 0:
 				var mg: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
 				if not mg.is_empty():
 					await _show_action_banner("%s uses %s!" % [hname, String(it.get("name", "Item"))], 0.34, true)
 					await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, false)
+		if bool(brk_res.get("broke", false)):
+			AudioDirector.play_sfx(battle_cant_flee_sfx, 10)
+			await _show_action_banner("%s Was Broken!" % String(it.get("name", "Item")), 0.45, true)
 		await _step_hero_card(hi, false)
 		return
 
@@ -3011,7 +3050,8 @@ func _handle_victory(log_lines: Array[String]) -> void:
 	if not drops.is_empty():
 		log_lines.append("Obtained: %s!" % ", ".join(drops))
 	_battle_state["log"] = "\n".join(log_lines)
-	AudioDirector.play_sfx(battle_victory_sfx, 10)
+	if not AudioDirector.play_jingle(battle_victory_jingle_id, 0):
+		AudioDirector.play_sfx(battle_victory_sfx, 10)
 	_render_battle()
 
 

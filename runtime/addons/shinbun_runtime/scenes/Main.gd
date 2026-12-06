@@ -23,6 +23,7 @@ const CAMERA_UNCLAMPED_LIMIT: int = 10000000
 		if is_inside_tree():
 			apply_camera_limits(_cam_clamp_x, _cam_clamp_y)
 @export var allow_camera_shift_beyond_bounds: bool = true
+@export var camera_smoothing: bool = false
 
 @onready var map_container: Node2D = $MapContainer
 @onready var actor_container: Node2D = $ActorContainer
@@ -37,8 +38,8 @@ var current_map_node: Node2D = null
 var _title_cursor: int = 0
 var on_title: bool = true
 var in_field_map: bool = false
-var _last_step_ms: int = 0
 var _last_bump_sfx_ms: int = 0
+var _walking_loop: bool = false
 
 var _field_layer: CanvasLayer = null
 var _field_panel: PanelContainer = null
@@ -56,6 +57,8 @@ var _cam_clamp_y: bool = true
 
 func _ready() -> void:
 	MapDirector.register_host(self)
+	if camera != null:
+		camera.position_smoothing_enabled = camera_smoothing
 	GameRegistry.load_system_database("res://resources/system_database.tres")
 	if not AudioDirector.apply_audio_config(GameRegistry.audio_config):
 		AudioDirector.load_audio_manifest("res://audio/manifest.json")
@@ -205,6 +208,7 @@ func _refresh_title_menu() -> void:
 func return_to_title() -> void:
 	on_title = true
 	in_field_map = false
+	_walking_loop = false
 	ScreenFX.reset_pre_fade_intro()
 	ScreenFX.set_blackout_immediate(false)
 	ScreenFX.reset_screen_colors_immediate()
@@ -568,39 +572,56 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func _get_held_move_dir() -> int:
+	if Input.is_action_pressed("ui_up"):
+		return 0
+	if Input.is_action_pressed("ui_right"):
+		return 1
+	if Input.is_action_pressed("ui_down"):
+		return 2
+	if Input.is_action_pressed("ui_left"):
+		return 3
+	return -1
+
+
+func _can_player_walk() -> bool:
+	return not (on_title or in_field_map or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping)
+
+
 func _process(_delta: float) -> void:
-	if on_title or in_field_map or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping:
+	if _walking_loop or not _can_player_walk():
 		return
-	var now_ms := Time.get_ticks_msec()
-	if now_ms - _last_step_ms < PartyCaterpillar.hero_repeat_interval_ms:
-		return
-	var hdir := -1
-	if Input.is_action_pressed("ui_up"): hdir = 0
-	elif Input.is_action_pressed("ui_right"): hdir = 1
-	elif Input.is_action_pressed("ui_down"): hdir = 2
-	elif Input.is_action_pressed("ui_left"): hdir = 3
+	var hdir := _get_held_move_dir()
 	if hdir >= 0:
-		_last_step_ms = now_ms
-		_try_step(hdir)
+		_run_walk_loop(hdir)
 
 
-func _try_step(move_dir: int) -> void:
-	PartyCaterpillar.set_leader_facing(move_dir)
-	var next_tile := PartyCaterpillar.leader_tile + PartyCaterpillar.PS1_DIRS[move_dir & 3]
-	if EventDirector.check_blocking_touch_at(next_tile, move_dir):
-		return
-	if not EventDirector.is_tile_passable(next_tile):
-		var col_sfx := int(GameRegistry.config.get("collision_sfx", 0))
-		var now_ms := Time.get_ticks_msec()
-		if col_sfx > 0 and now_ms - _last_bump_sfx_ms >= 320:
-			_last_bump_sfx_ms = now_ms
-			AudioDirector.play_sfx(col_sfx, 10)
-		return
-	await PartyCaterpillar.step_direction(move_dir)
-	GameRegistry.step_count += 1
-	GameRegistry.steps_since_battle += 1
-	GameRegistry.tick_overworld_poison()
-	await _check_random_encounter(PartyCaterpillar.leader_tile)
+func _run_walk_loop(initial_dir: int) -> void:
+	_walking_loop = true
+	var move_dir := initial_dir
+	while move_dir >= 0 and _can_player_walk():
+		PartyCaterpillar.set_leader_facing(move_dir)
+		var next_tile := PartyCaterpillar.leader_tile + PartyCaterpillar.PS1_DIRS[move_dir & 3]
+		if EventDirector.check_blocking_touch_at(next_tile, move_dir):
+			break
+		if not EventDirector.is_tile_passable(next_tile):
+			var col_sfx := int(GameRegistry.config.get("collision_sfx", 0))
+			var now_ms := Time.get_ticks_msec()
+			if col_sfx > 0 and now_ms - _last_bump_sfx_ms >= 320:
+				_last_bump_sfx_ms = now_ms
+				AudioDirector.play_sfx(col_sfx, 10)
+			break
+		await PartyCaterpillar.step_direction(move_dir)
+		GameRegistry.step_count += 1
+		GameRegistry.steps_since_battle += 1
+		GameRegistry.tick_overworld_poison()
+		await _check_random_encounter(PartyCaterpillar.leader_tile)
+		if not _can_player_walk():
+			break
+		move_dir = _get_held_move_dir()
+	_walking_loop = false
+	if not PartyCaterpillar.is_stepping:
+		PartyCaterpillar.reset_walk_idle()
 
 
 func _check_random_encounter(tile_pos: Vector2i) -> void:

@@ -51,7 +51,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
 - **`0x84804`**: `78`-entry SFX table (`6` bytes/entry: `prog, tone, base_note, unk, vol, max_pitch`)
 - **`0x7E968` (`0x8008E168` RAM) / `0x8C1A4` (`0x8009BA24`) / `0x8C1BC` (`0x8009BA3C`)**: Sony `libsnd` `note2pitch` routine + `12`-entry `u16` semitone table (`0x8000..0xF1A1`) + `128`-entry `u16` fine pitch table (`0x8000..0x878C`). Adds unsigned `VagAtr.shift` (`0..127`) as `(note - center) + (shift + fine) / 128` and clamps pitch at `0x3FFF` (`+24` semitones / `4.0x`).
 - **`0x849F8` (`0x80094278` RAM)**: Event bytecode command length table (`92` entries = `0x5C` bytes; `0` = variable length `0x10, 0x32, 0x35, 0x36`)
-- **`0x84C3C` (`0x800944BC` RAM)**: Global L2 passability metadata (`194` entries)
+- **`0x84C3C` (`0x800944BC` RAM)**: Global L2 & `map_objects` passability metadata (`194` entries; `bit 7` = solid)
 - **`0x859E8` (`0x80095268` RAM)**: Event opcode MIPS jump table (`92` `uint32` handler pointers `0x800365A4..0x80043B8C`, including `0x1D..0x23` `CHANGE_STAT` @ `0x8004109C`)
   - All `92` opcodes (`0x00..0x5B`) are mapped across `/converter` and `/runtime` (`0` stubbed opcodes) per `exe_tables.KNOWN_EVENT_OPCODES`:
     - `0x01`: `TELEPORT` (dungeon map or Field Map when `raw_map & 0x8000`)
@@ -87,7 +87,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `0x8006F720..0x8006F848` & `0x800156C0`: Game Over screen renders `"Game Over"` using `COMDATA[802]` (`font_large`) CLUT `3` (metallic blue) at `y=108` on a black backdrop, enters with `effect 7` (foreground zoom-in over `120` frames), waits for confirm, and exits with `effect 5` (even/odd scanline L/R split over `60` frames).
   - `0x80067F48..0x80067FA4` & `0x80098568`: `24`-byte lookup table mapping `COMDATA[853] TIM[1]` (`battle_slashes.png`) `32×32` cells `0..23` (`pattern_id 32..55`) to 16-color CLUT index `0..8` (`[0,0,0,0,0,0,1,1, 2,2,2,3,3,3,4,5, 6,7,7,7,8,8,8,0]`, VRAM `cx = 832 + (idx & 3)*16, cy = 480 + (idx >> 2)`).
   - `0x88E00` (`0x80098680` RAM): Built-in Title Screen Background `COMDATA` index tables (`3` parallel 10-entry `u16` tables `[0, 867, 870, ..., 891]` loaded by `0x8006C830` for Title Edit backgrounds `1..9`).
-  - Monster Drop Rate table (`[0, 1, 5, 10, 30, 50, 80, 100]%`) and Item Break Rate table (`[0, 5, 10, 20, 30, 50, 80, 100]%`).
+  - Monster Drop Rate table (`[0, 1, 5, 10, 30, 50, 80, 100]%`) and Item Break Rate table (`[0, 1, 5, 10, 30, 50, 80, 100]%` per `RPG3.EXE 0x800777D4..0x8007785C`).
   - `0x8002D674` / `0x80094D40` / `0x8009656C` / `0x80096714..0x800969FC`: PSX Window Skin & UI Font setup:
     - `COM[866] TIM[3..5]` (`32×32` 4bpp tiled fills `ui_window_blue/green/grey`) pair with `8`-entry `4×4` 4bpp border groups in `COM[804..851]` in order `[TL, T, TR, R, BR, B, BL, L]` (`COM[804..811]` for Blue, `COM[820..827]` for Silver `TIM[4]`, `COM[812..819]` for Dark `TIM[5]` / Theme 1).
     - `RPG3.EXE 0x80027718` & `0x80074420..0x80074548`: Character-to-UV mapper (`row = ch >> 4, col = ch & 0xF`) and `DrawString` / `DrawChar` reading `COM[681]` (`VRAM (512, 256)`, `CLUT (512, 496..511)`).
@@ -133,8 +133,9 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - Optional CLUT block (`u32 len, u16 vx, vy, w, h` + BGR555 pixels) followed by Pixel block (`u32 len, u16 vx, vy, w, h`).
 - **Sony VAB Header (`pBAV`)**:
   - `32`-byte header (`magic="pBAV"`, `programs_count`, `tones_count`, `vags_count`), `128 × 16`-byte program table, `ps × 512`-byte tone table (sparse active program blocks indexed via active `programs` order and `VagAtr.prog` at `+20`; each `32`-byte `VagAtr` carries `center` `+4`, unsigned `u8 shift` `+5`, `min`/`max` `+6..+7`, `pbmin`/`pbmax` `+12..+13`, `adsr1`/`adsr2` `+16..+19`, `prog` `+20..+21`, `vag` `+22..+23`; multiple matching tones layer simultaneously), and `256 × u16` VAG size table (`size_bytes = val * 8`).
-- **Sony SEQ (`pQES`)**:
+- **Sony SEQ / SEP (`pQES`)**:
   - `16`-byte header (`magic="pQES"`, `version`, `ppqn`, `24-bit BE tempo`, `rhythm`) followed by delta-time event stream (`0xFF 0x51` always stores 3 raw BE tempo bytes with no length prefix; `CC 99` values `20`/`30` mark sequence loop start/end).
+  - `SOUND0.BIN` `SND[2]` is a Sony SEP multi-sequence archive (`pQES` v0) containing `5` non-looping jingles (`1`=Defeat, `2`=Victory, `3`=Battle Intro, `4`=Event/Boss Battle Intro, `5`=Inn Rest) synthesized against the master VAB `SND[3]`/`SND[4]` and triggered via `RPG3.EXE 0x800198E0`.
 - **SPU ADPCM (`.vb`)**:
   - `16`-byte blocks (`[shift_filter, flags, 14B nibbles]`); `flags & 4` = loop start, `flags & 2` = repeat flag, `flags & 1` = loop end.
 

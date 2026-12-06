@@ -92,6 +92,9 @@ signal ui_theme_changed()
 @export var game_over_color_idx: int = 3
 @export var game_over_auto_load_save: bool = false
 
+@export_group("Debug / Test Play Options")
+@export var show_debug_settings: bool = false
+
 var _stack: Array[String] = []
 var _mode: String = ""
 
@@ -1256,7 +1259,7 @@ func _render_pause_menu() -> void:
 	var footer_text := _pause_msg
 
 	if _pause_tab == "item":
-		var ids := GameRegistry.get_positive_inventory_ids()
+		var ids := GameRegistry.get_inventory_and_equipped_ids()
 		var hb := HBoxContainer.new()
 		hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		hb.add_theme_constant_override("separation", 4)
@@ -1287,8 +1290,11 @@ func _render_pause_menu() -> void:
 				nm_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				nm_lbl.clip_text = true
 				rhb.add_child(nm_lbl)
-				var suffix := str(GameRegistry.get_item_count(iid))
-				rhb.add_child(_make_menu_label(suffix, menu_font_size, Color(-1.0, -1.0, -1.0, -1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+				var inv_cnt := GameRegistry.get_item_count(iid)
+				var eq_cnt := GameRegistry.get_equipped_count(iid)
+				var suffix := "[E]" if (inv_cnt <= 0 and eq_cnt > 0) else (("%d E" % inv_cnt) if (inv_cnt > 0 and eq_cnt > 0) else str(inv_cnt))
+				var scol := highlight_color if (inv_cnt <= 0 and eq_cnt > 0) else Color(-1.0, -1.0, -1.0, -1.0)
+				rhb.add_child(_make_menu_label(suffix, menu_font_size, scol, HORIZONTAL_ALIGNMENT_RIGHT))
 				grid.add_child(row)
 			_add_scrollbar_to_hbox(hb, total_rows, 7, rwin.x)
 			if footer_text.is_empty():
@@ -1401,7 +1407,7 @@ func _render_pause_menu() -> void:
 			_equip_slot_cur = clampi(_equip_slot_cur, 0, _equip_slot_choices.size() - 1)
 			var pending_it: Dictionary = GameRegistry.items_by_id.get(_equip_pending_item_id, {})
 			var pop_w := clampf(vp.x - 36.0, 210.0, 264.0)
-			var pop_h := 40.0 + float(_equip_slot_choices.size()) * 16.0
+			var pop_h := 26.0 + float(_equip_slot_choices.size()) * 16.0
 			var pop_win := _create_menu_window(Vector2(roundf((vp.x - pop_w) * 0.5), 74.0), Vector2(pop_w, pop_h), true, 6.0, 4.0)
 			var pvb := VBoxContainer.new()
 			pvb.add_theme_constant_override("separation", 2)
@@ -1424,19 +1430,6 @@ func _render_pause_menu() -> void:
 				v_lbl.clip_text = true
 				chb.add_child(v_lbl)
 				pvb.add_child(crow)
-			var sel_slot := _equip_slot_choices[_equip_slot_cur]
-			var sel_cur_id := int(eq.get(sel_slot, 0))
-			var sel_cur_name := String(GameRegistry.items_by_id.get(sel_cur_id, {}).get("name", "")) if sel_cur_id > 0 else ""
-			var preview_txt := "-> Equips to %s" % _format_equip_slot_label(sel_slot)
-			if sel_cur_id > 0:
-				if GameRegistry.can_shift_hand_item_to_other(hero, sel_slot):
-					var other_lbl := _format_equip_slot_label(GameRegistry.get_other_hand_slot(sel_slot))
-					preview_txt = "-> %s moves to %s" % [sel_cur_name, other_lbl]
-				else:
-					preview_txt = "-> Swaps with %s" % sel_cur_name
-			var prev_lbl := _make_menu_label(preview_txt, 8, Color(0.75, 0.92, 1.0, 1.0))
-			prev_lbl.clip_text = true
-			pvb.add_child(prev_lbl)
 			if footer_text.is_empty():
 				footer_text = "[U/D: Slot  Enter: Confirm  Esc: Cancel]"
 		elif footer_text.is_empty():
@@ -1495,19 +1488,14 @@ func _render_pause_menu() -> void:
 		if footer_text.is_empty():
 			footer_text = "[L/R: Switch Hero   Esc: Back]"
 	elif _pause_tab == "system":
-		var opts := [
-			"Save Game (Slot 0)",
-			"Load Game (Slot 0)",
-			"Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF"),
-			"Encounters: %s" % ("ON" if GameRegistry.encounters_enabled else "OFF"),
-			"Return to Title",
-		]
+		var opts := _get_system_menu_options()
 		var svb := VBoxContainer.new()
 		svb.add_theme_constant_override("separation", 2)
 		body_win.add_child(svb)
+		_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, opts.size() - 1))
 		for i in range(opts.size()):
 			var row := _create_selectable_row(i == _pause_sub_cur, 16.0)
-			row.add_child(_make_menu_label(opts[i], menu_font_size))
+			row.add_child(_make_menu_label(String(opts[i]["label"]), menu_font_size))
 			svb.add_child(row)
 		if footer_text.is_empty():
 			footer_text = "[Enter: Select   Esc: Back]"
@@ -1515,6 +1503,37 @@ func _render_pause_menu() -> void:
 	var footer_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
 	var fcol := highlight_color if not _pause_msg.is_empty() else get_default_text_color()
 	footer_win.add_child(_make_menu_label(footer_text, 9, fcol))
+
+
+func _get_system_menu_options() -> Array[Dictionary]:
+	var opts: Array[Dictionary] = [
+		{"id": "save", "label": "Save Game (Slot 0)"},
+		{"id": "load", "label": "Load Game (Slot 0)"},
+		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
+	]
+	if show_debug_settings:
+		opts.append({"id": "encounters", "label": "Encounters: %s" % ("ON" if GameRegistry.encounters_enabled else "OFF")})
+	opts.append({"id": "title", "label": "Return to Title"})
+	return opts
+
+
+func _find_equipped_hero_idx_for_item(item_id: int) -> int:
+	if item_id <= 0:
+		return -1
+	var preferred := clampi(_pause_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))
+	var order: Array[int] = []
+	if not GameRegistry.party.is_empty():
+		order.append(preferred)
+	for hi in range(GameRegistry.party.size()):
+		if hi != preferred:
+			order.append(hi)
+	for hi in order:
+		var eq_var: Variant = GameRegistry.party[hi].get("equip", {})
+		if typeof(eq_var) == TYPE_DICTIONARY:
+			for slot in GameRegistry.EQUIP_SLOT_NAMES:
+				if int((eq_var as Dictionary).get(slot, 0)) == item_id:
+					return hi
+	return -1
 
 
 func _get_pause_spell_ids(hero: Dictionary, satk_only: bool) -> Array[int]:
@@ -2159,7 +2178,8 @@ func _handle_inn_input(event: InputEvent) -> void:
 			if _inn_cost > 0:
 				GameRegistry.change_currency(-_inn_cost)
 			GameRegistry.revive_and_restore_party()
-			AudioDirector.play_sfx(10, 10)
+			if not AudioDirector.play_jingle(5, AudioDirector.current_bgm_id):
+				AudioDirector.play_sfx(10, 10)
 			_panel_box.visible = false
 			modal_closed.emit()
 		elif _inn_cursor == 1:
@@ -2235,17 +2255,21 @@ func _handle_pause_input(event: InputEvent) -> void:
 
 	if _pause_tab == "item" and event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_X or event.keycode == KEY_DELETE:
-			var ids := GameRegistry.get_positive_inventory_ids()
+			var ids := GameRegistry.get_inventory_and_equipped_ids()
 			if not ids.is_empty():
 				var iid := ids[clampi(_pause_sub_cur, 0, ids.size() - 1)]
 				var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-				if bool(it.get("can_drop", true)):
+				if GameRegistry.get_item_count(iid) <= 0:
+					_pause_msg = "Unequip before dropping!"
+					AudioDirector.play_sfx(error_sfx, 10)
+				elif bool(it.get("can_drop", true)):
 					GameRegistry.add_item(iid, -1)
 					_pause_msg = "Dropped %s." % String(it.get("name", ""))
-					var next_len := GameRegistry.get_positive_inventory_ids().size()
+					var next_len := GameRegistry.get_inventory_and_equipped_ids().size()
 					_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, next_len - 1))
 				else:
 					_pause_msg = "Cannot drop this item!"
+					AudioDirector.play_sfx(error_sfx, 10)
 				_render_pause_menu()
 			return
 		elif event.keycode == KEY_S or event.keycode == KEY_TAB:
@@ -2313,7 +2337,7 @@ func _pause_list_len() -> int:
 		"main":
 			return _get_pause_tabs().size()
 		"item":
-			return maxi(1, GameRegistry.get_positive_inventory_ids().size())
+			return maxi(1, GameRegistry.get_inventory_and_equipped_ids().size())
 		"magic":
 			return maxi(1, _get_pause_spell_ids(_selected_pause_hero(), false).size())
 		"satk":
@@ -2321,7 +2345,7 @@ func _pause_list_len() -> int:
 		"equip":
 			return maxi(1, _get_equippable_inventory_ids().size())
 		"system":
-			return 5
+			return maxi(1, _get_system_menu_options().size())
 	return 1
 
 
@@ -2334,7 +2358,7 @@ func _confirm_pause_action() -> void:
 		AudioDirector.play_sfx(choice_confirm_sfx)
 		return
 	if _pause_tab == "item":
-		var ids := GameRegistry.get_positive_inventory_ids()
+		var ids := GameRegistry.get_inventory_and_equipped_ids()
 		if ids.is_empty():
 			return
 		var iid := ids[clampi(_pause_sub_cur, 0, ids.size() - 1)]
@@ -2345,6 +2369,7 @@ func _confirm_pause_action() -> void:
 			return
 		var itype := int(it.get("item_type", 0))
 		var h := _selected_pause_hero()
+		var eq_hero_idx := _find_equipped_hero_idx_for_item(iid) if GameRegistry.get_item_count(iid) <= 0 else -1
 		if itype == 10:
 			var s_idx := int(it.get("sub_type", 0))
 			var skeys: Array[String] = ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef", "exp"]
@@ -2355,15 +2380,15 @@ func _confirm_pause_action() -> void:
 			var slabel := GameRegistry.get_term(term_keys[clamped_idx], term_fallbacks[clamped_idx])
 			var delta := int(it.get("power", 0))
 			GameRegistry.change_hero_stat(int(h.get("id", 1)), sname, delta)
-			var brk := int(it.get("break_rate_pct", 100))
-			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
-				GameRegistry.add_item(iid, -1)
+			var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
 			_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), slabel, _format_signed_delta(delta)]
-			AudioDirector.play_sfx(10, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+			if bool(brk_res.get("broke", false)):
+				_pause_msg += " — Broke!"
+				AudioDirector.play_sfx(30, 10)
+			else:
+				AudioDirector.play_sfx(10, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
 		elif itype == 7:
-			var brk := int(it.get("break_rate_pct", 100))
-			if brk >= 100 or (brk > 0 and (randi() % 100) < brk):
-				GameRegistry.add_item(iid, -1)
+			var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
 			var pwr := int(it.get("power", 0))
 			var pwr_str := _format_signed_delta(pwr)
 			var sub := int(it.get("sub_type", 0))
@@ -2379,9 +2404,48 @@ func _confirm_pause_action() -> void:
 			else:
 				GameRegistry.change_party_hp(pwr)
 				_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), GameRegistry.get_term("hp", "HP"), pwr_str]
-			AudioDirector.play_sfx(10, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+			if bool(brk_res.get("broke", false)):
+				_pause_msg += " — Broke!"
+				AudioDirector.play_sfx(30, 10)
+			else:
+				AudioDirector.play_sfx(10, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+		elif int(it.get("attached_magic_id", 0)) > 0:
+			var mag_id := int(it.get("attached_magic_id", 0))
+			var mg: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
+			var eff := int(mg.get("effect_id", 0))
+			if eff == 31 and not GameRegistry.prohibit_escape:
+				var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
+				var ex := int(minfo.get("escape_x", -1))
+				var ey := int(minfo.get("escape_y", -1))
+				if ex >= 0 and ey >= 0:
+					GameRegistry.roll_item_break(iid, eq_hero_idx)
+					_hide_menu_overlay()
+					modal_closed.emit()
+					await MapDirector.change_map(GameRegistry.current_map_id, Vector2i(ex, ey), 0)
+					return
+			if eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 36]:
+				if eff in [3, 4, 5, 6, 7, 8, 11]:
+					GameRegistry.cure_party_status()
+				if eff in [10, 11]:
+					GameRegistry.revive_and_restore_party()
+				elif eff == 36:
+					GameRegistry.change_party_mp(maxi(1, int(mg.get("power", 10))))
+				elif eff == 2:
+					GameRegistry.change_party_hp(maxi(10, int(mg.get("power", 25))))
+				var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
+				_pause_msg = "Used %s (%s)!" % [String(it.get("name", "")), String(mg.get("name", ""))]
+				if bool(brk_res.get("broke", false)):
+					_pause_msg += " — Broke!"
+					AudioDirector.play_sfx(30, 10)
+				else:
+					AudioDirector.play_sfx(10, 10)
+			else:
+				_pause_msg = "Use %s in battle." % String(it.get("name", ""))
+				AudioDirector.play_sfx(error_sfx, 10)
 		else:
 			_pause_msg = "Used %s, nothing happened." % String(it.get("name", ""))
+		var next_ids := GameRegistry.get_inventory_and_equipped_ids()
+		_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, next_ids.size() - 1))
 	elif _pause_tab in ["magic", "satk"]:
 		var h := _selected_pause_hero()
 		var mgs := _get_pause_spell_ids(h, _pause_tab == "satk")
@@ -2459,11 +2523,13 @@ func _confirm_pause_action() -> void:
 			return
 		_apply_equip_to_slot(giid, valid_slots[0])
 	elif _pause_tab == "system":
-		match _pause_sub_cur:
-			0:
+		var opts := _get_system_menu_options()
+		var opt_id := String(opts[clampi(_pause_sub_cur, 0, opts.size() - 1)]["id"])
+		match opt_id:
+			"save":
 				var ok := GameRegistry.save_game(0, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible)
 				_pause_msg = "Saved to slot 0!" if ok else "Save failed."
-			1:
+			"load":
 				if GameRegistry.has_save_game(0):
 					_hide_menu_overlay()
 					modal_closed.emit()
@@ -2471,11 +2537,11 @@ func _confirm_pause_action() -> void:
 					await MapDirector.load_saved_game(0)
 				else:
 					_pause_msg = "No save file found."
-			2:
+			"audio":
 				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
-			3:
+			"encounters":
 				GameRegistry.encounters_enabled = not GameRegistry.encounters_enabled
-			4:
+			"title":
 				_hide_menu_overlay()
 				modal_closed.emit()
 				MapDirector.return_to_title()

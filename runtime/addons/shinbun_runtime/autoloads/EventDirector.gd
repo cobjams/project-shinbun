@@ -45,6 +45,7 @@ var _pages_dirty: bool = false
 var _refresh_deferred: bool = false
 var _events_by_tile: Dictionary = {}
 var _moving_event_indices: Array[int] = []
+var _collision_shape_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -198,6 +199,9 @@ func bind_map(map_node: Node2D) -> void:
 			"active_page": active_pg,
 			"move_type": mt,
 			"occupied_tiles": [],
+			"occupied_offsets": [],
+			"cell_passable": {},
+			"applied_bounds_key": "",
 			"visual_initialized": false,
 			"applied_pos": Vector2(-999999.0, -999999.0),
 			"applied_z": -999,
@@ -339,14 +343,23 @@ func _sync_event_state_page(ev_idx: int) -> Dictionary:
 	return pg
 
 
-func _update_event_tile_registration(ev_idx: int, gpos: Vector2i, footprint: int) -> void:
+func _update_event_tile_registration(ev_idx: int, gpos: Vector2i, cells: Array[Dictionary]) -> void:
 	if not _event_states.has(ev_idx):
 		return
 	var st: Dictionary = _event_states[ev_idx]
 	var old_tiles: Array = st.get("occupied_tiles", [])
-	var new_tiles: Array[Vector2i] = [gpos]
-	if footprint > 1:
-		new_tiles.append(gpos + Vector2i(1, 0))
+	var new_tiles: Array[Vector2i] = []
+	var new_pass: Dictionary = {}
+	for cell in cells:
+		var tp := gpos + Vector2i(int(cell.get("dx", 0)), int(cell.get("dy", 0)))
+		if not new_tiles.has(tp):
+			new_tiles.append(tp)
+		new_pass[tp] = bool(cell.get("passable", true))
+	if new_tiles.is_empty():
+		new_tiles.append(gpos)
+		new_pass[gpos] = true
+	st["occupied_offsets"] = cells
+	st["cell_passable"] = new_pass
 	if old_tiles.size() == new_tiles.size():
 		var same := true
 		for i in range(new_tiles.size()):
@@ -369,6 +382,48 @@ func _update_event_tile_registration(ev_idx: int, gpos: Vector2i, footprint: int
 			if not arr2.has(ev_idx):
 				arr2.append(ev_idx)
 	st["occupied_tiles"] = new_tiles
+
+
+func _update_event_collision_bounds(ev_area: Area2D, st: Dictionary, cells: Array[Dictionary], stype: String) -> void:
+	if ev_area == null or not is_instance_valid(ev_area):
+		return
+	var col_shape := ev_area.get_node_or_null("CollisionShape2D") as CollisionShape2D
+	if col_shape == null:
+		return
+	var min_dx := 0
+	var max_dx := 0
+	var min_dy := 0
+	var max_dy := 0
+	if stype == "map_object" and not cells.is_empty():
+		min_dx = int(cells[0].get("dx", 0))
+		max_dx = min_dx
+		min_dy = int(cells[0].get("dy", 0))
+		max_dy = min_dy
+		for c in cells:
+			var dx := int(c.get("dx", 0))
+			var dy := int(c.get("dy", 0))
+			min_dx = mini(min_dx, dx)
+			max_dx = maxi(max_dx, dx)
+			min_dy = mini(min_dy, dy)
+			max_dy = maxi(max_dy, dy)
+	var span_x := maxi(1, max_dx - min_dx + 1)
+	var span_y := maxi(1, max_dy - min_dy + 1)
+	var w_px := span_x * PartyCaterpillar.tile_size - 8
+	var h_px := span_y * PartyCaterpillar.tile_size - 8
+	var cx := float(min_dx + max_dx + 1) * 0.5 * float(PartyCaterpillar.tile_size)
+	var cy := float(min_dy + max_dy + 1) * 0.5 * float(PartyCaterpillar.tile_size)
+	var bkey := "%d,%d,%d,%d" % [w_px, h_px, int(round(cx)), int(round(cy))]
+	if String(st.get("applied_bounds_key", "")) == bkey:
+		return
+	var skey := Vector2i(w_px, h_px)
+	var rect_shape: RectangleShape2D = _collision_shape_cache.get(skey, null) as RectangleShape2D
+	if rect_shape == null:
+		rect_shape = RectangleShape2D.new()
+		rect_shape.size = Vector2(float(w_px), float(h_px))
+		_collision_shape_cache[skey] = rect_shape
+	col_shape.shape = rect_shape
+	col_shape.position = Vector2(cx, cy)
+	st["applied_bounds_key"] = bkey
 
 
 func _rebuild_moving_list() -> void:
@@ -405,8 +460,8 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 	var ev_area := st["node"] as Area2D
 	var ev_spr := st["sprite"] as Sprite2D
 	var gpos: Vector2i = st["grid_pos"]
-	var footprint := get_event_footprint_tiles(ev_idx, pg) if not pg.is_empty() else 1
-	_update_event_tile_registration(ev_idx, gpos, footprint)
+	var cells := get_event_occupied_cells(ev_idx, pg)
+	_update_event_tile_registration(ev_idx, gpos, cells)
 
 	var vis_init := bool(st.get("visual_initialized", false))
 	var ov_type := String(st.get("sprite_type", ""))
@@ -414,6 +469,7 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 	var is_ghost := bool(st.get("ghost_override", false)) or ((not pg.is_empty()) and bool(pg.get("is_ghost", false)))
 	var stype := ov_type if ov_type != "" else (String(pg.get("sprite_type", "none")) if not pg.is_empty() else "none")
 	if ev_area != null and is_instance_valid(ev_area):
+		_update_event_collision_bounds(ev_area, st, cells, stype)
 		if not bool(st.get("is_moving", false)):
 			var target_pos := Vector2(gpos * PartyCaterpillar.tile_size)
 			if not vis_init or (st["applied_pos"] as Vector2) != target_pos:
@@ -510,6 +566,51 @@ func refresh_all_event_sprites() -> void:
 				_moving_event_indices.append(ev_idx)
 
 
+func get_event_occupied_cells(ev_idx: int, page: Dictionary) -> Array[Dictionary]:
+	var st: Dictionary = _event_states.get(ev_idx, {})
+	var ov_type := String(st.get("sprite_type", ""))
+	var stype := ov_type if ov_type != "" else (String(page.get("sprite_type", "none")) if not page.is_empty() else "none")
+	var sprite_id := int(st.get("sprite_id", 0)) if (ov_type != "" and int(st.get("sprite_id", -1)) >= 0) else (int(page.get("sprite_id", 0)) if not page.is_empty() else 0)
+	var tr := (int(page.get("trigger_byte", 0)) & 7) if not page.is_empty() else 0
+	var is_interactive := (tr == 1 or tr == 2)
+	if stype == "map_object":
+		var om := _get_map_object_meta(sprite_id)
+		if om.is_empty():
+			return [{"dx": 0, "dy": 0, "passable": false}]
+		var raw_cells: Array = []
+		var om_cells: Variant = om.get("cells", [])
+		if typeof(om_cells) == TYPE_ARRAY and not (om_cells as Array).is_empty():
+			raw_cells = om_cells as Array
+		else:
+			var w := int(om.get("width", 24))
+			var h := int(om.get("height", 24))
+			var p_bl := bool(om.get("passable", false))
+			var p_br := bool(om.get("passable_right", p_bl))
+			var p_tl := bool(om.get("passable_top", true))
+			var p_tr := bool(om.get("passable_top_right", p_tl))
+			raw_cells.append({"dx": 0, "dy": 0, "passable": p_bl})
+			if w >= 48 or sprite_id >= wide_object_sprite_threshold:
+				raw_cells.append({"dx": 1, "dy": 0, "passable": p_br})
+			if h >= 48:
+				raw_cells.append({"dx": 0, "dy": -1, "passable": p_tl})
+			if (w >= 48 or sprite_id >= wide_object_sprite_threshold) and h >= 48:
+				raw_cells.append({"dx": 1, "dy": -1, "passable": p_tr})
+		var res: Array[Dictionary] = []
+		for rc in raw_cells:
+			if typeof(rc) != TYPE_DICTIONARY:
+				continue
+			var cd := rc as Dictionary
+			var dx := int(cd.get("dx", 0))
+			var dy := int(cd.get("dy", 0))
+			var cpass := bool(cd.get("passable", true))
+			if (dx == 0 and dy == 0) or (not cpass) or is_interactive:
+				res.append({"dx": dx, "dy": dy, "passable": cpass})
+		return res if not res.is_empty() else [{"dx": 0, "dy": 0, "passable": bool(om.get("passable", false))}]
+	var is_char := (stype == "builtin_char" or stype == "custom_char")
+	var solid_char := is_char and (tr != 3 and tr != 4)
+	return [{"dx": 0, "dy": 0, "passable": not solid_char}]
+
+
 func get_event_footprint_tiles(ev_idx: int, page: Dictionary) -> int:
 	var st: Dictionary = _event_states.get(ev_idx, {})
 	var ov_type := String(st.get("sprite_type", ""))
@@ -527,7 +628,7 @@ func _get_map_object_meta(sprite_id: int) -> Dictionary:
 	return v if typeof(v) == TYPE_DICTIONARY else {}
 
 
-func _is_event_blocking(ev_idx: int, check_x: int = -999) -> bool:
+func _is_event_blocking(ev_idx: int, check_tile: Vector2i = Vector2i(-999, -999)) -> bool:
 	var st: Dictionary = _event_states.get(ev_idx, {})
 	if st.is_empty() or bool(st.get("hidden", false)) or bool(st.get("ghost_override", false)):
 		return false
@@ -542,12 +643,26 @@ func _is_event_blocking(ev_idx: int, check_x: int = -999) -> bool:
 		return false
 	var sprite_id := int(st.get("sprite_id", 0)) if (ov_type != "" and int(st.get("sprite_id", -1)) >= 0) else int(pg.get("sprite_id", 0))
 	if stype == "map_object":
+		var cp_var: Variant = st.get("cell_passable", {})
+		var cp: Dictionary = cp_var if typeof(cp_var) == TYPE_DICTIONARY else {}
+		if check_tile.x != -999:
+			if cp.has(check_tile):
+				return not bool(cp[check_tile])
+			var om_c := _get_map_object_meta(sprite_id)
+			if om_c.is_empty():
+				return true
+			var gpos: Vector2i = st["grid_pos"]
+			if get_event_footprint_tiles(ev_idx, pg) > 1 and check_tile.x == gpos.x + 1:
+				return not bool(om_c.get("passable_right", false))
+			return not bool(om_c.get("passable", false))
+		if not cp.is_empty():
+			for v in cp.values():
+				if not bool(v):
+					return true
+			return false
 		var om := _get_map_object_meta(sprite_id)
 		if om.is_empty():
 			return true
-		var gpos: Vector2i = st["grid_pos"]
-		if check_x != -999 and get_event_footprint_tiles(ev_idx, pg) > 1 and check_x == gpos.x + 1:
-			return not bool(om.get("passable_right", false))
 		return not bool(om.get("passable", false))
 	var tr := int(pg.get("trigger_byte", 0)) & 7
 	if tr == 3 or tr == 4:
@@ -599,7 +714,7 @@ func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1) -> bool:
 		var eidx := int(h["idx"])
 		if eidx == ignore_event_idx:
 			continue
-		if _is_event_blocking(eidx, tile_pos.x):
+		if _is_event_blocking(eidx, tile_pos):
 			return false
 	return true
 
@@ -625,7 +740,7 @@ func check_blocking_touch_at(target_tile: Vector2i, move_dir: int) -> bool:
 			continue
 		var pg: Dictionary = h["pg"]
 		if not pg.is_empty() and (int(pg.get("trigger_byte", 0)) & 7) == 1 and _trigger_dir_allows(pg, move_dir):
-			if blocked or _is_event_blocking(eidx, target_tile.x):
+			if blocked or _is_event_blocking(eidx, target_tile):
 				execute_event_index(eidx)
 				return true
 	return false
@@ -1024,7 +1139,7 @@ func _append_unique_dir(arr: Array[int], d: int) -> void:
 		arr.append(d)
 
 
-func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: Dictionary) -> int:
+func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: Dictionary, is_touch: bool = false) -> int:
 	var dx := target_pos.x - gpos.x
 	var dy := target_pos.y - gpos.y
 	var dist := absi(dx) + absi(dy)
@@ -1032,6 +1147,11 @@ func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: D
 	var rev_last := ((last_dir + 2) & 3) if last_dir >= 0 else -1
 
 	if dist <= 1:
+		if is_touch and dist == 1:
+			if dx > 0: return 1
+			if dx < 0: return 3
+			if dy > 0: return 2
+			if dy < 0: return 0
 		var pref := int(st.get("follow_lat_pref", 0)) & 1
 		st["follow_lat_pref"] = 1 - pref
 		st["follow_yield_ticks"] = 1
@@ -1142,6 +1262,8 @@ func _process(delta: float) -> void:
 			continue
 
 		var gpos: Vector2i = st["grid_pos"]
+		var pg_m: Dictionary = st.get("active_page", {})
+		var is_touch_ev := (not pg_m.is_empty()) and ((int(pg_m.get("trigger_byte", 0)) & 7) == 1)
 		var dir := int(st.get("facing", 2))
 		match mt:
 			1:
@@ -1153,7 +1275,7 @@ func _process(delta: float) -> void:
 				var md3 := int(st.get("move_dir", 2))
 				dir = md3 if (md3 == 0 or md3 == 2) else 2
 			4:
-				dir = _choose_follow_dir(ev_idx, gpos, PartyCaterpillar.leader_tile, st)
+				dir = _choose_follow_dir(ev_idx, gpos, PartyCaterpillar.leader_tile, st, is_touch_ev)
 				if dir < 0:
 					continue
 			5:
@@ -1163,7 +1285,31 @@ func _process(delta: float) -> void:
 
 		var np := gpos + PS1_DIRS[dir & 3]
 		st["facing"] = dir & 3
-		if np != PartyCaterpillar.leader_tile and is_tile_passable(np, ev_idx):
+		var offsets: Array = st.get("occupied_offsets", [])
+		if offsets.is_empty():
+			offsets = [{"dx": 0, "dy": 0}]
+		var hits_player := false
+		var path_clear := true
+		for cell in offsets:
+			var cp := np + Vector2i(int((cell as Dictionary).get("dx", 0)), int((cell as Dictionary).get("dy", 0)))
+			if cp == PartyCaterpillar.leader_tile:
+				hits_player = true
+			if not is_tile_passable(cp, ev_idx):
+				path_clear = false
+		if hits_player:
+			if is_touch_ev and not bool(GameRegistry.disabled_events.get(ev_idx, false)) and _trigger_dir_allows(pg_m, (dir + 2) & 3):
+				_last_touch_step_token = "%d:%d,%d" % [ev_idx, PartyCaterpillar.leader_tile.x, PartyCaterpillar.leader_tile.y]
+				execute_event_index(ev_idx)
+				break
+			elif mt == 2:
+				st["move_dir"] = 3 if dir == 1 else 1
+				st["facing"] = st["move_dir"]
+				refresh_event_sprite(ev_idx, false)
+			elif mt == 3:
+				st["move_dir"] = 0 if dir == 2 else 2
+				st["facing"] = st["move_dir"]
+				refresh_event_sprite(ev_idx, false)
+		elif path_clear:
 			st["last_move_dir"] = dir & 3
 			_step_event_one(ev_idx, dir, npc_step_duration_sec)
 		elif mt == 2:

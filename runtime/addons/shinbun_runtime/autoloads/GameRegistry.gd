@@ -25,6 +25,7 @@ const EQUIP_SLOT_SYS_FLAGS: Dictionary = {
 	"acc1": 6,
 	"acc2": 7,
 }
+const ITEM_BREAK_RATE_TABLE: Array[int] = [0, 1, 5, 10, 30, 50, 80, 100]
 
 @export_group("Unrestricted Engine Settings")
 @export var enforce_ps1_party_cap: bool = false
@@ -297,6 +298,71 @@ func get_positive_inventory_ids() -> Array[int]:
 			res.append(iid)
 	res.sort()
 	return res
+
+
+func get_inventory_and_equipped_ids() -> Array[int]:
+	var seen: Dictionary = {}
+	for iid in get_positive_inventory_ids():
+		seen[iid] = true
+	for iid in get_equipped_item_ids():
+		seen[iid] = true
+	var res: Array[int] = []
+	for k in seen.keys():
+		res.append(int(k))
+	res.sort()
+	return res
+
+
+func get_item_break_rate_pct(item: Dictionary) -> int:
+	if item.is_empty():
+		return 0
+	if item.has("break_rate_idx"):
+		var idx := clampi(int(item["break_rate_idx"]), 0, ITEM_BREAK_RATE_TABLE.size() - 1)
+		return ITEM_BREAK_RATE_TABLE[idx]
+	return clampi(int(item.get("break_rate_pct", 0)), 0, 100)
+
+
+func roll_item_break(item_id: int, equipped_hero_idx: int = -1, equipped_slot: String = "") -> Dictionary:
+	var item: Dictionary = items_by_id.get(item_id, {})
+	var brk := get_item_break_rate_pct(item)
+	if brk <= 0:
+		return {"consumed": false, "broke": false, "was_once": false}
+	var hit := (brk >= 100) or ((randi() % 100) < brk)
+	if hit:
+		var removed := false
+		if equipped_hero_idx >= 0 and equipped_hero_idx < party.size() and not equipped_slot.is_empty():
+			var eq_var: Variant = party[equipped_hero_idx].get("equip", {})
+			if typeof(eq_var) == TYPE_DICTIONARY and int((eq_var as Dictionary).get(equipped_slot, 0)) == item_id:
+				(eq_var as Dictionary)[equipped_slot] = 0
+				party_changed.emit(party)
+				removed = true
+		if not removed and get_item_count(item_id) > 0:
+			add_item(item_id, -1)
+			removed = true
+		if not removed:
+			var order: Array[int] = []
+			if equipped_hero_idx >= 0 and equipped_hero_idx < party.size():
+				order.append(equipped_hero_idx)
+			for hi in range(party.size()):
+				if hi != equipped_hero_idx:
+					order.append(hi)
+			for hi in order:
+				var eq_var2: Variant = party[hi].get("equip", {})
+				if typeof(eq_var2) == TYPE_DICTIONARY:
+					var eq2 := eq_var2 as Dictionary
+					for slot in EQUIP_SLOT_NAMES:
+						if int(eq2.get(slot, 0)) == item_id:
+							eq2[slot] = 0
+							party_changed.emit(party)
+							removed = true
+							break
+				if removed:
+					break
+	return {
+		"consumed": hit,
+		"broke": hit and brk < 100,
+		"was_once": hit and brk >= 100,
+	}
 
 
 func change_currency(delta: int) -> void:

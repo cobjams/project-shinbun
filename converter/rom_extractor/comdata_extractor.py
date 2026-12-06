@@ -810,7 +810,12 @@ def extract_sprites(
     pix_683 = parse_tim(get_comdata_entry(exe, com, 683))["pix"]["raw"]
     pix_684 = parse_tim(get_comdata_entry(exe, com, 684))["pix"]["raw"]
     pal_map_682 = list(get_comdata_entry(exe, com, 682))
-    pass_tbl_685 = list(get_comdata_entry(exe, com, 685))
+    t_addr = PSX_EXE_HEADER.parse(exe, 0)["t_addr"] if len(exe) >= PSX_EXE_HEADER.size else 0x80010080
+    gl2_pass_off = (RPG3_GLOBAL_L2_PASS_RAM - t_addr) + 0x800
+    if 0 <= gl2_pass_off and gl2_pass_off + RPG3_GLOBAL_L2_PASS_COUNT <= len(exe):
+        gl2_pass_tbl = list(exe[gl2_pass_off : gl2_pass_off + RPG3_GLOBAL_L2_PASS_COUNT])
+    else:
+        gl2_pass_tbl = list(get_comdata_entry(exe, com, 685))
     tims_687 = parse_tim_stream(get_comdata_entry(exe, com, 687))
     clut_vars_687 = [t["clut"]["raw"] for t in tims_687 if t.get("clut")]
 
@@ -868,13 +873,30 @@ def extract_sprites(
             save_png_if_changed(obj_img, out_spr_dir / vname)
             variant_files.append(vname)
 
-        p_left = pass_tbl_685[frames[0]] if frames[0] < len(pass_tbl_685) else 0x80
-        passable_left = (p_left & 0x80) == 0
-        if w_cells == 2 and len(frames) >= 2:
-            p_right = pass_tbl_685[frames[1]] if frames[1] < len(pass_tbl_685) else 0x80
-            passable_right = (p_right & 0x80) == 0
+        if w_cells == 1 and h_cells == 1:
+            cell_spec = [(0, 0, frames[0])]
+        elif w_cells == 1 and h_cells == 2:
+            cell_spec = [(0, 0, frames[0]), (0, -1, frames[1])]
+        elif w_cells == 2 and h_cells == 1:
+            cell_spec = [(0, 0, frames[0]), (1, 0, frames[1])]
         else:
-            passable_right = passable_left
+            cell_spec = [(0, 0, frames[0]), (1, 0, frames[1]), (0, -1, frames[2]), (1, -1, frames[3])]
+
+        cells: List[Dict[str, Any]] = []
+        cell_pass: Dict[Tuple[int, int], bool] = {}
+        p_bl = 0x80
+        for dx, dy, fidx in cell_spec:
+            pb = gl2_pass_tbl[fidx] if fidx < len(gl2_pass_tbl) else 0x80
+            is_pass = (pb & 0x80) == 0
+            if dx == 0 and dy == 0:
+                p_bl = pb
+            cells.append({"dx": dx, "dy": dy, "passable": is_pass, "pass_byte": pb})
+            cell_pass[(dx, dy)] = is_pass
+
+        passable_left = cell_pass.get((0, 0), False)
+        passable_right = cell_pass.get((1, 0), passable_left)
+        passable_top = cell_pass.get((0, -1), True)
+        passable_top_right = cell_pass.get((1, -1), passable_top)
 
         manifest["map_objects"][str(spr_id)] = {
             "sprite_id": spr_id,
@@ -885,7 +907,10 @@ def extract_sprites(
             "height": 24 * h_cells,
             "passable": passable_left,
             "passable_right": passable_right,
-            "pass_byte": p_left,
+            "passable_top": passable_top,
+            "passable_top_right": passable_top_right,
+            "pass_byte": p_bl,
+            "cells": cells,
         }
 
     write_text_if_changed(out_spr_dir / "manifest.json", json.dumps(manifest, indent=2))

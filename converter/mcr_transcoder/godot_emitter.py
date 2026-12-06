@@ -1041,6 +1041,8 @@ enabled=PackedStringArray("res://addons/shinbun_runtime/plugin.cfg")
 renderer/rendering_method={json.dumps(render_method)}
 renderer/rendering_method.mobile={json.dumps(mobile_method)}
 textures/canvas_textures/default_texture_filter=0
+2d/snap/snap_2d_transforms_to_pixel=true
+2d/snap/snap_2d_vertices_to_pixel=true
 environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 """
     _write_text_if_changed(out_dir / "project.godot", project_godot)

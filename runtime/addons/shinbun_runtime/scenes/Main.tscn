@@ -35,7 +35,7 @@ shape = SubResource("RectangleShape2D_player")
 [node name="GameCamera" type="Camera2D" parent="PlayerLeader"]
 position = Vector2(12, 12)
 zoom = Vector2(1, 1)
-position_smoothing_enabled = true
+position_smoothing_enabled = false
 position_smoothing_speed = 8.0
 
 [node name="TitleScreen" type="CanvasLayer" parent="."]

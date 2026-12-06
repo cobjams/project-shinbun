@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from converter.binary_structs import (
+    ITEM_BREAK_RATE_TABLE,
     MCR_BLOCK_SIZE,
     MCR_FRAME_SIZE,
     MCR_TOTAL_SIZE,
@@ -35,6 +36,7 @@ from converter.mcr_transcoder.text_formatter import (
     format_scrolling_text,
     is_speaker_header,
 )
+from converter.rom_extractor.audio_extractor import parse_sep
 from converter.rom_extractor.comdata_extractor import (
     compose_psx_window_frame,
     extract_backgrounds_and_ui,
@@ -1487,7 +1489,7 @@ class TestBinaryParsers(unittest.TestCase):
         menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
 
         # 1. Larger Battle UI fonts + step-forward animations
-        self.assertIn("@export var battle_bar_font_size: int = 12", battle_text)
+        self.assertIn("@export var battle_bar_font_size: int = 10", battle_text)
         self.assertIn("@export var battle_card_font_size: int = 12", battle_text)
         self.assertIn("@export var attacker_step_px: float = 8.0", battle_text)
         self.assertIn("func _step_hero_card(hero_idx: int, forward: bool) -> void:", battle_text)
@@ -1508,6 +1510,69 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn('"Balance of %s"', menu_text)
         self.assertIn('"Quantity"', menu_text)
         self.assertIn('"Total"', menu_text)
+
+    def test_playtest_fixes_jingles_durability_walk_and_bounds(self) -> None:
+        # 1. Exact MIPS-verified break-rate table
+        self.assertEqual(ITEM_BREAK_RATE_TABLE, (0, 1, 5, 10, 30, 50, 80, 100))
+
+        # 2. Sony SEP multi-sequence jingle parser
+        body0 = bytes([0x00, 0xC0, 0x0B, 0x00, 0x90, 60, 100, 0x60, 0x80, 60, 0, 0x00, 0xFF, 0x2F, 0x00])
+        body1 = bytes([0x00, 0xC0, 0x0C, 0x00, 0x90, 64, 100, 0x60, 0x80, 64, 0, 0x00, 0xFF, 0x2F, 0x00])
+        sep = (
+            b"pQES\x00\x00"
+            + struct.pack(">HH", 0, 480) + bytes([0x05, 0x16, 0x15, 0x04, 0x02]) + struct.pack(">I", len(body0)) + body0
+            + struct.pack(">HH", 1, 480) + bytes([0x07, 0xA1, 0x20, 0x04, 0x02]) + struct.pack(">I", len(body1)) + body1
+        )
+        parsed = parse_sep(sep)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0][0], 0)
+        self.assertEqual(parsed[1][0], 1)
+        self.assertEqual(len(parsed[0][2]["voices"]), 1)
+        self.assertEqual(parsed[1][2]["voices"][0]["n"], 64)
+
+        # 3. AudioDirector dual-deck BGM crossfades & jingles
+        audio_text = Path("runtime/addons/shinbun_runtime/autoloads/AudioDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("_bgm_decks", audio_text)
+        self.assertIn("func play_jingle(", audio_text)
+        self.assertIn("@export var default_bgm_crossfade_sec: float = 0.45", audio_text)
+
+        # 4. BattleSystem jingles, stepped-down bar font, equipped battle items & break banner
+        battle_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+        self.assertIn("@export var battle_bar_font_size: int = 10", battle_text)
+        self.assertIn("@export var battle_intro_jingle_id: int = 3", battle_text)
+        self.assertIn("@export var battle_victory_jingle_id: int = 2", battle_text)
+        self.assertIn("func _get_usable_battle_items(", battle_text)
+        self.assertIn('"%s Was Broken!"', battle_text)
+
+        # 5. MenuStack & GameRegistry (gated encounters, usable equipped items, durability, clean equip popup)
+        reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
+        menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
+        self.assertIn("const ITEM_BREAK_RATE_TABLE: Array[int] = [0, 1, 5, 10, 30, 50, 80, 100]", reg_text)
+        self.assertIn("func get_inventory_and_equipped_ids() -> Array[int]:", reg_text)
+        self.assertIn("func roll_item_break(", reg_text)
+        self.assertIn("@export var show_debug_settings: bool = false", menu_text)
+        self.assertIn("func _get_system_menu_options()", menu_text)
+        self.assertIn("GameRegistry.get_inventory_and_equipped_ids()", menu_text)
+        self.assertNotIn('"-> Equips to %s"', menu_text)
+        self.assertNotIn('"-> Swaps with %s"', menu_text)
+
+        # 6. Smooth pixel-snapped walking & no camera smoothing lurch
+        cat_text = Path("runtime/addons/shinbun_runtime/autoloads/PartyCaterpillar.gd").read_text(encoding="utf-8")
+        main_gd = Path("runtime/addons/shinbun_runtime/scenes/Main.gd").read_text(encoding="utf-8")
+        main_tscn = Path("runtime/addons/shinbun_runtime/scenes/Main.tscn").read_text(encoding="utf-8")
+        proj_cfg = Path("runtime/project.godot").read_text(encoding="utf-8")
+        emit_py = Path("converter/mcr_transcoder/godot_emitter.py").read_text(encoding="utf-8")
+        self.assertIn("func reset_walk_idle() -> void:", cat_text)
+        self.assertIn("func _run_walk_loop(", main_gd)
+        self.assertIn("position_smoothing_enabled = false", main_tscn)
+        self.assertIn("2d/snap/snap_2d_transforms_to_pixel=true", proj_cfg)
+        self.assertIn("2d/snap/snap_2d_transforms_to_pixel=true", emit_py)
+
+        # 7. Event graphic-aware collision bounds & moving touch triggers
+        ev_text = Path("runtime/addons/shinbun_runtime/autoloads/EventDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("func get_event_occupied_cells(", ev_text)
+        self.assertIn("func _update_event_collision_bounds(", ev_text)
+        self.assertIn("_collision_shape_cache", ev_text)
 
 
 if __name__ == "__main__":

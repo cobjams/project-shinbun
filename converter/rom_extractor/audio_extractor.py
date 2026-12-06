@@ -417,6 +417,28 @@ def parse_seq(seq_bytes: bytes, max_notes_export: int = 4000) -> Tuple[bytes, Di
     }
 
 
+def parse_sep(sep_bytes: bytes) -> List[Tuple[int, bytes, Dict[str, Any]]]:
+    """Parse a Sony SEP multi-sequence archive (`SND[2]`) into `(seq_num, midi_bytes, seq_info)` tuples."""
+    if not sep_bytes.startswith(b"pQES") or len(sep_bytes) < 6:
+        raise ValueError(f"Invalid SEP magic: {sep_bytes[:4]!r}")
+    out: List[Tuple[int, bytes, Dict[str, Any]]] = []
+    pos = 6
+    n = len(sep_bytes)
+    while pos + 13 <= n:
+        seq_num, ppqn = struct.unpack_from(">HH", sep_bytes, pos)
+        tempo_bytes = sep_bytes[pos + 4 : pos + 7]
+        rhythm = sep_bytes[pos + 7 : pos + 9]
+        body_len = struct.unpack_from(">I", sep_bytes, pos + 9)[0]
+        if body_len == 0 or pos + 13 + body_len > n:
+            break
+        body = sep_bytes[pos + 13 : pos + 13 + body_len]
+        pos += 13 + body_len
+        fake_seq = b"pQES\x00\x00\x00\x01" + struct.pack(">H", ppqn) + tempo_bytes + rhythm + body
+        midi_bytes, seq_info = parse_seq(fake_seq)
+        out.append((seq_num, midi_bytes, seq_info))
+    return out
+
+
 def find_tone(vab: Dict[str, Any], prog: int, note: int) -> Tuple[Optional[Dict[str, int]], int]:
     ptones = vab["tones_by_prog"].get(prog, [])
     if not ptones and vab["tones_by_prog"]:
@@ -476,6 +498,7 @@ def extract_all_audio(
         "bgm_synthesis_status": synth_status,
         "sfx_resampler": "bandlimited_fft" if HAS_NUMPY else "linear",
         "bgm_tracks": [],
+        "jingles": [],
         "sfx_samples": [],
     }
     bgm_notes: Dict[str, Any] = {}
@@ -520,6 +543,44 @@ def extract_all_audio(
             "note_count": len(seq_info["voices"]),
             "instruments": vab_info["vags"],
         })
+
+    # Extract & synthesize SEP jingles (SND[2] with master VAB SND[3]/SND[4]):
+    # 1=Defeat, 2=Victory, 3=Battle Intro, 4=Event Battle Intro, 5=Inn Rest.
+    jingle_sep = get_snd_entry(exe_data, snd_data, 2)
+    jingle_vh = get_snd_entry(exe_data, snd_data, 3)
+    if jingle_sep.startswith(b"pQES") and jingle_vh.startswith(b"pBAV"):
+        jingle_vab = parse_vab_header(jingle_vh)
+        jingle_vags: Dict[int, Dict[str, Any]] = {}
+        if can_synth:
+            jingle_vb = get_snd_entry(exe_data, snd_data, 4)
+            jingle_vags = extract_vags(jingle_vb, jingle_vab["vag_sizes"])
+        for idx, (seq_num, midi_bytes, seq_info) in enumerate(parse_sep(jingle_sep)):
+            jingle_id = idx + 1
+            j_midi_fname = f"jingle_{jingle_id:02d}.mid"
+            j_ogg_fname = f"jingle_{jingle_id:02d}.ogg"
+            write_bytes_if_changed(midi_dir / j_midi_fname, midi_bytes)
+            j_dur = seq_info["duration_sec"]
+            j_ogg_synthesized = False
+            if can_synth:
+                j_dur = synthesize_bgm_ogg(
+                    jingle_vab,
+                    jingle_vags,
+                    seq_info,
+                    bgm_dir / j_ogg_fname,
+                    tail_pad_sec=0.15,
+                )
+                j_ogg_synthesized = True
+            manifest["jingles"].append({
+                "jingle_id": jingle_id,
+                "sep_index": seq_num,
+                "ogg_file": f"bgm/{j_ogg_fname}" if j_ogg_synthesized else None,
+                "ogg_synthesized": j_ogg_synthesized,
+                "midi_file": f"midi/{j_midi_fname}",
+                "bpm": seq_info["bpm"],
+                "ppqn": seq_info["ppqn"],
+                "duration_sec": j_dur,
+                "note_count": len(seq_info["voices"]),
+            })
 
     sfx_vh = get_snd_entry(exe_data, snd_data, 0)
     sfx_vb = get_snd_entry(exe_data, snd_data, 1)
