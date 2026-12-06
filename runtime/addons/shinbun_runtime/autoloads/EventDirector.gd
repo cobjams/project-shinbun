@@ -50,6 +50,7 @@ var _collision_shape_cache: Dictionary = {}
 
 func _ready() -> void:
 	GameRegistry.switch_changed.connect(_on_state_changed_2)
+	GameRegistry.treasure_switch_changed.connect(_on_state_changed_2)
 	GameRegistry.inventory_changed.connect(_on_state_changed_2)
 	GameRegistry.currency_changed.connect(_on_state_changed_1)
 	GameRegistry.party_changed.connect(_on_state_changed_1)
@@ -261,17 +262,21 @@ func _on_event_area_entered(other_area: Area2D, ev_idx: int) -> void:
 	execute_event_index(ev_idx)
 
 
-func eval_page_conditions(page: Dictionary) -> bool:
+func eval_page_conditions(page: Dictionary, is_treasure: bool = false) -> bool:
 	for cond in page.get("conditions", []):
 		if typeof(cond) != TYPE_DICTIONARY:
 			continue
 		var ctype := String(cond.get("type", ""))
 		match ctype:
 			"switch_on":
-				if not GameRegistry.get_switch(int(cond.get("switch_id", 0))):
+				var sw_id := int(cond.get("switch_id", 0))
+				var sw_val := GameRegistry.get_treasure_switch(sw_id) if is_treasure else GameRegistry.get_switch(sw_id)
+				if not sw_val:
 					return false
 			"switch_off":
-				if GameRegistry.get_switch(int(cond.get("switch_id", 0))):
+				var sw_id := int(cond.get("switch_id", 0))
+				var sw_val := GameRegistry.get_treasure_switch(sw_id) if is_treasure else GameRegistry.get_switch(sw_id)
+				if sw_val:
 					return false
 			"has_item":
 				if not GameRegistry.has_item_including_equipped(int(cond.get("item_id", 0))):
@@ -308,6 +313,7 @@ func eval_page_conditions(page: Dictionary) -> bool:
 
 func get_active_page(event_data: Dictionary) -> Dictionary:
 	var pages: Array = event_data.get("pages", [])
+	var is_treasure := bool(event_data.get("is_treasure", false))
 	for i in range(pages.size()):
 		var page: Variant = pages[i]
 		if typeof(page) != TYPE_DICTIONARY:
@@ -317,7 +323,7 @@ func get_active_page(event_data: Dictionary) -> Dictionary:
 		var conds: Variant = pg.get("conditions", [])
 		if i < pages.size() - 1 and (typeof(conds) != TYPE_ARRAY or (conds as Array).is_empty()):
 			continue
-		if eval_page_conditions(pg):
+		if eval_page_conditions(pg, is_treasure):
 			return pg
 	return {}
 
@@ -855,13 +861,16 @@ func execute_event_index(ev_idx: int) -> void:
 	if pg.is_empty():
 		return
 	if bool(ev_def.get("is_treasure", false)):
-		GameRegistry.disabled_events[ev_idx] = true
-		refresh_event_sprite(ev_idx, false)
+		var found_treasure_sw := false
 		var pages_t: Array = ev_def.get("pages", [])
 		if not pages_t.is_empty():
 			for cond in pages_t[0].get("conditions", []):
 				if typeof(cond) == TYPE_DICTIONARY and String(cond.get("type", "")) == "switch_on":
-					GameRegistry.set_switch(int(cond.get("switch_id", 0)), true)
+					GameRegistry.set_treasure_switch(int(cond.get("switch_id", 0)), true)
+					found_treasure_sw = true
+		if not found_treasure_sw:
+			GameRegistry.disabled_events[ev_idx] = true
+		refresh_event_sprite(ev_idx, false)
 	var fname := String(pg.get("func_name", ""))
 	if fname == "" or not _active_map.has_method(fname):
 		return
@@ -902,7 +911,8 @@ func _resolve_event_anchor_local(ev_idx: int) -> Dictionary:
 		return {"pos": Vector2(12.0, 0.0), "height": 24.0}
 	var st: Dictionary = _event_states[ev_idx]
 	var ev_def: Dictionary = st["def"]
-	var pg := get_active_page(ev_def)
+	var cached_pg: Variant = st.get("active_page", {})
+	var pg: Dictionary = cached_pg if (typeof(cached_pg) == TYPE_DICTIONARY and not (cached_pg as Dictionary).is_empty()) else get_active_page(ev_def)
 	var ov_type := String(st.get("sprite_type", ""))
 	var stype := ov_type if ov_type != "" else String(pg.get("sprite_type", "none"))
 	if stype == "builtin_char" or stype == "custom_char":

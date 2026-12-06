@@ -424,11 +424,8 @@ func _apply_bgm_props() -> void:
 func _load_stream(res_path: String) -> AudioStream:
 	if _stream_cache.has(res_path):
 		return _stream_cache[res_path]
-	if ResourceLoader.exists(res_path):
-		var loaded := ResourceLoader.load(res_path)
-		if loaded is AudioStream:
-			_stream_cache[res_path] = loaded
-			return loaded
+	# Prefer raw .ogg bytes on disk over ResourceLoader so regenerated jingles/BGMs
+	# cannot be shadowed by a stale .godot/imported/*.oggvorbisstr cache.
 	if res_path.ends_with(".ogg") and FileAccess.file_exists(res_path):
 		var bytes := FileAccess.get_file_as_bytes(res_path)
 		if not bytes.is_empty():
@@ -436,4 +433,9 @@ func _load_stream(res_path: String) -> AudioStream:
 			if ogg != null:
 				_stream_cache[res_path] = ogg
 				return ogg
+	if ResourceLoader.exists(res_path):
+		var loaded := ResourceLoader.load(res_path)
+		if loaded is AudioStream:
+			_stream_cache[res_path] = loaded
+			return loaded
 	return null

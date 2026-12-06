@@ -102,6 +102,7 @@ var _dialogue_open: bool = false
 var _typewriter_tween: Tween = null
 var _scroll_tween: Tween = null
 var _balloon_expand_tween: Tween = null
+var _balloon_final_rect: Rect2 = Rect2()
 var _waiting_choice: bool = false
 var _choice_index: int = 0
 var _choice_options: Array[String] = []
@@ -109,8 +110,10 @@ var _choice_options: Array[String] = []
 var _window_frame_tex_cache: Dictionary = {}
 var _psx_font_standard: FontFile = null
 var _psx_font_compact: FontFile = null
+var _psx_font_balloon: FontFile = null
 var _psx_font_standard_checked: bool = false
 var _psx_font_compact_checked: bool = false
+var _psx_font_balloon_checked: bool = false
 
 var _dialogue_box: PanelContainer
 var _dialogue_label: Label
@@ -144,6 +147,11 @@ var _equip_slot_picking: bool = false
 var _equip_pending_item_id: int = 0
 var _equip_slot_choices: Array[String] = []
 var _equip_slot_cur: int = 0
+var _pause_target_picking: bool = false
+var _pause_target_cur: int = 0
+var _pause_target_kind: String = "" # "item" | "magic" | "satk"
+var _pause_target_id: int = 0
+var _pause_target_eq_hero_idx: int = -1
 
 var _inn_cost: int = 0
 var _inn_cursor: int = 0
@@ -257,25 +265,33 @@ func get_window_style(gold_border: bool = false) -> StyleBox:
 	return _make_window_style(gold_border)
 
 
-func get_ui_bitmap_font(compact: bool = false) -> Font:
+func get_ui_bitmap_font(compact: bool = false, with_fallback: bool = true) -> Font:
 	if compact:
 		if _psx_font_compact_checked:
 			return _psx_font_compact
 		_psx_font_compact_checked = true
 		var ctex := GameRegistry.load_texture("res://assets/ui/font_psx_ui_compact.png")
 		if ctex != null:
-			_psx_font_compact = _build_com681_bitmap_font(ctex)
+			_psx_font_compact = _build_com681_bitmap_font(ctex, with_fallback)
 		return _psx_font_compact
+	if not with_fallback:
+		if _psx_font_balloon_checked:
+			return _psx_font_balloon
+		_psx_font_balloon_checked = true
+		var btex := GameRegistry.load_texture("res://assets/ui/font_psx_ui.png")
+		if btex != null:
+			_psx_font_balloon = _build_com681_bitmap_font(btex, false)
+		return _psx_font_balloon
 	if _psx_font_standard_checked:
 		return _psx_font_standard
 	_psx_font_standard_checked = true
 	var stex := GameRegistry.load_texture("res://assets/ui/font_psx_ui.png")
 	if stex != null:
-		_psx_font_standard = _build_com681_bitmap_font(stex)
+		_psx_font_standard = _build_com681_bitmap_font(stex, true)
 	return _psx_font_standard
 
 
-func _build_com681_bitmap_font(tex: Texture2D) -> FontFile:
+func _build_com681_bitmap_font(tex: Texture2D, with_fallback: bool = true) -> FontFile:
 	var src := tex.get_image()
 	if src == null:
 		return null
@@ -327,17 +343,17 @@ func _build_com681_bitmap_font(tex: Texture2D) -> FontFile:
 		font.set_glyph_size(0, fsz, ch, Vector2(float(gw), 12.0))
 		font.set_glyph_offset(0, fsz, ch, Vector2(0.0, -10.0))
 		font.set_glyph_advance(0, 12, ch, Vector2(float(gw + 1), 0.0))
-	if ThemeDB.fallback_font != null:
+	if with_fallback and ThemeDB.fallback_font != null:
 		font.fallbacks = [ThemeDB.fallback_font]
 	return font
 
 
-func apply_ui_font_to_label(lbl: Label, font_size: int, compact: bool = false, with_shadow: bool = true) -> void:
+func apply_ui_font_to_label(lbl: Label, font_size: int, compact: bool = false, with_shadow: bool = true, with_fallback: bool = true) -> void:
 	if lbl == null:
 		return
 	lbl.add_theme_font_size_override("font_size", font_size)
 	if use_psx_bitmap_font:
-		var bf := get_ui_bitmap_font(compact)
+		var bf := get_ui_bitmap_font(compact, with_fallback)
 		if bf != null:
 			lbl.add_theme_font_override("font", bf)
 			lbl.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -382,7 +398,7 @@ func _refresh_ui_theme() -> void:
 	_dialogue_hint.visible = show_dialogue_continue_arrow and _dialogue_box.visible
 	apply_ui_font_to_label(_choice_label, dialogue_font_size, false, true)
 	_choice_label.add_theme_color_override("font_color", text_col)
-	apply_ui_font_to_label(_balloon_label, 9, false, false)
+	apply_ui_font_to_label(_balloon_label, 9, false, false, false)
 	apply_ui_font_to_label(_scroll_label, 10, false, false)
 	apply_ui_font_to_label(_modal_label, 10, false, true)
 	ui_theme_changed.emit()
@@ -479,6 +495,9 @@ func _build_dialogue_and_choice_ui() -> void:
 	_balloon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_balloon_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_balloon_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_balloon_label.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
+	_balloon_label.clip_text = false
+	_balloon_label.custom_minimum_size = Vector2.ZERO
 	_balloon_label.add_theme_font_size_override("font_size", 9)
 	_balloon_label.add_theme_color_override("font_color", Color(0.0, 0.0, 0.0, 1.0))
 	_balloon_root.add_child(_balloon_label)
@@ -679,12 +698,38 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 	_balloon_fallback.visible = not has_tex
 	_balloon_tail.visible = has_tex and _balloon_tail_tex != null
 
+	var needs_unicode_fallback := false
+	for ci in range(chunk.length()):
+		if chunk.unicode_at(ci) >= 127:
+			needs_unicode_fallback = true
+			break
+	apply_ui_font_to_label(_balloon_label, 9, false, false, needs_unicode_fallback)
+
 	var max_inner_w := maxf(64.0, vp.x - 32.0)
-	var text_sz := _measure_text_size(_balloon_label, chunk, HORIZONTAL_ALIGNMENT_CENTER, max_inner_w, 9)
-	var inner_w := maxf(8.0, ceilf(text_sz.x) + 4.0)
+	var bfont := _balloon_label.get_theme_font("font") if _balloon_label != null else null
+	var raw_lines := chunk.split("\n")
+	var longest_unwrapped := 0.0
+	for ln in raw_lines:
+		var lw := bfont.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 9).x if bfont != null else float(ln.length()) * 5.6
+		longest_unwrapped = maxf(longest_unwrapped, lw)
+
+	var text_sz := Vector2.ZERO
+	var inner_w := 10.0
+	if longest_unwrapped <= max_inner_w:
+		_balloon_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		text_sz = _measure_text_size(_balloon_label, chunk, HORIZONTAL_ALIGNMENT_CENTER, -1.0, 9)
+		inner_w = maxf(10.0, ceilf(maxf(longest_unwrapped, text_sz.x)) + 2.0)
+	else:
+		_balloon_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		text_sz = _measure_text_size(_balloon_label, chunk, HORIZONTAL_ALIGNMENT_CENTER, max_inner_w, 9)
+		inner_w = clampf(ceilf(text_sz.x) + 6.0, 10.0, max_inner_w)
+
+	var pad_x := 6.0
+	var pad_y := 5.0
 	inner_w = ceilf(inner_w * 0.5) * 2.0
-	var bw := clampf(inner_w + 16.0, 24.0, maxf(24.0, vp.x - 16.0))
-	var bh := maxf(21.0, ceilf(text_sz.y) + 8.0)
+	var bw := clampf(inner_w + pad_x * 2.0, 24.0, maxf(24.0, vp.x - 16.0))
+	var inner_h := maxf(11.0, ceilf(text_sz.y))
+	var bh := maxf(21.0, inner_h + pad_y * 2.0)
 
 	var above := true
 	var by := roundf(anchor.y - (bh + 3.0))
@@ -700,8 +745,15 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 	_balloon_tail.size = Vector2(8.0, 8.0)
 
 	var target_node: Control = _balloon_bg if has_tex else _balloon_fallback
-	_balloon_label.position = Vector2(bx + 8.0, by + 3.0)
-	_balloon_label.size = Vector2(maxf(8.0, bw - 16.0), maxf(12.0, bh - 6.0))
+	_balloon_final_rect = Rect2(bx, by, bw, bh)
+	# Assign text and clear custom_minimum_size BEFORE sizing so Godot never
+	# keeps a stale minimum height from a taller previous balloon chunk.
+	_balloon_label.custom_minimum_size = Vector2.ZERO
+	_balloon_label.text = chunk
+	_balloon_label.visible_characters = -1
+	_balloon_label.size = Vector2.ZERO
+	_balloon_label.position = Vector2(bx + pad_x, by + pad_y)
+	_balloon_label.size = Vector2(maxf(10.0, bw - pad_x * 2.0), maxf(11.0, bh - pad_y * 2.0))
 
 	if _balloon_expand_tween != null and _balloon_expand_tween.is_valid():
 		_balloon_expand_tween.kill()
@@ -710,12 +762,15 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 		var start_x := clampf(roundf(tail_x + 4.0 - start_w * 0.5), bx, bx + bw - start_w)
 		target_node.position = Vector2(start_x, by)
 		target_node.size = Vector2(start_w, bh)
+		_balloon_label.modulate.a = 0.0
 		_balloon_expand_tween = create_tween().set_parallel(true)
 		_balloon_expand_tween.tween_property(target_node, "position:x", bx, balloon_expand_sec)
 		_balloon_expand_tween.tween_property(target_node, "size:x", bw, balloon_expand_sec)
+		_balloon_expand_tween.tween_property(_balloon_label, "modulate:a", 1.0, balloon_expand_sec)
 	else:
 		target_node.position = Vector2(bx, by)
 		target_node.size = Vector2(bw, bh)
+		_balloon_label.modulate.a = 1.0
 
 
 func _fit_dialogue_box_for_chunk(_chunk: String, vp: Vector2) -> void:
@@ -882,6 +937,8 @@ func show_message(text: String, style: int = 0) -> void:
 	_mode = "dialogue"
 
 	for chunk in chunks:
+		if _typewriter_tween != null and _typewriter_tween.is_valid():
+			_typewriter_tween.kill()
 		if use_balloon:
 			_layout_speech_balloon(chunk, anchor, sprite_h, vp)
 			_balloon_root.visible = true
@@ -889,24 +946,22 @@ func show_message(text: String, style: int = 0) -> void:
 				_dialogue_hint.visible = false
 		else:
 			_fit_dialogue_box_for_chunk(chunk, vp)
-		target_lbl.text = chunk
-		target_lbl.visible_characters = 0
-		var total_chars := chunk.length()
-		if _typewriter_tween != null and _typewriter_tween.is_valid():
-			_typewriter_tween.kill()
-		if total_chars > 0 and is_inside_tree() and DisplayServer.get_name() != "headless" and not (allow_dpad_quick_scroll and _is_any_dpad_pressed()):
-			if not use_balloon and _dialogue_hint != null:
-				_dialogue_hint.visible = false
-			var dur := clampf(float(total_chars) / maxf(10.0, typewriter_cps), 0.08, 2.2)
-			_typewriter_tween = create_tween()
-			_typewriter_tween.tween_property(target_lbl, "visible_characters", total_chars, dur)
-			_typewriter_tween.finished.connect(func() -> void:
-				if not use_balloon and _dialogue_hint != null:
-					_dialogue_hint.visible = show_dialogue_continue_arrow, CONNECT_ONE_SHOT)
-		else:
-			target_lbl.visible_characters = -1
-			if not use_balloon and _dialogue_hint != null:
-				_dialogue_hint.visible = show_dialogue_continue_arrow
+			target_lbl.text = chunk
+			target_lbl.visible_characters = 0
+			var total_chars := chunk.length()
+			if total_chars > 0 and is_inside_tree() and DisplayServer.get_name() != "headless" and not (allow_dpad_quick_scroll and _is_any_dpad_pressed()):
+				if _dialogue_hint != null:
+					_dialogue_hint.visible = false
+				var dur := clampf(float(total_chars) / maxf(10.0, typewriter_cps), 0.08, 2.2)
+				_typewriter_tween = create_tween()
+				_typewriter_tween.tween_property(target_lbl, "visible_characters", total_chars, dur)
+				_typewriter_tween.finished.connect(func() -> void:
+					if _dialogue_hint != null:
+						_dialogue_hint.visible = show_dialogue_continue_arrow, CONNECT_ONE_SHOT)
+			else:
+				target_lbl.visible_characters = -1
+				if _dialogue_hint != null:
+					_dialogue_hint.visible = show_dialogue_continue_arrow
 		await message_dismissed
 
 	if _typewriter_tween != null and _typewriter_tween.is_valid():
@@ -1098,10 +1153,8 @@ func _format_item_effect(it: Dictionary) -> String:
 		7:
 			if sub == 1:
 				return "%s: %s" % [mp_term, pwr_s]
-			if sub == 8:
-				return "Revive Party"
-			if sub in [2, 3, 4, 5, 6, 7, 9]:
-				return "Cure Status"
+			if sub in [2, 3, 4, 5, 6, 7, 8, 9]:
+				return GameRegistry.get_medicine_status_label(sub)
 			return "%s: %s" % [hp_term, pwr_s]
 		10:
 			var skeys := [str_term, def_term, sta_term, int_term, agi_term, luck_term, mdef_term, exp_term]
@@ -1122,11 +1175,11 @@ func _format_magic_effect(mg: Dictionary) -> String:
 	match eff:
 		1: return "Power: %d (%s)" % [pwr, scope]
 		2: return "%s +%d (%s)" % [hp_term, pwr, scope]
-		3, 4, 5, 6, 7, 8: return "Cure Status (%s)" % scope
+		3, 4, 5, 6, 7, 8: return "%s (%s)" % [GameRegistry.get_magic_status_label(eff), scope]
 		10: return "Revive (%s)" % scope
 		11: return "Full Restore (%s)" % scope
 		12, 13, 14: return "Debuff (%s)" % scope
-		15, 16, 17, 18, 19, 20: return "Status (%s)" % scope
+		15, 16, 17, 18, 19, 20: return "%s (%s)" % [GameRegistry.get_magic_status_label(eff), scope]
 		21: return "Instant KO (%s)" % scope
 		22, 23, 24: return "Buff +%d (%s)" % [pwr, scope]
 		25: return "Drain %d (%s)" % [pwr, scope]
@@ -1163,6 +1216,11 @@ func open_pause_menu() -> void:
 	_equip_pending_item_id = 0
 	_equip_slot_choices.clear()
 	_equip_slot_cur = 0
+	_pause_target_picking = false
+	_pause_target_cur = 0
+	_pause_target_kind = ""
+	_pause_target_id = 0
+	_pause_target_eq_hero_idx = -1
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	_render_pause_menu()
 	await modal_closed
@@ -1180,9 +1238,12 @@ func _windowed_slice_bounds(total: int, cursor: int, max_rows: int) -> Vector2i:
 
 func _status_badges(flags: int) -> String:
 	var b := PackedStringArray()
-	if (flags & 0x01) != 0: b.append("PSN")
-	if (flags & 0x02) != 0: b.append("PAR")
-	if (flags & 0x04) != 0: b.append("PET")
+	if (flags & GameRegistry.STATUS_POISON) != 0: b.append("PSN")
+	if (flags & GameRegistry.STATUS_PARALYZE) != 0: b.append("PAR")
+	if (flags & GameRegistry.STATUS_PETRIFY) != 0: b.append("PET")
+	if (flags & GameRegistry.STATUS_SILENCE) != 0: b.append("SIL")
+	if (flags & GameRegistry.STATUS_SLEEP) != 0: b.append("SLP")
+	if (flags & GameRegistry.STATUS_CONFUSE) != 0: b.append("CON")
 	return "[%s]" % "/".join(b) if not b.is_empty() else ""
 
 
@@ -1500,9 +1561,67 @@ func _render_pause_menu() -> void:
 		if footer_text.is_empty():
 			footer_text = "[Enter: Select   Esc: Back]"
 
+	if _pause_target_picking:
+		footer_text = "[U/D: Target   Enter: Confirm   Esc: Cancel]"
 	var footer_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
-	var fcol := highlight_color if not _pause_msg.is_empty() else get_default_text_color()
+	var fcol := get_default_text_color() if (_pause_target_picking or _pause_msg.is_empty()) else highlight_color
 	footer_win.add_child(_make_menu_label(footer_text, 9, fcol))
+
+	if _pause_target_picking and not GameRegistry.party.is_empty():
+		_pause_target_cur = clampi(_pause_target_cur, 0, GameRegistry.party.size() - 1)
+		var tgt_title := ""
+		var food_sub := -1
+		if _pause_target_kind == "item":
+			var tgt_it: Dictionary = GameRegistry.items_by_id.get(_pause_target_id, {})
+			tgt_title = "Use %s on:" % String(tgt_it.get("name", "Item"))
+			if int(tgt_it.get("item_type", 0)) == 10:
+				food_sub = int(tgt_it.get("sub_type", 0))
+		else:
+			var tgt_mg: Dictionary = GameRegistry.magics_by_id.get(_pause_target_id, {})
+			tgt_title = "Cast %s on:" % String(tgt_mg.get("name", "Magic"))
+		var shown_party := mini(GameRegistry.party.size(), 5)
+		var pwin_t := _windowed_slice_bounds(GameRegistry.party.size(), _pause_target_cur, shown_party)
+		var pop_w := clampf(vp.x - 28.0, 224.0, 276.0)
+		var pop_h := 28.0 + float(pwin_t.y - pwin_t.x) * 16.0
+		var pop_win := _create_menu_window(Vector2(roundf((vp.x - pop_w) * 0.5), roundf((vp.y - pop_h) * 0.5) - 6.0), Vector2(pop_w, pop_h), true, 6.0, 4.0)
+		var pvb := VBoxContainer.new()
+		pvb.add_theme_constant_override("separation", 2)
+		pop_win.add_child(pvb)
+		pvb.add_child(_make_menu_label(tgt_title, 9, highlight_color))
+		var skeys_f := ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef", "exp"]
+		var flabels_f := [
+			GameRegistry.get_term("str", "STR"), GameRegistry.get_term("def", "DEF"),
+			GameRegistry.get_term("sta", "STA"), GameRegistry.get_term("int", "INT"),
+			GameRegistry.get_term("agi", "AGI"), GameRegistry.get_term("luck", "Luck"),
+			GameRegistry.get_term("m_def", "M DEF"), GameRegistry.get_term("exp", "EXP"),
+		]
+		for hi in range(pwin_t.x, pwin_t.y):
+			var member: Dictionary = GameRegistry.party[hi]
+			var crow := _create_selectable_row(hi == _pause_target_cur, 14.0)
+			var chb := HBoxContainer.new()
+			chb.add_theme_constant_override("separation", 4)
+			crow.add_child(chb)
+			var nm_l := _make_menu_label(String(member.get("name", "Hero")), 9)
+			nm_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nm_l.clip_text = true
+			chb.add_child(nm_l)
+			var info_str := ""
+			if food_sub >= 0:
+				var fidx := clampi(food_sub, 0, skeys_f.size() - 1)
+				info_str = "%s %d  %s:%d/%d" % [
+					String(flabels_f[fidx]), int(member.get(skeys_f[fidx], 0)),
+					hp_term, int(member.get("hp", 0)), int(member.get("maxHp", 0))
+				]
+			else:
+				var st_f := int(member.get("status_flags", 0))
+				var st_lbl := "DTH" if int(member.get("hp", 0)) <= 0 else GameRegistry.format_status_flags(st_f)
+				info_str = "%s:%d/%d %s:%d/%d %s" % [
+					hp_term, int(member.get("hp", 0)), int(member.get("maxHp", 0)),
+					mp_term, int(member.get("mp", 0)), int(member.get("maxMp", 0)),
+					st_lbl
+				]
+			chb.add_child(_make_menu_label(info_str, 8, Color(0.85, 0.92, 0.98, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+			pvb.add_child(crow)
 
 
 func _get_system_menu_options() -> Array[Dictionary]:
@@ -2153,15 +2272,24 @@ func _is_dpad_event_pressed(event: InputEvent) -> bool:
 
 
 func _finish_dialogue_typewriter() -> bool:
+	var finished_any := false
 	if _typewriter_tween != null and _typewriter_tween.is_valid() and _typewriter_tween.is_running():
 		_typewriter_tween.kill()
 		_dialogue_label.visible_characters = -1
-		if _balloon_label != null:
-			_balloon_label.visible_characters = -1
 		if _dialogue_hint != null and _dialogue_box.visible:
 			_dialogue_hint.visible = show_dialogue_continue_arrow
-		return true
-	return false
+		finished_any = true
+	if _balloon_expand_tween != null and _balloon_expand_tween.is_valid() and _balloon_expand_tween.is_running():
+		_balloon_expand_tween.kill()
+		if _balloon_final_rect.size.x > 0.0:
+			var target_node: Control = _balloon_bg if _balloon_bg.visible else _balloon_fallback
+			target_node.position = _balloon_final_rect.position
+			target_node.size = _balloon_final_rect.size
+		if _balloon_label != null:
+			_balloon_label.visible_characters = -1
+			_balloon_label.modulate.a = 1.0
+		finished_any = true
+	return finished_any
 
 
 func _handle_inn_input(event: InputEvent) -> void:
@@ -2191,6 +2319,27 @@ func _handle_inn_input(event: InputEvent) -> void:
 
 
 func _handle_pause_input(event: InputEvent) -> void:
+	if _pause_target_picking:
+		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+			_pause_target_picking = false
+			_pause_msg = ""
+			AudioDirector.play_sfx(cancel_sfx, 10)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_up") or event.is_action_pressed("ui_left"):
+			var pn := maxi(1, GameRegistry.party.size())
+			_pause_target_cur = (_pause_target_cur - 1 + pn) % pn
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_down") or event.is_action_pressed("ui_right"):
+			var pn := maxi(1, GameRegistry.party.size())
+			_pause_target_cur = (_pause_target_cur + 1) % pn
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_accept"):
+			_confirm_pause_target_choice()
+			_render_pause_menu()
+		return
+
 	if _pause_tab == "equip" and _equip_slot_picking:
 		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
 			_equip_slot_picking = false
@@ -2217,6 +2366,7 @@ func _handle_pause_input(event: InputEvent) -> void:
 			_pause_tab = "main"
 			_pause_msg = ""
 			_equip_slot_picking = false
+			_pause_target_picking = false
 			AudioDirector.play_sfx(cancel_sfx, 10)
 			_render_pause_menu()
 		else:
@@ -2368,51 +2518,23 @@ func _confirm_pause_action() -> void:
 			modal_closed.emit()
 			return
 		var itype := int(it.get("item_type", 0))
-		var h := _selected_pause_hero()
 		var eq_hero_idx := _find_equipped_hero_idx_for_item(iid) if GameRegistry.get_item_count(iid) <= 0 else -1
-		if itype == 10:
-			var s_idx := int(it.get("sub_type", 0))
-			var skeys: Array[String] = ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef", "exp"]
-			var term_keys: Array[String] = ["str", "def", "sta", "int", "agi", "luck", "m_def", "exp"]
-			var term_fallbacks: Array[String] = ["STR", "DEF", "STA", "INT", "AGI", "Luck", "M DEF", "EXP"]
-			var clamped_idx := clampi(s_idx, 0, skeys.size() - 1)
-			var sname: String = skeys[clamped_idx]
-			var slabel := GameRegistry.get_term(term_keys[clamped_idx], term_fallbacks[clamped_idx])
-			var delta := int(it.get("power", 0))
-			GameRegistry.change_hero_stat(int(h.get("id", 1)), sname, delta)
-			var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
-			_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), slabel, _format_signed_delta(delta)]
-			if bool(brk_res.get("broke", false)):
-				_pause_msg += " — Broke!"
-				AudioDirector.play_sfx(30, 10)
-			else:
-				AudioDirector.play_sfx(10, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
-		elif itype == 7:
-			var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
-			var pwr := int(it.get("power", 0))
-			var pwr_str := _format_signed_delta(pwr)
-			var sub := int(it.get("sub_type", 0))
-			if sub == 1:
-				GameRegistry.change_party_mp(pwr)
-				_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), GameRegistry.get_term("mp", "MP"), pwr_str]
-			elif sub in [2, 3, 4, 5, 6, 7, 9]:
-				GameRegistry.cure_party_status()
-				_pause_msg = "Used %s: Status cured!" % String(it.get("name", ""))
-			elif sub == 8:
-				GameRegistry.revive_and_restore_party()
-				_pause_msg = "Used %s: Revived!" % String(it.get("name", ""))
-			else:
-				GameRegistry.change_party_hp(pwr)
-				_pause_msg = "Used %s: %s %s!" % [String(it.get("name", "")), GameRegistry.get_term("hp", "HP"), pwr_str]
-			if bool(brk_res.get("broke", false)):
-				_pause_msg += " — Broke!"
-				AudioDirector.play_sfx(30, 10)
-			else:
-				AudioDirector.play_sfx(10, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+		if itype == 10 or itype == 7:
+			if GameRegistry.party.size() > 1:
+				_pause_target_picking = true
+				_pause_target_cur = clampi(_pause_hero_idx, 0, GameRegistry.party.size() - 1)
+				_pause_target_kind = "item"
+				_pause_target_id = iid
+				_pause_target_eq_hero_idx = eq_hero_idx
+				_pause_msg = ""
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+				return
+			_apply_pause_item_on_hero(iid, 0, eq_hero_idx)
 		elif int(it.get("attached_magic_id", 0)) > 0:
 			var mag_id := int(it.get("attached_magic_id", 0))
 			var mg: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
 			var eff := int(mg.get("effect_id", 0))
+			var rng := int(mg.get("range", 0))
 			if eff == 31 and not GameRegistry.prohibit_escape:
 				var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
 				var ex := int(minfo.get("escape_x", -1))
@@ -2424,21 +2546,16 @@ func _confirm_pause_action() -> void:
 					await MapDirector.change_map(GameRegistry.current_map_id, Vector2i(ex, ey), 0)
 					return
 			if eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 36]:
-				if eff in [3, 4, 5, 6, 7, 8, 11]:
-					GameRegistry.cure_party_status()
-				if eff in [10, 11]:
-					GameRegistry.revive_and_restore_party()
-				elif eff == 36:
-					GameRegistry.change_party_mp(maxi(1, int(mg.get("power", 10))))
-				elif eff == 2:
-					GameRegistry.change_party_hp(maxi(10, int(mg.get("power", 25))))
-				var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
-				_pause_msg = "Used %s (%s)!" % [String(it.get("name", "")), String(mg.get("name", ""))]
-				if bool(brk_res.get("broke", false)):
-					_pause_msg += " — Broke!"
-					AudioDirector.play_sfx(30, 10)
-				else:
-					AudioDirector.play_sfx(10, 10)
+				if rng == 0 and GameRegistry.party.size() > 1:
+					_pause_target_picking = true
+					_pause_target_cur = clampi(_pause_hero_idx, 0, GameRegistry.party.size() - 1)
+					_pause_target_kind = "item"
+					_pause_target_id = iid
+					_pause_target_eq_hero_idx = eq_hero_idx
+					_pause_msg = ""
+					AudioDirector.play_sfx(choice_confirm_sfx, 10)
+					return
+				_apply_pause_item_on_hero(iid, clampi(_pause_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1)), eq_hero_idx)
 			else:
 				_pause_msg = "Use %s in battle." % String(it.get("name", ""))
 				AudioDirector.play_sfx(error_sfx, 10)
@@ -2454,6 +2571,7 @@ func _confirm_pause_action() -> void:
 		var mid := mgs[clampi(_pause_sub_cur, 0, mgs.size() - 1)]
 		var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
 		var eff := int(mg.get("effect_id", 0))
+		var rng := int(mg.get("range", 0))
 		var cost := int(mg.get("mp_cost", 0))
 		if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(h, 1):
 			cost = maxi(1, cost / 2) if cost > 0 else 0
@@ -2467,17 +2585,16 @@ func _confirm_pause_action() -> void:
 				await MapDirector.change_map(GameRegistry.current_map_id, Vector2i(ex, ey), 0)
 				return
 		if eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 36] and int(h.get("mp", 0)) >= cost:
-			h["mp"] = int(h["mp"]) - cost
-			if eff in [3, 4, 5, 6, 7, 8, 11]:
-				GameRegistry.cure_party_status()
-			if eff in [10, 11]:
-				GameRegistry.revive_and_restore_party()
-			elif eff == 36:
-				GameRegistry.change_party_mp(maxi(1, int(mg.get("power", 10))))
-			elif eff == 2:
-				GameRegistry.change_party_hp(maxi(10, int(mg.get("power", 25))))
-			_pause_msg = "Cast %s!" % String(mg.get("name", ""))
-			AudioDirector.play_sfx(10, 10)
+			if rng == 0 and GameRegistry.party.size() > 1:
+				_pause_target_picking = true
+				_pause_target_cur = clampi(_pause_hero_idx, 0, GameRegistry.party.size() - 1)
+				_pause_target_kind = _pause_tab
+				_pause_target_id = mid
+				_pause_target_eq_hero_idx = -1
+				_pause_msg = ""
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+				return
+			_apply_pause_magic_on_hero(mid, clampi(_pause_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1)))
 		else:
 			_pause_msg = "Cannot use right now."
 			AudioDirector.play_sfx(error_sfx, 10)
@@ -2545,6 +2662,153 @@ func _confirm_pause_action() -> void:
 				_hide_menu_overlay()
 				modal_closed.emit()
 				MapDirector.return_to_title()
+
+
+func _confirm_pause_target_choice() -> void:
+	_pause_target_picking = false
+	if GameRegistry.party.is_empty():
+		return
+	var target_idx := clampi(_pause_target_cur, 0, GameRegistry.party.size() - 1)
+	if _pause_target_kind == "item":
+		_apply_pause_item_on_hero(_pause_target_id, target_idx, _pause_target_eq_hero_idx)
+		var next_ids := GameRegistry.get_inventory_and_equipped_ids()
+		_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, next_ids.size() - 1))
+	elif _pause_target_kind in ["magic", "satk"]:
+		_apply_pause_magic_on_hero(_pause_target_id, target_idx)
+
+
+func _apply_pause_item_on_hero(iid: int, hero_idx: int, eq_hero_idx: int) -> void:
+	if hero_idx < 0 or hero_idx >= GameRegistry.party.size():
+		return
+	var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+	if it.is_empty():
+		return
+	var target_hero: Dictionary = GameRegistry.party[hero_idx]
+	var tname := String(target_hero.get("name", "Hero"))
+	var iname := String(it.get("name", "Item"))
+	var itype := int(it.get("item_type", 0))
+	if itype == 10:
+		var s_idx := int(it.get("sub_type", 0))
+		var skeys: Array[String] = ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef", "exp"]
+		var term_keys: Array[String] = ["str", "def", "sta", "int", "agi", "luck", "m_def", "exp"]
+		var term_fallbacks: Array[String] = ["STR", "DEF", "STA", "INT", "AGI", "Luck", "M DEF", "EXP"]
+		var clamped_idx := clampi(s_idx, 0, skeys.size() - 1)
+		var sname: String = skeys[clamped_idx]
+		var slabel := GameRegistry.get_term(term_keys[clamped_idx], term_fallbacks[clamped_idx])
+		var delta := int(it.get("power", 0))
+		GameRegistry.change_hero_stat(int(target_hero.get("id", 1)), sname, delta)
+		var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
+		_pause_msg = "%s used %s: %s %s!" % [tname, iname, slabel, _format_signed_delta(delta)]
+		if bool(brk_res.get("broke", false)):
+			_pause_msg += " — Broke!"
+			AudioDirector.play_sfx(30, 10)
+		else:
+			AudioDirector.play_sfx(10, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+	elif itype == 7:
+		var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
+		var pwr := int(it.get("power", 0))
+		var pwr_str := _format_signed_delta(pwr)
+		var sub := int(it.get("sub_type", 0))
+		if sub == 1:
+			GameRegistry.change_hero_mp(hero_idx, pwr)
+			_pause_msg = "%s used %s: %s %s!" % [tname, iname, GameRegistry.get_term("mp", "MP"), pwr_str]
+		elif sub in [2, 3, 4, 5, 6, 7, 9]:
+			var mask := GameRegistry.get_medicine_cure_mask(sub)
+			GameRegistry.cure_hero_status(hero_idx, mask)
+			_pause_msg = "%s used %s: %s!" % [tname, iname, GameRegistry.get_medicine_status_label(sub)]
+		elif sub == 8:
+			GameRegistry.revive_hero(hero_idx, pwr)
+			_pause_msg = "%s used %s: Revived!" % [tname, iname]
+		else:
+			GameRegistry.change_hero_hp(hero_idx, pwr)
+			_pause_msg = "%s used %s: %s %s!" % [tname, iname, GameRegistry.get_term("hp", "HP"), pwr_str]
+		if bool(brk_res.get("broke", false)):
+			_pause_msg += " — Broke!"
+			AudioDirector.play_sfx(30, 10)
+		else:
+			AudioDirector.play_sfx(10, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+	elif int(it.get("attached_magic_id", 0)) > 0:
+		var mag_id := int(it.get("attached_magic_id", 0))
+		var mg: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
+		var eff := int(mg.get("effect_id", 0))
+		var rng := int(mg.get("range", 0))
+		var target_all := (rng >= 1)
+		if eff in [3, 4, 5, 6, 7, 8, 11]:
+			var cmask := GameRegistry.get_magic_cure_mask(eff)
+			if target_all:
+				GameRegistry.cure_party_status(cmask)
+			else:
+				GameRegistry.cure_hero_status(hero_idx, cmask)
+		if eff in [10, 11]:
+			if target_all:
+				GameRegistry.revive_and_restore_party()
+			else:
+				GameRegistry.revive_hero(hero_idx)
+		elif eff == 36:
+			var mp_amt := maxi(1, int(mg.get("power", 10)))
+			if target_all:
+				GameRegistry.change_party_mp(mp_amt)
+			else:
+				GameRegistry.change_hero_mp(hero_idx, mp_amt)
+		elif eff == 2:
+			var hp_amt := maxi(10, int(mg.get("power", 25)))
+			if target_all:
+				GameRegistry.change_party_hp(hp_amt)
+			else:
+				GameRegistry.change_hero_hp(hero_idx, hp_amt)
+		var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
+		_pause_msg = "%s used %s (%s)!" % [tname, iname, String(mg.get("name", ""))]
+		if bool(brk_res.get("broke", false)):
+			_pause_msg += " — Broke!"
+			AudioDirector.play_sfx(30, 10)
+		else:
+			AudioDirector.play_sfx(10, 10)
+
+
+func _apply_pause_magic_on_hero(mid: int, target_idx: int) -> void:
+	var caster := _selected_pause_hero()
+	if caster.is_empty() or target_idx < 0 or target_idx >= GameRegistry.party.size():
+		return
+	var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
+	if mg.is_empty():
+		return
+	var eff := int(mg.get("effect_id", 0))
+	var rng := int(mg.get("range", 0))
+	var cost := int(mg.get("mp_cost", 0))
+	if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(caster, 1):
+		cost = maxi(1, cost / 2) if cost > 0 else 0
+	if int(caster.get("mp", 0)) < cost:
+		_pause_msg = "Cannot use right now."
+		AudioDirector.play_sfx(error_sfx, 10)
+		return
+	caster["mp"] = int(caster["mp"]) - cost
+	var target_all := (rng >= 1)
+	if eff in [3, 4, 5, 6, 7, 8, 11]:
+		var cmask := GameRegistry.get_magic_cure_mask(eff)
+		if target_all:
+			GameRegistry.cure_party_status(cmask)
+		else:
+			GameRegistry.cure_hero_status(target_idx, cmask)
+	if eff in [10, 11]:
+		if target_all:
+			GameRegistry.revive_and_restore_party()
+		else:
+			GameRegistry.revive_hero(target_idx)
+	elif eff == 36:
+		var mp_amt := maxi(1, int(mg.get("power", 10)))
+		if target_all:
+			GameRegistry.change_party_mp(mp_amt)
+		else:
+			GameRegistry.change_hero_mp(target_idx, mp_amt)
+	elif eff == 2:
+		var hp_amt := maxi(10, int(mg.get("power", 25)))
+		if target_all:
+			GameRegistry.change_party_hp(hp_amt)
+		else:
+			GameRegistry.change_hero_hp(target_idx, hp_amt)
+	var tname := "Party" if target_all else String(GameRegistry.party[target_idx].get("name", "Hero"))
+	_pause_msg = "Cast %s on %s!" % [String(mg.get("name", "")), tname]
+	AudioDirector.play_sfx(10, 10)
 
 
 func _confirm_equip_slot_choice() -> void:

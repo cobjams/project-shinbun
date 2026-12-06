@@ -30,6 +30,23 @@ const MONSTER_GFX_ATTACK_SUBTYPE: Array[int] = [
 	3, 1, 5, 3, 9, 9, 10, 10, 3, 10,
 ]
 
+## RPG3.EXE 0x80065D70..0x80068314: Magic stage start/end size index (0..4) -> percentage scale (100 = 32px).
+const MAGIC_SIZE_PCT_TABLE: Array[int] = [800, 400, 200, 100, 50]
+const MAGIC_MOTION_DURATION_FRAMES: Dictionary = {
+	0: 20,
+	1: 24,
+	2: 24,
+	3: 24,
+	4: 24,
+	5: 24,
+	6: 1,
+	7: 2,
+	8: 3,
+	9: 4,
+	10: 5,
+	11: 15,
+}
+
 ## RPG3.EXE 0x80099200 (via 0x80077610): Weapon/Monster sub_type (0..10) -> anim stages + SFX.
 const WEAPON_SUBTYPE_STAGES: Dictionary = {
 	0: [{"sfx_id": 0, "pattern_id": 0, "move_mode": 18}],
@@ -1493,6 +1510,18 @@ func _handle_battle_input(event: InputEvent) -> void:
 				var itype := int(it.get("item_type", 0))
 				var mag_id := int(it.get("attached_magic_id", 0))
 				var queue_tgt := cur_hi
+				if itype == 7:
+					_battle_state["pending_kind"] = "use_item"
+					_battle_state["pending_param"] = picked_id
+					_battle_state["pending_equip_slot"] = equip_slot
+					_battle_state["pending_return_phase"] = "item"
+					_battle_state["target_scope"] = "ally"
+					_battle_state["target_range"] = 0
+					_battle_state["ally_target_idx"] = cur_hi
+					_battle_state["phase"] = "target"
+					AudioDirector.play_sfx(choice_confirm_sfx)
+					_render_battle()
+					return
 				if itype != 7 and mag_id > 0:
 					var img: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
 					var ieff := int(img.get("effect_id", 1))
@@ -2075,7 +2104,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 		await _step_hero_card(hi, true)
 		var brk_res := GameRegistry.roll_item_break(iid, hi if has_from_eq else -1, equip_slot)
 		if itype == 7:
-			await _apply_cure_item_to_party(it, log_lines)
+			await _apply_cure_item_to_hero(it, int(q.get("target_idx", hi)), log_lines)
 		else:
 			var mag_id := int(it.get("attached_magic_id", 0))
 			if mag_id > 0:
@@ -2708,79 +2737,266 @@ func _play_battle_slash_anim(target_positions: Array[Vector2], sub_type: int = 1
 	_clear_battle_anim_fx()
 
 
+func _decode_magic_stage(st: Dictionary) -> Dictionary:
+	if st.has("arrange_mode") and st.has("motion_mode") and st.has("start_size_pct"):
+		var m_mode := int(st.get("motion_mode", 0))
+		return {
+			"sfx_id": int(st.get("sfx_id", 0)),
+			"arrange_mode": int(st.get("arrange_mode", 0)) & 0x07,
+			"pattern_id": int(st.get("pattern_id", 0)) & 0x3F,
+			"start_size_pct": int(st.get("start_size_pct", 100)),
+			"end_size_pct": int(st.get("end_size_pct", 100)),
+			"start_pos": int(st.get("start_pos", 1)) & 0x0F,
+			"end_pos": int(st.get("end_pos", 1)) & 0x0F,
+			"motion_mode": m_mode,
+			"fade_mode": int(st.get("fade_mode", 0)) & 0x07,
+			"rotate_mode": int(st.get("rotate_mode", 0)) & 0x07,
+			"duration_frames": int(st.get("duration_frames", MAGIC_MOTION_DURATION_FRAMES.get(m_mode, 20))),
+		}
+
+	var b0 := int(st.get("sfx_id", 0))
+	var b1 := int(st.get("arrange", 0))
+	var b2 := int(st.get("pattern_id", 0))
+	var b3 := int(st.get("move_mode", 0))
+	var b4 := int(st.get("size_byte", 0))
+	var b5 := int(st.get("pos_byte", 0))
+	var b6 := int(st.get("rot_shake", 0))
+	var raw_var: Variant = st.get("raw_bytes", [])
+	if typeof(raw_var) == TYPE_ARRAY and (raw_var as Array).size() >= 7:
+		var rb := raw_var as Array
+		b0 = int(rb[0])
+		b1 = int(rb[1])
+		b2 = int(rb[2])
+		b3 = int(rb[3])
+		b4 = int(rb[4])
+		b5 = int(rb[5])
+		b6 = int(rb[6])
+
+	var s_idx := clampi(b3 & 0x07, 0, MAGIC_SIZE_PCT_TABLE.size() - 1)
+	var e_idx := clampi((b3 >> 3) & 0x07, 0, MAGIC_SIZE_PCT_TABLE.size() - 1)
+	var m_mode := b5 & 0x0F
+	return {
+		"sfx_id": b0,
+		"arrange_mode": b1 & 0x07,
+		"pattern_id": b2 & 0x3F,
+		"start_size_pct": MAGIC_SIZE_PCT_TABLE[s_idx],
+		"end_size_pct": MAGIC_SIZE_PCT_TABLE[e_idx],
+		"start_pos": b4 & 0x0F,
+		"end_pos": (b4 >> 4) & 0x0F,
+		"motion_mode": m_mode,
+		"fade_mode": (b5 >> 4) & 0x07,
+		"rotate_mode": b6 & 0x07,
+		"duration_frames": int(MAGIC_MOTION_DURATION_FRAMES.get(m_mode, 20)),
+	}
+
+
+func _resolve_magic_stage_pos(pos_code: int, target_pos: Vector2, vp: Vector2) -> Vector2:
+	match pos_code:
+		0:
+			return target_pos + Vector2(0.0, -32.0)
+		1:
+			return target_pos
+		2:
+			return target_pos + Vector2(0.0, 28.0)
+		3:
+			return Vector2(target_pos.x, 16.0)
+		4:
+			return Vector2(target_pos.x, vp.y - 16.0)
+		5:
+			return Vector2(16.0, target_pos.y)
+		6:
+			return Vector2(vp.x - 16.0, target_pos.y)
+		7:
+			return target_pos + Vector2(-40.0, -32.0)
+		8:
+			return target_pos + Vector2(40.0, -32.0)
+		9:
+			return target_pos + Vector2(-40.0, 28.0)
+		10:
+			return target_pos + Vector2(40.0, 28.0)
+		11:
+			return Vector2(target_pos.x, -16.0)
+	return target_pos
+
+
+func _magic_arrange_offsets(arrange_mode: int) -> Array[Vector2]:
+	match arrange_mode:
+		1:
+			return [Vector2.ZERO]
+		2:
+			return [Vector2(-0.5, 0.0), Vector2(0.5, 0.0)]
+		3:
+			return [Vector2(-1.0, 0.0), Vector2.ZERO, Vector2(1.0, 0.0)]
+		4:
+			return [Vector2(0.0, -0.5), Vector2(0.0, 0.5)]
+		5:
+			return [Vector2(0.0, -1.0), Vector2.ZERO, Vector2(0.0, 1.0)]
+	return []
+
+
+func _update_magic_stage_nodes(t: float, stage_items: Array[Dictionary], dec: Dictionary, vp: Vector2, base_scale: float) -> void:
+	var dur_frames := maxi(1, int(dec.get("duration_frames", 20)))
+	var f := t * float(dur_frames)
+	var start_pct := float(dec.get("start_size_pct", 100))
+	var end_pct := float(dec.get("end_size_pct", 100))
+	var cur_pct := lerpf(start_pct, end_pct, t)
+	var sc := maxf(0.25, (cur_pct / 100.0) * base_scale)
+	var sz := 32.0 * sc
+
+	var start_pos_code := int(dec.get("start_pos", 1))
+	var end_pos_code := int(dec.get("end_pos", 1))
+	var motion_mode := int(dec.get("motion_mode", 0))
+	var fade_mode := int(dec.get("fade_mode", 0))
+	var rotate_mode := int(dec.get("rotate_mode", 0))
+
+	var moff := Vector2.ZERO
+	var tri := 1.0 - absf(fmod(f, 12.0) / 6.0 - 1.0) * 2.0
+	var orbit_ang := deg_to_rad(fmod(f, 12.0) * 30.0)
+	match motion_mode:
+		1:
+			moff = Vector2(0.0, tri * sz * 0.25)
+		2:
+			moff = Vector2(tri * sz * 0.25, 0.0)
+		3:
+			moff = Vector2(cos(orbit_ang), sin(orbit_ang)) * sz
+		4:
+			moff = Vector2(cos(orbit_ang), sin(orbit_ang)) * (sz * t)
+		5:
+			moff = Vector2(cos(orbit_ang), sin(orbit_ang)) * (sz * (1.0 - t))
+
+	var n_scale := Vector2(sc, sc)
+	var n_rot := 0.0
+	match rotate_mode:
+		1:
+			n_scale = Vector2(sc, sc * cos(t * TAU))
+		2:
+			n_scale = Vector2(sc * cos(t * TAU), sc)
+		3:
+			n_rot = t * TAU
+		4:
+			n_scale = Vector2(-sc, sc)
+
+	var is_vis := true
+	var alpha := 1.0
+	match fade_mode:
+		1:
+			alpha = clampf(t, 0.0, 1.0)
+		2:
+			alpha = clampf(1.0 - t, 0.0, 1.0)
+		3:
+			is_vis = (int(floor(f)) & 2) == 0
+		4:
+			alpha = clampf(1.0 - t, 0.0, 1.0)
+
+	for item in stage_items:
+		var root := item.get("root") as Node2D
+		if root == null or not is_instance_valid(root):
+			continue
+		var target_pos := item["target"] as Vector2
+		var copy_mult := item["copy_mult"] as Vector2
+		var p0 := _resolve_magic_stage_pos(start_pos_code, target_pos, vp)
+		var p1 := _resolve_magic_stage_pos(end_pos_code, target_pos, vp)
+		root.position = p0.lerp(p1, t) + copy_mult * sz + moff
+		root.scale = n_scale
+		root.rotation = n_rot
+		root.visible = is_vis
+		root.modulate.a = alpha
+		if fade_mode == 4:
+			var quads: Array = item.get("quads", [])
+			for q in quads:
+				var qd: Dictionary = q
+				var qspr := qd.get("spr") as Sprite2D
+				if qspr != null and is_instance_valid(qspr):
+					qspr.position = (qd["base"] as Vector2) + (qd["dir"] as Vector2) * (16.0 * t)
+
+
 func _play_magic_anim(mg: Dictionary, target_positions: Array[Vector2]) -> void:
 	_clear_battle_anim_fx()
 	var stages := _parse_magic_stages(mg)
 	var anim_parent := _fx_anim_layer if _fx_anim_layer != null else _battle_fx_layer
-	var tex := _load_tex("res://assets/effects/magic_patterns.png")
-	var stage_dur := maxf(0.12, _speed_dt(battle_magic_stage_sec))
+	var magic_tex := _load_tex("res://assets/effects/magic_patterns.png")
+	var slash_tex := _load_tex("res://assets/effects/battle_slashes.png")
 	var base_scale := maxf(1.0, battle_anim_scale)
+	var vp := _get_battle_vp()
 	var played_any_sfx := false
 	for raw_st in stages:
 		if typeof(raw_st) != TYPE_DICTIONARY:
 			continue
-		var st: Dictionary = raw_st
-		var sfx_id := int(st.get("sfx_id", 0))
-		var pat_id := int(st.get("pattern_id", 0))
-		if sfx_id <= 0 and pat_id <= 0:
-			continue
+		var dec := _decode_magic_stage(raw_st as Dictionary)
+		var sfx_id := int(dec.get("sfx_id", 0))
+		var arrange_mode := int(dec.get("arrange_mode", 0))
+		var pat_id := int(dec.get("pattern_id", 0))
 		if sfx_id > 0:
 			AudioDirector.play_sfx(sfx_id, 10)
 			played_any_sfx = true
-		if DisplayServer.get_name() == "headless" or not is_inside_tree() or anim_parent == null or tex == null or pat_id <= 0 or target_positions.is_empty():
+		if DisplayServer.get_name() == "headless" or not is_inside_tree() or anim_parent == null or target_positions.is_empty():
 			continue
+		if arrange_mode <= 0 or pat_id <= 0:
+			continue
+		var stage_tex: Texture2D = null
+		var cell := 0
+		if pat_id >= 1 and pat_id <= 30:
+			stage_tex = magic_tex
+			cell = pat_id - 1
+		elif pat_id >= 32 and pat_id <= 55:
+			stage_tex = slash_tex
+			cell = pat_id - 32
+		else:
+			continue
+		if stage_tex == null:
+			continue
+		var copy_mults := _magic_arrange_offsets(arrange_mode)
+		if copy_mults.is_empty():
+			continue
+
 		_clear_battle_anim_fx()
-		var cell := (pat_id - 1) % 30
 		var col := cell % 8
 		var row := int(cell / 8)
-		var arrange := int(st.get("arrange", 0))
-		var move_mode := int(st.get("move_mode", 0))
-		var size_b := int(st.get("size_byte", 0))
-		var pos_b := int(st.get("pos_byte", 0))
-		var rot_sh := int(st.get("rot_shake", 0))
-		var sc := base_scale * (0.75 + 0.25 * float(size_b & 3))
-		var draw_size := Vector2(32.0, 32.0) * sc
-		var half_sz := draw_size * 0.5
-		var y_off := float(pos_b & 3) * 8.0 - 12.0
-		var burst_offsets: Array[Vector2] = [Vector2.ZERO]
-		if (arrange & 0x03) >= 2:
-			burst_offsets = [Vector2.ZERO, Vector2(-18.0, -10.0), Vector2(18.0, 10.0)]
-		if (rot_sh & 0xF0) != 0:
-			_shake_battle_ui(3.5, minf(stage_dur, 0.22))
-		var tw := create_tween().set_parallel(true)
+		var rx := float(col * 32)
+		var ry := float(row * 32)
+		var full_region := Rect2(rx, ry, 32.0, 32.0)
+		var fade_mode := int(dec.get("fade_mode", 0))
+		var dur_frames := maxi(1, int(dec.get("duration_frames", 20)))
+		var dur_sec := maxf(0.03, _speed_dt(float(dur_frames) / 60.0))
+
+		var stage_items: Array[Dictionary] = []
 		for center_pos in target_positions:
-			for bo in burst_offsets:
-				var rect := TextureRect.new()
-				rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-				rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				rect.stretch_mode = TextureRect.STRETCH_SCALE
-				var at := AtlasTexture.new()
-				at.atlas = tex
-				at.region = Rect2(float(col * 32), float(row * 32), 32.0, 32.0)
-				rect.texture = at
-				rect.size = draw_size
-				rect.pivot_offset = half_sz
-				var dst := center_pos + bo - half_sz + Vector2(0.0, y_off)
-				rect.position = dst
-				if (move_mode & 3) == 1:
-					rect.position.y -= 30.0
-					tw.tween_property(rect, "position", dst, stage_dur)
-				elif (move_mode & 3) == 2:
-					rect.position.y += 30.0
-					tw.tween_property(rect, "position", dst, stage_dur)
-				elif (move_mode & 3) == 3:
-					rect.position.x -= 24.0
-					tw.tween_property(rect, "position", dst, stage_dur)
+			for cm in copy_mults:
+				var holder := Node2D.new()
+				var quads: Array[Dictionary] = []
+				if fade_mode == 4:
+					var qdefs: Array[Array] = [
+						[Rect2(rx, ry, 16.0, 16.0), Vector2(-8.0, -8.0), Vector2(-1.0, -1.0)],
+						[Rect2(rx + 16.0, ry, 16.0, 16.0), Vector2(8.0, -8.0), Vector2(1.0, -1.0)],
+						[Rect2(rx, ry + 16.0, 16.0, 16.0), Vector2(-8.0, 8.0), Vector2(-1.0, 1.0)],
+						[Rect2(rx + 16.0, ry + 16.0, 16.0, 16.0), Vector2(8.0, 8.0), Vector2(1.0, 1.0)],
+					]
+					for qd in qdefs:
+						var qspr := Sprite2D.new()
+						qspr.texture = stage_tex
+						qspr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+						qspr.centered = true
+						qspr.region_enabled = true
+						qspr.region_rect = qd[0] as Rect2
+						qspr.position = qd[1] as Vector2
+						holder.add_child(qspr)
+						quads.append({"spr": qspr, "base": qd[1] as Vector2, "dir": qd[2] as Vector2})
 				else:
-					rect.scale = Vector2(0.75, 0.75)
-					tw.tween_property(rect, "scale", Vector2(1.12, 1.12), stage_dur * 0.65)
-				if (rot_sh & 0x0F) != 0:
-					tw.tween_property(rect, "rotation", PI, stage_dur)
-				tw.tween_property(rect, "modulate:a", 0.20, stage_dur * 0.35).set_delay(stage_dur * 0.65)
-				anim_parent.add_child(rect)
-		if tw != null and tw.is_valid():
-			await tw.finished
+					var spr := Sprite2D.new()
+					spr.texture = stage_tex
+					spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+					spr.centered = true
+					spr.region_enabled = true
+					spr.region_rect = full_region
+					holder.add_child(spr)
+				anim_parent.add_child(holder)
+				stage_items.append({"root": holder, "target": center_pos, "copy_mult": cm, "quads": quads})
+
+		_update_magic_stage_nodes(0.0, stage_items, dec, vp, base_scale)
+		var tw := create_tween()
+		tw.tween_method(_update_magic_stage_nodes.bind(stage_items, dec, vp, base_scale), 0.0, 1.0, dur_sec)
+		await tw.finished
+		_clear_battle_anim_fx()
 	if not played_any_sfx and battle_magic_cast_sfx > 0:
 		AudioDirector.play_sfx(battle_magic_cast_sfx, 10)
 	_clear_battle_anim_fx()
@@ -2998,25 +3214,42 @@ func _apply_offensive_magic_to_actor(
 			await _push_battle_log("%s resists %s!" % [tname, mname], log_lines, 0.24)
 
 
-func _apply_cure_item_to_party(it: Dictionary, log_lines: Array[String]) -> void:
+func _apply_cure_item_to_hero(it: Dictionary, target_idx: int, log_lines: Array[String]) -> void:
+	if GameRegistry.party.is_empty():
+		return
+	var tidx := clampi(target_idx, 0, GameRegistry.party.size() - 1)
+	var tname := String(GameRegistry.party[tidx].get("name", "Hero"))
+	var iname := String(it.get("name", "Item"))
 	var pwr := int(it.get("power", 0))
 	var pwr_str := "+%d" % pwr if pwr >= 0 else "%d" % pwr
 	var sub := int(it.get("sub_type", 0))
+	_ensure_hero_card_visible(tidx)
+	var pop_pos := _get_hero_popup_pos(tidx)
 	AudioDirector.play_sfx(10, 11)
 	match sub:
 		1:
-			GameRegistry.change_party_mp(pwr)
-			await _show_action_banner("Used %s! %s MP!" % [String(it["name"]), pwr_str], 0.34, true)
+			GameRegistry.change_hero_mp(tidx, pwr)
+			_render_battle()
+			_spawn_damage_popup(pop_pos, str(abs(pwr)), Color(0.55, 0.85, 1.0))
+			await _show_action_banner("%s: %s %s %s!" % [tname, iname, pwr_str, GameRegistry.get_term("mp", "MP")], 0.34, true)
 		2, 3, 4, 5, 6, 7, 9:
-			GameRegistry.cure_party_status()
-			await _show_action_banner("Used %s! Status cured!" % String(it["name"]), 0.34, true)
+			var mask := GameRegistry.get_medicine_cure_mask(sub)
+			GameRegistry.cure_hero_status(tidx, mask)
+			_render_battle()
+			await _show_action_banner("%s: %s (%s)!" % [iname, GameRegistry.get_medicine_status_label(sub), tname], 0.34, true)
 		8:
-			GameRegistry.revive_and_restore_party()
-			await _show_action_banner("Used %s! Party revived!" % String(it["name"]), 0.34, true)
+			GameRegistry.revive_hero(tidx, pwr)
+			_render_battle()
+			await _show_action_banner("Used %s! %s revived!" % [iname, tname], 0.34, true)
 		_:
-			GameRegistry.change_party_hp(pwr)
-			await _show_action_banner("Used %s! %s HP!" % [String(it["name"]), pwr_str], 0.34, true)
-	log_lines.append("Used %s!" % String(it["name"]))
+			GameRegistry.change_hero_hp(tidx, pwr)
+			_render_battle()
+			if pwr >= 0:
+				_spawn_damage_popup(pop_pos, str(pwr), Color(0.45, 0.96, 0.45))
+			else:
+				_spawn_damage_popup(pop_pos, str(abs(pwr)), Color.WHITE)
+			await _show_action_banner("%s: %s %s %s!" % [tname, iname, pwr_str, GameRegistry.get_term("hp", "HP")], 0.34, true)
+	log_lines.append("Used %s on %s!" % [iname, tname])
 
 
 func _resolve_enemy_targets(pref_idx: int, rng: int) -> Array[int]:

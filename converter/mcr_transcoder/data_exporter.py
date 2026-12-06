@@ -113,6 +113,71 @@ MAGIC_EFFECT_NAMES: Dict[int, str] = {
     36: "mp_restore",
 }
 
+MAGIC_SIZE_PCT_TABLE: Tuple[int, ...] = (800, 400, 200, 100, 50)
+MAGIC_MOTION_DURATION_FRAMES: Dict[int, int] = {
+    0: 20,
+    1: 24,
+    2: 24,
+    3: 24,
+    4: 24,
+    5: 24,
+    6: 1,
+    7: 2,
+    8: 3,
+    9: 4,
+    10: 5,
+    11: 15,
+}
+
+
+def is_treasure_event_flags(eflags: int) -> bool:
+    """RPG3.EXE 0x8001B71C: placed event is a Treasure Box iff (eflags & 7) == 2."""
+    return (int(eflags) & 7) == 2
+
+
+def decode_magic_stage(stage_bytes: bytes) -> Dict[str, Any]:
+    """Decode one 7-byte PS1 RPG Maker magic animation stage (RPG3.EXE 0x80065D70..0x80068314)."""
+    b = list(stage_bytes[:7]) + [0] * max(0, 7 - len(stage_bytes))
+    sfx_id = int(b[0])
+    arrange = int(b[1])
+    pattern_raw = int(b[2])
+    size_b = int(b[3])
+    pos_b = int(b[4])
+    motion_fade_b = int(b[5])
+    rot_b = int(b[6])
+
+    arrange_mode = arrange & 0x07
+    pattern_id = pattern_raw & 0x3F
+    start_size_idx = min(len(MAGIC_SIZE_PCT_TABLE) - 1, size_b & 0x07)
+    end_size_idx = min(len(MAGIC_SIZE_PCT_TABLE) - 1, (size_b >> 3) & 0x07)
+    start_pos = pos_b & 0x0F
+    end_pos = (pos_b >> 4) & 0x0F
+    motion_mode = motion_fade_b & 0x0F
+    fade_mode = (motion_fade_b >> 4) & 0x07
+    rotate_mode = rot_b & 0x07
+    duration_frames = MAGIC_MOTION_DURATION_FRAMES.get(motion_mode, 20)
+
+    return {
+        "sfx_id": sfx_id,
+        "arrange": arrange,
+        "pattern_id": pattern_id,
+        "move_mode": size_b,
+        "size_byte": pos_b,
+        "pos_byte": motion_fade_b,
+        "rot_shake": rot_b,
+        "arrange_mode": arrange_mode,
+        "start_size_pct": MAGIC_SIZE_PCT_TABLE[start_size_idx],
+        "end_size_pct": MAGIC_SIZE_PCT_TABLE[end_size_idx],
+        "start_pos": start_pos,
+        "end_pos": end_pos,
+        "motion_mode": motion_mode,
+        "fade_mode": fade_mode,
+        "rotate_mode": rotate_mode,
+        "duration_frames": duration_frames,
+        "raw_bytes": b[:7],
+    }
+
+
 ENGINE_APPROXIMATIONS: Tuple[Tuple[str, str, str], ...] = ()
 
 
@@ -878,15 +943,7 @@ def export_game_data(
         is_heal = effect_id in heal_effect_ids
         magic_mode = "heal" if is_heal else ("attack" if effect_id in (1, 25) else "status")
         anim_stages = [
-            {
-                "sfx_id": rec[18 + s_idx * 7],
-                "arrange": rec[18 + s_idx * 7 + 1],
-                "pattern_id": rec[18 + s_idx * 7 + 2],
-                "move_mode": rec[18 + s_idx * 7 + 3],
-                "size_byte": rec[18 + s_idx * 7 + 4],
-                "pos_byte": rec[18 + s_idx * 7 + 5],
-                "rot_shake": rec[18 + s_idx * 7 + 6],
-            }
+            decode_magic_stage(rec[18 + s_idx * 7 : 18 + s_idx * 7 + 7])
             for s_idx in range(3)
         ]
         m_obj = {
@@ -1362,7 +1419,7 @@ def export_game_data(
             if elen == 7:
                 raw_events.append({
                     "is_clone": True, "event_id": eid, "x": ex, "y": ey, "ref_id": npages,
-                    "flags": eflags, "is_treasure": (eflags & 3) == 2, "is_overlay": bool(eflags & 0x20),
+                    "flags": eflags, "is_treasure": is_treasure_event_flags(eflags), "is_overlay": bool(eflags & 0x20),
                 })
             else:
                 pages = []
@@ -1373,7 +1430,7 @@ def export_game_data(
                     pp += plen
                 ev_obj = {
                     "is_clone": False, "event_id": eid, "x": ex, "y": ey, "flags": eflags,
-                    "is_treasure": (eflags & 3) == 2, "is_overlay": bool(eflags & 0x20), "pages": pages,
+                    "is_treasure": is_treasure_event_flags(eflags), "is_overlay": bool(eflags & 0x20), "pages": pages,
                 }
                 raw_events.append(ev_obj)
                 if eid not in full_events_by_id or ((full_events_by_id[eid]["flags"] & 3) != 1 and (eflags & 3) == 1):

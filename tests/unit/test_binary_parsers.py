@@ -20,8 +20,10 @@ from converter.binary_structs import (
     parse_rmsys_layout,
 )
 from converter.mcr_transcoder.data_exporter import (
+    decode_magic_stage,
     decode_page_conditions,
     disassemble_bytecode,
+    is_treasure_event_flags,
 )
 from converter.mcr_transcoder.godot_emitter import (
     _emit_cmd_range,
@@ -732,7 +734,7 @@ class TestBinaryParsers(unittest.TestCase):
         scene_text = _emit_map_scene(map_payload, "res://m1.gd", None)
         self.assertIn("y_sort_enabled = true", scene_text)
         self.assertIn('[node name="ObjectLayer2" type="TileMapLayer" parent="."]', scene_text)
-        self.assertIn('[node name="YSortLayer2" type="TileMapLayer" parent="."]\nz_index = 2\ny_sort_enabled = true\ny_sort_origin = -20', scene_text)
+        self.assertIn('[node name="YSortLayer2" type="TileMapLayer" parent="."]\nz_index = 2\ny_sort_enabled = true\ny_sort_origin = -11', scene_text)
         self.assertIn('[node name="OverheadLayer2" type="TileMapLayer" parent="."]\nz_index = 10', scene_text)
 
         script_text = _emit_map_script(map_payload)
@@ -1593,6 +1595,77 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn("func _does_event_override_tile_passable(", ev_text)
         self.assertIn("cell_pass_override", ev_text)
         self.assertIn("_collision_shape_cache", ev_text)
+
+    def test_playtest_round2_fixes_switches_balloons_layering_and_magic(self) -> None:
+        # 1. AudioDirector bypasses stale .godot/imported/*.oggvorbisstr caches for .ogg files
+        audio_text = Path("runtime/addons/shinbun_runtime/autoloads/AudioDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("AudioStreamOggVorbis.load_from_buffer(", audio_text)
+
+        # 2. Food & Medicine party target selection + exact Medicine sub_type Cure Status labels
+        reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
+        menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
+        battle_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+        self.assertIn("func get_medicine_cure_mask(sub_type: int) -> int:", reg_text)
+        self.assertIn("func get_medicine_status_label(sub_type: int) -> String:", reg_text)
+        self.assertIn("_pause_target_picking", menu_text)
+        self.assertIn("_apply_cure_item_to_hero(", battle_text)
+
+        # 3. Speech balloon sets text before size & clears stale custom_minimum_size + caches active_page anchor
+        ev_text = Path("runtime/addons/shinbun_runtime/autoloads/EventDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("TextServer.VC_CHARS_AFTER_SHAPING", menu_text)
+        self.assertIn("_balloon_label.text = chunk", menu_text)
+        self.assertIn("_balloon_final_rect", menu_text)
+        self.assertIn('st.get("active_page", {})', ev_text)
+
+        # 4. Tile Layering: YSortLayer2 y_sort_origin = -11 aligns 24px center +12 to row*24 + 1
+        fake_map = {
+            "map_id": 1,
+            "name": "SortTest",
+            "width": 4,
+            "height": 4,
+            "l1_tiles": [0] * 16,
+            "l2_tiles": [0] * 16,
+            "events": [],
+        }
+        tscn_text = _emit_map_scene(fake_map, "res://scripts/maps/map_01_SortTest_events.gd", None)
+        self.assertIn("y_sort_origin = -11", tscn_text)
+        self.assertNotIn("y_sort_origin = -20", tscn_text)
+
+        # 5. Treasure switch flag uses (eflags & 7) == 2 (eflags=2 true vs eflags=6 false) & isolated bitset
+        self.assertTrue(is_treasure_event_flags(0x02))
+        self.assertTrue(is_treasure_event_flags(0x22))
+        self.assertFalse(is_treasure_event_flags(0x06))
+        self.assertFalse(is_treasure_event_flags(0x01))
+        self.assertIn("var treasure_switches: Dictionary = {}", reg_text)
+        self.assertIn("signal treasure_switch_changed(", reg_text)
+        self.assertIn("func eval_page_conditions(page: Dictionary, is_treasure: bool = false)", ev_text)
+
+        # 6. Magic 3-stage 7-byte MIPS decoder
+        # b0=65(sfx), b1=0x03(arrange=3H), b2=0x05(pattern=5), b3=(2<<3)|4(start=50%, end=200%),
+        # b4=(7<<4)|0(start=Above, end=Top-Left), b5=(4<<4)|3(motion=Turn 24f, fade=Fall Apart), b6=2(rotate=Horiz 3D spin)
+        st = decode_magic_stage(bytes([65, 0x03, 0x05, (2 << 3) | 4, (7 << 4) | 0, (4 << 4) | 3, 2]))
+        self.assertEqual(st["sfx_id"], 65)
+        self.assertEqual(st["arrange_mode"], 3)
+        self.assertEqual(st["pattern_id"], 5)
+        self.assertEqual(st["start_size_pct"], 50)
+        self.assertEqual(st["end_size_pct"], 200)
+        self.assertEqual(st["start_pos"], 0)
+        self.assertEqual(st["end_pos"], 7)
+        self.assertEqual(st["motion_mode"], 3)
+        self.assertEqual(st["fade_mode"], 4)
+        self.assertEqual(st["rotate_mode"], 2)
+        self.assertEqual(st["duration_frames"], 24)
+        # Also verify pattern 32..55 (battle_slashes) & short hold motion=11 -> 15f
+        st2 = decode_magic_stage(bytes([0, 1, 35, 3 | (0 << 3), 0x11, (3 << 4) | 11, 3]))
+        self.assertEqual(st2["pattern_id"], 35)
+        self.assertEqual(st2["start_size_pct"], 100)
+        self.assertEqual(st2["end_size_pct"], 800)
+        self.assertEqual(st2["fade_mode"], 3)
+        self.assertEqual(st2["motion_mode"], 11)
+        self.assertEqual(st2["duration_frames"], 15)
+        self.assertEqual(st2["rotate_mode"], 3)
+        self.assertIn("func _decode_magic_stage(", battle_text)
+        self.assertIn("battle_slashes.png", battle_text)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ extends Node
 ## Godot Inspector properties without hardcoded party caps, switch limits, or ceilings.
 
 signal switch_changed(switch_id: int, value: bool)
+signal treasure_switch_changed(switch_id: int, value: bool)
 signal party_changed(party: Array[Dictionary])
 signal inventory_changed(item_id: int, count: int)
 signal currency_changed(amount: int)
@@ -26,6 +27,79 @@ const EQUIP_SLOT_SYS_FLAGS: Dictionary = {
 	"acc2": 7,
 }
 const ITEM_BREAK_RATE_TABLE: Array[int] = [0, 1, 5, 10, 30, 50, 80, 100]
+const STATUS_POISON := 0x01
+const STATUS_PARALYZE := 0x02
+const STATUS_PETRIFY := 0x04
+const STATUS_SILENCE := 0x08
+const STATUS_SLEEP := 0x10
+const STATUS_CONFUSE := 0x20
+const STATUS_ALL := 0x3F
+
+
+static func get_medicine_cure_mask(sub_type: int) -> int:
+	match sub_type:
+		2: return STATUS_POISON
+		3: return STATUS_SILENCE
+		4: return STATUS_CONFUSE
+		5: return STATUS_SLEEP
+		6: return STATUS_PARALYZE
+		7: return STATUS_PETRIFY
+		9: return STATUS_ALL
+	return 0
+
+
+static func get_magic_cure_mask(effect_id: int) -> int:
+	match effect_id:
+		3: return STATUS_POISON
+		4: return STATUS_SILENCE
+		5: return STATUS_CONFUSE
+		6: return STATUS_SLEEP
+		7: return STATUS_PARALYZE
+		8: return STATUS_PETRIFY
+		11: return STATUS_ALL
+	return 0
+
+
+static func get_medicine_status_label(sub_type: int) -> String:
+	match sub_type:
+		2: return "Cure Poison"
+		3: return "Cure Silence"
+		4: return "Cure Confuse"
+		5: return "Cure Sleep"
+		6: return "Cure Paralyze"
+		7: return "Cure Petrify"
+		8: return "Revive"
+		9: return "Cure All Status"
+	return "Cure Status"
+
+
+static func get_magic_status_label(effect_id: int) -> String:
+	match effect_id:
+		3: return "Cure Poison"
+		4: return "Cure Silence"
+		5: return "Cure Confuse"
+		6: return "Cure Sleep"
+		7: return "Cure Paralyze"
+		8: return "Cure Petrify"
+		10: return "Revive"
+		11: return "Cure All"
+		15: return "Poison"
+		16: return "Silence"
+		17: return "Confuse"
+		18: return "Sleep"
+		19: return "Paralyze"
+		20: return "Petrify"
+	return "Status"
+
+
+static func format_status_flags(flags: int) -> String:
+	if (flags & STATUS_PETRIFY) != 0: return "PET"
+	if (flags & STATUS_PARALYZE) != 0: return "PAR"
+	if (flags & STATUS_POISON) != 0: return "POS"
+	if (flags & STATUS_SLEEP) != 0: return "SLP"
+	if (flags & STATUS_CONFUSE) != 0: return "CON"
+	if (flags & STATUS_SILENCE) != 0: return "SIL"
+	return "OK"
 
 @export_group("Unrestricted Engine Settings")
 @export var enforce_ps1_party_cap: bool = false
@@ -61,6 +135,7 @@ const ITEM_BREAK_RATE_TABLE: Array[int] = [0, 1, 5, 10, 30, 50, 80, 100]
 
 var system_db: Resource = null
 var switches: Dictionary = {}
+var treasure_switches: Dictionary = {}
 var variables: Dictionary = {}
 var party: Array[Dictionary] = []
 var inventory: Dictionary = {}
@@ -253,6 +328,17 @@ func set_switch(switch_id: int, value: bool) -> void:
 		return
 	switches[switch_id] = value
 	switch_changed.emit(switch_id, value)
+
+
+func get_treasure_switch(switch_id: int) -> bool:
+	return bool(treasure_switches.get(switch_id, false))
+
+
+func set_treasure_switch(switch_id: int, value: bool) -> void:
+	if treasure_switches.has(switch_id) and bool(treasure_switches[switch_id]) == value:
+		return
+	treasure_switches[switch_id] = value
+	treasure_switch_changed.emit(switch_id, value)
 
 
 func set_switch_range(start_id: int, end_id: int, value: bool) -> void:
@@ -455,6 +541,7 @@ func create_hero(hero_id: int) -> Dictionary:
 
 func reset_for_new_game() -> void:
 	switches.clear()
+	treasure_switches.clear()
 	variables.clear()
 	inventory.clear()
 	disabled_events.clear()
@@ -1000,6 +1087,49 @@ func apply_hero_level_ups(hero: Dictionary) -> bool:
 	return leveled
 
 
+func change_hero_hp(hero_idx: int, amount: int) -> bool:
+	if hero_idx < 0 or hero_idx >= party.size():
+		return false
+	var p: Dictionary = party[hero_idx]
+	var cur_hp := int(p.get("hp", 0))
+	if cur_hp <= 0:
+		return false
+	p["hp"] = clampi(cur_hp + amount, 1, maxi(1, int(p.get("maxHp", 30))))
+	party_changed.emit(party)
+	return true
+
+
+func change_hero_mp(hero_idx: int, amount: int) -> bool:
+	if hero_idx < 0 or hero_idx >= party.size():
+		return false
+	var p: Dictionary = party[hero_idx]
+	p["mp"] = clampi(int(p.get("mp", 0)) + amount, 0, maxi(0, int(p.get("maxMp", 0))))
+	party_changed.emit(party)
+	return true
+
+
+func cure_hero_status(hero_idx: int, status_mask: int = STATUS_ALL) -> bool:
+	if hero_idx < 0 or hero_idx >= party.size():
+		return false
+	var p: Dictionary = party[hero_idx]
+	var cur := int(p.get("status_flags", 0))
+	var next_flags := cur & ~status_mask
+	p["status_flags"] = next_flags
+	party_changed.emit(party)
+	return next_flags != cur
+
+
+func revive_hero(hero_idx: int, hp_amount: int = 0) -> bool:
+	if hero_idx < 0 or hero_idx >= party.size():
+		return false
+	var p: Dictionary = party[hero_idx]
+	var max_hp := maxi(1, int(p.get("maxHp", 30)))
+	p["status_flags"] = 0
+	p["hp"] = clampi(hp_amount, 1, max_hp) if hp_amount > 0 else max_hp
+	party_changed.emit(party)
+	return true
+
+
 func change_party_hp(amount: int) -> void:
 	for p in party:
 		p["hp"] = clampi(int(p.get("hp", 1)) + amount, 1, int(p.get("maxHp", 30)))
@@ -1065,9 +1195,9 @@ func revive_and_restore_party() -> void:
 	party_changed.emit(party)
 
 
-func cure_party_status() -> void:
+func cure_party_status(status_mask: int = STATUS_ALL) -> void:
 	for p in party:
-		p["status_flags"] = 0
+		p["status_flags"] = int(p.get("status_flags", 0)) & ~status_mask
 	party_changed.emit(party)
 
 
@@ -1140,6 +1270,7 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 		"active_field_id": active_field_id,
 		"active_field_town_idx": active_field_town_idx,
 		"switches": switches,
+		"treasure_switches": treasure_switches,
 		"inventory": inventory,
 		"disabled_events": disabled_events,
 		"party": party,
@@ -1164,6 +1295,9 @@ func load_game(slot: int = 0) -> Dictionary:
 	switches.clear()
 	for k in data.get("switches", {}).keys():
 		switches[int(k)] = bool(data["switches"][k])
+	treasure_switches.clear()
+	for k in data.get("treasure_switches", {}).keys():
+		treasure_switches[int(k)] = bool(data["treasure_switches"][k])
 	inventory.clear()
 	for k in data.get("inventory", {}).keys():
 		var cnt := int(data["inventory"][k])

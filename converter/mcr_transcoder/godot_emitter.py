@@ -924,7 +924,10 @@ def _emit_map_scene(
     for layer_name, layer_cells, extra_props in [
         ("GroundLayer1", l1_cells, []),
         ("ObjectLayer2", obj_cells, []),
-        ("YSortLayer2", ysort_cells, ["z_index = 2", "y_sort_enabled = true", "y_sort_origin = -20"]),
+        # RPG3.EXE 0x800298E8 & 0x80021544: Layer 2 pass=0x10 tiles and sprites insert into the same OT
+        # entry; tiles precede sprites so AddPrim prepends sprites IN FRONT only when char_y > tile_y * 24.
+        # In Godot 4.3 TileMapLayer (24px center +12), y_sort_origin = -11 places row y at y*24 + 1.
+        ("YSortLayer2", ysort_cells, ["z_index = 2", "y_sort_enabled = true", "y_sort_origin = -11"]),
         ("OverheadLayer2", overhead_cells, ["z_index = 10"]),
     ]:
         lines.append(f'[node name="{layer_name}" type="TileMapLayer" parent="."]')
