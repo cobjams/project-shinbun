@@ -126,15 +126,12 @@ def render_4bpp_tile(
     return img
 
 
-def render_8bpp_tim(
+def _render_8bpp_with_palette(
     pix: Dict[str, Any],
-    clut_raw: bytes,
+    pal: List[Tuple[int, int, int, int]],
     transparent_zero: bool = True,
 ) -> Image.Image:
     w, h = pix["pw"] * 2, pix["ph"]
-    pal = decode_palette(clut_raw[:512], min(256, len(clut_raw) // 2), transparent_zero=transparent_zero)
-    while len(pal) < 256:
-        pal.append((0, 0, 0, 0))
     raw = pix["raw"]
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     px = img.load()
@@ -149,6 +146,22 @@ def render_8bpp_tim(
             else:
                 px[x, y] = pal[cidx]
     return img
+
+
+def _decode_8bpp_palette(clut_raw: bytes, transparent_zero: bool = True) -> List[Tuple[int, int, int, int]]:
+    pal = decode_palette(clut_raw[:512], min(256, len(clut_raw) // 2), transparent_zero=transparent_zero)
+    while len(pal) < 256:
+        pal.append((0, 0, 0, 0))
+    return pal
+
+
+def render_8bpp_tim(
+    pix: Dict[str, Any],
+    clut_raw: bytes,
+    transparent_zero: bool = True,
+) -> Image.Image:
+    pal = _decode_8bpp_palette(clut_raw, transparent_zero=transparent_zero)
+    return _render_8bpp_with_palette(pix, pal, transparent_zero=transparent_zero)
 
 
 def _build_gl2_aligned_coords(num_tiles: int) -> Tuple[List[Tuple[int, int]], int]:
@@ -1194,6 +1207,16 @@ def extract_backgrounds_and_ui(
             "cell_cluts": list(battle_slash_cell_cluts),
         }
 
+    # RPG3.EXE 0x8006B594 & 0x800985A4: CLUT-cycling params (start_color, num_colors)
+    # for COMDATA[852] event effects, stepping every 2 frames @ 60Hz with direction=-1.
+    fx852_cycle_specs: Dict[int, Tuple[int, int]] = {
+        4: (4, 9),   # Explosion frame 1 (CLUT y=485)
+        5: (4, 9),   # Explosion frame 2 (inherits CLUT y=485)
+        6: (1, 15),  # Big Explosion (CLUT y=491)
+        7: (1, 12),  # Light Ball (CLUT y=486)
+        8: (1, 14),  # Light Pillar (CLUT y=487)
+    }
+
     fx852_tims = parse_tim_stream(get_comdata_entry(exe, com, 852))
     base_clut_raw = fx852_tims[0]["clut"]["raw"] if (fx852_tims and fx852_tims[0]["clut"] is not None) else b""
     last_clut_raw = base_clut_raw
@@ -1206,7 +1229,21 @@ def extract_backgrounds_and_ui(
         img = render_8bpp_tim(tim["pix"], clut_raw, transparent_zero=True)
         fname = f"event_fx_{fidx:02d}.png"
         save_png_if_changed(img, out_fx_dir / fname)
-        fx_manifest["event_effects"].append({"index": fidx, "file": fname, "width": img.width, "height": img.height})
+        fx_entry: Dict[str, Any] = {"index": fidx, "file": fname, "width": img.width, "height": img.height}
+        if fidx in fx852_cycle_specs:
+            start_c, num_c = fx852_cycle_specs[fidx]
+            base_pal = _decode_8bpp_palette(clut_raw, transparent_zero=True)
+            strip = Image.new("RGBA", (img.width * num_c, img.height), (0, 0, 0, 0))
+            for step in range(num_c):
+                rot_pal = rotate_clut_palette(base_pal, start_c, num_c, step, direction=-1)
+                frame_img = _render_8bpp_with_palette(tim["pix"], rot_pal, transparent_zero=True)
+                strip.paste(frame_img, (step * img.width, 0))
+            cycle_fname = f"event_fx_{fidx:02d}_cycle.png"
+            save_png_if_changed(strip, out_fx_dir / cycle_fname)
+            fx_entry["cycle_file"] = cycle_fname
+            fx_entry["cycle_frames"] = num_c
+            fx_entry["cycle_delay"] = 2
+        fx_manifest["event_effects"].append(fx_entry)
 
     write_text_if_changed(out_fx_dir / "manifest.json", json.dumps(fx_manifest, indent=2))
     write_text_if_changed(out_bg_dir / "manifest.json", json.dumps(bgs_meta, indent=2))

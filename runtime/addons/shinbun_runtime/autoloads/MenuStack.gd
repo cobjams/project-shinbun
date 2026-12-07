@@ -1207,6 +1207,7 @@ func open_pause_menu() -> void:
 		return
 	push_menu("pause_menu")
 	_mode = "pause"
+	AudioDirector.pause_bgm_for_menu()
 	_pause_tab = "main"
 	_pause_main_cur = 0
 	_pause_sub_cur = 0
@@ -1227,6 +1228,7 @@ func open_pause_menu() -> void:
 	_hide_menu_overlay()
 	pop_menu()
 	_mode = ""
+	AudioDirector.resume_bgm_from_menu()
 
 
 func _windowed_slice_bounds(total: int, cursor: int, max_rows: int) -> Vector2i:
@@ -1625,9 +1627,11 @@ func _render_pause_menu() -> void:
 
 
 func _get_system_menu_options() -> Array[Dictionary]:
+	var spd_lbl := BattleSystem.BATTLE_MSG_SPEED_LABELS[clampi(BattleSystem.battle_message_speed, 0, BattleSystem.BATTLE_MSG_SPEED_LABELS.size() - 1)]
 	var opts: Array[Dictionary] = [
 		{"id": "save", "label": "Save Game (Slot 0)"},
 		{"id": "load", "label": "Load Game (Slot 0)"},
+		{"id": "battle_msg_speed", "label": "Battle Msg: %s" % spd_lbl},
 		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
 	]
 	if show_debug_settings:
@@ -1705,12 +1709,14 @@ func _get_equippable_inventory_ids() -> Array[int]:
 func open_inn(cost: int) -> void:
 	push_menu("inn")
 	_mode = "inn"
+	AudioDirector.pause_bgm_for_menu()
 	_inn_cost = 0 if not GameRegistry.is_game_system_enabled(9) else maxi(0, cost)
 	_inn_cursor = 0
 	_render_inn()
 	await modal_closed
 	pop_menu()
 	_mode = ""
+	AudioDirector.resume_bgm_from_menu()
 
 
 func _render_inn() -> void:
@@ -1738,6 +1744,7 @@ func _render_inn() -> void:
 func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell: bool = false) -> void:
 	push_menu("shop")
 	_mode = "shop"
+	AudioDirector.pause_bgm_for_menu()
 	_shop_items.clear()
 	for raw_id in entries:
 		_shop_items.append(int(raw_id))
@@ -1760,6 +1767,7 @@ func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell:
 	_hide_menu_overlay()
 	pop_menu()
 	_mode = ""
+	AudioDirector.resume_bgm_from_menu()
 
 
 func _get_sellable_inventory_ids() -> Array[int]:
@@ -2051,6 +2059,7 @@ func _render_shop() -> void:
 func open_save_menu() -> void:
 	push_menu("save")
 	_mode = "save"
+	AudioDirector.pause_bgm_for_menu()
 	AudioDirector.save_bgm()
 	var vp := get_viewport().get_visible_rect().size
 	_panel_box.position = Vector2(24.0, 44.0)
@@ -2074,6 +2083,7 @@ func open_save_menu() -> void:
 	await modal_closed
 	pop_menu()
 	_mode = ""
+	AudioDirector.resume_bgm_from_menu()
 
 
 func run_battle(monster_ids: Array, bg_id: int = 1, no_flee: bool = false) -> bool:
@@ -2096,7 +2106,7 @@ func show_credits(bgm_id: int = 255) -> void:
 	push_menu("credits")
 	_mode = "modal"
 	if bgm_id > 0 and bgm_id != 255:
-		AudioDirector.play_bgm(bgm_id)
+		AudioDirector.play_bgm(bgm_id, false, -1.0, true)
 	var cr := GameRegistry.credits
 	var lines := PackedStringArray([GameRegistry.game_title, ""])
 	var entries: Array = cr.get("entries", [])
@@ -2306,7 +2316,7 @@ func _handle_inn_input(event: InputEvent) -> void:
 			if _inn_cost > 0:
 				GameRegistry.change_currency(-_inn_cost)
 			GameRegistry.revive_and_restore_party()
-			if not AudioDirector.play_jingle(5, AudioDirector.current_bgm_id):
+			if not AudioDirector.play_jingle(5, 0):
 				AudioDirector.play_sfx(10, 10)
 			_panel_box.visible = false
 			modal_closed.emit()
@@ -2442,6 +2452,18 @@ func _handle_pause_input(event: InputEvent) -> void:
 			_pause_msg = ""
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_pause_menu()
+		elif _pause_tab == "system":
+			var sopts := _get_system_menu_options()
+			var s_id := String(sopts[clampi(_pause_sub_cur, 0, sopts.size() - 1)]["id"])
+			if s_id == "battle_msg_speed":
+				var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
+				BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + dx + cnt) % cnt
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+				_render_pause_menu()
+			elif s_id == "audio":
+				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+				_render_pause_menu()
 		elif _pause_tab == "main":
 			var tlen := _get_pause_tabs().size()
 			_pause_main_cur = (_pause_main_cur + dx + tlen) % tlen
@@ -2648,17 +2670,23 @@ func _confirm_pause_action() -> void:
 				_pause_msg = "Saved to slot 0!" if ok else "Save failed."
 			"load":
 				if GameRegistry.has_save_game(0):
+					AudioDirector.clear_menu_bgm_pause()
 					_hide_menu_overlay()
 					modal_closed.emit()
 					load_save_requested.emit(0)
 					await MapDirector.load_saved_game(0)
 				else:
 					_pause_msg = "No save file found."
+			"battle_msg_speed":
+				var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
+				BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + 1) % cnt
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			"audio":
 				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
 			"encounters":
 				GameRegistry.encounters_enabled = not GameRegistry.encounters_enabled
 			"title":
+				AudioDirector.clear_menu_bgm_pause()
 				_hide_menu_overlay()
 				modal_closed.emit()
 				MapDirector.return_to_title()

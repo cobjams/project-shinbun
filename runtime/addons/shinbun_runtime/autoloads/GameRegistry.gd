@@ -34,6 +34,17 @@ const STATUS_SILENCE := 0x08
 const STATUS_SLEEP := 0x10
 const STATUS_CONFUSE := 0x20
 const STATUS_ALL := 0x3F
+const PLAN_NORMAL_ATTACK := 0
+const PLAN_USE_MAGIC := 1
+const PLAN_USE_SATK := 2
+const PLAN_USE_ITEM := 3
+const PLAN_CURE_MAGIC := 4
+const PLAN_CURE_SATK := 5
+const PLAN_CURE_ITEM := 6
+const PLAN_AID_MAGIC := 7
+const PLAN_AID_SATK := 8
+const PLAN_AID_ITEM := 9
+const PLAN_ALL_ENABLED_MASK := 0x3FF
 
 
 static func get_medicine_cure_mask(sub_type: int) -> int:
@@ -509,6 +520,7 @@ func create_hero(hero_id: int) -> Dictionary:
 			"skill_levels": skill_lvs,
 			"exp": init_exp,
 			"status_flags": 0,
+			"battle_plan": PLAN_ALL_ENABLED_MASK,
 			"equip": eq,
 			"magics": mgs,
 		}
@@ -535,6 +547,7 @@ func create_hero(hero_id: int) -> Dictionary:
 		"skill_levels": {"1": 1},
 		"exp": 0,
 		"status_flags": 0,
+		"battle_plan": PLAN_ALL_ENABLED_MASK,
 		"equip": {"head": 0, "body": 0, "rhand": 0, "lhand": 0, "acc1": 0, "acc2": 0},
 		"magics": [],
 	}
@@ -562,6 +575,7 @@ func _normalize_hero_dict(raw: Dictionary) -> Dictionary:
 	base["mdef"] = int(raw.get("mdef", base.get("mdef", 5)))
 	base["exp"] = int(raw.get("exp", base.get("exp", 0)))
 	base["status_flags"] = int(raw.get("status_flags", 0))
+	base["battle_plan"] = int(raw.get("battle_plan", PLAN_ALL_ENABLED_MASK)) & PLAN_ALL_ENABLED_MASK
 
 	var eq_out: Dictionary = {}
 	var raw_eq: Variant = raw.get("equip", base.get("equip", {}))
@@ -798,6 +812,37 @@ func hero_has_satk(hero: Dictionary) -> bool:
 		if bool(mg.get("is_satk", false)) or bool(mg.get("is_special_attack", false)):
 			return true
 	return false
+
+
+func get_hero_plan_mask(hero: Dictionary) -> int:
+	if hero.is_empty():
+		return PLAN_ALL_ENABLED_MASK
+	return int(hero.get("battle_plan", PLAN_ALL_ENABLED_MASK)) & PLAN_ALL_ENABLED_MASK
+
+
+func is_hero_plan_enabled(hero: Dictionary, bit_idx: int) -> bool:
+	var bit := clampi(bit_idx, 0, 9)
+	return (get_hero_plan_mask(hero) & (1 << bit)) != 0
+
+
+func set_hero_plan_enabled(hero: Dictionary, bit_idx: int, enabled: bool) -> void:
+	if hero.is_empty():
+		return
+	var bit := clampi(bit_idx, 0, 9)
+	var cur := get_hero_plan_mask(hero)
+	var next_mask := (cur | (1 << bit)) if enabled else (cur & ~(1 << bit))
+	next_mask &= PLAN_ALL_ENABLED_MASK
+	hero["battle_plan"] = next_mask
+	var hid := int(hero.get("id", -1))
+	if hid > 0:
+		for t in _get_hero_targets(hid):
+			t["battle_plan"] = next_mask
+
+
+func toggle_hero_plan_bit(hero: Dictionary, bit_idx: int) -> bool:
+	var next_val := not is_hero_plan_enabled(hero, bit_idx)
+	set_hero_plan_enabled(hero, bit_idx, next_val)
+	return next_val
 
 
 func has_hero_in_party(hero_id: int) -> bool:
@@ -1403,6 +1448,8 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 		"hero_roster": roster_out,
 		"screen_colors": ScreenFX.get_persisted_color_state(),
 		"audio_state": AudioDirector.get_persisted_audio_state(),
+		"battle_message_speed": BattleSystem.battle_message_speed,
+		"start_battle_auto": BattleSystem.start_battle_auto,
 	}
 	sf.store_string(JSON.stringify(payload))
 	sf.close()
@@ -1498,6 +1545,10 @@ func load_game(slot: int = 0) -> Dictionary:
 					"tile_y": int(sd.get("tile_y", 0)),
 					"step_count": int(sd.get("step_count", 0)),
 				})
+	if data.has("battle_message_speed"):
+		BattleSystem.battle_message_speed = clampi(int(data["battle_message_speed"]), 0, 4)
+	if data.has("start_battle_auto"):
+		BattleSystem.start_battle_auto = bool(data["start_battle_auto"])
 	currency_changed.emit(currency)
 	party_changed.emit(party)
 	game_loaded.emit(slot)

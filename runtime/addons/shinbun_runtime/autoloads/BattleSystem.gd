@@ -8,6 +8,14 @@ extends CanvasLayer
 signal battle_started(monster_ids: Array)
 signal battle_finished(won: bool)
 signal _modal_closed()
+signal _banner_confirmed()
+
+const BATTLE_MSG_SPEED_CONFIRM := 0
+const BATTLE_MSG_SPEED_SLOW := 1
+const BATTLE_MSG_SPEED_NORMAL := 2
+const BATTLE_MSG_SPEED_FAST := 3
+const BATTLE_MSG_SPEED_NONE := 4
+const BATTLE_MSG_SPEED_LABELS: Array[String] = ["Confirm", "Slow", "Normal", "Fast", "No Messages"]
 
 const MAGIC_CLASS_MULT := {
 	"same": 0.25,
@@ -70,6 +78,8 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 @export var fallback_title_bg_id: int = 1
 
 @export_group("Battle UI & Options")
+@export_enum("Confirm", "Slow", "Normal", "Fast", "No Messages") var battle_message_speed: int = BATTLE_MSG_SPEED_NORMAL
+@export var start_battle_auto: bool = false
 @export var show_party_command_bar: bool = true
 @export var show_max_hp_in_cards: bool = false
 @export var show_enemy_hp_on_target: bool = false
@@ -119,6 +129,8 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 var _active: bool = false
 var _resolving_round: bool = false
 var _input_busy: bool = false
+var _waiting_banner_confirm: bool = false
+var _banner_wait_gen: int = 0
 var _battle_state: Dictionary = {}
 var _battle_finished_won: bool = true
 var _battle_ended_cleanly: bool = false
@@ -312,17 +324,15 @@ func run_battle(
 	_battle_finished_won = false
 	_battle_ended_cleanly = false
 	battle_started.emit(monster_ids)
-	AudioDirector.save_bgm()
+	AudioDirector.push_battle_bgm_state()
 	var intro_jingle := event_battle_intro_jingle_id if is_event_battle else battle_intro_jingle_id
 	if not AudioDirector.play_jingle(intro_jingle, battle_bgm_id):
 		if battle_bgm_id > 0:
-			AudioDirector.play_bgm(battle_bgm_id)
+			AudioDirector.play_bgm(battle_bgm_id, false, -1.0, true)
 
 	var hero_states: Array = []
-	var hero_plans: Array = []
 	for _i in range(GameRegistry.party.size()):
 		hero_states.append({"guarding": false, "charge": false, "atk_mod": 0, "def_mod": 0, "agi_mod": 0, "shield": 0, "queued": {}})
-		hero_plans.append(false)
 
 	var names := PackedStringArray()
 	for en in enemies:
@@ -331,10 +341,10 @@ func run_battle(
 	_battle_state = {
 		"enemies": enemies,
 		"hero_states": hero_states,
-		"hero_plans": hero_plans,
 		"is_event_battle": is_event_battle,
 		"allow_loss": allow_loss,
-		"auto_battle": false,
+		"auto_battle": start_battle_auto,
+		"plan_hero_idx": 0,
 		"turn_limit": turn_limit,
 		"turn_count": 0,
 		"phase": "intro", # "intro" | "party_cmd" | "command" | "magic" | "satk" | "item" | "plan" | "config" | "target" | "resolving" | "victory" | "defeat"
@@ -402,6 +412,8 @@ func run_battle(
 		await _enter_round_selection()
 	_resolving_round = false
 	_input_busy = false
+	_waiting_banner_confirm = false
+	_banner_wait_gen += 1
 	var fatal_defeat := bool(_battle_state.get("defeat", false)) and not allow_loss
 	if fatal_defeat:
 		AudioDirector.discard_battle_bgm()
@@ -610,11 +622,8 @@ func _has_any_controllable_hero() -> bool:
 
 
 func _previous_controllable_hero(before_idx: int) -> int:
-	var plans: Array = _battle_state.get("hero_plans", [])
 	for idx in range(before_idx - 1, -1, -1):
 		if idx < GameRegistry.party.size() and _is_hero_controllable(GameRegistry.party[idx]):
-			if idx < plans.size() and bool(plans[idx]):
-				continue
 			return idx
 	return -1
 
@@ -637,14 +646,12 @@ func _advance_to_next_controllable_hero(start_idx: int) -> void:
 	var idx_start := start_idx
 	while _active and not bool(_battle_state.get("fled", false)) and not bool(_battle_state.get("victory", false)) and not bool(_battle_state.get("defeat", false)):
 		var hstates: Array = _battle_state.get("hero_states", [])
-		var plans: Array = _battle_state.get("hero_plans", [])
 		var is_auto := bool(_battle_state.get("auto_battle", false))
 		var found := false
 		for idx in range(idx_start, GameRegistry.party.size()):
 			var h: Dictionary = GameRegistry.party[idx]
 			if _is_hero_controllable(h):
-				var hero_auto := is_auto or (idx < plans.size() and bool(plans[idx]))
-				if hero_auto:
+				if is_auto:
 					if idx < hstates.size():
 						hstates[idx]["queued"] = {"kind": "auto"}
 					continue
@@ -927,12 +934,19 @@ func _render_battle() -> void:
 		_party_cards_container.size = Vector2(vp.x, card_h + 2.0)
 
 	if _sub_menu_panel != null:
-		var sub_w := clampf(vp.x - 64.0, 192.0, 268.0)
-		var sub_h := 80.0
-		_sub_menu_panel.position = Vector2(roundf((vp.x - sub_w) * 0.5), maxf(16.0, strip_y - sub_h - 4.0))
-		_sub_menu_panel.size = Vector2(sub_w, sub_h)
+		if phase == "plan":
+			var plan_w := clampf(vp.x - 16.0, 220.0, 296.0)
+			var plan_h := minf(134.0, maxf(116.0, cards_y - 8.0))
+			_sub_menu_panel.position = Vector2(roundf((vp.x - plan_w) * 0.5), 4.0)
+			_sub_menu_panel.size = Vector2(plan_w, plan_h)
+		else:
+			var sub_w := clampf(vp.x - 64.0, 192.0, 268.0)
+			var sub_h := 88.0 if phase == "config" else 80.0
+			_sub_menu_panel.position = Vector2(roundf((vp.x - sub_w) * 0.5), maxf(16.0, strip_y - sub_h - 4.0))
+			_sub_menu_panel.size = Vector2(sub_w, sub_h)
 
 	var cur_hi := int(_battle_state.get("cmd_hero_idx", 0))
+	var plan_hi := int(_battle_state.get("plan_hero_idx", 0))
 	var ally_tgt := int(_battle_state.get("ally_target_idx", 0))
 	var tgt_scope := String(_battle_state.get("target_scope", "enemy"))
 	var hp_term := GameRegistry.get_term("hp", "HP")
@@ -943,9 +957,13 @@ func _render_battle() -> void:
 	_hero_slot_rects.clear()
 	var total_party := GameRegistry.party.size()
 	if total_party > 0:
+		plan_hi = clampi(plan_hi, 0, total_party - 1)
+		_battle_state["plan_hero_idx"] = plan_hi
 		var focus_hi := int(_battle_state.get("active_fx_hero_idx", -1))
 		if focus_hi < 0 or focus_hi >= total_party:
-			if phase == "target" and tgt_scope == "ally":
+			if phase == "plan":
+				focus_hi = plan_hi
+			elif phase == "target" and tgt_scope == "ally":
 				focus_hi = ally_tgt
 			elif phase in ["command", "magic", "satk", "item"]:
 				focus_hi = cur_hi
@@ -969,7 +987,7 @@ func _render_battle() -> void:
 			if hi >= total_party:
 				break
 			var p: Dictionary = GameRegistry.party[hi]
-			var is_cur := (hi == cur_hi and phase in ["command", "magic", "satk", "item"])
+			var is_cur := (hi == cur_hi and phase in ["command", "magic", "satk", "item"]) or (hi == plan_hi and phase == "plan")
 			var is_ally_tgt := (phase == "target" and tgt_scope == "ally" and hi == ally_tgt)
 			var step_y := -attacker_step_px if hi == step_hi else 0.0
 			var card_rect := Rect2(cur_card_x, cards_y + step_y, card_w, card_h)
@@ -1103,6 +1121,7 @@ func _render_battle() -> void:
 	if show_sub and _sub_menu_vbox != null:
 		_clear_children(_sub_menu_vbox)
 		_clear_extra_hbox_scrollbars(_sub_menu_hbox, _sub_menu_vbox)
+		_sub_menu_vbox.add_theme_constant_override("separation", 0 if phase == "plan" else 1)
 		if phase == "victory" or (phase == "defeat" and bool(_battle_state.get("allow_loss", false))):
 			var raw_log := String(_battle_state.get("log", ""))
 			var log_lines := raw_log.split("\n", false)
@@ -1160,34 +1179,56 @@ func _render_battle() -> void:
 					_sub_menu_vbox.add_child(row)
 				_add_battle_scrollbar(_sub_menu_hbox, usable.size(), 4, iwin.x)
 		elif phase == "plan":
-			_sub_menu_vbox.add_child(_make_battle_label("Plan  (Enter: Toggle | Esc: Back)", 9, MenuStack.highlight_color))
-			var plans: Array = _battle_state.get("hero_plans", [])
-			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, maxi(0, total_party - 1))
-			var pwin := _windowed_bounds(total_party, sc, 4)
-			for i in range(pwin.x, pwin.y):
-				var hp_hero: Dictionary = GameRegistry.party[i]
-				var is_h_auto := i < plans.size() and bool(plans[i])
-				var row := _make_battle_row(i == sc, 13.0)
-				var rhb := HBoxContainer.new()
-				row.add_child(rhb)
-				var nm := _make_battle_label(String(hp_hero.get("name", "Hero")), battle_submenu_font_size)
-				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				rhb.add_child(nm)
-				rhb.add_child(_make_battle_label("Auto" if is_h_auto else "Manual", 9, MenuStack.highlight_color if is_h_auto else Color(0.85, 0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
-				_sub_menu_vbox.add_child(row)
-			_add_battle_scrollbar(_sub_menu_hbox, total_party, 4, pwin.x)
+			var plan_hero := GameRegistry.party[plan_hi] if total_party > 0 else {}
+			var hdr_hb := HBoxContainer.new()
+			hdr_hb.custom_minimum_size = Vector2(0.0, 11.0)
+			hdr_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var l1_lbl := _make_battle_label("< L1", 9, Color(0.85, 0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_LEFT, true)
+			l1_lbl.custom_minimum_size = Vector2(36.0, 11.0)
+			hdr_hb.add_child(l1_lbl)
+			var title_lbl := _make_battle_label("Settings: %s" % String(plan_hero.get("name", "Hero")), 9, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_CENTER, true)
+			title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			hdr_hb.add_child(title_lbl)
+			var r1_lbl := _make_battle_label("R1 >", 9, Color(0.85, 0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_RIGHT, true)
+			r1_lbl.custom_minimum_size = Vector2(36.0, 11.0)
+			hdr_hb.add_child(r1_lbl)
+			_sub_menu_vbox.add_child(hdr_hb)
+
+			var plan_rows := _get_battle_plan_rows()
+			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, maxi(0, plan_rows.size() - 1))
+			var on_col := MenuStack.get_default_text_color()
+			var off_col := Color(0.48, 0.50, 0.56, 0.85)
+			for i in range(plan_rows.size()):
+				var entry: Dictionary = plan_rows[i]
+				var enabled := GameRegistry.is_hero_plan_enabled(plan_hero, int(entry["bit"]))
+				var row_hb := HBoxContainer.new()
+				row_hb.custom_minimum_size = Vector2(0.0, 11.0)
+				row_hb.add_theme_constant_override("separation", 6)
+				row_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				var sel_box := _make_battle_row(i == sc, 11.0)
+				sel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				sel_box.add_child(_make_battle_label(String(entry["label"]), 9, on_col, HORIZONTAL_ALIGNMENT_LEFT, true))
+				row_hb.add_child(sel_box)
+				var yes_lbl := _make_battle_label("Yes", 9, on_col if enabled else off_col, HORIZONTAL_ALIGNMENT_CENTER, true)
+				yes_lbl.custom_minimum_size = Vector2(32.0, 11.0)
+				row_hb.add_child(yes_lbl)
+				var no_lbl := _make_battle_label("No", 9, off_col if enabled else on_col, HORIZONTAL_ALIGNMENT_CENTER, true)
+				no_lbl.custom_minimum_size = Vector2(28.0, 11.0)
+				row_hb.add_child(no_lbl)
+				_sub_menu_vbox.add_child(row_hb)
 		elif phase == "config":
-			_sub_menu_vbox.add_child(_make_battle_label("Config  (Enter: Change | Esc: Back)", 9, MenuStack.highlight_color))
-			var spd_txt := "Fast" if battle_speed_mult < 0.85 else ("Slow" if battle_speed_mult > 1.2 else "Normal")
+			_sub_menu_vbox.add_child(_make_battle_label("Config  (L/R/Enter | Esc: Back)", 9, MenuStack.highlight_color))
+			var msg_spd_txt := BATTLE_MSG_SPEED_LABELS[clampi(battle_message_speed, 0, BATTLE_MSG_SPEED_LABELS.size() - 1)]
 			var cfg_rows := [
-				["Battle Speed", spd_txt],
+				["Message Speed", msg_spd_txt],
+				["Start Battle", "Auto" if start_battle_auto else "Manual"],
 				["Show Max HP", "On" if show_max_hp_in_cards else "Off"],
 				["Target Enemy HP", "On" if show_enemy_hp_on_target else "Off"],
 				["Audio", "On" if AudioDirector.audio_enabled else "Off"],
 			]
 			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, cfg_rows.size() - 1)
 			for i in range(cfg_rows.size()):
-				var row := _make_battle_row(i == sc, 13.0)
+				var row := _make_battle_row(i == sc, 12.0)
 				var rhb := HBoxContainer.new()
 				row.add_child(rhb)
 				var nm := _make_battle_label(String(cfg_rows[i][0]), battle_submenu_font_size)
@@ -1195,6 +1236,443 @@ func _render_battle() -> void:
 				rhb.add_child(nm)
 				rhb.add_child(_make_battle_label(String(cfg_rows[i][1]), 9, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_RIGHT))
 				_sub_menu_vbox.add_child(row)
+
+
+func _is_offensive_magic_effect(eff: int) -> bool:
+	return eff in [1, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 25]
+
+
+func _is_cure_magic_effect(eff: int) -> bool:
+	return eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 36]
+
+
+func _is_aid_magic_effect(eff: int) -> bool:
+	return eff in [22, 23, 24, 26, 27, 28, 29]
+
+
+func _can_hero_cast_magic(hero: Dictionary, mg: Dictionary) -> bool:
+	if hero.is_empty() or mg.is_empty():
+		return false
+	var is_sa := bool(mg.get("is_special_attack", false)) or bool(mg.get("is_satk", false))
+	var cost := _get_spell_cost(hero, mg)
+	if is_sa:
+		return GameRegistry.is_game_system_enabled(10) and int(hero.get("hp", 0)) > cost
+	if not GameRegistry.is_game_system_enabled(0):
+		return false
+	if (int(hero.get("status_flags", 0)) & 0x08) != 0:
+		return false
+	return int(hero.get("mp", 0)) >= cost
+
+
+func _estimate_hero_attack_action(hi: int, hero: Dictionary) -> Dictionary:
+	var enemies: Array = _battle_state.get("enemies", [])
+	var hstates: Array = _battle_state.get("hero_states", [])
+	var hs: Dictionary = hstates[hi] if hi >= 0 and hi < hstates.size() else {}
+	var stats := GameRegistry.get_hero_combat_stats(hero)
+	var rh: Dictionary = stats["rhand_item"]
+	var lh: Dictionary = stats["lhand_item"]
+	var rh_is_weap := not rh.is_empty() and int(rh.get("item_type", 0)) == 1
+	var lh_is_weap := not lh.is_empty() and int(lh.get("item_type", 0)) == 1
+	var atk_hands: Array = []
+	if rh_is_weap and lh_is_weap:
+		atk_hands.append({"atk": int(stats["atk_r"]), "item": rh})
+		atk_hands.append({"atk": int(stats["atk_l"]), "item": lh})
+	elif lh_is_weap:
+		atk_hands.append({"atk": int(stats["atk_l"]), "item": lh})
+	else:
+		atk_hands.append({"atk": int(stats["atk_r"]), "item": rh if rh_is_weap else {}})
+
+	var best_tgt := -1
+	var best_dmg := -1.0
+	var best_kills := -1
+	for en_idx in range(enemies.size()):
+		if not _is_enemy_alive(enemies[en_idx]):
+			continue
+		var total_dmg := 0.0
+		var kills := 0
+		var per_enemy_dmg: Dictionary = {}
+		for hand in atk_hands:
+			var weap: Dictionary = hand["item"]
+			var hits := maxi(1, int(weap.get("attack_hits", 1)))
+			var w_range := int(weap.get("attack_range", 0))
+			var w_class := int(weap.get("magic_class", 3))
+			var atk_val := int(hand["atk"]) + int(hs.get("atk_mod", 0))
+			for tidx in _resolve_enemy_targets(en_idx, w_range):
+				var ten: Dictionary = enemies[tidx]
+				var def_val := int(ten["mon"].get("def", 0)) + int(ten.get("def_mod", 0))
+				var base := float(maxi(0, atk_val - def_val)) * (1.0 if bool(hs.get("charge", false)) else 0.5)
+				var cmult := _get_class_multiplier(w_class, int(ten["mon"].get("magic_class", 3)))
+				var hdmg := maxf(1.0, base * cmult)
+				if bool(ten.get("guarding", false)):
+					hdmg *= 0.5
+				if int(ten.get("shield", 0)) == 4:
+					hdmg *= 0.5
+				var sum_d := hdmg * float(hits)
+				total_dmg += sum_d
+				per_enemy_dmg[tidx] = float(per_enemy_dmg.get(tidx, 0.0)) + sum_d
+		for tidx in per_enemy_dmg.keys():
+			if float(per_enemy_dmg[tidx]) >= float(int(enemies[tidx].get("hp", 0))):
+				kills += 1
+		if kills > best_kills or (kills == best_kills and total_dmg > best_dmg):
+			best_kills = kills
+			best_dmg = total_dmg
+			best_tgt = en_idx
+	if best_tgt < 0:
+		return {}
+	return {
+		"action": {"kind": "attack", "target_idx": best_tgt},
+		"dmg": best_dmg,
+		"score": best_dmg + (0.5 if best_kills > 0 else 0.0),
+		"cost_penalty": 0.0,
+	}
+
+
+func _estimate_magic_offense_action(mg: Dictionary, action_kind: String, param_id: int, equip_slot: String, extra_cost_penalty: float) -> Dictionary:
+	var eff := int(mg.get("effect_id", 1))
+	if not _is_offensive_magic_effect(eff):
+		return {}
+	var enemies: Array = _battle_state.get("enemies", [])
+	var pwr := int(mg.get("power", 0))
+	var rng := int(mg.get("range", 0))
+	var mclass := int(mg.get("magic_class", 3))
+	var best_tgt := -1
+	var best_dmg := 0.0
+	var best_score := 0.0
+	var max_cand := 1 if rng >= 2 else enemies.size()
+	for en_idx in range(max_cand):
+		if rng < 2 and not _is_enemy_alive(enemies[en_idx]):
+			continue
+		var tgts := _resolve_enemy_targets(en_idx, rng)
+		if tgts.is_empty():
+			continue
+		var sum_dmg := 0.0
+		var sum_score := 0.0
+		for tidx in tgts:
+			var en: Dictionary = enemies[tidx]
+			if not _is_enemy_alive(en):
+				continue
+			var res_arr: Array = en["mon"].get("magic_resist", [0, 0, 0, 0])
+			var res_pct := clampi(int(res_arr[clampi(mclass, 0, 3)]), 0, 100)
+			if eff in [1, 25]:
+				var tgt_class := int(en["mon"].get("magic_class", 3))
+				var mult := _get_class_multiplier(mclass, tgt_class)
+				var edmg := float(pwr) * (1.0 - float(res_pct) / 100.0) * mult
+				if pwr > 0:
+					edmg = maxf(1.0, edmg)
+				sum_dmg += edmg
+				sum_score += edmg
+			elif eff >= 12 and eff <= 14:
+				var mod_k := "atk_mod" if eff == 12 else ("def_mod" if eff == 13 else "agi_mod")
+				if int(en.get(mod_k, 0)) == 0 and res_pct < 100:
+					sum_score += maxf(6.0, float(pwr) * 0.6)
+			elif eff >= 15 and eff <= 20:
+				var bit := _status_bit_at(eff - 15)
+				if (int(en.get("status_flags", 0)) & bit) == 0 and res_pct < 100:
+					sum_score += (20.0 if eff in [18, 19, 20] else 12.0) * (1.0 - float(res_pct) / 100.0)
+			elif eff == 21 and res_pct < 100:
+				sum_score += float(int(en.get("hp", 20))) * (1.0 - float(res_pct) / 100.0) * 0.65
+		if sum_score > best_score:
+			best_score = sum_score
+			best_dmg = sum_dmg
+			best_tgt = tgts[0]
+	if best_tgt < 0 or best_score <= 0.0:
+		return {}
+	return {
+		"action": {"kind": action_kind, "param_id": param_id, "target_idx": best_tgt, "equip_slot": equip_slot},
+		"dmg": best_dmg,
+		"score": best_score,
+		"cost_penalty": extra_cost_penalty,
+	}
+
+
+func _pick_auto_offense(hi: int, hero: Dictionary) -> Dictionary:
+	var cands: Array[Dictionary] = []
+	if GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_NORMAL_ATTACK):
+		var atk_est := _estimate_hero_attack_action(hi, hero)
+		if not atk_est.is_empty():
+			cands.append(atk_est)
+	for mid in _get_hero_spell_list(hero, false):
+		if not GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_USE_MAGIC):
+			break
+		var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
+		if _can_hero_cast_magic(hero, mg):
+			var pen := 0.25 + float(_get_spell_cost(hero, mg)) * 0.02
+			var est := _estimate_magic_offense_action(mg, "cast_magic", mid, "", pen)
+			if not est.is_empty():
+				cands.append(est)
+	for sid in _get_hero_spell_list(hero, true):
+		if not GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_USE_SATK):
+			break
+		var smg: Dictionary = GameRegistry.magics_by_id.get(sid, {})
+		if _can_hero_cast_magic(hero, smg):
+			var pen := 0.25 + float(_get_spell_cost(hero, smg)) * 0.02
+			var est := _estimate_magic_offense_action(smg, "cast_magic", sid, "", pen)
+			if not est.is_empty():
+				cands.append(est)
+	if GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_USE_ITEM):
+		for entry in _get_usable_battle_items(hero):
+			var iid := int(entry["item_id"])
+			var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+			var mag_id := int(it.get("attached_magic_id", 0))
+			if int(it.get("item_type", 0)) == 7 or mag_id <= 0:
+				continue
+			var img: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
+			var brk := GameRegistry.get_item_break_rate_pct(it)
+			var pen := 0.05 if brk == 0 else (0.5 + float(brk) * 0.02)
+			var est := _estimate_magic_offense_action(img, "use_item", iid, String(entry.get("slot", "")), pen)
+			if not est.is_empty():
+				cands.append(est)
+	if cands.is_empty():
+		return {}
+	cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var sa := float(a["score"]) - float(a["cost_penalty"])
+		var sb := float(b["score"]) - float(b["cost_penalty"])
+		return sa > sb
+	)
+	return cands[0]
+
+
+func _find_best_cure_action(hero: Dictionary, req_kind: String, status_bit: int, prefer_all: bool) -> Dictionary:
+	var allow_magic := GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_CURE_MAGIC)
+	var allow_satk := GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_CURE_SATK)
+	var allow_item := GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_CURE_ITEM)
+	var cands: Array[Dictionary] = []
+
+	for is_sa in [false, true]:
+		if (is_sa and not allow_satk) or (not is_sa and not allow_magic):
+			continue
+		for mid in _get_hero_spell_list(hero, is_sa):
+			var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
+			if not _can_hero_cast_magic(hero, mg):
+				continue
+			var eff := int(mg.get("effect_id", 0))
+			if not _is_cure_magic_effect(eff):
+				continue
+			var rng := int(mg.get("range", 0))
+			var pwr := int(mg.get("power", 0))
+			var matches := false
+			var val := 0.0
+			match req_kind:
+				"revive":
+					matches = (eff == 10)
+					val = 100.0
+				"petrify":
+					matches = (eff == 8 or eff == 11)
+					val = 100.0 if eff == 8 else 110.0
+				"hp":
+					matches = (eff == 2 or eff == 11)
+					val = float(pwr if eff == 2 else 999) + (50.0 if (prefer_all and rng >= 1) else 0.0)
+				"mp":
+					matches = (eff == 36)
+					val = float(pwr) + (25.0 if (prefer_all and rng >= 1) else 0.0)
+				"status":
+					matches = (eff == 11) or (GameRegistry.get_magic_cure_mask(eff) & status_bit) != 0
+					val = 80.0 if eff != 11 else 75.0
+			if matches:
+				cands.append({"kind": "cast_magic", "param_id": mid, "equip_slot": "", "val": val, "pen": 0.2 + float(_get_spell_cost(hero, mg)) * 0.02})
+
+	if allow_item:
+		for entry in _get_usable_battle_items(hero):
+			var iid := int(entry["item_id"])
+			var slot := String(entry.get("slot", ""))
+			var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+			var itype := int(it.get("item_type", 0))
+			var brk := GameRegistry.get_item_break_rate_pct(it)
+			var pen := 0.05 if brk == 0 else (0.6 + float(brk) * 0.02)
+			if itype == 7:
+				var sub := int(it.get("sub_type", 0))
+				var pwr := int(it.get("power", 0))
+				var matches := false
+				var val := 0.0
+				match req_kind:
+					"revive":
+						matches = (sub == 8)
+						val = 100.0
+					"petrify":
+						matches = (sub == 7 or sub == 9)
+						val = 100.0
+					"hp":
+						matches = (sub == 0 and pwr > 0)
+						val = float(pwr)
+					"mp":
+						matches = (sub == 1 and pwr > 0)
+						val = float(pwr)
+					"status":
+						matches = (GameRegistry.get_medicine_cure_mask(sub) & status_bit) != 0
+						val = 80.0
+				if matches:
+					cands.append({"kind": "use_item", "param_id": iid, "equip_slot": slot, "val": val, "pen": pen})
+			elif int(it.get("attached_magic_id", 0)) > 0:
+				var img: Dictionary = GameRegistry.magics_by_id.get(int(it.get("attached_magic_id", 0)), {})
+				var eff := int(img.get("effect_id", 0))
+				var rng := int(img.get("range", 0))
+				var pwr := int(img.get("power", 0))
+				var matches := false
+				var val := 0.0
+				if req_kind == "revive" and eff == 10:
+					matches = true; val = 100.0
+				elif req_kind == "petrify" and eff in [8, 11]:
+					matches = true; val = 100.0
+				elif req_kind == "hp" and eff in [2, 11]:
+					matches = true; val = float(pwr if eff == 2 else 999) + (50.0 if (prefer_all and rng >= 1) else 0.0)
+				elif req_kind == "mp" and eff == 36:
+					matches = true; val = float(pwr)
+				elif req_kind == "status" and (eff == 11 or (GameRegistry.get_magic_cure_mask(eff) & status_bit) != 0):
+					matches = true; val = 80.0
+				if matches:
+					cands.append({"kind": "use_item", "param_id": iid, "equip_slot": slot, "val": val, "pen": pen})
+
+	if cands.is_empty():
+		return {}
+	cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return (float(a["val"]) - float(a["pen"])) > (float(b["val"]) - float(b["pen"]))
+	)
+	return cands[0]
+
+
+func _pick_auto_cure(hero: Dictionary) -> Dictionary:
+	# 1. Dead allies
+	for ai in range(GameRegistry.party.size()):
+		var ally: Dictionary = GameRegistry.party[ai]
+		if int(ally.get("hp", 0)) <= 0:
+			var act := _find_best_cure_action(hero, "revive", 0, false)
+			if not act.is_empty():
+				act["target_idx"] = ai
+				return act
+	# 2. Petrified allies
+	for ai in range(GameRegistry.party.size()):
+		var ally: Dictionary = GameRegistry.party[ai]
+		if int(ally.get("hp", 0)) > 0 and (int(ally.get("status_flags", 0)) & GameRegistry.STATUS_PETRIFY) != 0:
+			var act := _find_best_cure_action(hero, "petrify", GameRegistry.STATUS_PETRIFY, false)
+			if not act.is_empty():
+				act["target_idx"] = ai
+				return act
+	# 3. Hurt alive allies (HP <= 50% maxHp)
+	var hurt_indices: Array[int] = []
+	var lowest_idx := -1
+	var lowest_ratio := 2.0
+	for ai in range(GameRegistry.party.size()):
+		var ally: Dictionary = GameRegistry.party[ai]
+		if not _is_hero_alive(ally):
+			continue
+		var cur_hp := int(ally.get("hp", 0))
+		var max_hp := maxi(1, int(ally.get("maxHp", 1)))
+		if cur_hp * 2 <= max_hp:
+			hurt_indices.append(ai)
+			var ratio := float(cur_hp) / float(max_hp)
+			if ratio < lowest_ratio:
+				lowest_ratio = ratio
+				lowest_idx = ai
+	if lowest_idx >= 0:
+		var act := _find_best_cure_action(hero, "hp", 0, hurt_indices.size() >= 2)
+		if not act.is_empty():
+			act["target_idx"] = lowest_idx
+			return act
+	# 4. Low MP allies (MP <= 25% maxMp)
+	for ai in range(GameRegistry.party.size()):
+		var ally: Dictionary = GameRegistry.party[ai]
+		if not _is_hero_alive(ally):
+			continue
+		var max_mp := int(ally.get("maxMp", 0))
+		var cur_mp := int(ally.get("mp", 0))
+		if max_mp > 0 and cur_mp * 4 <= max_mp and not _get_hero_spell_list(ally, false).is_empty():
+			var act := _find_best_cure_action(hero, "mp", 0, false)
+			if not act.is_empty():
+				act["target_idx"] = ai
+				return act
+	# 5. Debilitating status effects
+	for bit in [GameRegistry.STATUS_PARALYZE, GameRegistry.STATUS_SLEEP, GameRegistry.STATUS_CONFUSE, GameRegistry.STATUS_SILENCE, GameRegistry.STATUS_POISON]:
+		for ai in range(GameRegistry.party.size()):
+			var ally: Dictionary = GameRegistry.party[ai]
+			if _is_hero_alive(ally) and (int(ally.get("status_flags", 0)) & bit) != 0:
+				var act := _find_best_cure_action(hero, "status", bit, false)
+				if not act.is_empty():
+					act["target_idx"] = ai
+					return act
+	return {}
+
+
+func _find_aid_target_for_effect(eff: int) -> int:
+	var hstates: Array = _battle_state.get("hero_states", [])
+	for ai in range(GameRegistry.party.size()):
+		if not _is_hero_alive(GameRegistry.party[ai]):
+			continue
+		var ahs: Dictionary = hstates[ai] if ai < hstates.size() else {}
+		if eff == 22 and int(ahs.get("atk_mod", 0)) <= 0:
+			return ai
+		if eff == 23 and int(ahs.get("def_mod", 0)) <= 0:
+			return ai
+		if eff == 24 and int(ahs.get("agi_mod", 0)) <= 0:
+			return ai
+		if eff >= 26 and eff <= 29 and int(ahs.get("shield", 0)) == 0:
+			return ai
+	return -1
+
+
+func _pick_auto_aid(hero: Dictionary) -> Dictionary:
+	var allow_magic := GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_AID_MAGIC)
+	var allow_satk := GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_AID_SATK)
+	var allow_item := GameRegistry.is_hero_plan_enabled(hero, GameRegistry.PLAN_AID_ITEM)
+	for is_sa in [false, true]:
+		if (is_sa and not allow_satk) or (not is_sa and not allow_magic):
+			continue
+		for mid in _get_hero_spell_list(hero, is_sa):
+			var mg: Dictionary = GameRegistry.magics_by_id.get(mid, {})
+			if not _can_hero_cast_magic(hero, mg):
+				continue
+			var eff := int(mg.get("effect_id", 0))
+			if not _is_aid_magic_effect(eff):
+				continue
+			var tgt := _find_aid_target_for_effect(eff)
+			if tgt >= 0:
+				return {"kind": "cast_magic", "param_id": mid, "target_idx": tgt, "equip_slot": ""}
+	if allow_item:
+		for entry in _get_usable_battle_items(hero):
+			var iid := int(entry["item_id"])
+			var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+			var mag_id := int(it.get("attached_magic_id", 0))
+			if int(it.get("item_type", 0)) == 7 or mag_id <= 0:
+				continue
+			var img: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
+			var eff := int(img.get("effect_id", 0))
+			if not _is_aid_magic_effect(eff):
+				continue
+			var tgt := _find_aid_target_for_effect(eff)
+			if tgt >= 0:
+				return {"kind": "use_item", "param_id": iid, "target_idx": tgt, "equip_slot": String(entry.get("slot", ""))}
+	return {}
+
+
+func _choose_auto_hero_action(hi: int) -> Dictionary:
+	if hi < 0 or hi >= GameRegistry.party.size():
+		return {"kind": "guard"}
+	var hero: Dictionary = GameRegistry.party[hi]
+	var total_enemy_hp := 0
+	for en in _battle_state.get("enemies", []):
+		if _is_enemy_alive(en):
+			total_enemy_hp += int(en.get("hp", 0))
+
+	var best_offense := _pick_auto_offense(hi, hero)
+	var kill_ratio := 0.0
+	if not best_offense.is_empty() and total_enemy_hp > 0:
+		kill_ratio = float(best_offense.get("dmg", 0.0)) / float(total_enemy_hp)
+
+	# PS1 OVL[15] 0x80121bc0: finish off weak enemies immediately when offense >= 95% of remaining HP.
+	if not best_offense.is_empty() and kill_ratio >= 0.95:
+		return best_offense["action"] as Dictionary
+
+	var cure_act := _pick_auto_cure(hero)
+	if not cure_act.is_empty():
+		return cure_act
+
+	if kill_ratio < 0.50:
+		var aid_act := _pick_auto_aid(hero)
+		if not aid_act.is_empty():
+			return aid_act
+
+	if not best_offense.is_empty():
+		return best_offense["action"] as Dictionary
+	return {"kind": "guard"}
 
 
 func _status_tag(flags: int) -> String:
@@ -1298,6 +1776,24 @@ func _is_support_magic_effect(eff: int) -> bool:
 	return eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 22, 23, 24, 26, 27, 28, 29, 36]
 
 
+func _get_battle_plan_rows() -> Array[Dictionary]:
+	var m_term := GameRegistry.get_term("magic", "Magic")
+	var s_term := GameRegistry.get_term("s_atk", "S ATK")
+	var i_term := GameRegistry.get_term("item", "Item")
+	return [
+		{"bit": GameRegistry.PLAN_NORMAL_ATTACK, "label": "Normal Attack"},
+		{"bit": GameRegistry.PLAN_USE_MAGIC, "label": "Use %s" % m_term},
+		{"bit": GameRegistry.PLAN_USE_SATK, "label": "Use %s" % s_term},
+		{"bit": GameRegistry.PLAN_USE_ITEM, "label": "Use %s" % i_term},
+		{"bit": GameRegistry.PLAN_CURE_MAGIC, "label": "Cure by %s" % m_term},
+		{"bit": GameRegistry.PLAN_CURE_SATK, "label": "Cure by %s" % s_term},
+		{"bit": GameRegistry.PLAN_CURE_ITEM, "label": "Cure by %s" % i_term},
+		{"bit": GameRegistry.PLAN_AID_MAGIC, "label": "Aid by %s" % m_term},
+		{"bit": GameRegistry.PLAN_AID_SATK, "label": "Aid by %s" % s_term},
+		{"bit": GameRegistry.PLAN_AID_ITEM, "label": "Aid by %s" % i_term},
+	]
+
+
 func _handle_battle_input(event: InputEvent) -> void:
 	if bool(_battle_state.get("auto_battle", false)) and (event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE)):
 		_battle_state["auto_battle"] = false
@@ -1305,6 +1801,13 @@ func _handle_battle_input(event: InputEvent) -> void:
 		AudioDirector.play_sfx(cursor_move_sfx)
 		if not _resolving_round:
 			_render_battle()
+		return
+	if _waiting_banner_confirm:
+		var mb_w := event as InputEventMouseButton
+		var clicked_w: bool = (mb_w != null and mb_w.pressed and mb_w.button_index == MOUSE_BUTTON_LEFT)
+		if event.is_action_pressed("ui_accept") or clicked_w:
+			_waiting_banner_confirm = false
+			_banner_confirmed.emit()
 		return
 	if _resolving_round or _input_busy:
 		return
@@ -1358,6 +1861,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 				"plan":
 					_battle_state["phase"] = "plan"
 					_battle_state["sub_cursor"] = 0
+					_battle_state["plan_hero_idx"] = clampi(int(_battle_state.get("plan_hero_idx", 0)), 0, maxi(0, GameRegistry.party.size() - 1))
 					AudioDirector.play_sfx(choice_confirm_sfx)
 					_render_battle()
 				"config":
@@ -1373,22 +1877,47 @@ func _handle_battle_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 			return
+		var plan_rows := _get_battle_plan_rows()
+		var rsz := plan_rows.size()
 		var psz := maxi(1, GameRegistry.party.size())
+		var hero_step := 0
+		if event is InputEventJoypadButton and event.pressed:
+			var jb := event as InputEventJoypadButton
+			if jb.button_index == JOY_BUTTON_LEFT_SHOULDER:
+				hero_step = -1
+			elif jb.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+				hero_step = 1
+		elif event is InputEventKey and event.pressed and not event.echo:
+			var ek := event as InputEventKey
+			if ek.keycode in [KEY_Q, KEY_PAGEUP, KEY_BRACKETLEFT]:
+				hero_step = -1
+			elif ek.keycode in [KEY_E, KEY_PAGEDOWN, KEY_BRACKETRIGHT]:
+				hero_step = 1
+		if hero_step != 0:
+			_battle_state["plan_hero_idx"] = posmod(int(_battle_state.get("plan_hero_idx", 0)) + hero_step, psz)
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_battle()
+			return
 		if event.is_action_pressed("ui_up"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + psz) % psz
+			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + rsz) % rsz
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 		elif event.is_action_pressed("ui_down"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % psz
+			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % rsz
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_accept"):
-			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, psz - 1)
-			var plans: Array = _battle_state.get("hero_plans", [])
-			while plans.size() < psz:
-				plans.append(false)
-			plans[sc] = not bool(plans[sc])
-			_battle_state["hero_plans"] = plans
+			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, rsz - 1)
+			var phi := clampi(int(_battle_state.get("plan_hero_idx", 0)), 0, psz - 1)
+			if phi < GameRegistry.party.size():
+				var phero := GameRegistry.party[phi]
+				var bit := int(plan_rows[sc]["bit"])
+				if event.is_action_pressed("ui_left"):
+					GameRegistry.set_hero_plan_enabled(phero, bit, true)
+				elif event.is_action_pressed("ui_right"):
+					GameRegistry.set_hero_plan_enabled(phero, bit, false)
+				else:
+					GameRegistry.toggle_hero_plan_bit(phero, bit)
 			AudioDirector.play_sfx(choice_confirm_sfx)
 			_render_battle()
 		return
@@ -1399,29 +1928,29 @@ func _handle_battle_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 			return
+		var cfg_cnt := 5
 		if event.is_action_pressed("ui_up"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + 4) % 4
+			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + cfg_cnt) % cfg_cnt
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 		elif event.is_action_pressed("ui_down"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % 4
+			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % cfg_cnt
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_accept"):
-			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, 3)
+			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, cfg_cnt - 1)
 			match sc:
 				0:
-					if battle_speed_mult < 0.85:
-						battle_speed_mult = 1.0
-					elif battle_speed_mult > 1.2:
-						battle_speed_mult = 0.65
-					else:
-						battle_speed_mult = 1.45
+					var spd_cnt := BATTLE_MSG_SPEED_LABELS.size()
+					var step := -1 if event.is_action_pressed("ui_left") else 1
+					battle_message_speed = posmod(battle_message_speed + step, spd_cnt)
 				1:
-					show_max_hp_in_cards = not show_max_hp_in_cards
+					start_battle_auto = not start_battle_auto
 				2:
-					show_enemy_hp_on_target = not show_enemy_hp_on_target
+					show_max_hp_in_cards = not show_max_hp_in_cards
 				3:
+					show_enemy_hp_on_target = not show_enemy_hp_on_target
+				4:
 					AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
 			AudioDirector.play_sfx(choice_confirm_sfx)
 			_render_battle()
@@ -1647,7 +2176,7 @@ func _queue_hero_action(hero_idx: int, kind: String, param_id: int, chosen_targe
 func _attempt_flee() -> void:
 	if bool(_battle_state.get("is_event_battle", false)):
 		AudioDirector.play_sfx(battle_cant_flee_sfx, 10)
-		await _show_action_banner("Unable to Flee!", 0.50, true)
+		await _show_action_banner("Unable to Flee!", 0.50, true, true)
 		if _active:
 			_render_battle()
 		return
@@ -1670,7 +2199,7 @@ func _attempt_flee() -> void:
 		_modal_closed.emit()
 		return
 	AudioDirector.play_sfx(battle_cant_flee_sfx, 10)
-	await _show_action_banner("Unable to Flee!", 0.45, true)
+	await _show_action_banner("Unable to Flee!", 0.45, true, true)
 	var hstates: Array = _battle_state.get("hero_states", [])
 	for hs in hstates:
 		hs["queued"] = {"kind": "none"}
@@ -1679,10 +2208,12 @@ func _attempt_flee() -> void:
 		await _enter_round_selection()
 
 
-func _show_action_banner(text: String, hold_sec: float = 0.44, close_after: bool = true) -> void:
-	_battle_state["banner_text"] = text
+func _show_action_banner(text: String, hold_sec: float = 0.44, close_after: bool = true, essential: bool = false) -> void:
 	var raw_log := String(_battle_state.get("log", ""))
 	_battle_state["log"] = text if raw_log.is_empty() else (raw_log + "\n" + text)
+	if battle_message_speed == BATTLE_MSG_SPEED_NONE and not essential:
+		return
+	_battle_state["banner_text"] = (text + " ▼") if battle_message_speed == BATTLE_MSG_SPEED_CONFIRM else text
 	_render_battle()
 	if DisplayServer.get_name() == "headless" or not is_inside_tree() or _action_strip_panel == null:
 		if close_after:
@@ -1695,8 +2226,32 @@ func _show_action_banner(text: String, hold_sec: float = 0.44, close_after: bool
 	_action_banner_tween = create_tween()
 	_action_banner_tween.tween_property(_action_strip_panel, "scale:x", 1.0, _speed_dt(0.07))
 	await _action_banner_tween.finished
-	if hold_sec > 0.0:
-		await get_tree().create_timer(_speed_dt(hold_sec)).timeout
+	if battle_message_speed == BATTLE_MSG_SPEED_CONFIRM:
+		_waiting_banner_confirm = true
+		await _banner_confirmed
+		_waiting_banner_confirm = false
+	else:
+		var wait_dur := 0.0
+		match battle_message_speed:
+			BATTLE_MSG_SPEED_SLOW:
+				wait_dur = maxf(_speed_dt(hold_sec), _speed_dt(90.0 / 60.0))
+			BATTLE_MSG_SPEED_NORMAL:
+				wait_dur = _speed_dt(60.0 / 60.0 if hold_sec >= 0.35 else maxf(hold_sec, 0.45))
+			BATTLE_MSG_SPEED_FAST:
+				wait_dur = _speed_dt(30.0 / 60.0 if hold_sec >= 0.35 else maxf(hold_sec * 0.6, 0.25))
+			_:
+				wait_dur = _speed_dt(maxf(0.45, hold_sec))
+		if wait_dur > 0.0:
+			_banner_wait_gen += 1
+			var my_gen := _banner_wait_gen
+			var tmr := get_tree().create_timer(wait_dur)
+			_waiting_banner_confirm = true
+			tmr.timeout.connect(func() -> void:
+				if _banner_wait_gen == my_gen and _waiting_banner_confirm:
+					_waiting_banner_confirm = false
+					_banner_confirmed.emit(), CONNECT_ONE_SHOT)
+			await _banner_confirmed
+			_waiting_banner_confirm = false
 	if close_after and is_instance_valid(_action_strip_panel):
 		_action_banner_tween = create_tween()
 		_action_banner_tween.tween_property(_action_strip_panel, "scale:x", 0.15, _speed_dt(0.06))
@@ -1707,8 +2262,19 @@ func _show_action_banner(text: String, hold_sec: float = 0.44, close_after: bool
 
 
 func _push_battle_log(msg: String, log_lines: Array[String], beat_sec: float = -1.0) -> void:
-	var wait_s := battle_beat_sec if beat_sec < 0.0 else beat_sec
 	log_lines.append(msg)
+	if battle_message_speed == BATTLE_MSG_SPEED_NONE:
+		_battle_state["log"] = "\n".join(log_lines)
+		_render_battle()
+		return
+	if battle_message_speed == BATTLE_MSG_SPEED_CONFIRM:
+		var wait_c := battle_beat_sec if beat_sec < 0.0 else beat_sec
+		await _show_action_banner(msg, wait_c, true, false)
+		_battle_state["log"] = "\n".join(log_lines)
+		_render_battle()
+		return
+	var mult := 1.5 if battle_message_speed == BATTLE_MSG_SPEED_SLOW else (0.5 if battle_message_speed == BATTLE_MSG_SPEED_FAST else 1.0)
+	var wait_s := (battle_beat_sec if beat_sec < 0.0 else beat_sec) * mult
 	_battle_state["log"] = "\n".join(log_lines)
 	_render_battle()
 	if wait_s > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
@@ -2018,7 +2584,8 @@ func _resolve_battle_round() -> void:
 		_battle_state["log"] = "\n".join(log_lines)
 		AudioDirector.play_jingle(battle_defeat_jingle_id, 0)
 		if not bool(_battle_state.get("allow_loss", false)):
-			await _show_action_banner(defeat_msg, 1.10, false)
+			await _show_action_banner(defeat_msg, 1.10, false, true)
+			await AudioDirector.await_jingle_finished()
 			if DisplayServer.get_name() != "headless" and is_inside_tree():
 				if AudioDirector.is_bgm_playing():
 					await AudioDirector.fade_out_bgm(0.55)
@@ -2079,9 +2646,12 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 	var kind := String(q.get("kind", "attack"))
 	if kind == "none":
 		return
-	if (st & 0x20) != 0 or kind == "auto":
+	if (st & 0x20) != 0:
 		kind = "attack"
 		q = {"kind": "attack", "target_idx": _first_alive_enemy_idx()}
+	elif kind == "auto":
+		q = _choose_auto_hero_action(hi)
+		kind = String(q.get("kind", "guard"))
 
 	if kind == "guard":
 		await _step_hero_card(hi, true)
@@ -3156,7 +3726,7 @@ func _apply_offensive_magic_to_actor(
 
 	if eff == 30 and not tgt_is_hero:
 		var mon: Dictionary = target["mon"]
-		await _show_action_banner("Scan %s: HP %d/%d ATK %d DEF %d" % [tname, int(target["hp"]), int(target["maxHp"]), int(mon.get("atk", 0)), int(mon.get("def", 0))], 0.72, true)
+		await _show_action_banner("Scan %s: HP %d/%d ATK %d DEF %d" % [tname, int(target["hp"]), int(target["maxHp"]), int(mon.get("atk", 0)), int(mon.get("def", 0))], 0.72, true, true)
 		return
 
 	var res_arr: Array = GameRegistry.get_hero_combat_stats(target).get("magic_resist", [0, 0, 0, 0]) if tgt_is_hero else target["mon"].get("magic_resist", [0, 0, 0, 0])

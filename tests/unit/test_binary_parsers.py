@@ -1772,6 +1772,136 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn("func restore_persisted_audio_state(", audio_text)
         self.assertIn("func restore_persisted_state(", cat_text)
 
+    def test_screen_fx_clut_cycles_bgm_pause_battle_config_and_auto_plan(self) -> None:
+        import json
+        from PIL import Image
+
+        def make_8bpp_tim_grad(w: int, h: int, fill_idx: int) -> bytes:
+            clut_words = [0]
+            for i in range(1, 256):
+                r5 = min(31, i)
+                g5 = min(31, (i * 2) % 32)
+                b5 = min(31, (31 - i) % 32)
+                clut_words.append((b5 << 10) | (g5 << 5) | r5)
+            clut_bytes = struct.pack("<256H", *clut_words)
+            clut_blk = struct.pack("<IHHHH", 12 + len(clut_bytes), 832, 485, 256, 1) + clut_bytes
+            pix = bytes([fill_idx] * (w * h))
+            pix_blk = struct.pack("<IHHHH", 12 + len(pix), 832, 256, w // 2, h) + pix
+            return struct.pack("<II", 0x10, 0x09) + clut_blk + pix_blk
+
+        def make_4bpp_tim(w: int, h: int) -> bytes:
+            clut_bytes = b"\x00\x00" + (b"\xff\x7f" * 15)
+            clut_blk = struct.pack("<IHHHH", 12 + len(clut_bytes), 960, 32, 16, 1) + clut_bytes
+            pix = bytes([0x11] * ((w // 2) * h))
+            pix_blk = struct.pack("<IHHHH", 12 + len(pix), 960, 136, w // 4, h) + pix
+            return struct.pack("<II", 0x10, 0x08) + clut_blk + pix_blk
+
+        tim_specs = [
+            (48, 48, 1),   # 0: Skeleton
+            (24, 24, 1),   # 1: Bird
+            (24, 24, 1),   # 2
+            (24, 24, 1),   # 3
+            (48, 32, 5),   # 4: Explosion (start=4, num=9)
+            (48, 32, 6),   # 5: Explosion (start=4, num=9)
+            (48, 32, 3),   # 6: BigExp (start=1, num=15)
+            (24, 24, 2),   # 7: Light Ball (start=1, num=12)
+            (48, 24, 4),   # 8: Light (start=1, num=14)
+        ] + [(24, 24, 1)] * 6 + [(72, 24, 1), (144, 48, 1), (72, 72, 1)]
+
+        tims_852 = [make_8bpp_tim_grad(w, h, idx) for (w, h, idx) in tim_specs]
+        exe = bytearray(0x089C + 899 * 8)
+        com = bytearray()
+
+        def add_com(idx: int, blob: bytes) -> None:
+            off = len(com)
+            com.extend(blob)
+            struct.pack_into("<II", exe, 0x089C + idx * 8, off, len(blob))
+
+        for b in range(10):
+            base = 867 + b * 3
+            add_com(base, b"\x00" * 512)
+            add_com(base + 1, b"\x00" * (288 * 104))
+            add_com(base + 2, b"\x00" * (288 * 104))
+        add_com(802, make_4bpp_tim(8, 8))
+        add_com(803, make_4bpp_tim(8, 8))
+        add_com(866, make_4bpp_tim(8, 8))
+        add_com(852, b"".join(tims_852))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            assets_dir = Path(tmp) / "assets"
+            extract_backgrounds_and_ui(bytes(exe), bytes(com), assets_dir)
+            fx_dir = assets_dir / "effects"
+            expected_cycles = {
+                4: (48, 32, 9),
+                5: (48, 32, 9),
+                6: (48, 32, 15),
+                7: (24, 24, 12),
+                8: (48, 24, 14),
+            }
+            for fidx, (w, h, n_frames) in expected_cycles.items():
+                cycle_path = fx_dir / f"event_fx_{fidx:02d}_cycle.png"
+                self.assertTrue(cycle_path.is_file(), f"missing {cycle_path}")
+                with Image.open(cycle_path) as strip:
+                    self.assertEqual(strip.size, (w * n_frames, h))
+                    self.assertNotEqual(strip.getpixel((0, 0)), strip.getpixel((w, 0)))
+
+            manifest = json.loads((fx_dir / "manifest.json").read_text(encoding="utf-8"))
+            by_idx = {entry["index"]: entry for entry in manifest["event_effects"]}
+            for fidx, (_w, _h, n_frames) in expected_cycles.items():
+                self.assertEqual(by_idx[fidx]["cycle_file"], f"event_fx_{fidx:02d}_cycle.png")
+                self.assertEqual(by_idx[fidx]["cycle_frames"], n_frames)
+                self.assertEqual(by_idx[fidx]["cycle_delay"], 2)
+
+        sfx_text = Path("runtime/addons/shinbun_runtime/autoloads/ScreenFX.gd").read_text(encoding="utf-8")
+        self.assertIn("class _ScreenEffectPlayer", sfx_text)
+        self.assertIn("CYCLE_FRAME_COUNTS", sfx_text)
+        self.assertIn("BLEND_MODE_ADD", sfx_text)
+
+        audio_text = Path("runtime/addons/shinbun_runtime/autoloads/AudioDirector.gd").read_text(encoding="utf-8")
+        for sym in (
+            "signal jingle_finished(jingle_id: int)",
+            "@export var bgm_resume_fade_in_sec: float = 0.45",
+            "@export var jingle_resume_gap_sec: float = 0.25",
+            "func is_jingle_playing()",
+            "func await_jingle_finished()",
+            "var current_bgm_pitch_scale: float = 1.0",
+            "func set_bgm_pitch_scale(",
+            "func pause_bgm_for_menu()",
+            "func resume_bgm_from_menu()",
+            "func push_battle_bgm_state()",
+            "func pop_battle_bgm()",
+        ):
+            self.assertIn(sym, audio_text)
+
+        menu_text = Path("runtime/addons/shinbun_runtime/autoloads/MenuStack.gd").read_text(encoding="utf-8")
+        self.assertIn("AudioDirector.pause_bgm_for_menu()", menu_text)
+        self.assertIn("AudioDirector.resume_bgm_from_menu()", menu_text)
+        self.assertIn('"battle_msg_speed"', menu_text)
+
+        reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
+        for sym in (
+            "const PLAN_ALL_ENABLED_MASK := 0x3FF",
+            "func is_hero_plan_enabled(",
+            "func toggle_hero_plan_bit(",
+            '"battle_message_speed":',
+            '"start_battle_auto":',
+        ):
+            self.assertIn(sym, reg_text)
+
+        bat_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+        for sym in (
+            'const BATTLE_MSG_SPEED_LABELS: Array[String] = ["Confirm", "Slow", "Normal", "Fast", "No Messages"]',
+            "BATTLE_MSG_SPEED_CONFIRM",
+            "BATTLE_MSG_SPEED_NONE",
+            "AudioDirector.await_jingle_finished()",
+            "func _get_battle_plan_rows()",
+            "func _choose_auto_hero_action(",
+            "func _pick_auto_cure(",
+            "func _pick_auto_aid(",
+            "func _pick_auto_offense(",
+        ):
+            self.assertIn(sym, bat_text)
+
 
 if __name__ == "__main__":
     unittest.main()
