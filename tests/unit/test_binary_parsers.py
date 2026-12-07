@@ -41,9 +41,12 @@ from converter.mcr_transcoder.text_formatter import (
 from converter.rom_extractor.audio_extractor import parse_sep
 from converter.rom_extractor.comdata_extractor import (
     compose_psx_window_frame,
+    decode_palette,
     extract_backgrounds_and_ui,
+    extract_sprites,
     extract_tilesets,
     get_comdata_entry,
+    render_4bpp_tile,
     rotate_clut_palette,
 )
 from converter.rom_extractor.exe_tables import (
@@ -1666,6 +1669,108 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(st2["rotate_mode"], 3)
         self.assertIn("func _decode_magic_stage(", battle_text)
         self.assertIn("battle_slashes.png", battle_text)
+
+    def test_clut_zero_transparency_animated_objects_save_completeness_and_ps1_timing(self) -> None:
+        from PIL import Image
+
+        # 1. PS1 0x0000 BGR555 CLUT entries at cidx > 0 are transparent while 0x8000 (STP=1) is opaque black.
+        clut_bytes = struct.pack("<16H", 0x0000, 0x0000, 0x8000, 0x7FFF, *([0] * 12))
+        pal = decode_palette(clut_bytes, 16, transparent_zero=True)
+        self.assertEqual(pal[0], (0, 0, 0, 0))
+        self.assertEqual(pal[1], (0, 0, 0, 0))
+        self.assertEqual(pal[2], (0, 0, 0, 255))
+        self.assertEqual(pal[3], (255, 255, 255, 255))
+        # Row 0: pixel 0 -> cidx 1 (0x0000 transparent), pixel 1 -> cidx 2 (0x8000 opaque black)
+        pix_raw = bytearray(12 * 24)
+        pix_raw[0] = 0x21
+        img = render_4bpp_tile(bytes(pix_raw), 12, 0, 0, 24, 24, pal, transparent_zero=True)
+        self.assertEqual(img.getpixel((0, 0)), (0, 0, 0, 0))
+        self.assertEqual(img.getpixel((1, 0)), (0, 0, 0, 255))
+
+        # 2. If ROM is present, verify Object 39 pvar=2 (obj_26_p2.png) is transparent & animated map_objects emit strips
+        rom_path = Path("input/rom/RPG Maker (USA).bin")
+        if rom_path.exists():
+            from converter.rom_extractor.iso_reader import DiscImageReader
+
+            with DiscImageReader(rom_path) as disc:
+                _, entries = disc.walk_iso9660()
+                by_path = {e.path.upper(): e for e in entries}
+                exe = disc.read_file(by_path["/RPG3/RPG3.EXE"])
+                com = disc.read_file(by_path["/RPG3/COMDATA.BIN"])
+            with tempfile.TemporaryDirectory() as tmp:
+                spr_manifest = extract_sprites(exe, com, Path(tmp) / "assets")
+                with Image.open(Path(tmp) / "assets" / "sprites" / "obj_26_p2.png") as obj39_p2:
+                    self.assertEqual(obj39_p2.size, (24, 24))
+                    self.assertTrue(all(obj39_p2.getpixel((x, y))[3] == 0 for y in range(24) for x in range(24)))
+                m116 = spr_manifest["map_objects"]["116"]
+                self.assertIn("variant_anims", m116)
+                self.assertEqual(m116["variant_anims"][0]["file"], "obj_74_anim.png")
+                self.assertEqual(m116["variant_anims"][0]["frames"], 6)
+                with Image.open(Path(tmp) / "assets" / "sprites" / "obj_74_anim.png") as anim116:
+                    self.assertEqual(anim116.size, (48 * 6, 48))
+                # spr_id=100 pvar=1 and 3 have identical cycled colors -> None, while pvar=0 and 2 animate
+                m100 = spr_manifest["map_objects"]["100"]
+                self.assertIsNotNone(m100["variant_anims"][0])
+                self.assertIsNone(m100["variant_anims"][1])
+                self.assertNotIn("variant_anims", spr_manifest["map_objects"]["0"])
+
+        # 3. PS1 event sequence pacing emitted GDScript & EventDirector runtime controls
+        cmds = [
+            {"op": "PLAY_SFX", "opcode": 0x16, "sfx_id": 44, "pitch_idx": 14},
+            {"op": "PLAY_SFX_DEFAULT", "opcode": 0x12, "sfx_id": 5},
+            {"op": "SET_BGM_VOLUME", "opcode": 0x13, "level": 3},
+            {"op": "SET_HERO_FACING", "opcode": 0x49, "facing": 1},
+            {"op": "SET_EVENT_DIR", "opcode": 0x4E, "dir": 3},
+            {"op": "TURN_RIGHT", "opcode": 0x52},
+            {"op": "TURN_LEFT", "opcode": 0x53},
+            {"op": "FLASH_EVENT", "opcode": 0x51, "frames": 6},
+            {"op": "SET_EVENT_GFX", "opcode": 0x54, "sprite_type": "map_object", "sprite_id": 116, "sprite_file": "obj_74.png", "facing": 0},
+            {"op": "PARTY_DISAPPEAR", "opcode": 0x40},
+            {"op": "PARTY_DEFAULT", "opcode": 0x41},
+            {"op": "PARTY_GHOST", "opcode": 0x44},
+            {"op": "SET_HERO_GFX", "opcode": 0x43, "hero_id": 1, "gfx_id": 2, "pal_var": 1},
+        ]
+        gd_lines = "\n".join(_emit_cmd_range(cmds, 0, len(cmds), "\t", [0]))
+        for expected in (
+            "await EventDirector.pace_sfx_command(44, 14)",
+            "await EventDirector.pace_sfx_command(5, 10)",
+            "await AudioDirector.set_bgm_volume_level(3)",
+            "await EventDirector.pace_hero_facing(1)",
+            "await EventDirector.set_active_event_dir(3)",
+            "await EventDirector.turn_active_event(1)",
+            "await EventDirector.turn_active_event(-1)",
+            "await EventDirector.flash_active_event(6)",
+            'await EventDirector.set_active_event_gfx("map_object", 116, "obj_74.png", 0)',
+            "await EventDirector.pace_party_display_mode(1)",
+            "await EventDirector.pace_party_display_mode(0)",
+            "await EventDirector.pace_party_display_mode(2)",
+            "await EventDirector.pace_hero_gfx(1, 2, 1)",
+        ):
+            self.assertIn(expected, gd_lines)
+
+        ev_text = Path("runtime/addons/shinbun_runtime/autoloads/EventDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("@export var ps1_command_pacing_enabled: bool = true", ev_text)
+        self.assertIn("@export var event_timing_scale: float = 1.0", ev_text)
+        self.assertIn("var _animated_obj_indices: Array[int] = []", ev_text)
+        self.assertIn("var _visual_anim_event_indices: Array[int] = []", ev_text)
+        self.assertIn("func _resolve_map_object_anim(", ev_text)
+
+        # 4. Save/Load completeness & persistent hero roster
+        reg_text = Path("runtime/addons/shinbun_runtime/autoloads/GameRegistry.gd").read_text(encoding="utf-8")
+        main_text = Path("runtime/addons/shinbun_runtime/scenes/Main.gd").read_text(encoding="utf-8")
+        audio_text = Path("runtime/addons/shinbun_runtime/autoloads/AudioDirector.gd").read_text(encoding="utf-8")
+        cat_text = Path("runtime/addons/shinbun_runtime/autoloads/PartyCaterpillar.gd").read_text(encoding="utf-8")
+        self.assertIn("var hero_roster: Dictionary = {}", reg_text)
+        self.assertIn("func _normalize_hero_dict(", reg_text)
+        self.assertIn("func get_or_create_roster_hero(", reg_text)
+        self.assertIn('"hero_roster": roster_out', reg_text)
+        self.assertIn('"variables": variables', reg_text)
+        self.assertIn('"audio_state": AudioDirector.get_persisted_audio_state()', reg_text)
+        self.assertIn("preserve_loaded_state: bool = false", ev_text)
+        self.assertIn("preserve_loaded_state: bool = false", main_text)
+        self.assertIn("func get_persisted_audio_state()", audio_text)
+        self.assertIn("func restore_persisted_audio_state(", audio_text)
+        self.assertIn("func restore_persisted_state(", cat_text)
 
 
 if __name__ == "__main__":

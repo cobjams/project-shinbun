@@ -45,7 +45,7 @@ def bgr555_to_rgba(val: int, transparent_zero: bool = True) -> Tuple[int, int, i
 
 def decode_palette(raw_bytes: bytes, count: int, transparent_zero: bool = True) -> List[Tuple[int, int, int, int]]:
     vals = struct.unpack_from(f"<{count}H", raw_bytes, 0)
-    return [bgr555_to_rgba(v, transparent_zero and (i == 0)) for i, v in enumerate(vals)]
+    return [bgr555_to_rgba(v, transparent_zero) for v in vals]
 
 
 def get_comdata_entry(exe: bytes, com: bytes, idx: int) -> bytes:
@@ -122,8 +122,7 @@ def render_4bpp_tile(
             if cidx == 0 and transparent_zero:
                 px[x, y] = (0, 0, 0, 0)
             else:
-                c = pal[cidx]
-                px[x, y] = (c[0], c[1], c[2], 255)
+                px[x, y] = pal[cidx]
     return img
 
 
@@ -148,8 +147,7 @@ def render_8bpp_tim(
             if cidx == 0 and transparent_zero:
                 px[x, y] = (0, 0, 0, 0)
             else:
-                c = pal[cidx]
-                px[x, y] = (c[0], c[1], c[2], 255)
+                px[x, y] = pal[cidx]
     return img
 
 
@@ -818,8 +816,10 @@ def extract_sprites(
         gl2_pass_tbl = list(get_comdata_entry(exe, com, 685))
     tims_687 = parse_tim_stream(get_comdata_entry(exe, com, 687))
     clut_vars_687 = [t["clut"]["raw"] for t in tims_687 if t.get("clut")]
+    tile_anims = extract_tile_animations(exe)
+    gl2_anim_by_pal = {int(e["pal_idx"]): e for e in tile_anims.get("global_l2", [])}
 
-    def render_obj_frame(obj_frame_idx: int, pal_var: int = 0) -> Image.Image:
+    def render_obj_frame(obj_frame_idx: int, pal_var: int = 0, clut_step: int = 0) -> Image.Image:
         idx = max(0, min(199, obj_frame_idx))
         raw = pix_683 if idx < 100 else pix_684
         local = idx if idx < 100 else (idx - 100)
@@ -829,7 +829,42 @@ def extract_sprites(
         poff = (prow * 448 + pcol * 16) * 2
         craw = clut_vars_687[pal_var % len(clut_vars_687)]
         pal = decode_palette(craw[poff : poff + 32], 16, transparent_zero=True)
+        if clut_step > 0 and pal_id in gl2_anim_by_pal:
+            anim = gl2_anim_by_pal[pal_id]
+            pal = rotate_clut_palette(
+                pal,
+                int(anim["start_color"]),
+                int(anim["num_colors"]),
+                clut_step,
+                int(anim["direction"]),
+            )
         return render_4bpp_tile(raw, 120, col * 24, row * 24, 24, 24, pal, transparent_zero=True)
+
+    def _compose_obj_image(
+        frames: List[int],
+        w_cells: int,
+        h_cells: int,
+        pvar: int,
+        clut_step: int = 0,
+    ) -> Image.Image:
+        obj_img = Image.new("RGBA", (24 * w_cells, 24 * h_cells), (0, 0, 0, 0))
+        if w_cells == 1 and h_cells == 1:
+            if frames[0] < 200:
+                obj_img.paste(render_obj_frame(frames[0], pvar, clut_step), (0, 0))
+        elif w_cells == 1 and h_cells == 2:
+            if frames[1] < 200:
+                obj_img.paste(render_obj_frame(frames[1], pvar, clut_step), (0, 0))
+            if frames[0] < 200:
+                obj_img.paste(render_obj_frame(frames[0], pvar, clut_step), (0, 24))
+        elif w_cells == 2 and h_cells == 1:
+            for cx in range(2):
+                if frames[cx] < 200:
+                    obj_img.paste(render_obj_frame(frames[cx], pvar, clut_step), (cx * 24, 0))
+        else:
+            for idx_f, (cx, ry) in zip(frames, [(0, 24), (24, 24), (0, 0), (24, 0)]):
+                if idx_f < 200:
+                    obj_img.paste(render_obj_frame(idx_f, pvar, clut_step), (cx, ry))
+        return obj_img
 
     obj_coords, obj_rows = _build_gl2_aligned_coords(200)
     obj_atlas = Image.new("RGBA", (240, obj_rows * 24), (0, 0, 0, 0))
@@ -852,26 +887,57 @@ def extract_sprites(
 
         variant_files = []
         for pvar in range(len(clut_vars_687)):
-            obj_img = Image.new("RGBA", (24 * w_cells, 24 * h_cells), (0, 0, 0, 0))
-            if w_cells == 1 and h_cells == 1:
-                if frames[0] < 200:
-                    obj_img.paste(render_obj_frame(frames[0], pvar), (0, 0))
-            elif w_cells == 1 and h_cells == 2:
-                if frames[1] < 200:
-                    obj_img.paste(render_obj_frame(frames[1], pvar), (0, 0))
-                if frames[0] < 200:
-                    obj_img.paste(render_obj_frame(frames[0], pvar), (0, 24))
-            elif w_cells == 2 and h_cells == 1:
-                for cx in range(2):
-                    if frames[cx] < 200:
-                        obj_img.paste(render_obj_frame(frames[cx], pvar), (cx * 24, 0))
-            else:
-                for idx_f, (cx, ry) in zip(frames, [(0, 24), (24, 24), (0, 0), (24, 0)]):
-                    if idx_f < 200:
-                        obj_img.paste(render_obj_frame(idx_f, pvar), (cx, ry))
+            obj_img = _compose_obj_image(frames, w_cells, h_cells, pvar, 0)
             vname = f"obj_{spr_id:02X}.png" if pvar == 0 else f"obj_{spr_id:02X}_p{pvar}.png"
             save_png_if_changed(obj_img, out_spr_dir / vname)
             variant_files.append(vname)
+
+        first_anim: Optional[Dict[str, Any]] = None
+        for fidx in frames:
+            if fidx >= len(pal_map_682):
+                continue
+            pal_id = pal_map_682[fidx]
+            if pal_id not in gl2_anim_by_pal:
+                continue
+            anim_cand = gl2_anim_by_pal[pal_id]
+            raw_f = pix_683 if fidx < 100 else pix_684
+            local_f = fidx if fidx < 100 else (fidx - 100)
+            tr_f, tc_f = local_f // 10, local_f % 10
+            if _tile_uses_color_range(
+                raw_f,
+                120,
+                tc_f * 24,
+                tr_f * 24,
+                int(anim_cand["start_color"]),
+                int(anim_cand["num_colors"]),
+            ):
+                first_anim = anim_cand
+                break
+
+        variant_anims: List[Optional[Dict[str, Any]]] = []
+        if first_anim is not None:
+            num_frames = int(first_anim["num_colors"])
+            frame_delay = max(1, int(first_anim["frame_delay"]))
+            fw_px, fh_px = 24 * w_cells, 24 * h_cells
+            for pvar in range(len(clut_vars_687)):
+                if num_frames < 2:
+                    variant_anims.append(None)
+                    continue
+                frame_imgs = [_compose_obj_image(frames, w_cells, h_cells, pvar, step) for step in range(num_frames)]
+                base_bytes = frame_imgs[0].tobytes()
+                if all(f.tobytes() == base_bytes for f in frame_imgs[1:]):
+                    variant_anims.append(None)
+                    continue
+                strip = Image.new("RGBA", (fw_px * num_frames, fh_px), (0, 0, 0, 0))
+                for step_i, fimg in enumerate(frame_imgs):
+                    strip.paste(fimg, (step_i * fw_px, 0))
+                anim_vname = f"obj_{spr_id:02X}_anim.png" if pvar == 0 else f"obj_{spr_id:02X}_p{pvar}_anim.png"
+                save_png_if_changed(strip, out_spr_dir / anim_vname)
+                variant_anims.append({
+                    "file": anim_vname,
+                    "frames": num_frames,
+                    "frame_delay": frame_delay,
+                })
 
         if w_cells == 1 and h_cells == 1:
             cell_spec = [(0, 0, frames[0])]
@@ -898,7 +964,7 @@ def extract_sprites(
         passable_top = cell_pass.get((0, -1), True)
         passable_top_right = cell_pass.get((1, -1), passable_top)
 
-        manifest["map_objects"][str(spr_id)] = {
+        obj_entry: Dict[str, Any] = {
             "sprite_id": spr_id,
             "frames": frames,
             "file": variant_files[0],
@@ -912,6 +978,9 @@ def extract_sprites(
             "pass_byte": p_bl,
             "cells": cells,
         }
+        if any(va is not None for va in variant_anims):
+            obj_entry["variant_anims"] = variant_anims
+        manifest["map_objects"][str(spr_id)] = obj_entry
 
     write_text_if_changed(out_spr_dir / "manifest.json", json.dumps(manifest, indent=2))
     return manifest

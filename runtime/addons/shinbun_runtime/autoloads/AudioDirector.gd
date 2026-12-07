@@ -246,6 +246,49 @@ func discard_battle_bgm() -> void:
 	bgm_changed.emit(0)
 
 
+func get_persisted_audio_state() -> Dictionary:
+	return {
+		"current_bgm_id": current_bgm_id,
+		"saved_bgm_id": saved_bgm_id,
+		"saved_bgm_volume": saved_bgm_volume,
+		"current_bgm_volume": current_bgm_volume,
+		"current_bgm_rate": current_bgm_rate,
+		"current_reverb": current_reverb.duplicate(),
+	}
+
+
+func restore_persisted_audio_state(state: Dictionary) -> void:
+	if state.is_empty():
+		return
+	var target_bgm := int(state.get("current_bgm_id", 0))
+	if target_bgm > 0:
+		play_bgm(target_bgm, false, 0.0)
+	else:
+		_playing_jingle_id = 0
+		_pending_bgm_after_jingle = 0
+		_kill_fade_tween()
+		_bgm_transition_gen += 1
+		_bgm_fade_scalar = 1.0
+		if _vol_tween != null and _vol_tween.is_valid():
+			_vol_tween.kill()
+		if _bgm_player != null:
+			_bgm_player.stop()
+		current_bgm_id = 0
+		bgm_changed.emit(0)
+	saved_bgm_id = int(state.get("saved_bgm_id", 0))
+	saved_bgm_volume = clampf(float(state.get("saved_bgm_volume", 1.0)), 0.0, 2.0)
+	current_bgm_volume = clampf(float(state.get("current_bgm_volume", 1.0)), 0.0, 2.0)
+	current_bgm_rate = clampf(float(state.get("current_bgm_rate", 1.0)), 0.1, 4.0)
+	var rev_var: Variant = state.get("current_reverb", {})
+	if typeof(rev_var) == TYPE_DICTIONARY:
+		var rd := rev_var as Dictionary
+		current_reverb = {
+			"type": int(rd.get("type", 0)),
+			"depth": int(rd.get("depth", 0)),
+		}
+	_apply_bgm_props()
+
+
 func play_jingle(jingle_id: int, next_bgm_id: int = -1, prev_fade_sec: float = -1.0) -> bool:
 	if not jingle_enabled or jingle_id <= 0:
 		return false
@@ -349,19 +392,23 @@ func fade_out_bgm(duration_sec: float = 1.0) -> void:
 	bgm_changed.emit(0)
 
 
-func set_bgm_volume_level(level_index: int, ramp_sec: float = 0.667) -> void:
+func set_bgm_volume_level(level_index: int, ramp_sec: float = 40.0 / 60.0) -> void:
 	var target := 1.0
 	if level_index < 10:
 		var idx := clampi(level_index, 0, DEFAULT_BGM_VOL_TABLE.size() - 1)
 		target = float(DEFAULT_BGM_VOL_TABLE[idx]) / 95.0
 	if _vol_tween != null and _vol_tween.is_valid():
 		_vol_tween.kill()
-	if ramp_sec <= 0.01 or not is_inside_tree():
+	var eff_ramp := ramp_sec
+	if EventDirector.ps1_command_pacing_enabled:
+		eff_ramp *= maxf(0.0, EventDirector.event_timing_scale)
+	if ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or eff_ramp <= 0.01 or not is_inside_tree():
 		current_bgm_volume = target
 		_apply_bgm_props()
 		return
 	_vol_tween = create_tween()
-	_vol_tween.tween_method(_set_bgm_vol_scalar, current_bgm_volume, target, ramp_sec)
+	_vol_tween.tween_method(_set_bgm_vol_scalar, current_bgm_volume, target, eff_ramp)
+	await _vol_tween.finished
 
 
 func _set_bgm_vol_scalar(val: float) -> void:

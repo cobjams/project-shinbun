@@ -256,16 +256,33 @@ func load_saved_game(slot: int = 0) -> void:
 	var loaded := GameRegistry.load_game(slot)
 	if loaded.is_empty():
 		return
+	EventDirector.reset_runtime_state()
 	var saved_colors: Variant = loaded.get("screen_colors", {})
 	ScreenFX.restore_persisted_color_state(saved_colors if typeof(saved_colors) == TYPE_DICTIONARY else {})
-	PartyCaterpillar.set_hero_visible(bool(loaded.get("hero_visible", true)))
-	await load_map_scene(
-		int(loaded.get("map_id", 1)),
-		loaded.get("tile", Vector2i.ZERO),
-		0,
-		int(loaded.get("facing", 2)),
-		false
+	var raw_gfx: Variant = loaded.get("hero_gfx_override", {})
+	PartyCaterpillar.restore_persisted_state(
+		bool(loaded.get("hero_visible", true)),
+		bool(loaded.get("hero_ghost", false)),
+		raw_gfx as Dictionary if typeof(raw_gfx) == TYPE_DICTIONARY else {}
 	)
+	if bool(loaded.get("in_field_map", false)) and int(loaded.get("active_field_id", 0)) > 0:
+		await enter_field_map(
+			int(loaded["active_field_id"]),
+			int(loaded.get("active_field_town_idx", 0)),
+			-1
+		)
+	else:
+		await load_map_scene(
+			int(loaded.get("map_id", 1)),
+			loaded.get("tile", Vector2i.ZERO),
+			0,
+			int(loaded.get("facing", 2)),
+			false,
+			true
+		)
+	var raw_audio: Variant = loaded.get("audio_state", {})
+	if typeof(raw_audio) == TYPE_DICTIONARY and not (raw_audio as Dictionary).is_empty():
+		AudioDirector.restore_persisted_audio_state(raw_audio as Dictionary)
 
 
 func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> void:
@@ -440,7 +457,8 @@ func load_map_scene(
 	spawn_tile: Vector2i,
 	transition: int = 0,
 	facing: int = -1,
-	run_intro: bool = true
+	run_intro: bool = true,
+	preserve_loaded_state: bool = false
 ) -> void:
 	in_field_map = false
 	if _field_layer != null:
@@ -505,7 +523,7 @@ func load_map_scene(
 	var clamped := Vector2i(clampi(spawn_tile.x, 0, mw - 1), clampi(spawn_tile.y, 0, mh - 1))
 	PartyCaterpillar.reset_trail(clamped, facing if (facing >= 0 and facing <= 3) else PartyCaterpillar.leader_facing)
 	camera.reset_smoothing()
-	EventDirector.bind_map(current_map_node)
+	EventDirector.bind_map(current_map_node, preserve_loaded_state)
 	ScreenFX.apply_persisted_colors_to_current_map()
 	MapDirector.notify_map_changed(map_id, current_map_node)
 	var map_bgm := int(current_map_node.get("bgm_id"))

@@ -20,7 +20,18 @@ const PS1_DIRS: Array[Vector2i] = [
 @export var wide_object_sprite_threshold: int = 0x72
 @export var npc_step_duration_sec: float = 0.200
 @export var npc_fast_step_duration_sec: float = 0.125
+@export var npc_slow_step_duration_sec: float = 0.400
 @export var max_page_loops: int = 64
+
+@export_group("PS1 Event Sequence Timing")
+@export var ps1_command_pacing_enabled: bool = true
+@export var event_timing_scale: float = 1.0
+@export var ps1_tick_rate_hz: float = 60.0
+@export var sfx_command_frames: int = 2
+@export var facing_command_frames: int = 1
+@export var event_dir_command_frames: int = 2
+@export var gfx_command_frames: int = 1
+@export var turn_spin_step_frames: int = 4
 
 var _active_map: Node2D = null
 var _events_root: Node2D = null
@@ -45,6 +56,9 @@ var _pages_dirty: bool = false
 var _refresh_deferred: bool = false
 var _events_by_tile: Dictionary = {}
 var _moving_event_indices: Array[int] = []
+var _visual_anim_event_indices: Array[int] = []
+var _animated_obj_indices: Array[int] = []
+var _obj_anim_clock: float = 0.0
 var _collision_shape_cache: Dictionary = {}
 
 
@@ -107,21 +121,25 @@ func get_map_size() -> Vector2i:
 	return _map_size if _active_map != null else Vector2i.ZERO
 
 
-func bind_map(map_node: Node2D) -> void:
+func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 	_map_generation += 1
 	_active_map = map_node
 	_event_states.clear()
 	_event_facings.clear()
 	_events_by_tile.clear()
 	_moving_event_indices.clear()
+	_visual_anim_event_indices.clear()
+	_animated_obj_indices.clear()
+	_obj_anim_clock = 0.0
 	_active_event_stack.clear()
 	_speaking_event_id = -1
 	_last_touch_step_token = ""
 	_page_loop_requested = false
 	_pages_dirty = false
 	_refresh_deferred = false
-	GameRegistry.disabled_events.clear()
-	GameRegistry.prohibit_escape = false
+	if not preserve_loaded_state:
+		GameRegistry.disabled_events.clear()
+		GameRegistry.prohibit_escape = false
 
 	if map_node == null:
 		_event_defs = []
@@ -216,6 +234,9 @@ func bind_map(map_node: Node2D) -> void:
 			"applied_walk_frame": -1,
 			"applied_facing": -1,
 			"applied_is_char": false,
+			"obj_anim": {},
+			"applied_obj_anim_file": "",
+			"applied_obj_anim_frame": -1,
 		}
 	refresh_all_event_sprites()
 
@@ -439,11 +460,57 @@ func _update_event_collision_bounds(ev_area: Area2D, st: Dictionary, cells: Arra
 
 func _rebuild_moving_list() -> void:
 	_moving_event_indices.clear()
+	_visual_anim_event_indices.clear()
+	_animated_obj_indices.clear()
 	for ev_idx in range(_event_defs.size()):
 		if _event_states.has(ev_idx):
 			var st: Dictionary = _event_states[ev_idx]
-			if not bool(st.get("hidden", false)) and int(st.get("move_type", 0)) != 0:
+			if bool(st.get("hidden", false)):
+				continue
+			var mt := int(st.get("move_type", 0))
+			if mt >= 1 and mt <= 5:
 				_moving_event_indices.append(ev_idx)
+			elif mt == 6 or mt == 7:
+				_visual_anim_event_indices.append(ev_idx)
+			var oanim: Variant = st.get("obj_anim", {})
+			if typeof(oanim) == TYPE_DICTIONARY and not (oanim as Dictionary).is_empty():
+				_animated_obj_indices.append(ev_idx)
+
+
+func _resolve_map_object_anim(sprite_id: int, sprite_file: String) -> Dictionary:
+	var om := _get_map_object_meta(sprite_id)
+	if om.is_empty():
+		return {}
+	var vanims_var: Variant = om.get("variant_anims", [])
+	if typeof(vanims_var) != TYPE_ARRAY or (vanims_var as Array).is_empty():
+		return {}
+	var vanims := vanims_var as Array
+	var vfiles_var: Variant = om.get("variant_files", [])
+	var vidx := 0
+	if typeof(vfiles_var) == TYPE_ARRAY:
+		var found := (vfiles_var as Array).find(sprite_file)
+		if found >= 0:
+			vidx = found
+	if vidx < 0 or vidx >= vanims.size() or typeof(vanims[vidx]) != TYPE_DICTIONARY:
+		return {}
+	var entry := vanims[vidx] as Dictionary
+	var afile := String(entry.get("file", ""))
+	var frames := int(entry.get("frames", 0))
+	if afile.is_empty() or frames <= 1:
+		return {}
+	return {
+		"file": afile,
+		"frames": frames,
+		"frame_delay": maxi(1, int(entry.get("frame_delay", 8))),
+		"frame_w": int(om.get("width", 24)),
+		"frame_h": int(om.get("height", 24)),
+	}
+
+
+func _calc_obj_anim_frame(oanim: Dictionary) -> int:
+	var frames := maxi(1, int(oanim.get("frames", 1)))
+	var delay := maxi(1, int(oanim.get("frame_delay", 8)))
+	return int(floor(_obj_anim_clock * 60.0 / float(delay))) % frames
 
 
 func get_event_nodes_by_color_group(group: String) -> Array[CanvasItem]:
@@ -522,6 +589,7 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 
 	if ev_spr != null:
 		var sfile := String(st.get("sprite_file", "")) if ov_type != "" else String(pg.get("sprite_file", ""))
+		var sprite_id := int(st.get("sprite_id", 0)) if (ov_type != "" and int(st.get("sprite_id", -1)) >= 0) else (int(pg.get("sprite_id", 0)) if not pg.is_empty() else 0)
 		var tex: Texture2D = null
 		var should_show := not (is_hidden or (pg.is_empty() and ov_type == "") or stype == "none" or sfile == "")
 		if should_show:
@@ -529,6 +597,9 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 			if tex == null:
 				should_show = false
 		if not should_show:
+			st["obj_anim"] = {}
+			st["applied_obj_anim_file"] = ""
+			st["applied_obj_anim_frame"] = -1
 			if not vis_init or bool(st["applied_visible"]) != false:
 				ev_spr.visible = false
 				st["applied_visible"] = false
@@ -542,6 +613,9 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 				st["applied_modulate"] = target_mod
 			var is_char := (stype == "builtin_char" or stype == "custom_char")
 			if is_char:
+				st["obj_anim"] = {}
+				st["applied_obj_anim_file"] = ""
+				st["applied_obj_anim_frame"] = -1
 				var wf := int(st.get("walk_frame", 1))
 				var fc := int(st.get("facing", 2))
 				if not vis_init or not bool(st["applied_is_char"]) or String(st["applied_tex_file"]) != sfile or int(st["applied_walk_frame"]) != wf or int(st["applied_facing"]) != fc:
@@ -551,13 +625,35 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 					st["applied_walk_frame"] = wf
 					st["applied_facing"] = fc
 			else:
-				if not vis_init or bool(st["applied_is_char"]) or String(st["applied_tex_file"]) != sfile:
+				var oanim := _resolve_map_object_anim(sprite_id, sfile) if stype == "map_object" else {}
+				st["obj_anim"] = oanim
+				var anim_tex: Texture2D = _load_sprite_tex(String(oanim["file"])) if not oanim.is_empty() else null
+				if anim_tex != null:
+					var fidx := _calc_obj_anim_frame(oanim)
+					var fw := int(oanim["frame_w"])
+					var fh := int(oanim["frame_h"])
+					var afile := String(oanim["file"])
+					if not vis_init or bool(st["applied_is_char"]) or String(st.get("applied_obj_anim_file", "")) != afile or int(st.get("applied_obj_anim_frame", -1)) != fidx:
+						ev_spr.texture = anim_tex
+						ev_spr.region_enabled = true
+						ev_spr.region_rect = Rect2(float(fidx * fw), 0.0, float(fw), float(fh))
+						ev_spr.flip_h = false
+						ev_spr.offset = Vector2(0.0, -float(fh - 24))
+						st["applied_is_char"] = false
+						st["applied_tex_file"] = sfile
+						st["applied_obj_anim_file"] = afile
+						st["applied_obj_anim_frame"] = fidx
+						st["applied_walk_frame"] = -1
+						st["applied_facing"] = -1
+				elif not vis_init or bool(st["applied_is_char"]) or String(st["applied_tex_file"]) != sfile or not String(st.get("applied_obj_anim_file", "")).is_empty():
 					ev_spr.texture = tex
 					ev_spr.region_enabled = false
 					ev_spr.flip_h = false
 					ev_spr.offset = Vector2(0.0, -float(tex.get_height() - 24))
 					st["applied_is_char"] = false
 					st["applied_tex_file"] = sfile
+					st["applied_obj_anim_file"] = ""
+					st["applied_obj_anim_frame"] = -1
 					st["applied_walk_frame"] = -1
 					st["applied_facing"] = -1
 	st["visual_initialized"] = true
@@ -568,13 +664,9 @@ func refresh_all_event_sprites() -> void:
 	_refresh_deferred = false
 	if _active_map == null:
 		return
-	_moving_event_indices.clear()
 	for ev_idx in range(_event_defs.size()):
 		refresh_event_sprite(ev_idx, true)
-		if _event_states.has(ev_idx):
-			var st: Dictionary = _event_states[ev_idx]
-			if not bool(st.get("hidden", false)) and int(st.get("move_type", 0)) != 0:
-				_moving_event_indices.append(ev_idx)
+	_rebuild_moving_list()
 
 
 func get_event_occupied_cells(ev_idx: int, page: Dictionary) -> Array[Dictionary]:
@@ -998,6 +1090,39 @@ func disable_current_event() -> void:
 		refresh_event_sprite(ev_idx, false)
 
 
+func pace_event_frames(ps1_frames: int) -> void:
+	if not ps1_command_pacing_enabled or ps1_frames <= 0 or event_timing_scale <= 0.0:
+		return
+	if ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	if ps1_frames == 1 and is_equal_approx(event_timing_scale, 1.0) and is_equal_approx(ps1_tick_rate_hz, 60.0):
+		await get_tree().process_frame
+	else:
+		var sec := (float(ps1_frames) / maxf(1.0, ps1_tick_rate_hz)) * event_timing_scale
+		await get_tree().create_timer(sec).timeout
+
+
+func pace_sfx_command(sfx_id: int, param: int = 10) -> void:
+	if not ScreenFX.is_pre_fade_intro():
+		AudioDirector.play_sfx(sfx_id, param)
+	await pace_event_frames(sfx_command_frames)
+
+
+func pace_hero_facing(facing: int) -> void:
+	PartyCaterpillar.set_leader_facing(facing)
+	await pace_event_frames(facing_command_frames)
+
+
+func pace_party_display_mode(mode: int) -> void:
+	PartyCaterpillar.set_party_display_mode(mode)
+	await pace_event_frames(gfx_command_frames)
+
+
+func pace_hero_gfx(hero_id: int, gfx_id: int, pal_var: int = 0) -> void:
+	PartyCaterpillar.set_hero_gfx(hero_id, gfx_id, pal_var)
+	await pace_event_frames(gfx_command_frames)
+
+
 func set_active_event_dir(dir_val: int) -> void:
 	if _active_event_stack.is_empty():
 		return
@@ -1005,16 +1130,37 @@ func set_active_event_dir(dir_val: int) -> void:
 	if _event_states.has(ev_idx) and dir_val >= 0 and dir_val <= 3:
 		_event_states[ev_idx]["facing"] = dir_val
 		refresh_event_sprite(ev_idx, false)
+	await pace_event_frames(event_dir_command_frames)
 
 
 func turn_active_event(delta_dir: int) -> void:
 	if _active_event_stack.is_empty():
 		return
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
-	if _event_states.has(ev_idx):
+	if not _event_states.has(ev_idx):
+		return
+	var gen := _map_generation
+	if ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or not is_inside_tree() or not ps1_command_pacing_enabled or event_timing_scale <= 0.0:
+		var cur0 := int(_event_states[ev_idx].get("facing", 2))
+		_event_states[ev_idx]["facing"] = (cur0 + delta_dir * 4) & 3
+		refresh_event_sprite(ev_idx, false)
+		return
+	for _step in range(4):
+		if gen != _map_generation or not _event_states.has(ev_idx):
+			return
 		var cur := int(_event_states[ev_idx].get("facing", 2))
 		_event_states[ev_idx]["facing"] = (cur + delta_dir) & 3
 		refresh_event_sprite(ev_idx, false)
+		await pace_event_frames(turn_spin_step_frames)
+
+
+func _resolve_event_step_duration(speed: int) -> float:
+	var fast := (speed & 0x10) != 0
+	var slow := (speed & 0x08) != 0
+	var base := npc_fast_step_duration_sec if fast else (npc_slow_step_duration_sec if slow else npc_step_duration_sec)
+	if ps1_command_pacing_enabled:
+		return base * maxf(0.0, event_timing_scale)
+	return base
 
 
 func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
@@ -1023,9 +1169,10 @@ func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
 	if not _event_states.has(ev_idx):
 		return
-	var dur := npc_fast_step_duration_sec if speed >= 16 else npc_step_duration_sec
+	var dur := _resolve_event_step_duration(speed)
+	var keep_facing := (speed & 0x02) != 0
 	for _i in range(maxi(0, steps)):
-		await _step_event_one(ev_idx, dir_val, dur)
+		await _step_event_one(ev_idx, dir_val, dur, keep_facing)
 
 
 func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
@@ -1034,23 +1181,24 @@ func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
 	if not _event_states.has(ev_idx):
 		return
-	var dur := npc_fast_step_duration_sec if speed >= 16 else npc_step_duration_sec
+	var dur := _resolve_event_step_duration(speed)
+	var keep_facing := (speed & 0x02) != 0
 	var st: Dictionary = _event_states[ev_idx]
 	while st["grid_pos"].x != target_tile.x:
 		var dx_dir := 1 if target_tile.x > st["grid_pos"].x else 3
-		await _step_event_one(ev_idx, dx_dir, dur)
+		await _step_event_one(ev_idx, dx_dir, dur, keep_facing)
 	while st["grid_pos"].y != target_tile.y:
 		var dy_dir := 2 if target_tile.y > st["grid_pos"].y else 0
-		await _step_event_one(ev_idx, dy_dir, dur)
+		await _step_event_one(ev_idx, dy_dir, dur, keep_facing)
 
 
-func _step_event_one(ev_idx: int, dir_val: int, dur: float) -> void:
+func _step_event_one(ev_idx: int, dir_val: int, dur: float, keep_facing: bool = false) -> void:
 	if not _event_states.has(ev_idx):
 		return
 	var gen := _map_generation
 	var st: Dictionary = _event_states[ev_idx]
 	var ov_type := String(st.get("sprite_type", ""))
-	if ov_type != "map_object":
+	if ov_type != "map_object" and not keep_facing:
 		st["facing"] = dir_val & 3
 	var next_phase := (int(st.get("walk_phase", 0)) + 1) & 3
 	st["walk_phase"] = next_phase
@@ -1060,11 +1208,15 @@ func _step_event_one(ev_idx: int, dir_val: int, dur: float) -> void:
 	st["is_moving"] = true
 	refresh_event_sprite(ev_idx, false)
 	var ev_area := st["node"] as Area2D
-	if ev_area != null and is_inside_tree():
+	var skip_wait := ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or dur <= 0.001 or not is_inside_tree()
+	if skip_wait:
+		if ev_area != null and is_instance_valid(ev_area):
+			ev_area.position = Vector2(next_tile * PartyCaterpillar.tile_size)
+	elif ev_area != null:
 		var tw := create_tween()
 		tw.tween_property(ev_area, "position", Vector2(next_tile * PartyCaterpillar.tile_size), dur)
 		await tw.finished
-	elif is_inside_tree():
+	else:
 		await get_tree().create_timer(dur).timeout
 	if gen != _map_generation or not _event_states.has(ev_idx):
 		return
@@ -1079,13 +1231,26 @@ func flash_active_event(frames: int = 10) -> void:
 	if not _event_states.has(ev_idx):
 		return
 	var ev_spr := _event_states[ev_idx]["sprite"] as Sprite2D
-	if ev_spr == null or not is_inside_tree():
+	if ev_spr == null or frames <= 0:
 		return
-	var tw := create_tween()
-	var blinks := clampi(frames / 3, 2, 8)
-	for _i in range(blinks):
-		tw.tween_property(ev_spr, "modulate:a", 0.1, 0.08)
-		tw.tween_property(ev_spr, "modulate:a", 1.0, 0.08)
+	if ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	if ps1_command_pacing_enabled and event_timing_scale <= 0.0:
+		return
+	var gen := _map_generation
+	var scale := event_timing_scale if ps1_command_pacing_enabled else 1.0
+	var half_step_sec := maxf(0.016, ScreenFX.frame_duration_sec * 0.5 * scale)
+	var prev_vis := ev_spr.visible
+	var half_steps := maxi(2, frames * 2)
+	for i in range(half_steps):
+		if gen != _map_generation or not is_instance_valid(ev_spr):
+			return
+		ev_spr.visible = (i % 2) == 1
+		await get_tree().create_timer(half_step_sec).timeout
+	if gen == _map_generation and is_instance_valid(ev_spr):
+		ev_spr.visible = prev_vis
+		if _event_states.has(ev_idx):
+			_event_states[ev_idx]["applied_visible"] = prev_vis
 
 
 func set_active_event_visible(visible_flag: bool) -> void:
@@ -1119,6 +1284,8 @@ func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: Stri
 	if sprite_type != "map_object" and facing >= 0 and facing <= 3:
 		st["facing"] = facing
 	refresh_event_sprite(ev_idx, false)
+	_rebuild_moving_list()
+	await pace_event_frames(gfx_command_frames)
 
 
 func reset_camera() -> void:
@@ -1275,7 +1442,54 @@ func _choose_flee_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i) -> int:
 
 
 func _process(delta: float) -> void:
-	if _active_map == null or is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping:
+	if _active_map == null:
+		return
+	_obj_anim_clock += delta
+	for a_idx in _animated_obj_indices:
+		if not _event_states.has(a_idx):
+			continue
+		var ast: Dictionary = _event_states[a_idx]
+		if bool(ast.get("hidden", false)):
+			continue
+		var oanim: Dictionary = ast.get("obj_anim", {})
+		if oanim.is_empty():
+			continue
+		var spr := ast.get("sprite") as Sprite2D
+		if spr == null or not is_instance_valid(spr) or not spr.visible:
+			continue
+		var fidx := _calc_obj_anim_frame(oanim)
+		if fidx != int(ast.get("applied_obj_anim_frame", -1)):
+			var fw := int(oanim.get("frame_w", 24))
+			var fh := int(oanim.get("frame_h", 24))
+			spr.region_rect = Rect2(float(fidx * fw), 0.0, float(fw), float(fh))
+			ast["applied_obj_anim_frame"] = fidx
+
+	if not MenuStack.has_active_menu():
+		for v_idx in _visual_anim_event_indices:
+			if not _event_states.has(v_idx):
+				continue
+			var vst: Dictionary = _event_states[v_idx]
+			if bool(vst.get("hidden", false)) or bool(vst.get("is_moving", false)):
+				continue
+			var vmt := int(vst.get("move_type", 0))
+			if vmt == 7 and is_busy():
+				continue
+			vst["move_timer"] = float(vst.get("move_timer", 0.26)) - delta
+			if float(vst["move_timer"]) > 0.0:
+				continue
+			vst["move_timer"] = 0.26 if vmt == 6 else 0.30
+			if vmt == 6:
+				var next_phase := (int(vst.get("walk_phase", 0)) + 1) & 3
+				vst["walk_phase"] = next_phase
+				vst["walk_frame"] = PartyCaterpillar.WALK_FRAME_CYCLE[next_phase]
+				refresh_event_sprite(v_idx, false)
+			elif vmt == 7:
+				var vspr := vst["sprite"] as Sprite2D
+				if vspr != null and is_instance_valid(vspr):
+					vspr.visible = not vspr.visible
+					vst["applied_visible"] = vspr.visible
+
+	if is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping:
 		return
 	_ensure_pages_synced()
 	if _moving_event_indices.is_empty():
@@ -1292,19 +1506,7 @@ func _process(delta: float) -> void:
 		st["move_timer"] = float(st.get("move_timer", 0.5)) - delta
 		if float(st["move_timer"]) > 0.0:
 			continue
-		st["move_timer"] = 0.26 if mt == 6 else (0.30 if mt == 7 else (0.48 + randf() * 0.28 if mt == 4 else 0.65 + randf() * 0.55))
-		if mt == 6:
-			var next_phase := (int(st.get("walk_phase", 0)) + 1) & 3
-			st["walk_phase"] = next_phase
-			st["walk_frame"] = PartyCaterpillar.WALK_FRAME_CYCLE[next_phase]
-			refresh_event_sprite(ev_idx, false)
-			continue
-		if mt == 7:
-			var spr := st["sprite"] as Sprite2D
-			if spr != null:
-				spr.visible = not spr.visible
-				st["applied_visible"] = spr.visible
-			continue
+		st["move_timer"] = 0.48 + randf() * 0.28 if mt == 4 else 0.65 + randf() * 0.55
 
 		var gpos: Vector2i = st["grid_pos"]
 		var pg_m: Dictionary = st.get("active_page", {})

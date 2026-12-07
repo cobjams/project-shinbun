@@ -42,6 +42,12 @@ func should_allow_camera_shift_beyond_bounds() -> bool:
 	return true
 
 
+func is_in_field_map() -> bool:
+	if _host != null:
+		return bool(_host.get("in_field_map"))
+	return false
+
+
 func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> void:
 	if _host != null and _host.has_method("enter_field_map"):
 		await _host.enter_field_map(field_id, town_idx, transition)

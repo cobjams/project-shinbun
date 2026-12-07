@@ -473,15 +473,15 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op == "PLAY_BGM":
         return [f"{indent}AudioDirector.play_bgm({int(cmd.get('bgm_id', 0))})"]
     if op == "PLAY_SFX":
-        return [f"{indent}AudioDirector.play_sfx({int(cmd.get('sfx_id', 0))}, {int(cmd.get('pitch_idx', cmd.get('param', 10)))})"]
+        return [f"{indent}await EventDirector.pace_sfx_command({int(cmd.get('sfx_id', 0))}, {int(cmd.get('pitch_idx', cmd.get('param', 10)))})"]
     if op == "PLAY_SFX_DEFAULT":
-        return [f"{indent}AudioDirector.play_sfx({int(cmd.get('sfx_id', 0))}, 10)"]
+        return [f"{indent}await EventDirector.pace_sfx_command({int(cmd.get('sfx_id', 0))}, 10)"]
     if op == "RESTORE_MAP_BGM":
         return [f"{indent}AudioDirector.restore_map_bgm()"]
     if op == "RECALL_BGM":
         return [f"{indent}AudioDirector.recall_bgm()"]
     if op == "SET_BGM_VOLUME":
-        return [f"{indent}AudioDirector.set_bgm_volume_level({int(cmd.get('level', 9))})"]
+        return [f"{indent}await AudioDirector.set_bgm_volume_level({int(cmd.get('level', 9))})"]
     if op == "SET_BGM_TEMPO":
         return [f"{indent}AudioDirector.set_bgm_tempo_index({int(cmd.get('tempo_idx', 10))})"]
     if op == "SET_BGM_REVERB":
@@ -570,20 +570,20 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op == "SNAPSHOT":
         return [f"{indent}GameRegistry.capture_snapshot()"]
     if op == "PARTY_DISAPPEAR":
-        return [f"{indent}PartyCaterpillar.set_party_display_mode(1)"]
+        return [f"{indent}await EventDirector.pace_party_display_mode(1)"]
     if op == "PARTY_DEFAULT":
-        return [f"{indent}PartyCaterpillar.set_party_display_mode(0)"]
+        return [f"{indent}await EventDirector.pace_party_display_mode(0)"]
     if op == "PARTY_GHOST":
-        return [f"{indent}PartyCaterpillar.set_party_display_mode(2)"]
+        return [f"{indent}await EventDirector.pace_party_display_mode(2)"]
     if op == "FLASH_PARTY":
         return [f"{indent}await PartyCaterpillar.flash_party({int(cmd.get('duration_tenths', 10))})"]
     if op == "SET_HERO_GFX":
         return [
-            f"{indent}PartyCaterpillar.set_hero_gfx({int(cmd.get('hero_id', 1))}, "
+            f"{indent}await EventDirector.pace_hero_gfx({int(cmd.get('hero_id', 1))}, "
             f"{int(cmd.get('gfx_id', 0))}, {int(cmd.get('pal_var', 0))})"
         ]
     if op == "SET_HERO_FACING":
-        return [f"{indent}PartyCaterpillar.set_leader_facing({int(cmd.get('facing', 2))})"]
+        return [f"{indent}await EventDirector.pace_hero_facing({int(cmd.get('facing', 2))})"]
     if op == "STEP_HERO":
         return [
             f"{indent}await PartyCaterpillar.step_sequence({int(cmd.get('dir', 2))}, {int(cmd.get('steps', 1))})"
@@ -597,11 +597,11 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op == "REMOVE_EQUIP":
         return [f"{indent}GameRegistry.remove_hero_equip({int(cmd.get('hero_id', 1))})"]
     if op == "SET_EVENT_DIR":
-        return [f"{indent}EventDirector.set_active_event_dir({int(cmd.get('dir', 2))})"]
+        return [f"{indent}await EventDirector.set_active_event_dir({int(cmd.get('dir', 2))})"]
     if op == "TURN_RIGHT":
-        return [f"{indent}EventDirector.turn_active_event(1)"]
+        return [f"{indent}await EventDirector.turn_active_event(1)"]
     if op == "TURN_LEFT":
-        return [f"{indent}EventDirector.turn_active_event(-1)"]
+        return [f"{indent}await EventDirector.turn_active_event(-1)"]
     if op == "MOVE_SELF":
         return [
             f"{indent}await EventDirector.move_active_event({int(cmd.get('dir', 2))}, "
@@ -613,10 +613,10 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
             f"{int(cmd.get('y', 0))}), {int(cmd.get('speed', 0))})"
         ]
     if op == "FLASH_EVENT":
-        return [f"{indent}EventDirector.flash_active_event({int(cmd.get('frames', 10))})"]
+        return [f"{indent}await EventDirector.flash_active_event({int(cmd.get('frames', 10))})"]
     if op == "SET_EVENT_GFX":
         return [
-            f"{indent}EventDirector.set_active_event_gfx({_gd_str(str(cmd.get('sprite_type', 'none')))}, "
+            f"{indent}await EventDirector.set_active_event_gfx({_gd_str(str(cmd.get('sprite_type', 'none')))}, "
             f"{int(cmd.get('sprite_id', 0))}, {_gd_str(str(cmd.get('sprite_file') or ''))}, "
             f"{int(cmd.get('facing', 255))})"
         ]

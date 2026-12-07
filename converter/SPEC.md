@@ -191,3 +191,16 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `0x0034` (`100 × <H`): `map_to_sce`; `0x07F8`: startup `map_id` (`u16`), `0x07FB`: `(x, y, facing)`, `0x0807..0x080A`: initial party IDs.
   - `0x082C..`: Sequential `SCE` blocks (`<H block_total_size`, `5 B meta`, `<I pt_size`, `u8`, `<H num_intro_pages`), containing intro pages (`pos + 14`) and placed/cloned event records (`pos + 7 + pt_size .. pos + block_total_size`).
   - **Treasure Switch Bitset Isolation (`RPG3.EXE 0x8001B714..0x8001B740`)**: Placed events with `(eflags & 7) == 2` (`is_treasure == true`, as opposed to `(eflags & 3) == 2` which misclassifies `eflags == 6`) read and write a separate `256`-bit `treasure_switches` bitset (`save_state + 69`) isolated from standard Event Switches (`save_state + 6`).
+- **PS1 GPU `0x0000` CLUT Transparency & Animated Map Objects (`COMDATA[687]` / `0x8001E914`)**:
+  - In PS1 16-bit BGR555 CLUTs, `0x0000` (`RGB=0, STP=0`) renders transparent at **any** palette index (`cidx >= 0`), whereas opaque black uses `0x8000` (`STP=1`). For example, Object 39 (`spr_id=38`, frame `39`, `pal_id=24`) fills all `24×24` pixels with `cidx=1` and sets `COMDATA[687]` variant `2` (`pvar=2`, color variation `3`) `clut[1] = 0x0000` to create an invisible passable tile override.
+  - `0x8001E914..0x8001E968` registers all `12` Global L2 CLUT-cycling animations (`0x8009564A`) across all `4` VRAM CLUT variants (`pvar = 0..3`) of `COMDATA[687]`, animating `14` built-in `map_objects` (`spr_id` `13, 14, 16, 17, 39, 40, 41, 59, 97, 100, 116, 120, 121, 123`) as event sprites (`variant_anims` strips in `assets/sprites/`).
+- **Event Bytecode Sequence Timing & Persistent Hero Roster (`RPG3.EXE 0x80043D10` / `0x800CAA10`)**:
+  - The 60Hz event interpreter (`0x80043CEC`) loops within the same frame only when an opcode handler returns `v0 == 1`; handlers returning `v0 == 0` yield at least 1 tick (`1/60s`) before the next instruction:
+    - `0x12`/`0x16` (`PLAY_SFX_DEFAULT`/`PLAY_SFX` @ `0x8003BCA4`/`0x8003BD38`): `2` ticks (`2/60s`).
+    - `0x4E` (`SET_EVENT_DIR` @ `0x80039018`): `2` ticks (`2/60s`).
+    - `0x49`/`0x54`/`0x40`/`0x41`/`0x43`/`0x44` (`SET_HERO_FACING`, `SET_EVENT_GFX`, `PARTY_*`, `SET_HERO_GFX`): `1` tick (`1/60s`).
+    - `0x52`/`0x53` (`TURN_RIGHT`/`TURN_LEFT` @ `0x8003A32C`): 4 quarter-turn steps (`360°` spin) × `4` ticks/step (`16` ticks).
+    - `0x51` (`FLASH_EVENT` @ `0x80039FB4`): `frames * 6` ticks (`frames * 0.1s`).
+    - `0x13` (`SET_BGM_VOLUME` @ `0x8003BDD0`): `40` ticks (`40/60s`) blocking volume ramp.
+    - `0x4F`/`0x50` (`MOVE_SELF`/`MOVE_EVENT_TO` @ `0x800398A8`/`0x80039694`): `speed & 0x10` = fast, `speed & 0x08` = slow, `speed & 0x02` = fixed facing.
+  - Hero stats, levels, skills, magics, and equipment live in a persistent hero roster (`*(0x800CAA10)`) across `ADD_PARTY`/`REMOVE_PARTY`/`SET_PARTY` and save files (`save_slot_*.json` v2).

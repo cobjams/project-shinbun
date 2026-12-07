@@ -138,6 +138,7 @@ var switches: Dictionary = {}
 var treasure_switches: Dictionary = {}
 var variables: Dictionary = {}
 var party: Array[Dictionary] = []
+var hero_roster: Dictionary = {}
 var inventory: Dictionary = {}
 var currency: int = 0
 var current_map_id: int = 1
@@ -539,6 +540,101 @@ func create_hero(hero_id: int) -> Dictionary:
 	}
 
 
+func _normalize_hero_dict(raw: Dictionary) -> Dictionary:
+	var hid := int(raw.get("id", 1))
+	var base := create_hero(hid)
+	base["id"] = hid
+	base["name"] = String(raw.get("name", base.get("name", "Hero#%d" % hid)))
+	base["class_id"] = int(raw.get("class_id", base.get("class_id", 1)))
+	base["class_name"] = String(raw.get("class_name", base.get("class_name", "Default")))
+	base["level"] = int(raw.get("level", base.get("level", 1)))
+	base["sprite_file"] = String(raw.get("sprite_file", base.get("sprite_file", "")))
+	base["hp"] = int(raw.get("hp", base.get("hp", 30)))
+	base["maxHp"] = int(raw.get("maxHp", base.get("maxHp", 30)))
+	base["mp"] = int(raw.get("mp", base.get("mp", 0)))
+	base["maxMp"] = int(raw.get("maxMp", base.get("maxMp", 0)))
+	base["str"] = int(raw.get("str", base.get("str", 10)))
+	base["def"] = int(raw.get("def", base.get("def", 10)))
+	base["sta"] = int(raw.get("sta", base["maxHp"]))
+	base["int"] = int(raw.get("int", base["maxMp"]))
+	base["agi"] = int(raw.get("agi", base.get("agi", 5)))
+	base["luck"] = int(raw.get("luck", base.get("luck", 5)))
+	base["mdef"] = int(raw.get("mdef", base.get("mdef", 5)))
+	base["exp"] = int(raw.get("exp", base.get("exp", 0)))
+	base["status_flags"] = int(raw.get("status_flags", 0))
+
+	var eq_out: Dictionary = {}
+	var raw_eq: Variant = raw.get("equip", base.get("equip", {}))
+	var eq_src: Dictionary = raw_eq if typeof(raw_eq) == TYPE_DICTIONARY else {}
+	var base_eq: Dictionary = base.get("equip", {})
+	for slot in EQUIP_SLOT_NAMES:
+		eq_out[slot] = int(eq_src.get(slot, base_eq.get(slot, 0)))
+	base["equip"] = eq_out
+
+	var mgs_out: Array = []
+	var raw_mgs: Variant = raw.get("magics", base.get("magics", []))
+	if typeof(raw_mgs) == TYPE_ARRAY:
+		for raw_mid in (raw_mgs as Array):
+			var mid := int(raw_mid)
+			if mid > 0 and not mgs_out.has(mid):
+				mgs_out.append(mid)
+	base["magics"] = mgs_out
+
+	var raw_growth: Variant = raw.get("growth", null)
+	if typeof(raw_growth) == TYPE_ARRAY and not (raw_growth as Array).is_empty():
+		var gr_out: Array = []
+		for gv in (raw_growth as Array):
+			gr_out.append(int(gv))
+		base["growth"] = gr_out
+
+	var raw_slvs: Variant = raw.get("skill_levels", null)
+	if typeof(raw_slvs) == TYPE_DICTIONARY and not (raw_slvs as Dictionary).is_empty():
+		var sl_out: Dictionary = {}
+		var sl_src := raw_slvs as Dictionary
+		for sk in sl_src.keys():
+			sl_out[String(sk)] = int(sl_src[sk])
+		base["skill_levels"] = sl_out
+
+	var raw_lt: Variant = raw.get("learn_table", null)
+	if typeof(raw_lt) == TYPE_ARRAY:
+		var lt_out: Array = []
+		for raw_entry in (raw_lt as Array):
+			if typeof(raw_entry) == TYPE_DICTIONARY:
+				var ed := raw_entry as Dictionary
+				lt_out.append({
+					"magic_id": int(ed.get("magic_id", 0)),
+					"magic_name": String(ed.get("magic_name", "")),
+					"level": int(ed.get("level", 1)),
+				})
+		base["learn_table"] = lt_out
+
+	return base
+
+
+func get_or_create_roster_hero(hero_id: int) -> Dictionary:
+	if hero_roster.has(hero_id) and typeof(hero_roster[hero_id]) == TYPE_DICTIONARY:
+		return hero_roster[hero_id] as Dictionary
+	var h := create_hero(hero_id)
+	hero_roster[hero_id] = h
+	return h
+
+
+func _get_hero_targets(hero_id: int) -> Array[Dictionary]:
+	var res: Array[Dictionary] = []
+	if hero_roster.has(hero_id) and typeof(hero_roster[hero_id]) == TYPE_DICTIONARY:
+		res.append(hero_roster[hero_id] as Dictionary)
+	for p in party:
+		if int(p.get("id", -1)) == hero_id:
+			var already := false
+			for existing in res:
+				if is_same(existing, p):
+					already = true
+					break
+			if not already:
+				res.append(p)
+	return res
+
+
 func reset_for_new_game() -> void:
 	switches.clear()
 	treasure_switches.clear()
@@ -546,8 +642,10 @@ func reset_for_new_game() -> void:
 	inventory.clear()
 	disabled_events.clear()
 	party.clear()
+	hero_roster.clear()
 	snapshots.clear()
 	prohibit_escape = false
+	encounters_enabled = true
 	active_field_id = 0
 	active_field_town_idx = 0
 	game_system_flags = [true, true, true, true, true, true, true, true, true, true, true]
@@ -555,8 +653,13 @@ func reset_for_new_game() -> void:
 	step_count = 0
 	steps_since_battle = 0
 	last_battle_won = true
+	PartyCaterpillar.restore_persisted_state(true, false, {})
+	var hids := heroes_by_id.keys()
+	hids.sort()
+	for raw_hid in hids:
+		get_or_create_roster_hero(int(raw_hid))
 	for hid in startup.get("initial_party_hero_ids", [1]):
-		add_party_member(create_hero(int(hid)))
+		add_hero_by_id(int(hid))
 	currency_changed.emit(currency)
 	party_changed.emit(party)
 
@@ -608,16 +711,15 @@ func capture_snapshot() -> void:
 
 func remove_hero_equip(hero_id: int) -> void:
 	var updated := false
-	for member in party:
-		if int(member.get("id", -1)) == hero_id:
-			var equip_dict: Variant = member.get("equip", {})
-			if typeof(equip_dict) == TYPE_DICTIONARY:
-				for slot in equip_dict.keys():
-					var iid := int(equip_dict[slot])
-					if iid > 0:
-						add_item(iid, 1)
-					equip_dict[slot] = 0
-			updated = true
+	for member in _get_hero_targets(hero_id):
+		var equip_dict: Variant = member.get("equip", {})
+		if typeof(equip_dict) == TYPE_DICTIONARY:
+			for slot in equip_dict.keys():
+				var iid := int(equip_dict[slot])
+				if iid > 0:
+					add_item(iid, 1)
+				equip_dict[slot] = 0
+		updated = true
 	if updated:
 		party_changed.emit(party)
 
@@ -626,24 +728,23 @@ func change_hero_skill(hero_id: int, skill_id: int) -> void:
 	var cls_info: Dictionary = classes_by_id.get(skill_id, {})
 	var cls_name := String(cls_info.get("name", "Skill#%d" % skill_id))
 	var updated := false
-	for member in party:
-		if int(member.get("id", -1)) == hero_id:
-			member["class_id"] = skill_id
-			member["class_name"] = cls_name
-			var s_lvs: Variant = member.get("skill_levels", {})
-			if typeof(s_lvs) != TYPE_DICTIONARY:
-				s_lvs = {}
-				member["skill_levels"] = s_lvs
-			var sk_lv := maxi(1, int((s_lvs as Dictionary).get(str(skill_id), 0)))
-			(s_lvs as Dictionary)[str(skill_id)] = sk_lv
-			if is_game_system_enabled(10):
-				var learns: Array = cls_info.get("s_atk_learns_by_lv", cls_info.get("s_atk_learns", []))
-				var mgs: Array = member.get("magics", [])
-				for lv_idx in range(mini(sk_lv, learns.size())):
-					var smid := int(learns[lv_idx])
-					if smid > 0 and not mgs.has(smid):
-						mgs.append(smid)
-			updated = true
+	for member in _get_hero_targets(hero_id):
+		member["class_id"] = skill_id
+		member["class_name"] = cls_name
+		var s_lvs: Variant = member.get("skill_levels", {})
+		if typeof(s_lvs) != TYPE_DICTIONARY:
+			s_lvs = {}
+			member["skill_levels"] = s_lvs
+		var sk_lv := maxi(1, int((s_lvs as Dictionary).get(str(skill_id), 0)))
+		(s_lvs as Dictionary)[str(skill_id)] = sk_lv
+		if is_game_system_enabled(10):
+			var learns: Array = cls_info.get("s_atk_learns_by_lv", cls_info.get("s_atk_learns", []))
+			var mgs: Array = member.get("magics", [])
+			for lv_idx in range(mini(sk_lv, learns.size())):
+				var smid := int(learns[lv_idx])
+				if smid > 0 and not mgs.has(smid):
+					mgs.append(smid)
+		updated = true
 	if updated:
 		party_changed.emit(party)
 
@@ -713,12 +814,20 @@ func add_party_member(hero_data: Dictionary) -> void:
 	var hid := int(hero_data.get("id", -1))
 	if hid >= 0 and has_hero_in_party(hid):
 		return
-	party.append(hero_data.duplicate(true))
+	if hid > 0:
+		if hero_roster.has(hid) and is_same(hero_roster[hid], hero_data):
+			party.append(hero_roster[hid] as Dictionary)
+		else:
+			var entry := hero_data.duplicate(true)
+			hero_roster[hid] = entry
+			party.append(entry)
+	else:
+		party.append(hero_data.duplicate(true))
 	party_changed.emit(party)
 
 
 func add_hero_by_id(hero_id: int) -> void:
-	add_party_member(create_hero(hero_id))
+	add_party_member(get_or_create_roster_hero(hero_id))
 
 
 func remove_party_member(hero_id: int) -> void:
@@ -732,11 +841,13 @@ func remove_party_member(hero_id: int) -> void:
 
 func set_party_by_ids(hero_ids: Array) -> void:
 	var next_party: Array[Dictionary] = []
+	var seen_ids: Dictionary = {}
 	var cap := 4 if enforce_ps1_party_cap else max_party_members
 	for raw_id in hero_ids:
 		var hid := int(raw_id)
-		if hid > 0 and next_party.size() < cap:
-			next_party.append(create_hero(hid))
+		if hid > 0 and not seen_ids.has(hid) and next_party.size() < cap:
+			seen_ids[hid] = true
+			next_party.append(get_or_create_roster_hero(hid))
 	if not next_party.is_empty():
 		party = next_party
 		party_changed.emit(party)
@@ -1150,40 +1261,39 @@ func give_party_exp(amount: int) -> void:
 
 
 func change_hero_stat(hero_id: int, stat_name: String, delta: int) -> void:
-	for p in party:
-		if int(p.get("id", -1)) == hero_id:
-			match stat_name:
-				"str":
-					p["str"] = clampi(int(p.get("str", 10)) + delta, 0, max_stat_cap)
-				"def":
-					p["def"] = clampi(int(p.get("def", 10)) + delta, 0, max_stat_cap)
-				"maxHp", "sta":
-					var next_hp_max := clampi(int(p.get("maxHp", 30)) + delta, 1, max_stat_cap)
-					p["maxHp"] = next_hp_max
-					p["sta"] = next_hp_max
-					if delta > 0:
-						p["hp"] = mini(next_hp_max, int(p.get("hp", 1)) + delta)
-					else:
-						p["hp"] = clampi(int(p.get("hp", 1)), 1, next_hp_max)
-				"maxMp", "int":
-					var next_mp_max := clampi(int(p.get("maxMp", 0)) + delta, 0, max_stat_cap)
-					p["maxMp"] = next_mp_max
-					p["int"] = next_mp_max
-					if delta > 0:
-						p["mp"] = mini(next_mp_max, int(p.get("mp", 0)) + delta)
-					else:
-						p["mp"] = clampi(int(p.get("mp", 0)), 0, next_mp_max)
-				"agi":
-					p["agi"] = clampi(int(p.get("agi", 5)) + delta, 0, max_stat_cap)
-				"luck":
-					p["luck"] = clampi(int(p.get("luck", 0)) + delta, 0, max_stat_cap)
-				"mdef":
-					p["mdef"] = clampi(int(p.get("mdef", 0)) + delta, 0, max_stat_cap)
-				"exp":
-					var max_exp := get_exp_for_level(99)
-					p["exp"] = clampi(int(p.get("exp", 0)) + delta, 0, max_exp)
-					if delta > 0:
-						apply_hero_level_ups(p)
+	for p in _get_hero_targets(hero_id):
+		match stat_name:
+			"str":
+				p["str"] = clampi(int(p.get("str", 10)) + delta, 0, max_stat_cap)
+			"def":
+				p["def"] = clampi(int(p.get("def", 10)) + delta, 0, max_stat_cap)
+			"maxHp", "sta":
+				var next_hp_max := clampi(int(p.get("maxHp", 30)) + delta, 1, max_stat_cap)
+				p["maxHp"] = next_hp_max
+				p["sta"] = next_hp_max
+				if delta > 0:
+					p["hp"] = mini(next_hp_max, int(p.get("hp", 1)) + delta)
+				else:
+					p["hp"] = clampi(int(p.get("hp", 1)), 1, next_hp_max)
+			"maxMp", "int":
+				var next_mp_max := clampi(int(p.get("maxMp", 0)) + delta, 0, max_stat_cap)
+				p["maxMp"] = next_mp_max
+				p["int"] = next_mp_max
+				if delta > 0:
+					p["mp"] = mini(next_mp_max, int(p.get("mp", 0)) + delta)
+				else:
+					p["mp"] = clampi(int(p.get("mp", 0)), 0, next_mp_max)
+			"agi":
+				p["agi"] = clampi(int(p.get("agi", 5)) + delta, 0, max_stat_cap)
+			"luck":
+				p["luck"] = clampi(int(p.get("luck", 0)) + delta, 0, max_stat_cap)
+			"mdef":
+				p["mdef"] = clampi(int(p.get("mdef", 0)) + delta, 0, max_stat_cap)
+			"exp":
+				var max_exp := get_exp_for_level(99)
+				p["exp"] = clampi(int(p.get("exp", 0)) + delta, 0, max_exp)
+				if delta > 0:
+					apply_hero_level_ups(p)
 	party_changed.emit(party)
 
 
@@ -1227,19 +1337,17 @@ func tick_overworld_poison() -> void:
 func learn_magic(hero_id: int, magic_id: int) -> void:
 	if magic_id <= 0:
 		return
-	for p in party:
-		if int(p.get("id", -1)) == hero_id:
-			var mgs: Array = p.get("magics", [])
-			if not mgs.has(magic_id):
-				mgs.append(magic_id)
+	for p in _get_hero_targets(hero_id):
+		var mgs: Array = p.get("magics", [])
+		if not mgs.has(magic_id):
+			mgs.append(magic_id)
 	party_changed.emit(party)
 
 
 func forget_magic(hero_id: int, magic_id: int) -> void:
-	for p in party:
-		if int(p.get("id", -1)) == hero_id:
-			var mgs: Array = p.get("magics", [])
-			mgs.erase(magic_id)
+	for p in _get_hero_targets(hero_id):
+		var mgs: Array = p.get("magics", [])
+		mgs.erase(magic_id)
 	party_changed.emit(party)
 
 
@@ -1255,28 +1363,49 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 	var sf := FileAccess.open(get_save_path(slot), FileAccess.WRITE)
 	if sf == null:
 		return false
+	for member in party:
+		var m_hid := int(member.get("id", 0))
+		if m_hid > 0 and not hero_roster.has(m_hid):
+			hero_roster[m_hid] = member
+	var roster_out: Dictionary = {}
+	for raw_hid in hero_roster.keys():
+		roster_out[str(int(raw_hid))] = hero_roster[raw_hid]
+	var party_ids: Array[int] = []
+	for member in party:
+		party_ids.append(int(member.get("id", 0)))
 	var payload := {
+		"save_version": 2,
 		"map_id": current_map_id,
 		"x": player_tile.x,
 		"y": player_tile.y,
 		"facing": facing,
+		"in_field_map": MapDirector.is_in_field_map(),
+		"active_field_id": active_field_id,
+		"active_field_town_idx": active_field_town_idx,
 		"hero_visible": hero_visible,
+		"hero_ghost": PartyCaterpillar.hero_ghost,
+		"hero_gfx_override": PartyCaterpillar.get_persisted_gfx_overrides(),
 		"gold": currency,
 		"step_count": step_count,
 		"steps_since_battle": steps_since_battle,
+		"last_battle_won": last_battle_won,
+		"encounters_enabled": encounters_enabled,
 		"prohibit_escape": prohibit_escape,
 		"game_system_flags": game_system_flags,
 		"snapshots": snapshots,
-		"active_field_id": active_field_id,
-		"active_field_town_idx": active_field_town_idx,
 		"switches": switches,
 		"treasure_switches": treasure_switches,
+		"variables": variables,
 		"inventory": inventory,
 		"disabled_events": disabled_events,
 		"party": party,
+		"party_ids": party_ids,
+		"hero_roster": roster_out,
 		"screen_colors": ScreenFX.get_persisted_color_state(),
+		"audio_state": AudioDirector.get_persisted_audio_state(),
 	}
 	sf.store_string(JSON.stringify(payload))
+	sf.close()
 	game_saved.emit(slot)
 	return true
 
@@ -1288,7 +1417,9 @@ func load_game(slot: int = 0) -> Dictionary:
 	var sf := FileAccess.open(path, FileAccess.READ)
 	if sf == null:
 		return {}
-	var parsed: Variant = JSON.parse_string(sf.get_as_text())
+	var raw_text := sf.get_as_text()
+	sf.close()
+	var parsed: Variant = JSON.parse_string(raw_text)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return {}
 	var data: Dictionary = parsed
@@ -1298,6 +1429,15 @@ func load_game(slot: int = 0) -> Dictionary:
 	treasure_switches.clear()
 	for k in data.get("treasure_switches", {}).keys():
 		treasure_switches[int(k)] = bool(data["treasure_switches"][k])
+	variables.clear()
+	var saved_vars: Variant = data.get("variables", {})
+	if typeof(saved_vars) == TYPE_DICTIONARY:
+		var vd := saved_vars as Dictionary
+		for vk in vd.keys():
+			var vv: Variant = vd[vk]
+			if typeof(vv) == TYPE_FLOAT and is_equal_approx(float(vv), floor(float(vv))):
+				vv = int(vv)
+			variables[vk] = vv
 	inventory.clear()
 	for k in data.get("inventory", {}).keys():
 		var cnt := int(data["inventory"][k])
@@ -1306,16 +1446,40 @@ func load_game(slot: int = 0) -> Dictionary:
 	disabled_events.clear()
 	for k in data.get("disabled_events", {}).keys():
 		disabled_events[int(k)] = bool(data["disabled_events"][k])
+
+	hero_roster.clear()
+	var db_hids := heroes_by_id.keys()
+	db_hids.sort()
+	for raw_hid in db_hids:
+		get_or_create_roster_hero(int(raw_hid))
+	var saved_roster: Variant = data.get("hero_roster", {})
+	if typeof(saved_roster) == TYPE_DICTIONARY:
+		var sr := saved_roster as Dictionary
+		for rk in sr.keys():
+			if typeof(sr[rk]) == TYPE_DICTIONARY:
+				var norm_r := _normalize_hero_dict(sr[rk] as Dictionary)
+				hero_roster[int(norm_r.get("id", int(rk)))] = norm_r
+
 	party.clear()
 	for raw_member in data.get("party", []):
 		if typeof(raw_member) == TYPE_DICTIONARY:
-			party.append(raw_member)
+			var norm_m := _normalize_hero_dict(raw_member as Dictionary)
+			var m_hid := int(norm_m.get("id", 0))
+			if m_hid > 0:
+				hero_roster[m_hid] = norm_m
+				party.append(norm_m)
+			else:
+				party.append(norm_m)
+
 	currency = int(data.get("gold", 0))
 	step_count = int(data.get("step_count", 0))
 	steps_since_battle = int(data.get("steps_since_battle", 0))
 	prohibit_escape = bool(data.get("prohibit_escape", false))
+	last_battle_won = bool(data.get("last_battle_won", true))
+	encounters_enabled = bool(data.get("encounters_enabled", true))
 	active_field_id = int(data.get("active_field_id", 0))
 	active_field_town_idx = int(data.get("active_field_town_idx", 0))
+	game_system_flags = [true, true, true, true, true, true, true, true, true, true, true]
 	var saved_gsf: Variant = data.get("game_system_flags", [])
 	if typeof(saved_gsf) == TYPE_ARRAY and not (saved_gsf as Array).is_empty():
 		game_system_flags.clear()
@@ -1326,7 +1490,14 @@ func load_game(slot: int = 0) -> Dictionary:
 	if typeof(saved_snaps) == TYPE_ARRAY:
 		for sn in (saved_snaps as Array):
 			if typeof(sn) == TYPE_DICTIONARY:
-				snapshots.append(sn)
+				var sd := sn as Dictionary
+				snapshots.append({
+					"map_id": int(sd.get("map_id", 1)),
+					"map_name": String(sd.get("map_name", "")),
+					"tile_x": int(sd.get("tile_x", 0)),
+					"tile_y": int(sd.get("tile_y", 0)),
+					"step_count": int(sd.get("step_count", 0)),
+				})
 	currency_changed.emit(currency)
 	party_changed.emit(party)
 	game_loaded.emit(slot)
@@ -1335,5 +1506,11 @@ func load_game(slot: int = 0) -> Dictionary:
 		"tile": Vector2i(int(data.get("x", 0)), int(data.get("y", 0))),
 		"facing": int(data.get("facing", 2)),
 		"hero_visible": bool(data.get("hero_visible", true)),
+		"hero_ghost": bool(data.get("hero_ghost", false)),
+		"hero_gfx_override": data.get("hero_gfx_override", {}),
+		"in_field_map": bool(data.get("in_field_map", false)),
+		"active_field_id": active_field_id,
+		"active_field_town_idx": active_field_town_idx,
 		"screen_colors": data.get("screen_colors", {}),
+		"audio_state": data.get("audio_state", {}),
 	}

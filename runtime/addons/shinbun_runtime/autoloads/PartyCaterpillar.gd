@@ -183,6 +183,27 @@ func reset_walk_idle() -> void:
 
 
 func gather_party() -> void:
+	if ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or not is_inside_tree() or follower_nodes.is_empty():
+		reset_trail(leader_tile, leader_facing)
+		return
+	var target_px := Vector2(leader_tile * tile_size)
+	var moved_any := false
+	for fspr in follower_nodes:
+		if is_instance_valid(fspr) and fspr.position.distance_squared_to(target_px) > 1.0:
+			moved_any = true
+			break
+	if not moved_any:
+		reset_trail(leader_tile, leader_facing)
+		return
+	var dur := move_party_step_duration_sec
+	if EventDirector.ps1_command_pacing_enabled:
+		dur *= maxf(0.0, EventDirector.event_timing_scale)
+	if dur > 0.01:
+		var tw := create_tween().set_parallel(true)
+		for fspr in follower_nodes:
+			if is_instance_valid(fspr) and fspr.position.distance_squared_to(target_px) > 1.0:
+				tw.tween_property(fspr, "position", target_px, dur)
+		await tw.finished
 	reset_trail(leader_tile, leader_facing)
 
 
@@ -208,6 +229,26 @@ func set_hero_gfx(hero_id: int, gfx_id: int, pal_var: int = 0) -> void:
 	for member in GameRegistry.party:
 		if int(member.get("id", -1)) == hero_id and hero_gfx_override.has(hero_id):
 			member["sprite_file"] = hero_gfx_override[hero_id]
+	if GameRegistry.hero_roster.has(hero_id) and hero_gfx_override.has(hero_id):
+		(GameRegistry.hero_roster[hero_id] as Dictionary)["sprite_file"] = hero_gfx_override[hero_id]
+	sync_party_sprites()
+
+
+func get_persisted_gfx_overrides() -> Dictionary:
+	var out: Dictionary = {}
+	for k in hero_gfx_override.keys():
+		out[str(int(k))] = String(hero_gfx_override[k])
+	return out
+
+
+func restore_persisted_state(vis: bool, ghost: bool, gfx_overrides: Dictionary) -> void:
+	hero_visible = vis
+	hero_ghost = ghost
+	hero_gfx_override.clear()
+	for k in gfx_overrides.keys():
+		var s := String(gfx_overrides[k])
+		if not s.is_empty():
+			hero_gfx_override[int(k)] = s
 	sync_party_sprites()
 
 

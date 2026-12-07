@@ -743,6 +743,18 @@ func _humanize_line(line: String) -> String:
 		"EventDirector.set_active_event_dir":
 			var f := int(args[0]) & 3 if args.size() >= 1 else 2
 			return "Set Event Facing: %s" % FACING_NAMES[f]
+		"EventDirector.pace_sfx_command":
+			return "Play SFX #%s (pitch %s)" % [args[0] if args.size() >= 1 else "0", args[1] if args.size() >= 2 else "10"]
+		"EventDirector.pace_hero_facing":
+			var pf := int(args[0]) & 3 if args.size() >= 1 else 2
+			return "Set Hero Facing: %s" % FACING_NAMES[pf]
+		"EventDirector.pace_party_display_mode":
+			var pmode := int(args[0]) if args.size() >= 1 else 0
+			var plabel := "Disappear" if pmode == 1 else ("Ghost" if pmode == 2 else "Default")
+			return "Party Display: %s" % plabel
+		"EventDirector.pace_hero_gfx":
+			var phid := int(args[0]) if args.size() >= 1 else 1
+			return "Set Hero Graphic: %s -> Sprite #%s (Pal %s)" % [String(_heroes_by_id.get(phid, "Hero#%d" % phid)), args[1] if args.size() >= 2 else "0", args[2] if args.size() >= 3 else "0"]
 		"EventDirector.turn_active_event":
 			var d := int(args[0]) if args.size() >= 1 else 1
 			return "Turn Event %s" % ("Right" if d >= 0 else "Left")
