@@ -14,6 +14,10 @@ const PS1_DIRS: Array[Vector2i] = [
 	Vector2i(0, 1),   # 2: Down
 	Vector2i(-1, 0),  # 3: Left
 ]
+# RPG3.EXE 0x8002f6ec..0x8002f724, 0x80021b8c..0x80021d44 & 0x8001c6c8..0x8001c748:
+# Map objects with (pass_byte & 0x10) != 0 submit to the Y-sort OT band BEFORE YSortLayer2 tiles
+# and characters, so AddPrim prepends them in front of YSortLayer2 (row*24 + 1) at the same tile row.
+const MAP_OBJECT_YSORT_NUDGE_Y := 2.0
 
 @export_group("Event Runtime Rules")
 @export var allow_npc_turn_to_face: bool = true
@@ -174,7 +178,7 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 		_floor_events_root.name = "FloorEvents"
 		_floor_events_root.z_index = 1
 		_floor_events_root.z_as_relative = false
-		_floor_events_root.y_sort_enabled = false
+		_floor_events_root.y_sort_enabled = true
 		map_node.add_child(_floor_events_root)
 	_ghost_events_root = map_node.get_node_or_null("GhostEvents") as Node2D
 	if _ghost_events_root == null:
@@ -224,6 +228,7 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 			"applied_bounds_key": "",
 			"visual_initialized": false,
 			"applied_pos": Vector2(-999999.0, -999999.0),
+			"applied_ysort_nudge": 0.0,
 			"applied_z": -999,
 			"applied_layer_bucket": "",
 			"applied_color_group": "",
@@ -416,7 +421,7 @@ func _update_event_tile_registration(ev_idx: int, gpos: Vector2i, cells: Array[D
 	st["occupied_tiles"] = new_tiles
 
 
-func _update_event_collision_bounds(ev_area: Area2D, st: Dictionary, cells: Array[Dictionary], stype: String) -> void:
+func _update_event_collision_bounds(ev_area: Area2D, st: Dictionary, cells: Array[Dictionary], stype: String, ysort_nudge: float = 0.0) -> void:
 	if ev_area == null or not is_instance_valid(ev_area):
 		return
 	var col_shape := ev_area.get_node_or_null("CollisionShape2D") as CollisionShape2D
@@ -443,7 +448,7 @@ func _update_event_collision_bounds(ev_area: Area2D, st: Dictionary, cells: Arra
 	var w_px := span_x * PartyCaterpillar.tile_size - 8
 	var h_px := span_y * PartyCaterpillar.tile_size - 8
 	var cx := float(min_dx + max_dx + 1) * 0.5 * float(PartyCaterpillar.tile_size)
-	var cy := float(min_dy + max_dy + 1) * 0.5 * float(PartyCaterpillar.tile_size)
+	var cy := float(min_dy + max_dy + 1) * 0.5 * float(PartyCaterpillar.tile_size) - ysort_nudge
 	var bkey := "%d,%d,%d,%d" % [w_px, h_px, int(round(cx)), int(round(cy))]
 	if String(st.get("applied_bounds_key", "")) == bkey:
 		return
@@ -546,16 +551,21 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 	var is_hidden := bool(st.get("hidden", false))
 	var is_ghost := bool(st.get("ghost_override", false)) or ((not pg.is_empty()) and bool(pg.get("is_ghost", false)))
 	var stype := ov_type if ov_type != "" else (String(pg.get("sprite_type", "none")) if not pg.is_empty() else "none")
+	var sprite_id := int(st.get("sprite_id", 0)) if (ov_type != "" and int(st.get("sprite_id", -1)) >= 0) else (int(pg.get("sprite_id", 0)) if not pg.is_empty() else 0)
+	var solid := _is_event_blocking(ev_idx)
+	var obj_ysort := (stype == "map_object") and _map_object_uses_ysort(sprite_id, solid)
+	var bucket := "ghost" if is_ghost else ("floor" if (stype == "map_object" and not obj_ysort) else "normal")
+	var ysort_nudge := MAP_OBJECT_YSORT_NUDGE_Y if (bucket == "normal" and stype == "map_object") else 0.0
+	var nudge_changed := (not vis_init) or (not is_equal_approx(float(st.get("applied_ysort_nudge", 0.0)), ysort_nudge))
+	st["applied_ysort_nudge"] = ysort_nudge
 	if ev_area != null and is_instance_valid(ev_area):
-		_update_event_collision_bounds(ev_area, st, cells, stype)
+		_update_event_collision_bounds(ev_area, st, cells, stype, ysort_nudge)
 		if not bool(st.get("is_moving", false)):
-			var target_pos := Vector2(gpos * PartyCaterpillar.tile_size)
+			var target_pos := Vector2(gpos * PartyCaterpillar.tile_size) + Vector2(0.0, ysort_nudge)
 			if not vis_init or (st["applied_pos"] as Vector2) != target_pos:
 				ev_area.position = target_pos
 				ev_area.set_meta("grid_pos", gpos)
 				st["applied_pos"] = target_pos
-		var solid := _is_event_blocking(ev_idx)
-		var bucket := "ghost" if is_ghost else ("floor" if (stype == "map_object" and not solid) else "normal")
 		if not vis_init or String(st.get("applied_layer_bucket", "")) != bucket:
 			var target_parent: Node2D = _events_root
 			if bucket == "ghost" and _ghost_events_root != null:
@@ -589,7 +599,6 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 
 	if ev_spr != null:
 		var sfile := String(st.get("sprite_file", "")) if ov_type != "" else String(pg.get("sprite_file", ""))
-		var sprite_id := int(st.get("sprite_id", 0)) if (ov_type != "" and int(st.get("sprite_id", -1)) >= 0) else (int(pg.get("sprite_id", 0)) if not pg.is_empty() else 0)
 		var tex: Texture2D = null
 		var should_show := not (is_hidden or (pg.is_empty() and ov_type == "") or stype == "none" or sfile == "")
 		if should_show:
@@ -633,23 +642,23 @@ func refresh_event_sprite(ev_idx: int, resync_page: bool = false) -> void:
 					var fw := int(oanim["frame_w"])
 					var fh := int(oanim["frame_h"])
 					var afile := String(oanim["file"])
-					if not vis_init or bool(st["applied_is_char"]) or String(st.get("applied_obj_anim_file", "")) != afile or int(st.get("applied_obj_anim_frame", -1)) != fidx:
+					if not vis_init or bool(st["applied_is_char"]) or nudge_changed or String(st.get("applied_obj_anim_file", "")) != afile or int(st.get("applied_obj_anim_frame", -1)) != fidx:
 						ev_spr.texture = anim_tex
 						ev_spr.region_enabled = true
 						ev_spr.region_rect = Rect2(float(fidx * fw), 0.0, float(fw), float(fh))
 						ev_spr.flip_h = false
-						ev_spr.offset = Vector2(0.0, -float(fh - 24))
+						ev_spr.offset = Vector2(0.0, -float(fh - 24) - ysort_nudge)
 						st["applied_is_char"] = false
 						st["applied_tex_file"] = sfile
 						st["applied_obj_anim_file"] = afile
 						st["applied_obj_anim_frame"] = fidx
 						st["applied_walk_frame"] = -1
 						st["applied_facing"] = -1
-				elif not vis_init or bool(st["applied_is_char"]) or String(st["applied_tex_file"]) != sfile or not String(st.get("applied_obj_anim_file", "")).is_empty():
+				elif not vis_init or bool(st["applied_is_char"]) or nudge_changed or String(st["applied_tex_file"]) != sfile or not String(st.get("applied_obj_anim_file", "")).is_empty():
 					ev_spr.texture = tex
 					ev_spr.region_enabled = false
 					ev_spr.flip_h = false
-					ev_spr.offset = Vector2(0.0, -float(tex.get_height() - 24))
+					ev_spr.offset = Vector2(0.0, -float(tex.get_height() - 24) - ysort_nudge)
 					st["applied_is_char"] = false
 					st["applied_tex_file"] = sfile
 					st["applied_obj_anim_file"] = ""
@@ -735,6 +744,21 @@ func get_event_footprint_tiles(ev_idx: int, page: Dictionary) -> int:
 func _get_map_object_meta(sprite_id: int) -> Dictionary:
 	var v: Variant = GameRegistry.map_objects.get(str(sprite_id), null)
 	return v if typeof(v) == TYPE_DICTIONARY else {}
+
+
+func _map_object_uses_ysort(sprite_id: int, solid: bool) -> bool:
+	var om := _get_map_object_meta(sprite_id)
+	if om.is_empty():
+		return solid
+	var raw_cells: Variant = om.get("cells", [])
+	if raw_cells is Array and not (raw_cells as Array).is_empty():
+		for cell in (raw_cells as Array):
+			if cell is Dictionary and (int(cell.get("pass_byte", 0)) & 0x10) != 0:
+				return true
+		return false
+	if om.has("pass_byte"):
+		return (int(om.get("pass_byte", 0)) & 0x10) != 0
+	return solid
 
 
 func _is_event_blocking(ev_idx: int, check_tile: Vector2i = Vector2i(-999, -999)) -> bool:
@@ -1208,13 +1232,14 @@ func _step_event_one(ev_idx: int, dir_val: int, dur: float, keep_facing: bool = 
 	st["is_moving"] = true
 	refresh_event_sprite(ev_idx, false)
 	var ev_area := st["node"] as Area2D
+	var move_target := Vector2(next_tile * PartyCaterpillar.tile_size) + Vector2(0.0, float(st.get("applied_ysort_nudge", 0.0)))
 	var skip_wait := ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or dur <= 0.001 or not is_inside_tree()
 	if skip_wait:
 		if ev_area != null and is_instance_valid(ev_area):
-			ev_area.position = Vector2(next_tile * PartyCaterpillar.tile_size)
+			ev_area.position = move_target
 	elif ev_area != null:
 		var tw := create_tween()
-		tw.tween_property(ev_area, "position", Vector2(next_tile * PartyCaterpillar.tile_size), dur)
+		tw.tween_property(ev_area, "position", move_target, dur)
 		await tw.finished
 	else:
 		await get_tree().create_timer(dur).timeout

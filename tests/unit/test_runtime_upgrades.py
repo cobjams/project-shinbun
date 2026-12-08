@@ -136,6 +136,30 @@ func _run_all_tests() -> void:
 	_assert(not Input.is_action_pressed("ui_right"), "Touch D-pad releases ui_right")
 	_assert(not Input.is_action_pressed("ui_accept"), "Touch OK releases ui_accept")
 
+	# Touch L1 & R1 shoulder buttons in upper-left / upper-right + simultaneous D-pad
+	var l1_center := TouchControls.get_button_center("l1")
+	var r1_center := TouchControls.get_button_center("r1")
+	var l1_rect := TouchControls.get_button_rect("l1")
+	var r1_rect := TouchControls.get_button_rect("r1")
+	_assert(l1_rect.size.x > 0.0 and l1_rect.position.x >= 30.0, "L1 pill inside left safe area")
+	_assert(r1_rect.size.x > 0.0 and r1_rect.end.x <= 610.0, "R1 pill inside right safe area")
+	_assert(is_equal_approx(l1_center.x, TouchControls.get_dpad_center().x) and l1_center.y < TouchControls.get_dpad_center().y - 40.0, "L1 centered above D-pad")
+	_assert(is_equal_approx(r1_center.x, TouchControls.get_diamond_center().x) and r1_center.y < TouchControls.get_diamond_center().y - 40.0, "R1 centered above diamond")
+	_send_touch(0, xf * (TouchControls.get_dpad_center() + Vector2(-20.0, 0.0)), true)
+	_send_touch(1, xf * l1_center, true)
+	_send_touch(2, xf * r1_center, true)
+	await get_tree().process_frame
+	_assert(Input.is_action_pressed("ui_left"), "Touch D-pad asserts ui_left with L1/R1")
+	_assert(Input.is_action_pressed("shinbun_l1"), "Touch L1 asserts shinbun_l1")
+	_assert(Input.is_action_pressed("shinbun_r1"), "Touch R1 asserts shinbun_r1")
+	_send_touch(0, Vector2.ZERO, false)
+	_send_touch(1, Vector2.ZERO, false)
+	_send_touch(2, Vector2.ZERO, false)
+	await get_tree().process_frame
+	_assert(not Input.is_action_pressed("ui_left"), "Touch D-pad releases ui_left")
+	_assert(not Input.is_action_pressed("shinbun_l1"), "Touch L1 releases shinbun_l1")
+	_assert(not Input.is_action_pressed("shinbun_r1"), "Touch R1 releases shinbun_r1")
+
 	# Touch MENU & DROP actions
 	_send_touch(2, xf * TouchControls.get_button_center("menu"), true)
 	_send_touch(3, xf * TouchControls.get_button_center("drop"), true)
@@ -478,6 +502,141 @@ func _run_all_tests() -> void:
 	BattleSystem.emit_signal("_modal_closed")
 	await get_tree().process_frame
 
+	# 11. Tabletop map_object (pass_byte & 0x10 != 0) OT Y-sort layering vs YSortLayer2
+	var img24 := Image.create(24, 24, false, Image.FORMAT_RGBA8)
+	var tex24 := ImageTexture.create_from_image(img24)
+	var img48 := Image.create(24, 48, false, Image.FORMAT_RGBA8)
+	var tex48 := ImageTexture.create_from_image(img48)
+	var img_chr := Image.create(72, 96, false, Image.FORMAT_RGBA8)
+	var tex_chr := ImageTexture.create_from_image(img_chr)
+	var tex_cache: Dictionary = GameRegistry.get("_tex_cache")
+	tex_cache["res://assets/sprites/_test_obj24.png"] = tex24
+	tex_cache["res://assets/sprites/_test_obj48.png"] = tex48
+	tex_cache["res://assets/sprites/_test_char.png"] = tex_chr
+	var saved_mos: Dictionary = GameRegistry.map_objects.duplicate(true)
+	GameRegistry.map_objects["9501"] = {
+		"sprite_id": 9501, "width": 24, "height": 24,
+		"passable": false, "pass_byte": 0x94,
+		"cells": [{"dx": 0, "dy": 0, "passable": false, "pass_byte": 0x94}],
+	}
+	GameRegistry.map_objects["9502"] = {
+		"sprite_id": 9502, "width": 24, "height": 24,
+		"passable": false, "pass_byte": 0x84,
+		"cells": [{"dx": 0, "dy": 0, "passable": false, "pass_byte": 0x84}],
+	}
+	GameRegistry.map_objects["9503"] = {
+		"sprite_id": 9503, "width": 24, "height": 48,
+		"passable": false, "pass_byte": 0x84,
+		"cells": [
+			{"dx": 0, "dy": 0, "passable": false, "pass_byte": 0x84},
+			{"dx": 0, "dy": -1, "passable": true, "pass_byte": 0x10},
+		],
+	}
+
+	var layer_map := Node2D.new()
+	layer_map.name = "LayerTestMap"
+	layer_map.y_sort_enabled = true
+	layer_map.set_meta("map_width", 10)
+	layer_map.set_meta("map_height", 15)
+	var l2_ys := TileMapLayer.new()
+	l2_ys.name = "YSortLayer2"
+	l2_ys.z_index = 2
+	l2_ys.y_sort_enabled = true
+	l2_ys.y_sort_origin = -11
+	layer_map.add_child(l2_ys)
+	var ev_root := Node2D.new()
+	ev_root.name = "Events"
+	ev_root.z_index = 2
+	ev_root.y_sort_enabled = true
+	layer_map.add_child(ev_root)
+
+	var test_ev_defs: Array = [
+		{
+			"event_id": 24, "x": 2, "y": 11,
+			"pages": [{
+				"page_index": 0, "sprite_type": "map_object", "sprite_id": 9501,
+				"sprite_file": "_test_obj24.png", "trigger_byte": 122, "conditions": [],
+			}],
+		},
+		{
+			"event_id": 25, "x": 2, "y": 11,
+			"pages": [{
+				"page_index": 0, "sprite_type": "map_object", "sprite_id": 9502,
+				"sprite_file": "_test_obj24.png", "trigger_byte": 122, "conditions": [],
+			}],
+		},
+		{
+			"event_id": 26, "x": 2, "y": 11,
+			"pages": [{
+				"page_index": 0, "sprite_type": "map_object", "sprite_id": 9503,
+				"sprite_file": "_test_obj48.png", "trigger_byte": 122, "conditions": [],
+			}],
+		},
+	]
+	for t_i in range(test_ev_defs.size()):
+		var td: Dictionary = test_ev_defs[t_i]
+		var area := Area2D.new()
+		area.name = "Ev_%03d_ID%03d" % [t_i, int(td["event_id"])]
+		area.position = Vector2(float(td["x"]) * 24.0, float(td["y"]) * 24.0)
+		var col := CollisionShape2D.new()
+		col.name = "CollisionShape2D"
+		col.position = Vector2(12, 12)
+		area.add_child(col)
+		var spr := Sprite2D.new()
+		spr.name = "EventSprite"
+		spr.centered = false
+		area.add_child(spr)
+		ev_root.add_child(area)
+
+	var ev_script := GDScript.new()
+	ev_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 15\nvar EVENT_DEFS := []\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\n"
+	ev_script.reload()
+	layer_map.set_script(ev_script)
+	layer_map.set("EVENT_DEFS", test_ev_defs)
+	host.add_child(layer_map)
+	EventDirector.bind_map(layer_map, false)
+	await get_tree().process_frame
+
+	var floor_root := layer_map.get_node_or_null("FloorEvents") as Node2D
+	_assert(floor_root != null and floor_root.z_index == 1 and floor_root.y_sort_enabled, "FloorEvents has z_index=1 and y_sort_enabled=true")
+
+	var ev_a := ev_root.get_node_or_null("Ev_000_ID024") as Area2D
+	_assert(ev_a != null, "Event A (0x94 24x24) sorted under Events (z_index=2)")
+	_assert(ev_a.position == Vector2(48.0, 266.0), "Event A nudged to y=266 > YSortLayer2 row 11 (265)")
+	_assert((ev_a.get_node("EventSprite") as Sprite2D).offset == Vector2(0.0, -2.0), "Event A sprite offset compensated by -2px")
+	_assert((ev_a.get_node("CollisionShape2D") as CollisionShape2D).position == Vector2(12.0, 10.0), "Event A collider center compensated by -2px")
+
+	var ev_b := floor_root.get_node_or_null("Ev_001_ID025") as Area2D
+	_assert(ev_b != null, "Event B (0x84 non-0x10 prop) parented to FloorEvents (z_index=1)")
+	_assert(ev_b.position == Vector2(48.0, 264.0), "Event B un-nudged at y=264")
+	_assert((ev_b.get_node("EventSprite") as Sprite2D).offset == Vector2(0.0, 0.0), "Event B sprite offset 0px")
+
+	var ev_c := ev_root.get_node_or_null("Ev_002_ID026") as Area2D
+	_assert(ev_c != null, "Event C (24x48 upper cell 0x10) sorted under Events (z_index=2)")
+	_assert(ev_c.position == Vector2(48.0, 266.0), "Event C nudged to y=266")
+	_assert((ev_c.get_node("EventSprite") as Sprite2D).offset == Vector2(0.0, -26.0), "Event C sprite offset -26px (24 - 48 - 2)")
+
+	# Page/gfx switch off map_object resets nudge and position back to y=264
+	var st_a: Dictionary = EventDirector.get("_event_states")[0]
+	st_a["sprite_type"] = "builtin_char"
+	st_a["sprite_id"] = 1
+	st_a["sprite_file"] = "_test_char.png"
+	EventDirector.refresh_event_sprite(0, false)
+	_assert(ev_a.position == Vector2(48.0, 264.0), "Switching Event A to builtin_char resets position.y to 264")
+	_assert(is_equal_approx(float(st_a.get("applied_ysort_nudge", -1.0)), 0.0), "Switching Event A to builtin_char resets applied_ysort_nudge to 0.0")
+	_assert((ev_a.get_node("EventSprite") as Sprite2D).offset == Vector2(0.0, -8.0), "Switching Event A to builtin_char restores -8px char sprite offset")
+
+	st_a["sprite_type"] = "none"
+	st_a["sprite_id"] = 0
+	st_a["sprite_file"] = ""
+	EventDirector.refresh_event_sprite(0, false)
+	_assert(ev_a.position == Vector2(48.0, 264.0) and is_equal_approx(float(st_a.get("applied_ysort_nudge", -1.0)), 0.0), "Switching Event A to none keeps nudge at 0.0")
+
+	EventDirector.bind_map(null, false)
+	layer_map.queue_free()
+	GameRegistry.map_objects = saved_mos
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -496,6 +655,8 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "func is_game_frame_active(",
             '"shinbun_menu"',
             '"shinbun_drop"',
+            '"shinbun_l1"',
+            '"shinbun_r1"',
         ):
             self.assertIn(sym, tc_text)
 
@@ -515,6 +676,8 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "func load_slot_thumbnail(",
             "static func is_menu_action_pressed(",
             "static func is_drop_action_pressed(",
+            "static func is_l1_action_pressed(",
+            "static func is_r1_action_pressed(",
         ):
             self.assertIn(sym, reg_text)
 

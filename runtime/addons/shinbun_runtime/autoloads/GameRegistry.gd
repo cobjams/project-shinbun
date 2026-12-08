@@ -49,6 +49,8 @@ const PLAN_AID_ITEM := 9
 const PLAN_ALL_ENABLED_MASK := 0x3FF
 const ACTION_MENU: StringName = &"shinbun_menu"
 const ACTION_DROP: StringName = &"shinbun_drop"
+const ACTION_L1: StringName = &"shinbun_l1"
+const ACTION_R1: StringName = &"shinbun_r1"
 const SAVE_THUMB_SIZE := Vector2i(104, 68)
 
 
@@ -204,6 +206,44 @@ static func ensure_default_input_actions() -> void:
 		var j_x := InputEventJoypadButton.new()
 		j_x.button_index = JOY_BUTTON_X
 		InputMap.action_add_event(ACTION_DROP, j_x)
+	_ensure_action_bindings(ACTION_L1, [KEY_Q, KEY_PAGEUP, KEY_BRACKETLEFT], [JOY_BUTTON_LEFT_SHOULDER])
+	_ensure_action_bindings(ACTION_R1, [KEY_E, KEY_PAGEDOWN, KEY_BRACKETRIGHT], [JOY_BUTTON_RIGHT_SHOULDER])
+
+
+static func _ensure_action_bindings(action: StringName, keycodes: Array[Key], joy_buttons: Array[JoyButton]) -> void:
+	if InputMap.has_action(action):
+		return
+	InputMap.add_action(action)
+	for kc in keycodes:
+		var kev := InputEventKey.new()
+		kev.keycode = kc
+		InputMap.action_add_event(action, kev)
+	for jb in joy_buttons:
+		var jev := InputEventJoypadButton.new()
+		jev.button_index = jb
+		InputMap.action_add_event(action, jev)
+
+
+static func _is_shoulder_pressed(event: InputEvent, action: StringName, keycodes: Array[Key], joy_btn: JoyButton) -> bool:
+	if event == null:
+		return false
+	if InputMap.has_action(action):
+		return event.is_action_pressed(action)
+	if event is InputEventKey:
+		var ek := event as InputEventKey
+		return ek.pressed and not ek.echo and (ek.keycode in keycodes)
+	if event is InputEventJoypadButton:
+		var jb := event as InputEventJoypadButton
+		return jb.pressed and jb.button_index == joy_btn
+	return false
+
+
+static func is_l1_action_pressed(event: InputEvent) -> bool:
+	return _is_shoulder_pressed(event, ACTION_L1, [KEY_Q, KEY_PAGEUP, KEY_BRACKETLEFT], JOY_BUTTON_LEFT_SHOULDER)
+
+
+static func is_r1_action_pressed(event: InputEvent) -> bool:
+	return _is_shoulder_pressed(event, ACTION_R1, [KEY_E, KEY_PAGEDOWN, KEY_BRACKETRIGHT], JOY_BUTTON_RIGHT_SHOULDER)
 
 
 static func is_menu_action_pressed(event: InputEvent) -> bool:

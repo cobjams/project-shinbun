@@ -57,6 +57,24 @@ const BUTTON_SPECS: Array[Dictionary] = [
 		"action": "shinbun_drop",
 		"fallback_keycode": KEY_X,
 	},
+	{
+		"id": "l1",
+		"label": "L1",
+		"shape": "shoulder",
+		"side": "left",
+		"kind": "action",
+		"action": "shinbun_l1",
+		"fallback_keycode": KEY_Q,
+	},
+	{
+		"id": "r1",
+		"label": "R1",
+		"shape": "shoulder",
+		"side": "right",
+		"kind": "action",
+		"action": "shinbun_r1",
+		"fallback_keycode": KEY_E,
+	},
 ]
 
 @export var extra_framed_autoloads: Array[String] = []
@@ -104,6 +122,10 @@ var _btn_radius: float = 14.5
 var _btn_hit_radius: float = 17.5
 var _diamond_orbit: float = 26.0
 var _button_centers: Dictionary = {}
+var _shoulder_size: Vector2 = Vector2(46.0, 20.0)
+var _shoulder_corner_radius: float = 8.0
+var _shoulder_hit_pad: float = 5.0
+var _button_rects: Dictionary = {}
 
 var _dpad_finger: int = -1
 var _dpad_action: String = ""
@@ -341,9 +363,14 @@ func get_diamond_center() -> Vector2:
 	return _diamond_center
 
 
-## Returns the center position of a named action button ("ok", "back", "menu", "drop").
+## Returns the center position of a named action button ("ok", "back", "menu", "drop", "l1", "r1").
 func get_button_center(button_id: String) -> Vector2:
 	return _button_centers.get(button_id, Vector2.ZERO)
+
+
+## Returns the hit/draw rectangle of a shoulder button ("l1", "r1"), or an empty Rect2.
+func get_button_rect(button_id: String) -> Rect2:
+	return _button_rects.get(button_id, Rect2())
 
 
 func _read_base_viewport_size() -> void:
@@ -610,11 +637,15 @@ func _recompute_layout() -> void:
 	_btn_radius = 14.5 * _ui_scale
 	_btn_hit_radius = 17.5 * _ui_scale
 	_diamond_orbit = 26.0 * _ui_scale
+	_shoulder_size = Vector2(46.0, 20.0) * _ui_scale
+	_shoulder_corner_radius = 8.0 * _ui_scale
+	_shoulder_hit_pad = 5.0 * _ui_scale
 
 	var bounds := _compute_logical_bounds()
 	var safe_left: float = bounds.x
-	var safe_right: float = bounds.y
-	var safe_bottom: float = bounds.z
+	var safe_top: float = bounds.y
+	var safe_right: float = bounds.z
+	var safe_bottom: float = bounds.w
 
 	var dpad_w := _dpad_arm_extent * 2.0
 	var dpad_x := safe_left + side_margin + _dpad_arm_extent
@@ -630,29 +661,43 @@ func _recompute_layout() -> void:
 		diamond_x = (game_right + safe_right) * 0.5
 	_diamond_center = Vector2(diamond_x, safe_bottom - bottom_margin - diamond_span)
 
+	var top_margin := 12.0 * _ui_scale
+	var min_shoulder_y := safe_top + 2.0 * _ui_scale + _shoulder_size.y * 0.5
+	var max_shoulder_y := minf(_dpad_center.y - _dpad_hit_radius, _diamond_center.y - _diamond_orbit - _btn_hit_radius) - _shoulder_size.y * 0.5 - 4.0 * _ui_scale
+	var shoulder_y := clampf(safe_top + top_margin + _shoulder_size.y * 0.5, min_shoulder_y, maxf(min_shoulder_y, max_shoulder_y))
+
 	_button_centers.clear()
+	_button_rects.clear()
 	for spec in BUTTON_SPECS:
 		var bid := String(spec["id"])
-		var offset: Vector2 = spec["offset"]
-		_button_centers[bid] = _diamond_center + offset * _diamond_orbit
+		if String(spec.get("shape", "circle")) == "shoulder":
+			var cx := _dpad_center.x if String(spec.get("side", "left")) == "left" else _diamond_center.x
+			cx = clampf(cx, safe_left + side_margin + _shoulder_size.x * 0.5, safe_right - side_margin - _shoulder_size.x * 0.5)
+			var center := Vector2(cx, shoulder_y)
+			_button_centers[bid] = center
+			_button_rects[bid] = Rect2(center - _shoulder_size * 0.5, _shoulder_size)
+		else:
+			var offset: Vector2 = spec["offset"]
+			_button_centers[bid] = _diamond_center + offset * _diamond_orbit
 
 	if _canvas != null:
 		_canvas.queue_redraw()
 
 
-func _compute_logical_bounds() -> Vector3:
+func _compute_logical_bounds() -> Vector4:
 	var sx := _final_xform.x.x
 	var sy := _final_xform.y.y
 	var ox := _final_xform.origin.x
 	var oy := _final_xform.origin.y
 
 	if sx <= 0.001 or sy <= 0.001:
-		return Vector3(0.0, _vp_size.x, _vp_size.y)
+		return Vector4(0.0, 0.0, _vp_size.x, _vp_size.y)
 
 	var safe_left := clampf((_safe_area_px.position.x - ox) / sx, 0.0, _vp_size.x * 0.25)
+	var safe_top := clampf((_safe_area_px.position.y - oy) / sy, 0.0, _vp_size.y * 0.25)
 	var safe_right := clampf((_safe_area_px.end.x - ox) / sx, _vp_size.x * 0.75, _vp_size.x)
 	var safe_bottom := clampf((_safe_area_px.end.y - oy) / sy, _vp_size.y * 0.5, _vp_size.y)
-	return Vector3(safe_left, safe_right, safe_bottom)
+	return Vector4(safe_left, safe_top, safe_right, safe_bottom)
 
 
 func _to_local_pos(event_pos: Vector2) -> Vector2:
@@ -782,12 +827,17 @@ func _point_hits_any_control(pos: Vector2) -> bool:
 
 func _hit_test_button(pos: Vector2) -> String:
 	var best_id := ""
-	var best_dist := _btn_hit_radius
+	var best_dist := INF
 	for spec in BUTTON_SPECS:
 		var bid := String(spec["id"])
 		var center: Vector2 = _button_centers.get(bid, Vector2.ZERO)
 		var dist := pos.distance_to(center)
-		if dist <= best_dist:
+		if String(spec.get("shape", "circle")) == "shoulder":
+			var rect: Rect2 = _button_rects.get(bid, Rect2())
+			if rect.size != Vector2.ZERO and rect.grow(_shoulder_hit_pad).has_point(pos) and dist < best_dist:
+				best_dist = dist
+				best_id = bid
+		elif dist <= _btn_hit_radius and dist < best_dist:
 			best_dist = dist
 			best_id = bid
 	return best_id
@@ -992,6 +1042,32 @@ func _draw_dpad_chevron(dir_name: String, pressed: bool) -> void:
 	_canvas.draw_colored_polygon(pts, LABEL_PRESSED if pressed else LABEL_IDLE)
 
 
+func _build_rounded_rect_points(rect: Rect2, radius: float) -> PackedVector2Array:
+	var r := clampf(radius, 0.0, minf(rect.size.x, rect.size.y) * 0.5)
+	var pts := PackedVector2Array()
+	if r <= 0.1:
+		pts.append(rect.position)
+		pts.append(Vector2(rect.end.x, rect.position.y))
+		pts.append(rect.end)
+		pts.append(Vector2(rect.position.x, rect.end.y))
+		return pts
+	var corners: Array[Dictionary] = [
+		{"c": rect.position + Vector2(r, r), "a0": PI, "a1": PI * 1.5},
+		{"c": Vector2(rect.end.x - r, rect.position.y + r), "a0": PI * 1.5, "a1": TAU},
+		{"c": rect.end - Vector2(r, r), "a0": 0.0, "a1": PI * 0.5},
+		{"c": Vector2(rect.position.x + r, rect.end.y - r), "a0": PI * 0.5, "a1": PI},
+	]
+	var steps := 5
+	for corner in corners:
+		var c: Vector2 = corner["c"]
+		var a0: float = corner["a0"]
+		var a1: float = corner["a1"]
+		for i in range(steps + 1):
+			var ang := lerpf(a0, a1, float(i) / float(steps))
+			pts.append(c + Vector2(cos(ang), sin(ang)) * r)
+	return pts
+
+
 func _draw_action_buttons() -> void:
 	var font := ThemeDB.fallback_font
 	for spec in BUTTON_SPECS:
@@ -999,18 +1075,30 @@ func _draw_action_buttons() -> void:
 		var label := String(spec["label"])
 		var center: Vector2 = _button_centers.get(bid, Vector2.ZERO)
 		var pressed := int(_button_press_counts.get(bid, 0)) > 0
-
-		_canvas.draw_circle(center, _btn_radius, FILL_PRESSED if pressed else FILL_IDLE)
-		_canvas.draw_arc(center, _btn_radius, 0.0, TAU, 32, HALO_IDLE, 1.8 * _ui_scale, true)
+		var is_shoulder := String(spec.get("shape", "circle")) == "shoulder"
 		var ring_col := OUTLINE_PRESSED if pressed else OUTLINE_IDLE
 		var ring_w := (1.2 if pressed else 1.0) * _ui_scale
-		_canvas.draw_arc(center, _btn_radius, 0.0, TAU, 32, ring_col, ring_w, true)
+		var max_label_w := _btn_radius * 1.7
+
+		if is_shoulder:
+			var rect: Rect2 = _button_rects.get(bid, Rect2(center - _shoulder_size * 0.5, _shoulder_size))
+			max_label_w = maxf(8.0, rect.size.x - 8.0 * _ui_scale)
+			var pill_pts := _build_rounded_rect_points(rect, _shoulder_corner_radius)
+			_canvas.draw_colored_polygon(pill_pts, FILL_PRESSED if pressed else FILL_IDLE)
+			var closed := PackedVector2Array(pill_pts)
+			closed.append(pill_pts[0])
+			_canvas.draw_polyline(closed, HALO_IDLE, 1.8 * _ui_scale, true)
+			_canvas.draw_polyline(closed, ring_col, ring_w, true)
+		else:
+			_canvas.draw_circle(center, _btn_radius, FILL_PRESSED if pressed else FILL_IDLE)
+			_canvas.draw_arc(center, _btn_radius, 0.0, TAU, 32, HALO_IDLE, 1.8 * _ui_scale, true)
+			_canvas.draw_arc(center, _btn_radius, 0.0, TAU, 32, ring_col, ring_w, true)
 
 		if font == null:
 			continue
 		var fs := maxi(5, int(round((8.5 if label.length() <= 2 else 7.0) * _ui_scale)))
 		var sz := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs)
-		if sz.x > _btn_radius * 1.7 and fs > 5:
+		if sz.x > max_label_w and fs > 5:
 			fs -= 1
 			sz = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs)
 		var text_y := center.y + (font.get_ascent(fs) - font.get_descent(fs)) * 0.5

@@ -3301,6 +3301,14 @@ func _handle_pause_input(event: InputEvent) -> void:
 			_render_pause_menu()
 			return
 
+	if _pause_tab in ["magic", "satk", "equip", "status"] and GameRegistry.party.size() > 1:
+		if GameRegistry.is_l1_action_pressed(event):
+			_step_menu_scroll_action("ui_left", false)
+			return
+		elif GameRegistry.is_r1_action_pressed(event):
+			_step_menu_scroll_action("ui_right", false)
+			return
+
 	for act in ["ui_left", "ui_right", "ui_up", "ui_down"]:
 		if event.is_action_pressed(act):
 			_reset_scroll_hold(act)
@@ -3751,6 +3759,14 @@ func _handle_shop_input(event: InputEvent) -> void:
 			_hide_menu_overlay()
 			modal_closed.emit()
 		return
+
+	if _shop_mode == "skill" and GameRegistry.party.size() > 1:
+		if GameRegistry.is_l1_action_pressed(event):
+			_step_menu_scroll_action("ui_left", false)
+			return
+		elif GameRegistry.is_r1_action_pressed(event):
+			_step_menu_scroll_action("ui_right", false)
+			return
 
 	for act in ["ui_left", "ui_right", "ui_up", "ui_down"]:
 		if event.is_action_pressed(act):

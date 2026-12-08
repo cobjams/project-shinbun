@@ -1991,18 +1991,10 @@ func _handle_battle_input(event: InputEvent) -> void:
 		var rsz := plan_rows.size()
 		var psz := maxi(1, GameRegistry.party.size())
 		var hero_step := 0
-		if event is InputEventJoypadButton and event.pressed:
-			var jb := event as InputEventJoypadButton
-			if jb.button_index == JOY_BUTTON_LEFT_SHOULDER:
-				hero_step = -1
-			elif jb.button_index == JOY_BUTTON_RIGHT_SHOULDER:
-				hero_step = 1
-		elif event is InputEventKey and event.pressed and not event.echo:
-			var ek := event as InputEventKey
-			if ek.keycode in [KEY_Q, KEY_PAGEUP, KEY_BRACKETLEFT]:
-				hero_step = -1
-			elif ek.keycode in [KEY_E, KEY_PAGEDOWN, KEY_BRACKETRIGHT]:
-				hero_step = 1
+		if GameRegistry.is_l1_action_pressed(event):
+			hero_step = -1
+		elif GameRegistry.is_r1_action_pressed(event):
+			hero_step = 1
 		if hero_step != 0:
 			_battle_state["plan_hero_idx"] = posmod(int(_battle_state.get("plan_hero_idx", 0)) + hero_step, psz)
 			AudioDirector.play_sfx(cursor_move_sfx)
