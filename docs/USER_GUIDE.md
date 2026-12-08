@@ -140,19 +140,22 @@ shinbun render-maps --project-dir build/<game_title>
 | **Title Screen** | Confirm selection | `Enter`, `Space`, or Left Mouse Click |
 | **Overworld / Field Map** | Walk / Move between towns | Arrow keys (`Up` / `Down` / `Left` / `Right`) or Gamepad D-Pad |
 | **Overworld / Field Map** | Talk / Check / Enter town | `Enter` or `Space` |
-| **Overworld / Field Map** | Open Pause Menu | `Esc` or `M` |
+| **Overworld / Field Map** | Open Pause Menu | `Esc` or `M` (`shinbun_menu` / Gamepad `Start` or `Y`) |
 | **Dialogue / Choices** | Advance text / Confirm choice | `Enter`, `Space`, or Left Mouse Click |
+| **Save / Load Slots** | Select / Confirm / Erase slot | `Up`/`Down`, `Enter`/`Space` (or Click), `X`/`Delete` (`shinbun_drop`) to erase |
 | **Pause Menu (Main)** | Switch tabs / Move cursor / Confirm | Arrow keys + `Enter` / `Space` |
-| **Pause Menu (Item tab)** | Drop selected item | `X` or `Delete` |
+| **Pause Menu (Item / Equip tabs)** | Drop item / Unequip slot | `X` or `Delete` (`shinbun_drop`) |
 | **Pause Menu (Item tab)** | Sort inventory | `S` or `Tab` |
 | **Pause Menu (Magic / S ATK / Equip / Status)** | Switch party member | `Left` / `Right` |
-| **Pause Menu (Any sub-tab)** | Return to main pause menu / Close | `Esc` or `M` |
+| **Pause Menu (Any sub-tab)** | Return to main pause menu / Close | `Esc` or `M` (`shinbun_menu`) |
 | **Battle** | Navigate commands & targets | Arrow keys |
 | **Battle** | Confirm / Advance battle log | `Enter`, `Space` (or Left Mouse Click on battle log prompts) |
 | **Battle** | Cancel sub-menu | `Esc` |
 
+On mobile devices (Android, iOS, or mobile Web) or when Godot's touch emulation is enabled, **TouchControls** automatically displays a transparent multi-touch D-pad and 4-button diamond (`OK`, `BACK`, `MENU`, `DROP`) inside centered widescreen pillarboxes.
+
 ### Where Are In-Game Saves Stored?
-When you save inside the Godot game (at Save Points or via the Pause Menu's Save option, when enabled), Godot writes `user://save_slot_<N>.json` in your operating system's standard Godot user-data folder. Your original `.mcr` memory card files are **never** touched.
+When you save inside the Godot game (at Save Points or via the Pause Menu's Save option, when enabled), Godot supports 3 save slots by default (`user://save_slot_0.json` through `user://save_slot_2.json`, plus per-slot `user://save_slot_<N>_thumb.png` thumbnails) in your operating system's standard Godot user-data folder. Your original `.mcr` memory card files are **never** touched.
 
 ---
 

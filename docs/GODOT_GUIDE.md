@@ -14,7 +14,7 @@ build/<game_title>/
 │   ├── plugin.cfg / plugin.gd      # Registers the "Shinbun Events" editor bottom dock
 │   ├── editor/EventInspectorDock.gd
 │   ├── autoloads/                  # GameRegistry, ScreenFX, AudioDirector, PartyCaterpillar,
-│   │                               # BattleSystem, MenuStack, EventDirector, MapDirector
+│   │                               # BattleSystem, MenuStack, EventDirector, MapDirector, TouchControls
 │   ├── resources/SystemDatabaseResource.gd
 │   └── scenes/                     # Main.tscn, Main.gd, BattleScene.tscn
 ├── scenes/maps/                    # Map_<id>_<name>.tscn (TileMapLayer + Area2D event nodes)
@@ -69,13 +69,15 @@ Open `res://resources/system_database.tres` in Godot's **Inspector** to edit:
 
 ## 4. Customizing Fidelity vs. Freedom (Autoload Inspector Settings)
 
-Because `shinbun_runtime` registers its 8 autoloads in `project.godot`, you can tweak engine rules, visuals, and timings without touching converter code—either in code or by attaching/inspecting the autoload scripts.
+Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can tweak engine rules, visuals, and timings without touching converter code—either in code or by attaching/inspecting the autoload scripts.
 
 ### `GameRegistry` (`addons/shinbun_runtime/autoloads/GameRegistry.gd`)
 - `enforce_ps1_party_cap` (`bool`, default `false`) — Leave `false` to allow unlimited party size (`max_party_members = 999`), or enable to enforce PS1's 4-member cap.
 - `max_inventory_stack` (`int`, default `9999`) / `max_stat_cap` (`int`, default `9999`)
 - `respect_game_system_flags` (`bool`, default `true`) — Honors in-game switches that disable Menu, Save, or Run.
 - `enforce_ps1_snapshot_cap` (`bool`, default `false`) / `max_snapshots` (`int`, default `20`)
+- `save_slot_count` (`int`, default `3`) & `active_save_slot` (`int`) — Multi-slot save helpers (`get_slot_summary()`, `has_any_save()`, `find_most_recent_slot()`, `delete_save_slot()`) and thumbnail helpers (`save_slot_thumbnail()`, `load_slot_thumbnail()`, `capture_viewport_thumbnail()`).
+- InputMap actions `shinbun_menu` (default `M` / Start / Joypad Y) and `shinbun_drop` (default `X` / `Delete` / Joypad X), checked via `is_menu_action_pressed()` and `is_drop_action_pressed()`.
 
 ### `MenuStack` (`addons/shinbun_runtime/autoloads/MenuStack.gd`)
 - `use_psx_window_skin` (`bool`, default `true`) — Toggle between authentic PS1 9-slice window skins and modern flat Godot panels.
@@ -86,6 +88,8 @@ Because `shinbun_runtime` registers its 8 autoloads in `project.godot`, you can 
   - `3`: `Classic Bevel (OVL[15])`
 - `use_psx_bitmap_font` (`bool`, default `true`) & `psx_bitmap_font_shadow` (`bool`, default `true`)
 - Modern fallback colors (`window_bg_color`, `window_border_color`, `highlight_color`) and dialogue speeds (`typewriter_cps`, `message1_scroll_px_per_sec`, `balloon_expand_sec`).
+- Multi-slot Save/Load UI (`open_save_menu()`, `open_load_menu()`) and `game_over_auto_load_save` (reloads `active_save_slot` or `find_most_recent_slot()` across all slots).
+- Extension hooks for custom Save/Load UIs: `custom_save_load_handler` (`set_custom_save_load_handler()` / `clear_custom_save_load_handler()`), `save_menu_requested(source)` / `load_menu_requested(source)` signals with `claim_save_load_request()` / `complete_save_load_request()`, `close_pause_menu()`, `set_pause_status_message()`, `get_active_mode()`, and `get_cached_save_thumbnail()`.
 
 ### `BattleSystem` (`addons/shinbun_runtime/autoloads/BattleSystem.gd`)
 - `battle_bg_mode` (`enum`, default `0`):
@@ -98,6 +102,18 @@ Because `shinbun_runtime` registers its 8 autoloads in `project.godot`, you can 
 - `use_ps1_stepped_fade` (`bool`, default `true`) & `ps1_fade_steps` (`int`, default `8`) — Toggle stepped PS1 hardware fades vs. smooth linear fades.
 - `use_psx_title_bitmap_font` (`bool`, default `true`) — Uses the `24×24` calligraphic PSX title bitmap font (`COMDATA[802]`).
 - Timings: `default_fade_sec` (`1.0`), `teleport_fade_sec` (`40/60`), `color_fade_sec` (`80/60`), `camera_shift_sec_per_tile` (`0.2`), `swing_screen_frames` (`16`).
+- `is_title_overlay_active()` — Public check for whether a `DISPLAY_TITLE` cutscene overlay is active.
+
+### `MapDirector` & `Main` (`addons/shinbun_runtime/autoloads/MapDirector.gd`, `scenes/Main.gd`)
+- `open_pause_on_cancel` (`bool`, default `true`) — Controls whether `ui_cancel` opens the pause menu on the overworld and field map (`shinbun_menu` always opens it).
+- `use_custom_title_screen` (`bool`, default `false`) — Suppresses the stock `TitleScreen` layer and stock title input so a custom title overlay can plug in cleanly.
+- Public state/lifecycle API: `title_entered` and `title_exited` signals, `is_on_title()`, `is_in_field_map()`, and `start_new_game()`.
+- Camera clamping API: `set_camera_clamp_enabled(enabled, snap_camera)` and `get_camera_clamp_enabled()` (automatically restored on `return_to_title()`).
+
+### `TouchControls` (`addons/shinbun_runtime/autoloads/TouchControls.gd`)
+- Automatically activates on mobile platforms (`mobile`, `android`, `ios`, `web_android`, `web_ios`) or when `input_devices/pointing/emulate_touch_from_mouse` is `true`, staying disabled on desktop and headless builds by default.
+- Renders a safe-area-aware multi-touch D-pad and 4-button diamond (`OK` -> `ui_accept`, `BACK` -> `ui_cancel`, `MENU` -> `shinbun_menu`, `DROP` -> `shinbun_drop`) and frames runtime layers inside a centered widescreen `SubViewport`.
+- Testing & custom overlay API: `set_force_enabled(enabled)`, `clear_force_enabled()`, `extra_framed_autoloads`, `register_framed_overlay(target)`, and `unregister_framed_overlay(target)`.
 
 ### `PartyCaterpillar`, `EventDirector`, & `AudioDirector`
 - **`PartyCaterpillar.gd`:** `tile_size` (`24`), `hero_step_duration_sec` (`0.2`), `fast_step_duration_sec` (`0.125`), `hero_repeat_interval_ms` (`125`).

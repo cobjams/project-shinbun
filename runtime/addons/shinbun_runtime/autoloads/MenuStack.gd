@@ -10,6 +10,9 @@ signal menu_pushed(menu_name: String)
 signal menu_popped(menu_name: String)
 signal modal_closed()
 signal load_save_requested(slot: int)
+signal save_menu_requested(source: String)
+signal load_menu_requested(source: String)
+signal _custom_save_load_finished()
 signal ui_theme_changed()
 
 @export_group("PSX Window Styling")
@@ -173,6 +176,21 @@ var _panel_box: PanelContainer
 var _panel_vbox: VBoxContainer
 var _modal_rect: ColorRect
 var _modal_label: Label
+
+var custom_save_load_handler: Variant = null
+var _custom_save_load_active: bool = false
+var _save_load_request_claimed: bool = false
+var _cached_save_thumb: Image = null
+var _slot_picker_active: bool = false
+var _slot_picker_source: String = ""
+var _slot_picker_is_load: bool = false
+var _slot_picker_cursor: int = 0
+var _slot_picker_confirm: String = ""
+var _slot_picker_confirm_cur: int = 1
+var _slot_picker_msg: String = ""
+var _slot_picker_card_nodes: Array[Dictionary] = []
+var _slot_picker_yes_lbl: Label = null
+var _slot_picker_no_lbl: Label = null
 
 
 func _ready() -> void:
@@ -1202,9 +1220,84 @@ func _get_pause_tabs() -> Array:
 	return tabs
 
 
+func set_custom_save_load_handler(handler: Variant) -> void:
+	custom_save_load_handler = handler
+
+
+func clear_custom_save_load_handler() -> void:
+	custom_save_load_handler = null
+
+
+func claim_save_load_request() -> void:
+	_save_load_request_claimed = true
+
+
+func complete_save_load_request() -> void:
+	_custom_save_load_active = false
+	_save_load_request_claimed = false
+	if _mode == "pause":
+		_custom_save_load_finished.emit()
+	else:
+		modal_closed.emit()
+
+
+func close_pause_menu(clear_bgm_pause: bool = false) -> void:
+	if clear_bgm_pause:
+		AudioDirector.clear_menu_bgm_pause()
+	_slot_picker_active = false
+	_slot_picker_confirm = ""
+	_slot_picker_msg = ""
+	_hide_menu_overlay()
+	if _mode == "pause" or "pause_menu" in _stack:
+		modal_closed.emit()
+
+
+func set_pause_status_message(msg: String) -> void:
+	_pause_msg = msg
+	if _mode == "pause" and not _slot_picker_active:
+		_render_pause_menu()
+
+
+func get_active_mode() -> String:
+	return _mode
+
+
+func get_cached_save_thumbnail() -> Image:
+	return _cached_save_thumb
+
+
+func _try_delegate_save_load(action: String, source: String) -> Dictionary:
+	_save_load_request_claimed = false
+	if custom_save_load_handler is Callable:
+		var cb := custom_save_load_handler as Callable
+		if cb.is_valid():
+			_custom_save_load_active = true
+			var res: Variant = await cb.call(action, source)
+			_custom_save_load_active = false
+			if res == null or bool(res):
+				return {"handled": true, "claimed": false}
+	elif custom_save_load_handler is Object:
+		var obj := custom_save_load_handler as Object
+		if is_instance_valid(obj) and obj.has_method("handle_save_load_menu"):
+			_custom_save_load_active = true
+			var res: Variant = await obj.call("handle_save_load_menu", action, source)
+			_custom_save_load_active = false
+			if res == null or bool(res):
+				return {"handled": true, "claimed": false}
+	if action == "save":
+		save_menu_requested.emit(source)
+	else:
+		load_menu_requested.emit(source)
+	if _save_load_request_claimed:
+		_custom_save_load_active = true
+		return {"handled": false, "claimed": true}
+	return {"handled": false, "claimed": false}
+
+
 func open_pause_menu() -> void:
 	if has_active_menu():
 		return
+	_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
 	push_menu("pause_menu")
 	_mode = "pause"
 	AudioDirector.pause_bgm_for_menu()
@@ -1629,8 +1722,8 @@ func _render_pause_menu() -> void:
 func _get_system_menu_options() -> Array[Dictionary]:
 	var spd_lbl := BattleSystem.BATTLE_MSG_SPEED_LABELS[clampi(BattleSystem.battle_message_speed, 0, BattleSystem.BATTLE_MSG_SPEED_LABELS.size() - 1)]
 	var opts: Array[Dictionary] = [
-		{"id": "save", "label": "Save Game (Slot 0)"},
-		{"id": "load", "label": "Load Game (Slot 0)"},
+		{"id": "save", "label": "Save Game"},
+		{"id": "load", "label": "Load Game"},
 		{"id": "battle_msg_speed", "label": "Battle Msg: %s" % spd_lbl},
 		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
 	]
@@ -2057,33 +2150,332 @@ func _render_shop() -> void:
 
 
 func open_save_menu() -> void:
+	_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
 	push_menu("save")
 	_mode = "save"
 	AudioDirector.pause_bgm_for_menu()
 	AudioDirector.save_bgm()
-	var vp := get_viewport().get_visible_rect().size
-	_panel_box.position = Vector2(24.0, 44.0)
-	_panel_box.size = Vector2(vp.x - 48.0, 116.0)
-	_panel_box.visible = true
-	for ch in _panel_vbox.get_children():
-		ch.queue_free()
-
-	var lbl := Label.new()
-	lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	apply_ui_font_to_label(lbl, 9, false, true)
-	lbl.add_theme_color_override("font_color", get_default_text_color())
-	lbl.text = "SAVE PROGRESS?\n\nMap #%02d (%d, %d) | %s: %d\n\n[Enter = Save, Esc = Cancel]" % [
-		GameRegistry.current_map_id, PartyCaterpillar.leader_tile.x, PartyCaterpillar.leader_tile.y,
-		GameRegistry.get_term("currency", "Gold"), GameRegistry.currency
-	]
-	_panel_vbox.add_child(lbl)
+	var dlg := await _try_delegate_save_load("save", "save_point")
+	if bool(dlg["handled"]):
+		_custom_save_load_active = false
+		_slot_picker_active = false
+		_hide_menu_overlay()
+		pop_menu()
+		_mode = ""
+		AudioDirector.resume_bgm_from_menu()
+		return
+	if bool(dlg["claimed"]):
+		await modal_closed
+		_custom_save_load_active = false
+		_slot_picker_active = false
+		_hide_menu_overlay()
+		pop_menu()
+		_mode = ""
+		AudioDirector.resume_bgm_from_menu()
+		return
+	_open_slot_picker("save_point")
 	await modal_closed
+	_slot_picker_active = false
+	_hide_menu_overlay()
 	pop_menu()
 	_mode = ""
 	AudioDirector.resume_bgm_from_menu()
+
+
+func open_load_menu(source: String = "title") -> void:
+	if has_active_menu():
+		return
+	push_menu("load")
+	_mode = "slot_picker"
+	var dlg := await _try_delegate_save_load("load", source)
+	if bool(dlg["handled"]):
+		_custom_save_load_active = false
+		_slot_picker_active = false
+		_hide_menu_overlay()
+		pop_menu()
+		_mode = ""
+		return
+	if bool(dlg["claimed"]):
+		await modal_closed
+		_custom_save_load_active = false
+		_slot_picker_active = false
+		_hide_menu_overlay()
+		pop_menu()
+		_mode = ""
+		return
+	_open_slot_picker("title_load")
+	await modal_closed
+	_slot_picker_active = false
+	_hide_menu_overlay()
+	pop_menu()
+	_mode = ""
+
+
+func _open_slot_picker(source: String) -> void:
+	var slot_count := GameRegistry.get_save_slot_count()
+	_slot_picker_active = true
+	_slot_picker_source = source
+	_slot_picker_is_load = source in ["pause_load", "title_load"]
+	_slot_picker_confirm = ""
+	_slot_picker_confirm_cur = 1
+	_slot_picker_msg = ""
+	if _slot_picker_is_load:
+		if GameRegistry.has_any_save(slot_count):
+			var preferred := clampi(GameRegistry.active_save_slot, 0, slot_count - 1)
+			_slot_picker_cursor = preferred if GameRegistry.has_save_game(preferred) else GameRegistry.find_most_recent_slot(preferred, slot_count)
+		else:
+			_slot_picker_cursor = 0
+	else:
+		_slot_picker_cursor = clampi(GameRegistry.active_save_slot, 0, slot_count - 1)
+	_render_slot_picker()
+
+
+func _close_slot_picker(completed_action: bool) -> void:
+	var was_pause := _slot_picker_source in ["pause_save", "pause_load"]
+	var is_load := _slot_picker_is_load
+	_slot_picker_active = false
+	_slot_picker_confirm = ""
+	_slot_picker_msg = ""
+	_slot_picker_card_nodes.clear()
+	_slot_picker_yes_lbl = null
+	_slot_picker_no_lbl = null
+	if was_pause:
+		if is_load and completed_action:
+			close_pause_menu(true)
+		else:
+			_render_pause_menu()
+	else:
+		_hide_menu_overlay()
+		modal_closed.emit()
+
+
+func _render_slot_picker() -> void:
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(312.0, 204.0)
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(312.0, 204.0)
+	_panel_box.visible = false
+	if _menu_bg_rect != null:
+		_menu_bg_rect.visible = true
+	if _menu_windows_root != null:
+		_menu_windows_root.visible = true
+	_clear_menu_windows()
+	_slot_picker_card_nodes.clear()
+	_slot_picker_yes_lbl = null
+	_slot_picker_no_lbl = null
+
+	var slot_count := GameRegistry.get_save_slot_count()
+	_slot_picker_cursor = clampi(_slot_picker_cursor, 0, slot_count - 1)
+	var header_win := _create_menu_window(Vector2(14.0, 6.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+	var header_txt := "LOAD GAME" if _slot_picker_is_load else "SAVE GAME"
+	header_win.add_child(_make_menu_label(header_txt, menu_font_size, highlight_color, HORIZONTAL_ALIGNMENT_CENTER))
+
+	var bounds := _windowed_slice_bounds(slot_count, _slot_picker_cursor, 3)
+	var card_idx := 0
+	for slot in range(bounds.x, bounds.y):
+		var selected := (slot == _slot_picker_cursor)
+		var summary := GameRegistry.get_slot_summary(slot)
+		var exists := bool(summary.get("exists", false))
+		var card_y := 29.0 + float(card_idx) * 48.0
+		var card_win := _create_menu_window(Vector2(14.0, card_y), Vector2(vp.x - 28.0, 45.0), selected, 6.0, 4.0)
+		_slot_picker_card_nodes.append({"slot": slot, "win": card_win})
+
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 6)
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_win.add_child(hb)
+
+		var thumb_frame := ColorRect.new()
+		thumb_frame.custom_minimum_size = Vector2(54.0, 35.0)
+		thumb_frame.color = Color(0.0, 0.0, 0.0, 0.28)
+		thumb_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(thumb_frame)
+
+		var loaded_tex := GameRegistry.load_slot_thumbnail(slot) if exists else null
+		if loaded_tex != null:
+			var tex_rect := TextureRect.new()
+			tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+			tex_rect.texture = loaded_tex
+			tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			thumb_frame.add_child(tex_rect)
+		else:
+			var fb_col := highlight_color if selected else Color(0.62, 0.66, 0.74, 1.0)
+			var fb_lbl := _make_menu_label("SAVE" if exists else "EMPTY", 8, fb_col, HORIZONTAL_ALIGNMENT_CENTER)
+			fb_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+			thumb_frame.add_child(fb_lbl)
+
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 1)
+		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(vb)
+
+		var default_col := get_default_text_color()
+		var muted_col := Color(0.62, 0.66, 0.74, 1.0)
+		var title_col := highlight_color if selected else (default_col if exists else muted_col)
+		var body_col := default_col if exists else muted_col
+		if exists:
+			vb.add_child(_make_menu_label("SLOT %d   %s" % [slot + 1, String(summary.get("map_name", ""))], 9, title_col))
+			vb.add_child(_make_menu_label("%s  Lv.%d   Party: %d" % [
+				String(summary.get("leader_name", "Hero")), int(summary.get("leader_level", 1)), int(summary.get("party_size", 0))
+			], 8, body_col))
+			vb.add_child(_make_menu_label("%s: %d   Steps: %d" % [
+				GameRegistry.get_term("currency", "Gold"), int(summary.get("gold", 0)), int(summary.get("step_count", 0))
+			], 8, body_col))
+		else:
+			vb.add_child(_make_menu_label("SLOT %d   Empty" % [slot + 1], 9, title_col))
+			vb.add_child(_make_menu_label("-- Empty Slot --", 8, body_col))
+			vb.add_child(_make_menu_label("No Save Data" if _slot_picker_is_load else ("Save Progress to Slot %d" % [slot + 1]), 8, body_col))
+		card_idx += 1
+
+	var footer_win := _create_menu_window(Vector2(14.0, vp.y - 26.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+	var default_hint := "[U/D: Slot  OK: Load  X: Erase  Back: Cancel]" if _slot_picker_is_load else "[U/D: Slot  OK: Save  X: Erase  Back: Cancel]"
+	var footer_txt := _slot_picker_msg if not _slot_picker_msg.is_empty() else default_hint
+	var footer_col := highlight_color if not _slot_picker_msg.is_empty() else get_default_text_color()
+	footer_win.add_child(_make_menu_label(footer_txt, 8, footer_col, HORIZONTAL_ALIGNMENT_CENTER))
+
+	if not _slot_picker_confirm.is_empty():
+		var cwin := _create_menu_window(Vector2(roundf((vp.x - 188.0) * 0.5), 74.0), Vector2(188.0, 56.0), true, 8.0, 6.0)
+		var cvb := VBoxContainer.new()
+		cvb.add_theme_constant_override("separation", 8)
+		cvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cwin.add_child(cvb)
+		var prompt_txt := ("Erase Slot %d?" if _slot_picker_confirm == "erase" else "Overwrite Slot %d?") % [_slot_picker_cursor + 1]
+		cvb.add_child(_make_menu_label(prompt_txt, 10, get_default_text_color(), HORIZONTAL_ALIGNMENT_CENTER))
+		var chb := HBoxContainer.new()
+		chb.alignment = BoxContainer.ALIGNMENT_CENTER
+		chb.add_theme_constant_override("separation", 28)
+		chb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cvb.add_child(chb)
+		_slot_picker_yes_lbl = _make_menu_label("Yes", 10, highlight_color if _slot_picker_confirm_cur == 0 else get_default_text_color())
+		_slot_picker_no_lbl = _make_menu_label("No", 10, highlight_color if _slot_picker_confirm_cur == 1 else get_default_text_color())
+		chb.add_child(_slot_picker_yes_lbl)
+		chb.add_child(_slot_picker_no_lbl)
+
+
+func _handle_slot_picker_input(event: InputEvent) -> void:
+	if not _slot_picker_confirm.is_empty():
+		if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down"):
+			_slot_picker_confirm_cur = 1 - _slot_picker_confirm_cur
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_slot_picker()
+		elif event.is_action_pressed("ui_cancel"):
+			AudioDirector.play_sfx(cancel_sfx, 10)
+			_slot_picker_confirm = ""
+			_render_slot_picker()
+		elif event.is_action_pressed("ui_accept"):
+			await _resolve_slot_picker_confirm(_slot_picker_confirm_cur == 0)
+		elif _is_left_click(event):
+			var pos := (event as InputEventMouseButton).position
+			if _slot_picker_yes_lbl != null and _slot_picker_yes_lbl.get_global_rect().has_point(pos):
+				_slot_picker_confirm_cur = 0
+				await _resolve_slot_picker_confirm(true)
+			elif _slot_picker_no_lbl != null and _slot_picker_no_lbl.get_global_rect().has_point(pos):
+				_slot_picker_confirm_cur = 1
+				await _resolve_slot_picker_confirm(false)
+		return
+
+	if GameRegistry.is_drop_action_pressed(event):
+		if GameRegistry.has_save_game(_slot_picker_cursor):
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			_slot_picker_confirm = "erase"
+			_slot_picker_confirm_cur = 1
+			_slot_picker_msg = ""
+		else:
+			AudioDirector.play_sfx(error_sfx, 10)
+			_slot_picker_msg = "Slot %d is already empty." % [_slot_picker_cursor + 1]
+		_render_slot_picker()
+		return
+
+	var slot_count := GameRegistry.get_save_slot_count()
+	if event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down"):
+		var dy := 1 if event.is_action_pressed("ui_down") else -1
+		_slot_picker_cursor = (_slot_picker_cursor + dy + slot_count) % slot_count
+		_slot_picker_msg = ""
+		AudioDirector.play_sfx(cursor_move_sfx)
+		_render_slot_picker()
+	elif event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
+		AudioDirector.play_sfx(cancel_sfx, 10)
+		_close_slot_picker(false)
+	elif event.is_action_pressed("ui_accept"):
+		await _activate_slot_picker_selection()
+	elif _is_left_click(event):
+		var pos := (event as InputEventMouseButton).position
+		for card in _slot_picker_card_nodes:
+			var cwin := card.get("win") as Control
+			if cwin != null and cwin.get_global_rect().has_point(pos):
+				_slot_picker_cursor = int(card["slot"])
+				_render_slot_picker()
+				await _activate_slot_picker_selection()
+				break
+
+
+func _resolve_slot_picker_confirm(confirmed: bool) -> void:
+	var kind := _slot_picker_confirm
+	_slot_picker_confirm = ""
+	if not confirmed:
+		AudioDirector.play_sfx(cancel_sfx, 10)
+		_render_slot_picker()
+		return
+	if kind == "erase":
+		if GameRegistry.delete_save_slot(_slot_picker_cursor):
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			_slot_picker_msg = "Erased Slot %d." % [_slot_picker_cursor + 1]
+		else:
+			AudioDirector.play_sfx(error_sfx, 10)
+			_slot_picker_msg = "Erase failed."
+		_render_slot_picker()
+	elif kind == "overwrite":
+		_commit_slot_save(_slot_picker_cursor)
+
+
+func _activate_slot_picker_selection() -> void:
+	var slot := _slot_picker_cursor
+	var has_save := GameRegistry.has_save_game(slot)
+	if _slot_picker_is_load:
+		if not has_save:
+			AudioDirector.play_sfx(error_sfx, 10)
+			_slot_picker_msg = "No save data in Slot %d." % [slot + 1]
+			_render_slot_picker()
+			return
+		await _commit_slot_load(slot)
+		return
+	if has_save:
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+		_slot_picker_confirm = "overwrite"
+		_slot_picker_confirm_cur = 1
+		_slot_picker_msg = ""
+		_render_slot_picker()
+	else:
+		_commit_slot_save(slot)
+
+
+func _commit_slot_save(slot: int) -> void:
+	var ok := GameRegistry.save_game(
+		slot, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible
+	)
+	if ok:
+		var thumb := _cached_save_thumb
+		if thumb == null:
+			thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
+		if thumb != null:
+			GameRegistry.save_slot_thumbnail(slot, thumb)
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+	else:
+		AudioDirector.play_sfx(error_sfx, 10)
+	var msg := ("Saved to Slot %d!" % [slot + 1]) if ok else "Save failed."
+	if _slot_picker_source == "pause_save":
+		_pause_msg = msg
+	_close_slot_picker(ok)
+
+
+func _commit_slot_load(slot: int) -> void:
+	AudioDirector.play_sfx(choice_confirm_sfx, 10)
+	_close_slot_picker(true)
+	load_save_requested.emit(slot)
+	await MapDirector.load_saved_game(slot)
 
 
 func run_battle(monster_ids: Array, bg_id: int = 1, no_flee: bool = false) -> bool:
@@ -2184,14 +2576,17 @@ func show_game_over() -> void:
 	_modal_rect.visible = false
 	pop_menu()
 	_mode = ""
-	if game_over_auto_load_save and GameRegistry.has_save_game(0):
-		await MapDirector.load_saved_game(0)
+	if game_over_auto_load_save and GameRegistry.has_any_save():
+		var reload_slot := GameRegistry.active_save_slot
+		if not GameRegistry.has_save_game(reload_slot):
+			reload_slot = GameRegistry.find_most_recent_slot(reload_slot)
+		await MapDirector.load_saved_game(reload_slot)
 	else:
 		MapDirector.return_to_title()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _mode == "":
+	if _mode == "" or _custom_save_load_active:
 		return
 
 	if _mode == "choice" and _waiting_choice:
@@ -2250,17 +2645,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if _mode == "save":
-		if event.is_action_pressed("ui_accept"):
-			GameRegistry.save_game(0, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible)
-			AudioDirector.play_sfx(choice_confirm_sfx, 10)
-			_panel_box.visible = false
-			modal_closed.emit()
-		elif event.is_action_pressed("ui_cancel"):
-			AudioDirector.play_sfx(cancel_sfx, 10)
-			_panel_box.visible = false
-			modal_closed.emit()
+	if _mode == "save" or _mode == "slot_picker":
 		get_viewport().set_input_as_handled()
+		if _slot_picker_active:
+			await _handle_slot_picker_input(event)
 		return
 
 	if _mode == "modal":
@@ -2329,8 +2717,12 @@ func _handle_inn_input(event: InputEvent) -> void:
 
 
 func _handle_pause_input(event: InputEvent) -> void:
+	if _slot_picker_active:
+		await _handle_slot_picker_input(event)
+		return
+
 	if _pause_target_picking:
-		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+		if event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
 			_pause_target_picking = false
 			_pause_msg = ""
 			AudioDirector.play_sfx(cancel_sfx, 10)
@@ -2351,7 +2743,7 @@ func _handle_pause_input(event: InputEvent) -> void:
 		return
 
 	if _pause_tab == "equip" and _equip_slot_picking:
-		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+		if event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
 			_equip_slot_picking = false
 			_pause_msg = ""
 			AudioDirector.play_sfx(cancel_sfx, 10)
@@ -2371,7 +2763,7 @@ func _handle_pause_input(event: InputEvent) -> void:
 			_render_pause_menu()
 		return
 
-	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+	if event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
 		if _pause_tab != "main":
 			_pause_tab = "main"
 			_pause_msg = ""
@@ -2385,8 +2777,8 @@ func _handle_pause_input(event: InputEvent) -> void:
 			modal_closed.emit()
 		return
 
-	if _pause_tab == "equip" and event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_X or event.keycode == KEY_DELETE:
+	if _pause_tab == "equip":
+		if GameRegistry.is_drop_action_pressed(event):
 			var gears := _get_equippable_inventory_ids()
 			if not gears.is_empty():
 				var giid := gears[clampi(_pause_sub_cur, 0, gears.size() - 1)]
@@ -2413,8 +2805,8 @@ func _handle_pause_input(event: InputEvent) -> void:
 				_render_pause_menu()
 			return
 
-	if _pause_tab == "item" and event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_X or event.keycode == KEY_DELETE:
+	if _pause_tab == "item":
+		if GameRegistry.is_drop_action_pressed(event):
 			var ids := GameRegistry.get_inventory_and_equipped_ids()
 			if not ids.is_empty():
 				var iid := ids[clampi(_pause_sub_cur, 0, ids.size() - 1)]
@@ -2432,7 +2824,7 @@ func _handle_pause_input(event: InputEvent) -> void:
 					AudioDirector.play_sfx(error_sfx, 10)
 				_render_pause_menu()
 			return
-		elif event.keycode == KEY_S or event.keycode == KEY_TAB:
+		elif event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_S or event.keycode == KEY_TAB):
 			_pause_sub_cur = 0
 			_pause_msg = "Inventory sorted."
 			_render_pause_menu()
@@ -2666,17 +3058,27 @@ func _confirm_pause_action() -> void:
 		var opt_id := String(opts[clampi(_pause_sub_cur, 0, opts.size() - 1)]["id"])
 		match opt_id:
 			"save":
-				var ok := GameRegistry.save_game(0, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible)
-				_pause_msg = "Saved to slot 0!" if ok else "Save failed."
+				var dlg := await _try_delegate_save_load("save", "pause")
+				if bool(dlg["handled"]):
+					return
+				if bool(dlg["claimed"]):
+					await _custom_save_load_finished
+					return
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+				_open_slot_picker("pause_save")
 			"load":
-				if GameRegistry.has_save_game(0):
-					AudioDirector.clear_menu_bgm_pause()
-					_hide_menu_overlay()
-					modal_closed.emit()
-					load_save_requested.emit(0)
-					await MapDirector.load_saved_game(0)
+				var dlg := await _try_delegate_save_load("load", "pause")
+				if bool(dlg["handled"]):
+					return
+				if bool(dlg["claimed"]):
+					await _custom_save_load_finished
+					return
+				if GameRegistry.has_any_save():
+					AudioDirector.play_sfx(choice_confirm_sfx, 10)
+					_open_slot_picker("pause_load")
 				else:
 					_pause_msg = "No save file found."
+					AudioDirector.play_sfx(error_sfx, 10)
 			"battle_msg_speed":
 				var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
 				BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + 1) % cnt

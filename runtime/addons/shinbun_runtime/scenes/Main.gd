@@ -16,6 +16,9 @@ const DEFAULT_ENCOUNTER_PROB_TABLE: Array = [
 ]
 const CAMERA_UNCLAMPED_LIMIT: int = 10000000
 
+signal title_entered()
+signal title_exited()
+
 @export_group("Camera Settings")
 @export var clamp_camera_to_map: bool = true:
 	set(val):
@@ -24,6 +27,21 @@ const CAMERA_UNCLAMPED_LIMIT: int = 10000000
 			apply_camera_limits(_cam_clamp_x, _cam_clamp_y)
 @export var allow_camera_shift_beyond_bounds: bool = true
 @export var camera_smoothing: bool = false
+
+@export_group("UI & Input Settings")
+@export var open_pause_on_cancel: bool = true:
+	set(val):
+		open_pause_on_cancel = val
+		if is_inside_tree() and in_field_map:
+			_refresh_field_ui()
+@export var use_custom_title_screen: bool = false:
+	set(val):
+		use_custom_title_screen = val
+		if title_layer != null:
+			title_layer.visible = on_title and not use_custom_title_screen
+			if title_layer.visible and is_inside_tree():
+				_setup_title_ui()
+				_refresh_title_menu()
 
 @onready var map_container: Node2D = $MapContainer
 @onready var actor_container: Node2D = $ActorContainer
@@ -36,10 +54,11 @@ const CAMERA_UNCLAMPED_LIMIT: int = 10000000
 
 var current_map_node: Node2D = null
 var _title_cursor: int = 0
-var on_title: bool = true
+var on_title: bool = false
 var in_field_map: bool = false
 var _last_bump_sfx_ms: int = 0
 var _walking_loop: bool = false
+var _default_clamp_camera_to_map: bool = true
 
 var _field_layer: CanvasLayer = null
 var _field_panel: PanelContainer = null
@@ -56,6 +75,7 @@ var _cam_clamp_y: bool = true
 
 
 func _ready() -> void:
+	_default_clamp_camera_to_map = clamp_camera_to_map
 	MapDirector.register_host(self)
 	if camera != null:
 		camera.position_smoothing_enabled = camera_smoothing
@@ -83,6 +103,28 @@ func _apply_main_ui_theme() -> void:
 
 func get_current_map_node() -> Node2D:
 	return current_map_node
+
+
+func is_on_title() -> bool:
+	return on_title
+
+
+func is_in_field_map() -> bool:
+	return in_field_map
+
+
+func get_camera_clamp_enabled() -> bool:
+	return clamp_camera_to_map
+
+
+func set_camera_clamp_enabled(enabled: bool, snap_camera: bool = false) -> bool:
+	var prev := clamp_camera_to_map
+	clamp_camera_to_map = enabled
+	if snap_camera and camera != null:
+		camera.reset_smoothing()
+		if camera.is_inside_tree():
+			camera.force_update_scroll()
+	return prev
 
 
 func apply_camera_limits(clamp_x: bool = true, clamp_y: bool = true) -> void:
@@ -201,7 +243,7 @@ func _refresh_title_menu() -> void:
 		return
 	var new_pre := "▶ " if _title_cursor == 0 else "   "
 	var load_pre := "▶ " if _title_cursor == 1 else "   "
-	var load_txt := "%sLoad Game" % load_pre if GameRegistry.has_save_game(0) else "%sLoad Game (Empty)" % load_pre
+	var load_txt := "%sLoad Game" % load_pre if GameRegistry.has_any_save() else "%sLoad Game (Empty)" % load_pre
 	_title_menu_lbl.text = "%sNew Game     |     %s" % [new_pre, load_txt]
 
 
@@ -215,8 +257,10 @@ func return_to_title() -> void:
 	ScreenFX.cleanup_title_animation(_title_lbl)
 	ScreenFX.clear_camera_shift_state()
 	_map_pixel_size = Vector2.ZERO
+	clamp_camera_to_map = _default_clamp_camera_to_map
 	if camera != null:
 		camera.offset = Vector2.ZERO
+		camera.reset_smoothing()
 	apply_camera_limits(true, true)
 	if _field_layer != null:
 		_field_layer.visible = false
@@ -231,11 +275,14 @@ func return_to_title() -> void:
 	player_leader.modulate = Color.WHITE
 	actor_container.visible = false
 	actor_container.modulate = Color.WHITE
-	title_layer.visible = true
+	title_layer.visible = not use_custom_title_screen
 	_title_cursor = 0
-	_setup_title_ui()
-	_refresh_title_menu()
+	if not use_custom_title_screen:
+		_setup_title_ui()
+		_refresh_title_menu()
 	AudioDirector.play_bgm(0)
+	title_entered.emit()
+	MapDirector.notify_title_entered()
 
 
 func start_new_game() -> void:
@@ -294,9 +341,13 @@ func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> v
 		if is_inside_tree() and DisplayServer.get_name() != "headless":
 			await get_tree().process_frame
 		await ScreenFX.play_teleport_out(transition, ScreenFX.teleport_fade_sec)
+	var was_on_title := on_title
 	in_field_map = true
 	on_title = false
 	title_layer.visible = false
+	if was_on_title:
+		title_exited.emit()
+		MapDirector.notify_title_exited()
 	player_leader.visible = false
 	actor_container.visible = false
 	GameRegistry.active_field_id = field_id
@@ -351,7 +402,8 @@ func _refresh_field_ui() -> void:
 			cur_name,
 		]
 	if _field_hint_lbl != null:
-		_field_hint_lbl.text = "[Arrows: Travel Path | Enter: Enter Location | Esc/M: Menu]"
+		var menu_hint := "Esc/M: Menu" if open_pause_on_cancel else "M: Menu"
+		_field_hint_lbl.text = "[Arrows: Travel Path | Enter: Enter Location | %s]" % menu_hint
 	if _field_canvas != null:
 		_field_canvas.queue_redraw()
 
@@ -493,9 +545,13 @@ func load_map_scene(
 		ScreenFX.set_blackout_immediate(false)
 		return
 	var cover_col := Color(1.0, 1.0, 1.0, 1.0) if (had_map and ScreenFX.is_white_transition(transition)) else Color(0.0, 0.0, 0.0, 1.0)
+	var was_on_title := on_title
 	on_title = false
 	title_layer.visible = false
 	ScreenFX.cleanup_title_animation(_title_lbl)
+	if was_on_title:
+		title_exited.emit()
+		MapDirector.notify_title_exited()
 	player_leader.visible = true
 	actor_container.visible = true
 	if old_map != null and is_instance_valid(old_map):
@@ -542,10 +598,18 @@ func load_map_scene(
 		old_map.call_deferred("queue_free")
 
 
+func _open_title_load_menu() -> void:
+	await MenuStack.open_load_menu("title")
+	if on_title and not use_custom_title_screen:
+		_refresh_title_menu()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if MenuStack.has_active_menu() or EventDirector.is_busy():
 		return
 	if on_title:
+		if use_custom_title_screen:
+			return
 		if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down"):
 			_title_cursor = 1 - _title_cursor
 			AudioDirector.play_sfx(2, 10)
@@ -553,13 +617,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_accept") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
 			AudioDirector.play_sfx(1, 10)
-			if _title_cursor == 1 and GameRegistry.has_save_game(0):
-				load_saved_game(0)
+			if _title_cursor == 1 and GameRegistry.has_any_save():
+				_open_title_load_menu()
 			else:
 				start_new_game()
 			get_viewport().set_input_as_handled()
 		return
 	if in_field_map:
+		var handled := true
 		if event.is_action_pressed("ui_up"):
 			_try_move_field_town(Vector2(0, -1))
 		elif event.is_action_pressed("ui_right"):
@@ -568,7 +633,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_move_field_town(Vector2(0, 1))
 		elif event.is_action_pressed("ui_left"):
 			_try_move_field_town(Vector2(-1, 0))
-		elif event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+		elif GameRegistry.is_menu_action_pressed(event) or (open_pause_on_cancel and event.is_action_pressed("ui_cancel")):
 			MenuStack.open_pause_menu()
 		elif event.is_action_pressed("ui_accept"):
 			var towns: Array = _active_field_data.get("towns", [])
@@ -578,11 +643,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				if dest_map > 0:
 					AudioDirector.play_sfx(1, 10)
 					load_map_scene(dest_map, Vector2i(int(td.get("dest_x", 0)), int(td.get("dest_y", 0))), 0, -1, true)
-		get_viewport().set_input_as_handled()
+		else:
+			handled = false
+		if handled:
+			get_viewport().set_input_as_handled()
 		return
 	if current_map_node == null or PartyCaterpillar.is_stepping:
 		return
-	if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M):
+	if GameRegistry.is_menu_action_pressed(event) or (open_pause_on_cancel and event.is_action_pressed("ui_cancel")):
 		MenuStack.open_pause_menu()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_accept"):

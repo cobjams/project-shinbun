@@ -561,6 +561,10 @@ func is_pre_fade_intro() -> bool:
 	return _pre_fade_intro_active
 
 
+func is_title_overlay_active() -> bool:
+	return _title_ov_active
+
+
 func is_white_transition(transition: int) -> bool:
 	return transition == 1 or transition == 3 or transition == 5
 

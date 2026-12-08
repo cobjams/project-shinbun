@@ -20,6 +20,7 @@ BattleSystem="*res://addons/shinbun_runtime/autoloads/BattleSystem.gd"
 MenuStack="*res://addons/shinbun_runtime/autoloads/MenuStack.gd"
 EventDirector="*res://addons/shinbun_runtime/autoloads/EventDirector.gd"
 MapDirector="*res://addons/shinbun_runtime/autoloads/MapDirector.gd"
+TouchControls="*res://addons/shinbun_runtime/autoloads/TouchControls.gd"
 
 [display]
 

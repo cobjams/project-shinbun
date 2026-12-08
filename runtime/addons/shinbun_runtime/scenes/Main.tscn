@@ -40,6 +40,7 @@ position_smoothing_speed = 8.0
 
 [node name="TitleScreen" type="CanvasLayer" parent="."]
 layer = 30
+visible = false
 
 [node name="BackgroundBlack" type="ColorRect" parent="TitleScreen"]
 anchors_preset = 15

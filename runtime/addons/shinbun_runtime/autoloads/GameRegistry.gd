@@ -12,6 +12,7 @@ signal system_flag_changed(flag_idx: int, enabled: bool)
 signal system_loaded()
 signal game_saved(slot: int)
 signal game_loaded(slot: int)
+signal save_slot_deleted(slot: int)
 
 const DEFAULT_EXP_TABLE: Array[int] = [
 	0, 0, 10, 25, 47, 80, 129, 202, 311, 474, 718, 1084, 1633,
@@ -45,6 +46,9 @@ const PLAN_AID_MAGIC := 7
 const PLAN_AID_SATK := 8
 const PLAN_AID_ITEM := 9
 const PLAN_ALL_ENABLED_MASK := 0x3FF
+const ACTION_MENU: StringName = &"shinbun_menu"
+const ACTION_DROP: StringName = &"shinbun_drop"
+const SAVE_THUMB_SIZE := Vector2i(104, 68)
 
 
 static func get_medicine_cure_mask(sub_type: int) -> int:
@@ -121,6 +125,7 @@ static func format_status_flags(flags: int) -> String:
 @export var enforce_ps1_snapshot_cap: bool = false
 @export var max_snapshots: int = 20
 @export var default_currency_name: String = "Gold"
+@export var save_slot_count: int = 3
 
 @export_group("Database Registries")
 @export var game_title: String = ""
@@ -163,11 +168,63 @@ var active_field_town_idx: int = 0
 var step_count: int = 0
 var steps_since_battle: int = 0
 var encounters_enabled: bool = true
+var active_save_slot: int = 0
 var _tex_cache: Dictionary = {}
+
+
+func _ready() -> void:
+	ensure_default_input_actions()
 
 
 func _exit_tree() -> void:
 	_tex_cache.clear()
+
+
+static func ensure_default_input_actions() -> void:
+	if not InputMap.has_action(ACTION_MENU):
+		InputMap.add_action(ACTION_MENU)
+		var k_menu := InputEventKey.new()
+		k_menu.keycode = KEY_M
+		InputMap.action_add_event(ACTION_MENU, k_menu)
+		var j_start := InputEventJoypadButton.new()
+		j_start.button_index = JOY_BUTTON_START
+		InputMap.action_add_event(ACTION_MENU, j_start)
+		var j_y := InputEventJoypadButton.new()
+		j_y.button_index = JOY_BUTTON_Y
+		InputMap.action_add_event(ACTION_MENU, j_y)
+	if not InputMap.has_action(ACTION_DROP):
+		InputMap.add_action(ACTION_DROP)
+		var k_x := InputEventKey.new()
+		k_x.keycode = KEY_X
+		InputMap.action_add_event(ACTION_DROP, k_x)
+		var k_del := InputEventKey.new()
+		k_del.keycode = KEY_DELETE
+		InputMap.action_add_event(ACTION_DROP, k_del)
+		var j_x := InputEventJoypadButton.new()
+		j_x.button_index = JOY_BUTTON_X
+		InputMap.action_add_event(ACTION_DROP, j_x)
+
+
+static func is_menu_action_pressed(event: InputEvent) -> bool:
+	if event == null:
+		return false
+	if InputMap.has_action(ACTION_MENU):
+		return event.is_action_pressed(ACTION_MENU)
+	if event is InputEventKey:
+		var ek := event as InputEventKey
+		return ek.pressed and not ek.echo and ek.keycode == KEY_M
+	return false
+
+
+static func is_drop_action_pressed(event: InputEvent) -> bool:
+	if event == null:
+		return false
+	if InputMap.has_action(ACTION_DROP):
+		return event.is_action_pressed(ACTION_DROP)
+	if event is InputEventKey:
+		var ek := event as InputEventKey
+		return ek.pressed and not ek.echo and (ek.keycode == KEY_X or ek.keycode == KEY_DELETE)
+	return false
 
 
 func load_system_database(res_path: String = "res://resources/system_database.tres") -> bool:
@@ -1396,12 +1453,164 @@ func forget_magic(hero_id: int, magic_id: int) -> void:
 	party_changed.emit(party)
 
 
+func get_save_slot_count() -> int:
+	return maxi(1, save_slot_count)
+
+
 func get_save_path(slot: int = 0) -> String:
 	return "user://save_slot_%d.json" % slot
 
 
+func get_save_thumbnail_path(slot: int = 0) -> String:
+	return "user://save_slot_%d_thumb.png" % slot
+
+
 func has_save_game(slot: int = 0) -> bool:
 	return FileAccess.file_exists(get_save_path(slot))
+
+
+func has_any_save(slot_count: int = -1) -> bool:
+	var count := get_save_slot_count() if slot_count < 0 else maxi(1, slot_count)
+	for idx in range(count):
+		if has_save_game(idx):
+			return true
+	return false
+
+
+func _read_saved_at_unix(path: String) -> float:
+	if not FileAccess.file_exists(path):
+		return 0.0
+	var sf := FileAccess.open(path, FileAccess.READ)
+	if sf == null:
+		return 0.0
+	var raw_text := sf.get_as_text()
+	sf.close()
+	var parsed: Variant = JSON.parse_string(raw_text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return 0.0
+	return float((parsed as Dictionary).get("saved_at_unix", 0.0))
+
+
+func find_most_recent_slot(fallback: int = 0, slot_count: int = -1) -> int:
+	var count := get_save_slot_count() if slot_count < 0 else maxi(1, slot_count)
+	var clamped_fallback := clampi(fallback, 0, count - 1)
+	var best_slot := -1
+	var best_mtime := -1
+	var best_saved_at := -1.0
+	for idx in range(count):
+		var path := get_save_path(idx)
+		if not FileAccess.file_exists(path):
+			continue
+		var mtime := int(FileAccess.get_modified_time(path))
+		var saved_at := _read_saved_at_unix(path)
+		var is_better := false
+		if best_slot < 0 or mtime > best_mtime:
+			is_better = true
+		elif mtime == best_mtime:
+			if saved_at > best_saved_at + 0.000001:
+				is_better = true
+			elif is_equal_approx(saved_at, best_saved_at) and idx == clamped_fallback:
+				is_better = true
+		if is_better:
+			best_slot = idx
+			best_mtime = mtime
+			best_saved_at = saved_at
+	return best_slot if best_slot >= 0 else clamped_fallback
+
+
+func get_slot_summary(slot: int) -> Dictionary:
+	var path := get_save_path(slot)
+	var thumb_path := get_save_thumbnail_path(slot)
+	var summary := {
+		"exists": false,
+		"slot": slot,
+		"map_id": 0,
+		"map_name": "",
+		"leader_name": "",
+		"leader_level": 0,
+		"party_size": 0,
+		"gold": 0,
+		"step_count": 0,
+		"modified_time": 0,
+		"has_thumbnail": FileAccess.file_exists(thumb_path),
+	}
+	if not FileAccess.file_exists(path):
+		return summary
+	var sf := FileAccess.open(path, FileAccess.READ)
+	if sf == null:
+		return summary
+	var raw_text := sf.get_as_text()
+	sf.close()
+	var parsed: Variant = JSON.parse_string(raw_text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return summary
+	var data: Dictionary = parsed
+	var map_id := int(data.get("map_id", 1))
+	var party_arr: Variant = data.get("party", [])
+	if typeof(party_arr) == TYPE_ARRAY:
+		var arr := party_arr as Array
+		summary["party_size"] = arr.size()
+		if not arr.is_empty() and typeof(arr[0]) == TYPE_DICTIONARY:
+			var leader := arr[0] as Dictionary
+			summary["leader_name"] = String(leader.get("name", "Hero"))
+			summary["leader_level"] = int(leader.get("level", 1))
+	summary["exists"] = true
+	summary["map_id"] = map_id
+	summary["map_name"] = String(get_map_info(map_id).get("name", "Map #%02d" % map_id))
+	summary["gold"] = int(data.get("gold", 0))
+	summary["step_count"] = int(data.get("step_count", 0))
+	summary["modified_time"] = int(FileAccess.get_modified_time(path))
+	return summary
+
+
+func delete_save_slot(slot: int) -> bool:
+	var deleted_any := false
+	var all_ok := true
+	for upath in [get_save_path(slot), get_save_thumbnail_path(slot)]:
+		if FileAccess.file_exists(upath):
+			var err := DirAccess.remove_absolute(ProjectSettings.globalize_path(upath))
+			if err == OK:
+				deleted_any = true
+			else:
+				all_ok = false
+	if deleted_any and all_ok:
+		save_slot_deleted.emit(slot)
+		return true
+	return false
+
+
+static func resize_save_thumbnail(img: Image) -> Image:
+	if img == null or img.is_empty():
+		return null
+	var copy_img := img.duplicate() as Image
+	if copy_img.get_width() != SAVE_THUMB_SIZE.x or copy_img.get_height() != SAVE_THUMB_SIZE.y:
+		copy_img.resize(SAVE_THUMB_SIZE.x, SAVE_THUMB_SIZE.y, Image.INTERPOLATE_BILINEAR)
+	return copy_img
+
+
+func save_slot_thumbnail(slot: int, img: Image) -> bool:
+	var resized := resize_save_thumbnail(img)
+	return resized != null and resized.save_png(get_save_thumbnail_path(slot)) == OK
+
+
+func load_slot_thumbnail(slot: int) -> Texture2D:
+	var tpath := get_save_thumbnail_path(slot)
+	if not FileAccess.file_exists(tpath):
+		return null
+	var bytes := FileAccess.get_file_as_bytes(tpath)
+	if bytes.is_empty():
+		return null
+	var img := Image.new()
+	if img.load_png_from_buffer(bytes) != OK or img.is_empty():
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+func capture_viewport_thumbnail(vp: Viewport) -> Image:
+	if DisplayServer.get_name() == "headless" or vp == null:
+		return null
+	var tex := vp.get_texture()
+	return resize_save_thumbnail(tex.get_image() if tex != null else null)
 
 
 func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int = 2, hero_visible: bool = true) -> bool:
@@ -1420,6 +1629,7 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 		party_ids.append(int(member.get("id", 0)))
 	var payload := {
 		"save_version": 2,
+		"saved_at_unix": Time.get_unix_time_from_system(),
 		"map_id": current_map_id,
 		"x": player_tile.x,
 		"y": player_tile.y,
@@ -1453,6 +1663,7 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 	}
 	sf.store_string(JSON.stringify(payload))
 	sf.close()
+	active_save_slot = slot
 	game_saved.emit(slot)
 	return true
 
@@ -1551,6 +1762,7 @@ func load_game(slot: int = 0) -> Dictionary:
 		BattleSystem.start_battle_auto = bool(data["start_battle_auto"])
 	currency_changed.emit(currency)
 	party_changed.emit(party)
+	active_save_slot = slot
 	game_loaded.emit(slot)
 	return {
 		"map_id": int(data.get("map_id", 1)),

@@ -5,12 +5,45 @@ extends Node
 
 signal map_changing(map_id: int)
 signal map_changed(map_id: int, map_node: Node2D)
+signal title_entered()
+signal title_exited()
 
 var _host: Node = null
+var _open_pause_on_cancel_override: Variant = null
+var _use_custom_title_screen_override: Variant = null
+
+var open_pause_on_cancel: bool = true:
+	get:
+		if _host != null:
+			return bool(_host.get("open_pause_on_cancel"))
+		if _open_pause_on_cancel_override != null:
+			return bool(_open_pause_on_cancel_override)
+		return true
+	set(val):
+		_open_pause_on_cancel_override = val
+		if _host != null:
+			_host.set("open_pause_on_cancel", val)
+
+var use_custom_title_screen: bool = false:
+	get:
+		if _host != null:
+			return bool(_host.get("use_custom_title_screen"))
+		if _use_custom_title_screen_override != null:
+			return bool(_use_custom_title_screen_override)
+		return false
+	set(val):
+		_use_custom_title_screen_override = val
+		if _host != null:
+			_host.set("use_custom_title_screen", val)
 
 
 func register_host(host: Node) -> void:
 	_host = host
+	if _host != null:
+		if _open_pause_on_cancel_override != null:
+			_host.set("open_pause_on_cancel", bool(_open_pause_on_cancel_override))
+		if _use_custom_title_screen_override != null:
+			_host.set("use_custom_title_screen", bool(_use_custom_title_screen_override))
 
 
 func get_current_map_node() -> Node2D:
@@ -42,10 +75,45 @@ func should_allow_camera_shift_beyond_bounds() -> bool:
 	return true
 
 
+func is_on_title() -> bool:
+	if _host != null and _host.has_method("is_on_title"):
+		return bool(_host.is_on_title())
+	if _host != null:
+		return bool(_host.get("on_title"))
+	return false
+
+
 func is_in_field_map() -> bool:
+	if _host != null and _host.has_method("is_in_field_map"):
+		return bool(_host.is_in_field_map())
 	if _host != null:
 		return bool(_host.get("in_field_map"))
 	return false
+
+
+func set_camera_clamp_enabled(enabled: bool, snap_camera: bool = false) -> bool:
+	if _host != null and _host.has_method("set_camera_clamp_enabled"):
+		return bool(_host.set_camera_clamp_enabled(enabled, snap_camera))
+	return true
+
+
+func get_camera_clamp_enabled() -> bool:
+	if _host != null and _host.has_method("get_camera_clamp_enabled"):
+		return bool(_host.get_camera_clamp_enabled())
+	return true
+
+
+func start_new_game() -> void:
+	if _host != null and _host.has_method("start_new_game"):
+		await _host.start_new_game()
+
+
+func notify_title_entered() -> void:
+	title_entered.emit()
+
+
+func notify_title_exited() -> void:
+	title_exited.emit()
 
 
 func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> void:

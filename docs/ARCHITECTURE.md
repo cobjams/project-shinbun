@@ -88,14 +88,15 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 
 | Component | Role |
 | :--- | :--- |
-| `GameRegistry` | Loads `system_database.tres`, tracks party, inventory, switches, gold, system flags, and `user://save_slot_*.json` save/load |
-| `ScreenFX` | Native `312×224` transitions (6 teleport fade/melt/shimmer modes), stepped fades, tinting, flash, screen shake, Message 2 banners, 12 `SCREEN_EFFECT` modes, and `DISPLAY_TITLE` animations |
+| `GameRegistry` | Loads `system_database.tres`, tracks party, inventory, switches, gold, system flags, default `shinbun_menu`/`shinbun_drop` InputMap actions, `active_save_slot`, and multi-slot `user://save_slot_*.json` + `_thumb.png` save/load/delete helpers |
+| `ScreenFX` | Native `312×224` transitions (6 teleport fade/melt/shimmer modes), stepped fades, tinting, flash, screen shake, Message 2 banners, 12 `SCREEN_EFFECT` modes, `DISPLAY_TITLE` animations, and `is_title_overlay_active()` |
 | `AudioDirector` | Looping BGM playback (`bgm_loop_offsets`), volume/tempo ramps, save/recall/restore BGM state, and 8-voice SPU pitch-scaled SFX pool |
 | `PartyCaterpillar` | 24 px grid movement, ping-pong 4-step walk cycle, caterpillar follower trail, and ghost/disappear states |
 | `BattleSystem` | `BattleScene.tscn`, dimmed-map `OVL[15]` backdrop, MIPS-derived AGI turn order, physical/magic/skill formulas, drops/breaks, and victory/flee/game-over flows |
-| `MenuStack` | PSX 9-slice window skins & bitmap fonts, speech balloons, scrolling/banner messages, choices, Inn, Item/Skill/Trade shops, Save menu, and Pause menu |
+| `MenuStack` | PSX 9-slice window skins & bitmap fonts, speech balloons, scrolling/banner messages, choices, Inn, Item/Skill/Trade shops, built-in 3-slot Save/Load/Overwrite/Erase UI, Pause menu, and custom Save/Load delegation hooks |
 | `EventDirector` | Page condition evaluator (`0..N-1` highest-to-lowest), pre-fade intro execution, `CALL_EVENT` takeover, NPC autonomous movement, and touch/check triggers |
-| `MapDirector` | Coordinates map scene transitions (`Main.tscn` / `Main.gd`), Field/World Map navigation, and save reloads |
+| `MapDirector` | Coordinates map scene transitions (`Main.tscn` / `Main.gd`), Field/World Map navigation, save reloads, `title_entered`/`title_exited` signals, `use_custom_title_screen`, `open_pause_on_cancel`, and camera-clamp APIs |
+| `TouchControls` | Auto-enabled on mobile/emulate-touch (off on desktop/headless), frames runtime layers and registered custom overlays inside a centered `SubViewport`, and renders a safe-area multi-touch D-pad + 4-button diamond |
 | `plugin.gd` / `EventInspectorDock.gd` | `@tool` EditorPlugin adding the **Shinbun Events** bottom dock synced to the active map scene and selected `Ev_*` node |
 
 ---
