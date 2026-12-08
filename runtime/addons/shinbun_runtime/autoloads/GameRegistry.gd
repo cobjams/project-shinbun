@@ -28,6 +28,7 @@ const EQUIP_SLOT_SYS_FLAGS: Dictionary = {
 	"acc2": 7,
 }
 const ITEM_BREAK_RATE_TABLE: Array[int] = [0, 1, 5, 10, 30, 50, 80, 100]
+const EXTRA_LARGE_MONSTER_WIDTH_PX: int = 240
 const STATUS_POISON := 0x01
 const STATUS_PARALYZE := 0x02
 const STATUS_PETRIFY := 0x04
@@ -836,7 +837,7 @@ func can_hero_change_skill(hero: Dictionary, skill_id: int) -> bool:
 	if req_prev > 0 and int(hero.get("class_id", 0)) != req_prev:
 		return false
 	var req_item := int(cls_info.get("req_item_id", 0))
-	if req_item > 0 and get_item_count(req_item) <= 0:
+	if req_item > 0 and not has_item_including_equipped(req_item):
 		return false
 	var req_lv := int(cls_info.get("req_level", 255))
 	if req_lv != 255:
@@ -1426,14 +1427,29 @@ func inflict_party_status(status_name: String) -> void:
 	party_changed.emit(party)
 
 
+func get_monster_width(mon_or_id: Variant) -> int:
+	var mon: Dictionary = mon_or_id if typeof(mon_or_id) == TYPE_DICTIONARY else monsters_by_id.get(int(mon_or_id), {})
+	return int(mon.get("width", 72))
+
+
+func is_extra_large_monster(mon_or_id: Variant) -> bool:
+	return get_monster_width(mon_or_id) >= EXTRA_LARGE_MONSTER_WIDTH_PX
+
+
 func tick_overworld_poison() -> void:
 	var changed := false
+	var any_poisoned := false
 	for p in party:
-		if int(p.get("hp", 0)) > 1 and (int(p.get("status_flags", 0)) & 0x01) != 0:
-			p["hp"] = int(p["hp"]) - 1
-			changed = true
+		var hp_val := int(p.get("hp", 0))
+		if hp_val > 0 and (int(p.get("status_flags", 0)) & STATUS_POISON) != 0:
+			any_poisoned = true
+			if hp_val > 1:
+				p["hp"] = hp_val - 1
+				changed = true
 	if changed:
 		party_changed.emit(party)
+	if any_poisoned:
+		PartyCaterpillar.flash_poisoned_members()
 
 
 func learn_magic(hero_id: int, magic_id: int) -> void:

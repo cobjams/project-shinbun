@@ -230,6 +230,31 @@ RPG3_CAM_SHIFT_TABLE_RAM = 0x800942F4
 MONSTER_DROP_RATE_TABLE: Tuple[int, ...] = (0, 1, 5, 10, 30, 50, 80, 100)
 ITEM_BREAK_RATE_TABLE: Tuple[int, ...] = (0, 1, 5, 10, 30, 50, 80, 100)
 
+# RPG3.EXE +0x875D0 (RAM 0x80096E50), read by OVL[15] 0x80128AE8 & 0x801291E4:
+# 20 magic summon/cast verb templates indexed by `rec[17] & 0x1F` (with 0xC4 placeholder -> spell name).
+MAGIC_VERB_TEMPLATES: Tuple[str, ...] = (
+    "Summon %s!",       # 0x00
+    "Enchant %s!",      # 0x01
+    "Invoke %s!",       # 0x02
+    "Charm %s!",        # 0x03
+    "Call Upon %s!",    # 0x04
+    "Hurl %s!",         # 0x05
+    "Project %s!",      # 0x06
+    "Radiate %s!",      # 0x07
+    "Emit %s!",         # 0x08
+    "Discharge %s!",    # 0x09
+    "Gather %s!",       # 0x0A
+    "Command %s!",      # 0x0B
+    "Exhale %s!",       # 0x0C
+    "Release %s!",      # 0x0D
+    "Raise %s!",        # 0x0E
+    "Call Forth %s!",   # 0x0F
+    "Beckon %s!",       # 0x10
+    "Awake %s!",        # 0x11
+    "Ignite %s!",       # 0x12
+    "%s!",              # 0x13
+)
+
 # OVL[15] 0x80130048: Built-in Monster gfx_id (0..99) -> Attack Animation/SFX SubType (0..10).
 # Custom Monster graphics (gfx_id >= 100) default to sub_type 10 per OVL[15] 0x80119910.
 MONSTER_GFX_ATTACK_SUBTYPE_TABLE: Tuple[int, ...] = (

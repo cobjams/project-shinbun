@@ -1902,6 +1902,148 @@ class TestBinaryParsers(unittest.TestCase):
         ):
             self.assertIn(sym, bat_text)
 
+    def test_item_drop_sell_bits_magic_verbs_and_xl_monsters(self) -> None:
+        import json
+        from converter.binary_structs import MAGIC_VERB_TEMPLATES
+        from converter.mcr_transcoder.data_exporter import export_game_data
+
+        self.assertEqual(len(MAGIC_VERB_TEMPLATES), 20)
+        self.assertEqual(MAGIC_VERB_TEMPLATES[2], "Invoke %s!")
+        self.assertEqual(MAGIC_VERB_TEMPLATES[13], "Release %s!")
+        self.assertEqual(MAGIC_VERB_TEMPLATES[19], "%s!")
+
+        # Build a minimal valid RMSYS + RMSCE pair in memory with custom item flags, magic verbs, and monster widths
+        sys_buf = bytearray(0x2000)
+        sys_buf[0x06:0x18] = b"VerbDropTest".ljust(18, b"\x00")
+        sig = b"\x11" * 16
+        sys_buf[0x18:0x28] = sig
+
+        mag_off = 0x15B4
+        mag_slots = 4
+        itm_off = mag_off + mag_slots * 40
+        itm_slots = 4
+        her_off = itm_off + itm_slots * 24
+        her_slots = 2
+        cls_off = her_off + 0x7C + her_slots * 260
+        cls_slots = 2
+        mon_off = cls_off + cls_slots * 52
+        mon_slots = 3
+        world_off = mon_off + mon_slots * 52
+        sys_start = world_off
+        ez_off = sys_start + 19
+
+        struct.pack_into("<IH", sys_buf, 0x0224, mag_slots * 40, mag_slots)
+        struct.pack_into("<IH", sys_buf, 0x0318, itm_slots * 24, itm_slots)
+        struct.pack_into("<IH", sys_buf, 0x0420, 0x7C + her_slots * 260, her_slots)
+        struct.pack_into("<IH", sys_buf, 0x043C, cls_slots * 52, cls_slots)
+        struct.pack_into("<IH", sys_buf, 0x0458, mon_slots * 52, mon_slots)
+        struct.pack_into("<IH", sys_buf, 0x0560, 0, 0)
+        struct.pack_into("<IH", sys_buf, 0x0580, 19, 1)
+
+        for i in range(mag_slots):
+            sys_buf[0x022A + i] = i
+        for i in range(itm_slots):
+            sys_buf[0x031E + i] = i
+        for i in range(her_slots):
+            sys_buf[0x0426 + i] = i
+        for i in range(cls_slots):
+            sys_buf[0x0442 + i] = i
+        for i in range(mon_slots):
+            sys_buf[0x045E + i] = i
+        struct.pack_into("<H", sys_buf, 0x0588 + 2, 1)
+
+        # Magics 1..3 with bit 0x20 set on byte 17: 0x22 (Invoke), 0x2D (Release), 0x33 (%s!)
+        for mid, nm, b17 in [(1, b"Zap", 0x22), (2, b"Flame", 0x2D), (3, b"Slash", 0x33)]:
+            mo = mag_off + mid * 40
+            sys_buf[mo : mo + 12] = nm.ljust(12, b"\x00")
+            sys_buf[mo + 15] = 0x04
+            sys_buf[mo + 17] = b17
+
+        # Items 1..3: 0x10 (no sell, can drop), 0x20 (can sell, no drop), 0x30 (neither)
+        for iid, nm, b21 in [(1, b"Trash", 0x10), (2, b"Tome", 0x20), (3, b"Key", 0x30)]:
+            io = itm_off + iid * 24
+            sys_buf[io : io + 12] = nm.ljust(12, b"\x00")
+            sys_buf[io + 21] = b21
+
+        # Hero 1 + Class 1
+        sys_buf[cls_off + 52 : cls_off + 64] = b"Base".ljust(12, b"\x00")
+        ho = her_off + 0x7C + 260
+        sys_buf[ho : ho + 12] = b"Hero".ljust(12, b"\x00")
+        sys_buf[ho + 251] = 1
+        sys_buf[ho + 258] = 1 << 2
+
+        # Monsters 1 (width 72) & 2 (width 240)
+        for mid, nm in [(1, b"Imp"), (2, b"MegaBoss")]:
+            mo = mon_off + mid * 52
+            sys_buf[mo : mo + 12] = nm.ljust(12, b"\x00")
+            sys_buf[mo + 12] = mid
+
+        # SYS map 1 (mode 2 template) + encounter zone
+        sys_buf[sys_start : sys_start + 12] = b"Start".ljust(12, b"\x00")
+        sys_buf[sys_start + 12] = 2
+        sys_buf[ez_off] = 0
+        sys_buf[ez_off + 1] = 1
+
+        sce_buf = bytearray(0x0900)
+        sce_buf[0x04:0x14] = sig
+        sce_buf[0x14:0x26] = b"VerbDropTest".ljust(18, b"\x00")
+        struct.pack_into("<I", sce_buf, 0x002C, 20)
+        struct.pack_into("<H", sce_buf, 0x0032, 1)
+        struct.pack_into("<H", sce_buf, 0x0034 + 2, 1)
+        struct.pack_into("<H", sce_buf, 0x07F8, 1)
+        sce_buf[0x0807] = 1
+        struct.pack_into("<H", sce_buf, 0x082C, 20)
+        struct.pack_into("<I", sce_buf, 0x0833, 4)
+
+        exe = bytearray(0xA0000)
+        struct.pack_into("<I", exe, 0x18, 0x80010080)
+        # COMDATA[0] directory entry at 0x089C -> offset=0, size=280
+        struct.pack_into("<II", exe, 0x089C, 0, 280)
+        com = bytes(280)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            (out_dir / "assets" / "tilesets").mkdir(parents=True)
+            (out_dir / "assets" / "sprites").mkdir(parents=True)
+            (out_dir / "assets" / "monsters").mkdir(parents=True)
+            (out_dir / "assets" / "tilesets" / "manifest.json").write_text(json.dumps({
+                "primary_tilesets": {
+                    "0": {"default_width": 20, "default_height": 14, "c1": 1, "c2": 1, "l1_comdata": 0, "l2_comdata": None, "pass_meta": [0]}
+                },
+                "global_l2": {"atlas_file": "tileset_global_l2.png", "pass_meta": [0] * 194, "tile_coords": []},
+            }), encoding="utf-8")
+            (out_dir / "assets" / "sprites" / "manifest.json").write_text(json.dumps({
+                "builtin_characters": {},
+                "custom_characters": {},
+            }), encoding="utf-8")
+            (out_dir / "assets" / "monsters" / "manifest.json").write_text(json.dumps([
+                {"id": 1, "physical_index": 1, "width": 72, "height": 120, "sprite_file": "m1.png"},
+                {"id": 2, "physical_index": 2, "width": 240, "height": 120, "sprite_file": "m2.png"},
+            ]), encoding="utf-8")
+
+            res = export_game_data(bytes(exe), com, bytes(sys_buf), bytes(sce_buf), out_dir)
+
+        sys_out = res["system"]
+        mags = {m["id"]: m for m in sys_out["magics"]}
+        self.assertEqual(mags[1]["verb_id"], 2)
+        self.assertEqual(mags[1]["verb_template"], "Invoke %s!")
+        self.assertEqual(mags[2]["verb_id"], 13)
+        self.assertEqual(mags[2]["verb_template"], "Release %s!")
+        self.assertEqual(mags[3]["verb_id"], 19)
+        self.assertEqual(mags[3]["verb_template"], "%s!")
+
+        itms = {it["id"]: it for it in sys_out["items"]}
+        self.assertFalse(itms[1]["can_sell"])
+        self.assertTrue(itms[1]["can_drop"])
+        self.assertTrue(itms[2]["can_sell"])
+        self.assertFalse(itms[2]["can_drop"])
+        self.assertFalse(itms[3]["can_sell"])
+        self.assertFalse(itms[3]["can_drop"])
+
+        mons = {m["id"]: m for m in sys_out["monsters"]}
+        self.assertFalse(mons[1]["is_extra_large"])
+        self.assertTrue(mons[2]["is_extra_large"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -346,6 +346,138 @@ func _run_all_tests() -> void:
 	MenuStack.close_pause_menu(true)
 	await get_tree().process_frame
 
+	# 6. Round 3 fixes (Items #1-#10 + continuous scroll)
+	# #1: Poison step red flash triggers per step even at HP == 1
+	await MapDirector.start_new_game()
+	await get_tree().process_frame
+	_assert(GameRegistry.party.size() >= 1, "Party initialized for poison test")
+	GameRegistry.party[0]["status_flags"] = GameRegistry.STATUS_POISON
+	GameRegistry.party[0]["hp"] = 5
+	PartyCaterpillar.poison_flash_count = 0
+	GameRegistry.tick_overworld_poison()
+	_assert(int(GameRegistry.party[0]["hp"]) == 4, "Poison reduces HP by 1")
+	_assert(PartyCaterpillar.poison_flash_count == 1, "Poison flashes member on step")
+	GameRegistry.party[0]["hp"] = 1
+	GameRegistry.tick_overworld_poison()
+	_assert(int(GameRegistry.party[0]["hp"]) == 1, "Poison stops at 1 HP in overworld")
+	_assert(PartyCaterpillar.poison_flash_count == 2, "Poison still flashes at 1 HP")
+
+	# #4 & #7: Menu BGM ducking (no pause), SFX/Music volume controls & persistence
+	_assert(AudioDirector.base_sfx_volume_db <= -10.0, "Base SFX volume attenuated")
+	AudioDirector.set_music_volume(0.6)
+	AudioDirector.set_sfx_volume(0.5)
+	_assert(is_equal_approx(AudioDirector.music_volume, 0.6), "set_music_volume updates property")
+	_assert(is_equal_approx(AudioDirector.sfx_volume, 0.5), "set_sfx_volume updates property")
+	_assert(FileAccess.file_exists(AudioDirector.AUDIO_SETTINGS_PATH), "Audio settings persisted")
+	AudioDirector.pause_bgm_for_menu()
+	_assert(float(AudioDirector.get("_menu_duck_scalar")) < 0.9, "Menu ducks BGM volume instead of pausing")
+	AudioDirector.resume_bgm_from_menu()
+	_assert(is_equal_approx(float(AudioDirector.get("_menu_duck_scalar")), 1.0), "Resume restores BGM volume scalar")
+	AudioDirector.set_music_volume(1.0)
+	AudioDirector.set_sfx_volume(1.0)
+
+	# #2 & #3: Consuming item plays choice_confirm_sfx (4, not 10) & crowded party selector uses separate HP/MP labels
+	var scache := AudioDirector.get("_stream_cache") as Dictionary
+	scache["res://audio/sfx/sfx_004.wav"] = AudioStreamWAV.new()
+	scache["res://audio/sfx/sfx_010.wav"] = AudioStreamWAV.new()
+	var played_sfx_ids: Array = []
+	var on_sfx := func(sid: int, _pitch: float) -> void:
+		played_sfx_ids.append(sid)
+	AudioDirector.sfx_played.connect(on_sfx)
+	GameRegistry.items_by_id[901] = {"id": 901, "name": "TestPotion", "item_type": 7, "sub_type": 0, "power": 20, "break_rate_idx": 7, "can_drop": true, "can_sell": true}
+	GameRegistry.add_item(901, 2)
+	var second_hero := GameRegistry.create_hero(1)
+	second_hero["id"] = 2
+	second_hero["name"] = "AllyTwo"
+	GameRegistry.party.append(second_hero)
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "item")
+	MenuStack.set("_pause_target_picking", true)
+	MenuStack.set("_pause_target_kind", "item")
+	MenuStack.set("_pause_target_id", 901)
+	MenuStack.call("_render_pause_menu")
+	var mwin_root := MenuStack.get("_menu_windows_root") as Control
+	var found_mp_lbl := false
+	for ch in mwin_root.get_children():
+		for sub in ch.find_children("*", "Label", true, false):
+			var l := sub as Label
+			if l.text.begins_with("MP ") or l.text.begins_with(GameRegistry.get_term("mp", "MP") + " "):
+				found_mp_lbl = true
+	_assert(found_mp_lbl, "Party target selector renders separate MP label with spacing")
+	played_sfx_ids.clear()
+	MenuStack.call("_apply_pause_item_on_hero", 901, 0, -1)
+	_assert(MenuStack.choice_confirm_sfx in played_sfx_ids and not (10 in played_sfx_ids), "Consuming item plays confirm SFX 4, not SFX 10")
+	AudioDirector.sfx_played.disconnect(on_sfx)
+	MenuStack.close_pause_menu(true)
+	await get_tree().process_frame
+
+	# #8 & #8b: Equip menu displays 5 rows + continuous scroll steps clamped
+	for gi in range(6):
+		var gid := 910 + gi
+		GameRegistry.items_by_id[gid] = {"id": gid, "name": "Gear%d" % gi, "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 5 + gi, "equip_mask": 0, "can_drop": true, "can_sell": true}
+		GameRegistry.add_item(gid, 1)
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "equip")
+	MenuStack.set("_pause_sub_cur", 0)
+	MenuStack.call("_render_pause_menu")
+	var gear_rows := 0
+	for ch in mwin_root.get_children():
+		for sub in ch.find_children("*", "Label", true, false):
+			if (sub as Label).text.begins_with("Gear"):
+				gear_rows += 1
+	_assert(gear_rows == 5, "Equip menu renders 5 gear rows (got %d)" % gear_rows)
+	var stepped: bool = bool(MenuStack.call("_step_menu_scroll_action", "ui_down", true))
+	_assert(stepped and int(MenuStack.get("_pause_sub_cur")) == 1, "Continuous scroll advances equip cursor")
+	MenuStack.close_pause_menu(true)
+	await get_tree().process_frame
+
+	# #6: Skill shop accepts equipped req_item, does NOT remove it, and shows description in lower panel
+	GameRegistry.items_by_id[920] = {"id": 920, "name": "KeyGear", "item_type": 1, "power": 3, "equip_mask": 0, "can_drop": false, "can_sell": true}
+	GameRegistry.party[0]["equip"]["rhand"] = 920
+	GameRegistry.classes_by_id[95] = {"id": 95, "name": "TestClass", "ability_id": 1, "stat_mods": [2, 0, 0, 0, 0, 0, 0], "s_atk_learns": [], "req_item_id": 920, "req_level": 255, "req_prev_skill_id": 0, "req_switch_id": 0xFFFF, "eligible_hero_mask": 0xFFFF}
+	_assert(GameRegistry.can_hero_change_skill(GameRegistry.party[0], 95), "Skill condition satisfied by equipped item")
+	MenuStack.open_shop([95], "skill")
+	await get_tree().process_frame
+	var sk_desc := String(MenuStack.call("_format_skill_description", GameRegistry.classes_by_id[95]))
+	_assert(sk_desc.contains("1/2 MP Cost") and sk_desc.contains("Req: KeyGear"), "Skill description formats ability & req: " + sk_desc)
+	MenuStack.call("_confirm_shop_action")
+	_assert(int(GameRegistry.party[0]["class_id"]) == 95, "Hero learned skill from skill shop")
+	_assert(GameRegistry.has_item_including_equipped(920), "Skill shop did NOT remove required item")
+	MenuStack.set("_shop_stage", "root")
+	MenuStack.call("_hide_menu_overlay")
+	MenuStack.modal_closed.emit()
+	await get_tree().process_frame
+
+	# #7 Title Settings menu + #9 Magic summon message + #10 XL monster solo spawn
+	MapDirector.return_to_title()
+	await get_tree().process_frame
+	_assert(String((host.get("_title_menu_lbl") as Label).text).contains("Settings"), "Title menu displays Settings option")
+	MenuStack.open_title_settings_menu()
+	await get_tree().process_frame
+	_assert(MenuStack.get_active_mode() == "title_settings", "Title settings menu opens cleanly")
+	MenuStack.modal_closed.emit()
+	await get_tree().process_frame
+
+	var msg_inv := BattleSystem.format_magic_summon_message("Jim", {"name": "Migraine", "verb_id": 0x22})
+	_assert(msg_inv == "Jim: Invoke Migraine!", "Magic verb 0x22 -> Invoke: " + msg_inv)
+	var msg_rel := BattleSystem.format_magic_summon_message("Jim", {"name": "Sarcasm", "verb_id": 0x2D})
+	_assert(msg_rel == "Jim: Release Sarcasm!", "Magic verb 0x2D -> Release: " + msg_rel)
+
+	GameRegistry.monsters_by_id[901] = {"id": 901, "name": "GiantBoss", "width": 240, "height": 120, "hp": 100, "mp": 0, "atk": 10, "def": 5, "agi": 5, "mdef": 5, "exp": 10, "gold": 10, "actions": [], "action_probs": []}
+	GameRegistry.monsters_by_id[902] = {"id": 902, "name": "SmallImp", "width": 48, "height": 48, "hp": 10, "mp": 0, "atk": 3, "def": 2, "agi": 5, "mdef": 1, "exp": 2, "gold": 2, "actions": [], "action_probs": []}
+	var xl_group: Array = host.call("_build_random_encounter_group", [901], 4)
+	_assert(xl_group.size() == 1 and int(xl_group[0]) == 901, "Extra-large monster spawns solo in random encounter")
+	BattleSystem.run_battle([901, 901], 0, false, 0)
+	await get_tree().process_frame
+	var active_enemies: Array = BattleSystem.get("_battle_state").get("enemies", [])
+	_assert(active_enemies.size() == 1, "Extra-large monster caps battle [901, 901] to 1 monster (got %d)" % active_enemies.size())
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''

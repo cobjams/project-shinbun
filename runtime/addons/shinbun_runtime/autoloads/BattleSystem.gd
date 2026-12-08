@@ -17,6 +17,30 @@ const BATTLE_MSG_SPEED_FAST := 3
 const BATTLE_MSG_SPEED_NONE := 4
 const BATTLE_MSG_SPEED_LABELS: Array[String] = ["Confirm", "Slow", "Normal", "Fast", "No Messages"]
 
+## RPG3.EXE +0x875D0 (RAM 0x80096E50), read by OVL[15] 0x80128AE8 & 0x801291E4:
+const MAGIC_VERB_TEMPLATES: Array[String] = [
+	"Summon %s!",       # 0x00
+	"Enchant %s!",      # 0x01
+	"Invoke %s!",       # 0x02
+	"Charm %s!",        # 0x03
+	"Call Upon %s!",    # 0x04
+	"Hurl %s!",         # 0x05
+	"Project %s!",      # 0x06
+	"Radiate %s!",      # 0x07
+	"Emit %s!",         # 0x08
+	"Discharge %s!",    # 0x09
+	"Gather %s!",       # 0x0A
+	"Command %s!",      # 0x0B
+	"Exhale %s!",       # 0x0C
+	"Release %s!",      # 0x0D
+	"Raise %s!",        # 0x0E
+	"Call Forth %s!",   # 0x0F
+	"Beckon %s!",       # 0x10
+	"Awake %s!",        # 0x11
+	"Ignite %s!",       # 0x12
+	"%s!",              # 0x13
+]
+
 const MAGIC_CLASS_MULT := {
 	"same": 0.25,
 	"strong": 1.5,
@@ -159,12 +183,86 @@ var _enemy_rect_by_idx: Dictionary = {}
 var _enemy_slot_nodes: Dictionary = {}
 var _enemy_slot_rects: Dictionary = {}
 var _built_enemy_count: int = -1
+var _battle_scroll_action: String = ""
+var _battle_scroll_timer: float = 0.0
 
 
 func _ready() -> void:
 	layer = 42
 	_build_battle_ui()
 	MenuStack.ui_theme_changed.connect(_apply_battle_ui_theme)
+
+
+func _process(delta: float) -> void:
+	if not _active or _resolving_round or _input_busy or _waiting_banner_confirm or not MenuStack.menu_continuous_scroll:
+		_battle_scroll_action = ""
+		_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+		return
+	var phase := String(_battle_state.get("phase", ""))
+	if not (phase in ["magic", "satk", "item", "plan", "config"]):
+		_battle_scroll_action = ""
+		_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+		return
+	var held := ""
+	if Input.is_action_pressed("ui_down"):
+		held = "ui_down"
+	elif Input.is_action_pressed("ui_up"):
+		held = "ui_up"
+	if held.is_empty():
+		_battle_scroll_action = ""
+		_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+		return
+	if held != _battle_scroll_action:
+		_battle_scroll_action = held
+		_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+		return
+	_battle_scroll_timer -= delta
+	while _battle_scroll_timer <= 0.0:
+		_battle_scroll_timer += maxf(0.03, MenuStack.menu_scroll_repeat_sec)
+		if not _step_battle_submenu_scroll(1 if held == "ui_down" else -1, true):
+			break
+
+
+func format_magic_summon_message(caster_name: String, mg: Dictionary) -> String:
+	var mname := String(mg.get("name", "Magic"))
+	var tpl := String(mg.get("verb_template", ""))
+	if tpl.is_empty() or not tpl.contains("%s"):
+		var vid := int(mg.get("verb_id", 0)) & 0x1F
+		if vid >= 0 and vid < MAGIC_VERB_TEMPLATES.size():
+			tpl = MAGIC_VERB_TEMPLATES[vid]
+		else:
+			tpl = "Cast %s!"
+	var phrase := tpl % mname
+	return ("%s: %s" % [caster_name, phrase]) if not caster_name.is_empty() else phrase
+
+
+func _get_battle_submenu_list_len(phase: String) -> int:
+	if phase == "plan":
+		return _get_battle_plan_rows().size()
+	if phase == "config":
+		return 5
+	var cur_hi := clampi(int(_battle_state.get("cmd_hero_idx", 0)), 0, maxi(0, GameRegistry.party.size() - 1))
+	var hero := GameRegistry.party[cur_hi] if not GameRegistry.party.is_empty() else {}
+	if phase in ["magic", "satk"]:
+		return maxi(1, _get_hero_spell_list(hero, phase == "satk").size())
+	if phase == "item":
+		return maxi(1, _get_usable_battle_items(hero).size())
+	return 1
+
+
+func _step_battle_submenu_scroll(dy: int, is_repeat: bool) -> bool:
+	var phase := String(_battle_state.get("phase", ""))
+	var list_sz := _get_battle_submenu_list_len(phase)
+	if list_sz <= 1:
+		return false
+	var cur := clampi(int(_battle_state.get("sub_cursor", 0)), 0, list_sz - 1)
+	var next_cur := clampi(cur + dy, 0, list_sz - 1) if is_repeat else ((cur + dy + list_sz) % list_sz)
+	if is_repeat and next_cur == cur:
+		return false
+	_battle_state["sub_cursor"] = next_cur
+	AudioDirector.play_sfx(cursor_move_sfx)
+	_render_battle()
+	return true
 
 
 func _build_battle_ui() -> void:
@@ -309,11 +407,23 @@ func run_battle(
 	allow_loss: bool = false
 ) -> bool:
 	var enemies: Array = []
+	var xl_spawned := false
+	var total_w := 0
 	for raw_id in monster_ids:
 		var mid := int(raw_id)
 		var mon: Dictionary = GameRegistry.monsters_by_id.get(mid, {})
-		if not mon.is_empty():
-			enemies.append(_make_enemy_actor(mon, enemies.size()))
+		if mon.is_empty():
+			continue
+		var mw := GameRegistry.get_monster_width(mon)
+		var is_xl := GameRegistry.is_extra_large_monster(mon)
+		if is_xl and xl_spawned:
+			continue
+		if not enemies.is_empty() and total_w + 2 + mw > 312:
+			continue
+		enemies.append(_make_enemy_actor(mon, enemies.size()))
+		if is_xl:
+			xl_spawned = true
+		total_w += (2 if enemies.size() > 1 else 0) + mw
 	if enemies.is_empty():
 		GameRegistry.last_battle_won = true
 		return true
@@ -1899,13 +2009,13 @@ func _handle_battle_input(event: InputEvent) -> void:
 			_render_battle()
 			return
 		if event.is_action_pressed("ui_up"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + rsz) % rsz
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_battle()
+			_battle_scroll_action = "ui_up"
+			_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+			_step_battle_submenu_scroll(-1, false)
 		elif event.is_action_pressed("ui_down"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % rsz
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_battle()
+			_battle_scroll_action = "ui_down"
+			_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+			_step_battle_submenu_scroll(1, false)
 		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_accept"):
 			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, rsz - 1)
 			var phi := clampi(int(_battle_state.get("plan_hero_idx", 0)), 0, psz - 1)
@@ -1930,13 +2040,13 @@ func _handle_battle_input(event: InputEvent) -> void:
 			return
 		var cfg_cnt := 5
 		if event.is_action_pressed("ui_up"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + cfg_cnt) % cfg_cnt
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_battle()
+			_battle_scroll_action = "ui_up"
+			_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+			_step_battle_submenu_scroll(-1, false)
 		elif event.is_action_pressed("ui_down"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % cfg_cnt
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_battle()
+			_battle_scroll_action = "ui_down"
+			_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+			_step_battle_submenu_scroll(1, false)
 		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_accept"):
 			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, cfg_cnt - 1)
 			match sc:
@@ -2000,13 +2110,13 @@ func _handle_battle_input(event: InputEvent) -> void:
 			battle_items = _get_usable_battle_items(hero)
 		var list_sz := maxi(1, spell_ids.size() if phase in ["magic", "satk"] else battle_items.size())
 		if event.is_action_pressed("ui_up"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) - 1 + list_sz) % list_sz
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_battle()
+			_battle_scroll_action = "ui_up"
+			_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+			_step_battle_submenu_scroll(-1, false)
 		elif event.is_action_pressed("ui_down"):
-			_battle_state["sub_cursor"] = (int(_battle_state.get("sub_cursor", 0)) + 1) % list_sz
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_battle()
+			_battle_scroll_action = "ui_down"
+			_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
+			_step_battle_submenu_scroll(1, false)
 		elif event.is_action_pressed("ui_accept"):
 			if phase in ["magic", "satk"] and not spell_ids.is_empty():
 				var picked_id := spell_ids[clampi(int(_battle_state.get("sub_cursor", 0)), 0, spell_ids.size() - 1)]
@@ -2697,7 +2807,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			await _show_action_banner("%s is silenced!" % hname, 0.36, true)
 			return
 		await _step_hero_card(hi, true)
-		await _show_action_banner("%s casts %s!" % [hname, String(mg.get("name", "Magic"))], 0.34, true)
+		await _show_action_banner(format_magic_summon_message(hname, mg), 0.34, true)
 		await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, true)
 		await _step_hero_card(hi, false)
 		return
@@ -2910,7 +3020,20 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 	if act_id == 242:
 		# OVL[15] 0x80117814: Call Ally!
 		await _step_enemy_sprite(ei, true)
-		if enemies.size() < 6:
+		var alive_w := 0
+		var alive_cnt := 0
+		var has_alive_xl := false
+		for existing_en in enemies:
+			if _is_enemy_alive(existing_en):
+				var emon: Dictionary = existing_en["mon"]
+				alive_w += GameRegistry.get_monster_width(emon)
+				alive_cnt += 1
+				if GameRegistry.is_extra_large_monster(emon):
+					has_alive_xl = true
+		if alive_cnt > 1:
+			alive_w += (alive_cnt - 1) * 2
+		var call_w := GameRegistry.get_monster_width(mon)
+		if enemies.size() < 6 and not GameRegistry.is_extra_large_monster(mon) and not has_alive_xl and (alive_cnt == 0 or alive_w + 2 + call_w <= 312):
 			var new_idx := enemies.size()
 			enemies.append(_make_enemy_actor(mon, new_idx))
 			_rebuild_enemy_slots(false, true)
@@ -2938,7 +3061,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String]) -> void:
 			if not alive_hs.is_empty():
 				var th := alive_hs[randi() % alive_hs.size()]
 				await _step_enemy_sprite(ei, true)
-				await _show_action_banner("%s casts %s!" % [mname, String(mg.get("name", "Magic"))], 0.34, true)
+				await _show_action_banner(format_magic_summon_message(mname, mg), 0.34, true)
 				if not _active or _count_alive_heroes() == 0:
 					await _step_enemy_sprite(ei, false)
 					return
@@ -3605,10 +3728,11 @@ func _execute_magic_action(
 	var rng := int(mg.get("range", 0))
 	var mclass := int(mg.get("magic_class", 3))
 	var mname := String(mg.get("name", "Magic"))
+	var summon_msg := format_magic_summon_message(cname, mg)
 
 	if eff == 31 and caster_is_hero and not bool(_battle_state.get("is_event_battle", false)):
 		AudioDirector.play_sfx(battle_flee_sfx, 10)
-		await _show_action_banner("%s casts %s and escapes!" % [cname, mname], 0.38, true)
+		await _show_action_banner("%s Escaped!" % summon_msg, 0.38, true)
 		_battle_state["fled"] = true
 		_battle_finished_won = false
 		_battle_ended_cleanly = true
@@ -3627,10 +3751,10 @@ func _execute_magic_action(
 			if caster_is_hero:
 				var th: Dictionary = GameRegistry.party[ai]
 				var ths: Dictionary = hstates[ai]
-				await _apply_support_magic_to_actor(eff, pwr, th, ths, cname, mname, true, ai, log_lines)
+				await _apply_support_magic_to_actor(eff, pwr, th, ths, cname, mname, summon_msg, true, ai, log_lines)
 			else:
 				var te: Dictionary = enemies[ai]
-				await _apply_support_magic_to_actor(eff, pwr, te, te, cname, mname, false, ai, log_lines)
+				await _apply_support_magic_to_actor(eff, pwr, te, te, cname, mname, summon_msg, false, ai, log_lines)
 		return
 
 	var hostiles: Array[int] = []
@@ -3653,18 +3777,18 @@ func _execute_magic_action(
 			var en: Dictionary = enemies[ti]
 			if not _is_enemy_alive(en):
 				continue
-			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, en, false, ti, cname, mname, log_lines, caster_magic_2x)
+			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, en, false, ti, cname, mname, summon_msg, log_lines, caster_magic_2x)
 		else:
 			if _count_alive_heroes() == 0:
 				break
 			var h: Dictionary = GameRegistry.party[ti]
 			if not _is_hero_alive(h):
 				continue
-			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, h, true, ti, cname, mname, log_lines, caster_magic_2x)
+			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, h, true, ti, cname, mname, summon_msg, log_lines, caster_magic_2x)
 
 
 func _apply_support_magic_to_actor(
-	eff: int, pwr: int, target: Dictionary, tstate: Dictionary, cname: String, mname: String, is_hero: bool, actor_idx: int, log_lines: Array[String]
+	eff: int, pwr: int, target: Dictionary, tstate: Dictionary, cname: String, mname: String, summon_msg: String, is_hero: bool, actor_idx: int, log_lines: Array[String]
 ) -> void:
 	var tname := String(target.get("name", "")) if is_hero else String(target["mon"].get("name", ""))
 	if is_hero:
@@ -3675,11 +3799,11 @@ func _apply_support_magic_to_actor(
 			if int(target.get("hp", 0)) > 0:
 				target["hp"] = mini(int(target.get("maxHp", 20)), int(target.get("hp", 0)) + maxi(1, pwr))
 				_spawn_damage_popup(fx_pos, str(maxi(1, pwr)), Color(0.45, 1.0, 0.55))
-				await _push_battle_log("%s casts %s on %s! +%d HP" % [cname, mname, tname, pwr], log_lines, 0.24)
+				await _push_battle_log("%s (%s +%d HP)" % [summon_msg, tname, pwr], log_lines, 0.24)
 		36:
 			target["mp"] = mini(int(target.get("maxMp", 0)), int(target.get("mp", 0)) + maxi(1, pwr))
 			_spawn_damage_popup(fx_pos, str(maxi(1, pwr)), Color(0.55, 0.85, 1.0))
-			await _push_battle_log("%s restores %d MP to %s!" % [cname, pwr, tname], log_lines, 0.24)
+			await _push_battle_log("%s (%s +%d MP)" % [summon_msg, tname, pwr], log_lines, 0.24)
 		3, 4, 5, 6, 7, 8:
 			var bit: int = _status_bit_at(eff - 3)
 			target["status_flags"] = int(target.get("status_flags", 0)) & ~bit
@@ -3703,11 +3827,11 @@ func _apply_support_magic_to_actor(
 			await _push_battle_log("%s's AGI up!" % tname, log_lines, 0.22)
 		26, 27, 28, 29:
 			tstate["shield"] = eff - 25
-			await _push_battle_log("%s casts %s on %s!" % [cname, mname, tname], log_lines, 0.22)
+			await _push_battle_log("%s -> %s!" % [summon_msg, tname], log_lines, 0.22)
 
 
 func _apply_offensive_magic_to_actor(
-	eff: int, pwr: int, mclass: int, caster: Dictionary, target: Dictionary, tgt_is_hero: bool, actor_idx: int, cname: String, mname: String, log_lines: Array[String], magic_2x: bool = false
+	eff: int, pwr: int, mclass: int, caster: Dictionary, target: Dictionary, tgt_is_hero: bool, actor_idx: int, _cname: String, mname: String, summon_msg: String, log_lines: Array[String], magic_2x: bool = false
 ) -> void:
 	var tname := String(target.get("name", "")) if tgt_is_hero else String(target["mon"].get("name", ""))
 	if tgt_is_hero:
@@ -3744,7 +3868,7 @@ func _apply_offensive_magic_to_actor(
 			AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
 			_render_battle()
 			await _play_hero_hit_fx(actor_idx, dmg, true, -1)
-			await _push_battle_log("%s casts %s on %s! %d dmg!" % [cname, mname, tname, dmg], log_lines, 0.26)
+			await _push_battle_log("%s %s takes %d dmg!" % [summon_msg, tname, dmg], log_lines, 0.26)
 			if not _is_hero_alive(target):
 				AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 				_render_battle()
@@ -3753,7 +3877,7 @@ func _apply_offensive_magic_to_actor(
 			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
 			_flash_enemy(actor_idx)
 			_spawn_damage_popup(fx_pos, str(dmg), Color.WHITE)
-			await _push_battle_log("%s casts %s on %s! %d dmg!" % [cname, mname, tname, dmg], log_lines, 0.26)
+			await _push_battle_log("%s %s takes %d dmg!" % [summon_msg, tname, dmg], log_lines, 0.26)
 			if not _is_enemy_alive(target):
 				AudioDirector.play_sfx(battle_enemy_defeat_sfx, 10)
 				_sync_enemy_slots_visuals()

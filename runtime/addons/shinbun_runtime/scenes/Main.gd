@@ -241,10 +241,11 @@ func _setup_field_ui() -> void:
 func _refresh_title_menu() -> void:
 	if _title_menu_lbl == null:
 		return
-	var new_pre := "▶ " if _title_cursor == 0 else "   "
-	var load_pre := "▶ " if _title_cursor == 1 else "   "
-	var load_txt := "%sLoad Game" % load_pre if GameRegistry.has_any_save() else "%sLoad Game (Empty)" % load_pre
-	_title_menu_lbl.text = "%sNew Game     |     %s" % [new_pre, load_txt]
+	var new_pre := "▶ " if _title_cursor == 0 else "  "
+	var load_pre := "▶ " if _title_cursor == 1 else "  "
+	var set_pre := "▶ " if _title_cursor == 2 else "  "
+	var load_txt := "%sLoad Game" % load_pre if GameRegistry.has_any_save() else "%sLoad (Empty)" % load_pre
+	_title_menu_lbl.text = "%sNew Game   |   %s   |   %sSettings" % [new_pre, load_txt, set_pre]
 
 
 func return_to_title() -> void:
@@ -604,22 +605,36 @@ func _open_title_load_menu() -> void:
 		_refresh_title_menu()
 
 
+func _open_title_settings_menu() -> void:
+	await MenuStack.open_title_settings_menu()
+	if on_title and not use_custom_title_screen:
+		_refresh_title_menu()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if MenuStack.has_active_menu() or EventDirector.is_busy():
 		return
 	if on_title:
 		if use_custom_title_screen:
 			return
-		if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down"):
-			_title_cursor = 1 - _title_cursor
+		if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up"):
+			_title_cursor = (_title_cursor + 2) % 3
+			AudioDirector.play_sfx(2, 10)
+			_refresh_title_menu()
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down"):
+			_title_cursor = (_title_cursor + 1) % 3
 			AudioDirector.play_sfx(2, 10)
 			_refresh_title_menu()
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_accept") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
-			AudioDirector.play_sfx(1, 10)
-			if _title_cursor == 1 and GameRegistry.has_any_save():
+			if _title_cursor == 2:
+				_open_title_settings_menu()
+			elif _title_cursor == 1 and GameRegistry.has_any_save():
+				AudioDirector.play_sfx(1, 10)
 				_open_title_load_menu()
 			else:
+				AudioDirector.play_sfx(1, 10)
 				start_new_game()
 			get_viewport().set_input_as_handled()
 		return
@@ -710,6 +725,39 @@ func _run_walk_loop(initial_dir: int) -> void:
 		PartyCaterpillar.reset_walk_idle()
 
 
+func _build_random_encounter_group(matched_mids: Array, party_size_override: int = -1) -> Array:
+	if matched_mids.is_empty():
+		return []
+	var psize := GameRegistry.party.size() if party_size_override < 0 else party_size_override
+	var count := clampi(psize + randi_range(0, 2), 1, 6)
+	var distinct := randi_range(1, count)
+	var picked: Array = []
+	for _i in range(distinct):
+		picked.append(int(matched_mids[randi() % matched_mids.size()]))
+	var candidates: Array = []
+	for k in range(count):
+		if k < picked.size():
+			candidates.append(picked[k])
+		else:
+			candidates.append(picked[randi() % picked.size()])
+	if candidates.is_empty():
+		return []
+	if GameRegistry.is_extra_large_monster(candidates[0]):
+		return [int(candidates[0])]
+	var group: Array = []
+	var total_w := 0
+	for raw_cid in candidates:
+		var cid := int(raw_cid)
+		if GameRegistry.is_extra_large_monster(cid):
+			continue
+		var mw := GameRegistry.get_monster_width(cid)
+		if not group.is_empty() and total_w + 2 + mw > 312:
+			break
+		group.append(cid)
+		total_w += (2 if group.size() > 1 else 0) + mw
+	return group
+
+
 func _check_random_encounter(tile_pos: Vector2i) -> void:
 	if not GameRegistry.encounters_enabled or current_map_node == null or EventDirector.is_busy():
 		return
@@ -761,15 +809,5 @@ func _check_random_encounter(tile_pos: Vector2i) -> void:
 		return
 
 	GameRegistry.steps_since_battle = 0
-	var count := clampi(GameRegistry.party.size() + randi_range(0, 2), 1, 6)
-	var distinct := randi_range(1, count)
-	var picked: Array = []
-	for _i in range(distinct):
-		picked.append(int(matched_mids[randi() % matched_mids.size()]))
-	var group: Array = []
-	for k in range(count):
-		if k < picked.size():
-			group.append(picked[k])
-		else:
-			group.append(picked[randi() % picked.size()])
+	var group := _build_random_encounter_group(matched_mids)
 	await BattleSystem.run_battle(group, battle_bgm_id, false, 0)

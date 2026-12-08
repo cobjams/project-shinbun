@@ -23,6 +23,10 @@ const WALK_FRAME_CYCLE: Array[int] = [1, 0, 1, 2]
 @export var move_party_step_duration_sec: float = 0.200
 @export var hero_repeat_interval_ms: int = 125
 
+@export_group("Status Visuals")
+@export var poison_flash_color: Color = Color(1.5, 0.22, 0.22, 1.0)
+@export var poison_flash_duration_sec: float = 0.14
+
 var leader_tile: Vector2i = Vector2i.ZERO
 var leader_facing: int = 2
 var walk_phase: int = 0
@@ -47,11 +51,18 @@ var _step_actor: Node2D = null
 var _step_from: Vector2 = Vector2.ZERO
 var _step_to: Vector2 = Vector2.ZERO
 var _step_followers: Array[Dictionary] = []
+var _poison_flash_tints: Dictionary = {}
+var _poison_flash_tweens: Dictionary = {}
+var poison_flash_count: int = 0
 
 
 func _ready() -> void:
 	if not GameRegistry.party_changed.is_connected(_on_party_changed):
 		GameRegistry.party_changed.connect(_on_party_changed)
+
+
+func _exit_tree() -> void:
+	_clear_poison_flashes()
 
 
 func _process(delta: float) -> void:
@@ -83,7 +94,71 @@ func _on_party_changed(_party: Array[Dictionary]) -> void:
 	sync_party_sprites()
 
 
+func _clear_poison_flashes() -> void:
+	for k in _poison_flash_tweens.keys():
+		var tw: Variant = _poison_flash_tweens[k]
+		if tw is Tween and (tw as Tween).is_valid():
+			(tw as Tween).kill()
+	_poison_flash_tweens.clear()
+	_poison_flash_tints.clear()
+
+
+func _get_member_sprite(member_idx: int) -> Sprite2D:
+	if member_idx == 0:
+		if leader_node != null and is_instance_valid(leader_node):
+			return leader_node.get_node_or_null("LeaderSprite") as Sprite2D
+		return null
+	var fidx := member_idx - 1
+	if fidx >= 0 and fidx < follower_nodes.size():
+		var fspr := follower_nodes[fidx]
+		if fspr != null and is_instance_valid(fspr):
+			return fspr
+	return null
+
+
+func _apply_member_modulate(member_idx: int, spr: Sprite2D) -> void:
+	if spr == null or not is_instance_valid(spr):
+		return
+	var alpha := 0.55 if hero_ghost else 1.0
+	var base := Color(1.0, 1.0, 1.0, alpha)
+	var tint: Color = _poison_flash_tints.get(member_idx, Color.WHITE)
+	spr.modulate = Color(base.r * tint.r, base.g * tint.g, base.b * tint.b, base.a * tint.a)
+
+
+func flash_poisoned_members() -> void:
+	for i in range(GameRegistry.party.size()):
+		var member: Dictionary = GameRegistry.party[i]
+		if int(member.get("hp", 0)) <= 0 or (int(member.get("status_flags", 0)) & GameRegistry.STATUS_POISON) == 0:
+			continue
+		poison_flash_count += 1
+		var spr := _get_member_sprite(i)
+		if spr == null:
+			continue
+		var old_tw: Variant = _poison_flash_tweens.get(i, null)
+		if old_tw is Tween and (old_tw as Tween).is_valid():
+			(old_tw as Tween).kill()
+		_poison_flash_tweens.erase(i)
+		_poison_flash_tints[i] = poison_flash_color
+		_apply_member_modulate(i, spr)
+		if DisplayServer.get_name() != "headless" and is_inside_tree() and poison_flash_duration_sec > 0.01:
+			var idx := i
+			var tw := create_tween()
+			_poison_flash_tweens[idx] = tw
+			tw.tween_interval(0.03)
+			tw.tween_method(func(col: Color) -> void:
+				_poison_flash_tints[idx] = col
+				_apply_member_modulate(idx, _get_member_sprite(idx)), poison_flash_color, Color.WHITE, poison_flash_duration_sec)
+			tw.finished.connect(func() -> void:
+				_poison_flash_tints.erase(idx)
+				_poison_flash_tweens.erase(idx)
+				_apply_member_modulate(idx, _get_member_sprite(idx)), CONNECT_ONE_SHOT)
+		else:
+			_poison_flash_tints.erase(i)
+			_apply_member_modulate(i, spr)
+
+
 func bind_actors(leader: Node2D, followers_parent: Node2D) -> void:
+	_clear_poison_flashes()
 	leader_node = leader
 	followers_container = followers_parent
 	for fn in follower_nodes:
@@ -94,6 +169,7 @@ func bind_actors(leader: Node2D, followers_parent: Node2D) -> void:
 
 
 func reset_trail(start_tile: Vector2i, facing: int = 2, follower_count: int = -1) -> void:
+	_clear_poison_flashes()
 	is_stepping = false
 	_step_active = false
 	_step_carry_sec = 0.0
@@ -266,14 +342,13 @@ func apply_hero_effect(arg: int) -> void:
 
 
 func sync_party_sprites() -> void:
-	var alpha := 0.55 if hero_ghost else 1.0
 	var z_val := 11 if hero_ghost else 2
 	if leader_node != null:
 		leader_node.z_index = z_val
 		var lspr := leader_node.get_node_or_null("LeaderSprite") as Sprite2D
 		if lspr != null:
 			lspr.visible = hero_visible and not GameRegistry.party.is_empty()
-			lspr.modulate = Color(1.0, 1.0, 1.0, alpha)
+			_apply_member_modulate(0, lspr)
 			if not GameRegistry.party.is_empty():
 				var lead := GameRegistry.party[0]
 				var lid := int(lead.get("id", 1))
@@ -308,7 +383,7 @@ func sync_party_sprites() -> void:
 		var ffacing := get_follower_facing(b_idx)
 		fspr.visible = hero_visible
 		fspr.z_index = 0
-		fspr.modulate = Color(1.0, 1.0, 1.0, alpha)
+		_apply_member_modulate(i + 1, fspr)
 		fspr.position = Vector2(ftile * tile_size)
 		apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)
 

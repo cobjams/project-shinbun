@@ -95,8 +95,32 @@ signal ui_theme_changed()
 @export var game_over_color_idx: int = 3
 @export var game_over_auto_load_save: bool = false
 
+@export_group("Menu Scrolling")
+@export var menu_continuous_scroll: bool = true
+@export var menu_scroll_initial_delay_sec: float = 0.26
+@export var menu_scroll_repeat_sec: float = 0.08
+
 @export_group("Debug / Test Play Options")
 @export var show_debug_settings: bool = false
+
+const SKILL_ABILITY_NAMES: Array[String] = [
+	"",
+	"1/2 MP Cost",
+	"Counter Attack",
+	"Reflect Attack",
+	"HP Drain",
+	"Critical Hit UP",
+	"Battle Heal",
+	"First Attack",
+	"Attack +1",
+	"2x Magic Damage",
+	"Treasure Find UP",
+	"EXP UP",
+	"No Class",
+	"Random Ability",
+	"Auto AI",
+	"Resist Magic",
+]
 
 var _stack: Array[String] = []
 var _mode: String = ""
@@ -191,6 +215,9 @@ var _slot_picker_msg: String = ""
 var _slot_picker_card_nodes: Array[Dictionary] = []
 var _slot_picker_yes_lbl: Label = null
 var _slot_picker_no_lbl: Label = null
+var _title_settings_cur: int = 0
+var _scroll_hold_action: String = ""
+var _scroll_hold_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -200,10 +227,24 @@ func _ready() -> void:
 	_refresh_ui_theme()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _mode == "message1" and _dialogue_open and _scroll_tween != null and _scroll_tween.is_valid() and _scroll_tween.is_running():
 		var mult := maxf(1.0, quick_scroll_speed_multiplier) if (allow_dpad_quick_scroll and _is_any_dpad_pressed()) else 1.0
 		_scroll_tween.set_speed_scale(mult)
+	if menu_continuous_scroll and _mode in ["pause", "shop", "save", "slot_picker", "title_settings"]:
+		var held := _get_active_scroll_hold_action()
+		if held.is_empty():
+			_scroll_hold_action = ""
+			_scroll_hold_timer = menu_scroll_initial_delay_sec
+		elif held != _scroll_hold_action:
+			_scroll_hold_action = held
+			_scroll_hold_timer = menu_scroll_initial_delay_sec
+		else:
+			_scroll_hold_timer -= delta
+			while _scroll_hold_timer <= 0.0:
+				_scroll_hold_timer += maxf(0.03, menu_scroll_repeat_sec)
+				if not _step_menu_scroll_action(_scroll_hold_action, true):
+					break
 
 
 func _make_window_style(gold_border: bool = false) -> StyleBoxFlat:
@@ -1532,7 +1573,7 @@ func _render_pause_menu() -> void:
 			gvb.add_child(_make_menu_label("(No equippable gear)", 8))
 		else:
 			_pause_sub_cur = clampi(_pause_sub_cur, 0, gears.size() - 1)
-			var win := _windowed_slice_bounds(gears.size(), _pause_sub_cur, 4)
+			var win := _windowed_slice_bounds(gears.size(), _pause_sub_cur, 5)
 			for i in range(win.x, win.y):
 				var giid := gears[i]
 				var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
@@ -1558,7 +1599,7 @@ func _render_pause_menu() -> void:
 				rhb.add_child(nm)
 				rhb.add_child(_make_menu_label(_format_item_effect(git), 8, tcol, HORIZONTAL_ALIGNMENT_RIGHT))
 				gvb.add_child(row)
-			_add_scrollbar_to_hbox(ghb, gears.size(), 4, win.x)
+			_add_scrollbar_to_hbox(ghb, gears.size(), 5, win.x)
 		if _equip_slot_picking and not _equip_slot_choices.is_empty():
 			_equip_slot_cur = clampi(_equip_slot_cur, 0, _equip_slot_choices.size() - 1)
 			var pending_it: Dictionary = GameRegistry.items_by_id.get(_equip_pending_item_id, {})
@@ -1645,16 +1686,23 @@ func _render_pause_menu() -> void:
 			footer_text = "[L/R: Switch Hero   Esc: Back]"
 	elif _pause_tab == "system":
 		var opts := _get_system_menu_options()
+		var hb := HBoxContainer.new()
+		hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		hb.add_theme_constant_override("separation", 4)
+		body_win.add_child(hb)
 		var svb := VBoxContainer.new()
-		svb.add_theme_constant_override("separation", 2)
-		body_win.add_child(svb)
+		svb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		svb.add_theme_constant_override("separation", 1)
+		hb.add_child(svb)
 		_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, opts.size() - 1))
-		for i in range(opts.size()):
-			var row := _create_selectable_row(i == _pause_sub_cur, 16.0)
+		var swin := _windowed_slice_bounds(opts.size(), _pause_sub_cur, 7)
+		for i in range(swin.x, swin.y):
+			var row := _create_selectable_row(i == _pause_sub_cur, 14.0)
 			row.add_child(_make_menu_label(String(opts[i]["label"]), menu_font_size))
 			svb.add_child(row)
+		_add_scrollbar_to_hbox(hb, opts.size(), 7, swin.x)
 		if footer_text.is_empty():
-			footer_text = "[Enter: Select   Esc: Back]"
+			footer_text = "[L/R: Adjust  Enter: Select  Esc: Back]"
 
 	if _pause_target_picking:
 		footer_text = "[U/D: Target   Enter: Confirm   Esc: Cancel]"
@@ -1676,11 +1724,11 @@ func _render_pause_menu() -> void:
 			tgt_title = "Cast %s on:" % String(tgt_mg.get("name", "Magic"))
 		var shown_party := mini(GameRegistry.party.size(), 5)
 		var pwin_t := _windowed_slice_bounds(GameRegistry.party.size(), _pause_target_cur, shown_party)
-		var pop_w := clampf(vp.x - 28.0, 224.0, 276.0)
-		var pop_h := 28.0 + float(pwin_t.y - pwin_t.x) * 16.0
+		var pop_w := clampf(vp.x - 16.0, 236.0, 296.0)
+		var pop_h := 28.0 + float(pwin_t.y - pwin_t.x) * 18.0
 		var pop_win := _create_menu_window(Vector2(roundf((vp.x - pop_w) * 0.5), roundf((vp.y - pop_h) * 0.5) - 6.0), Vector2(pop_w, pop_h), true, 6.0, 4.0)
 		var pvb := VBoxContainer.new()
-		pvb.add_theme_constant_override("separation", 2)
+		pvb.add_theme_constant_override("separation", 3)
 		pop_win.add_child(pvb)
 		pvb.add_child(_make_menu_label(tgt_title, 9, highlight_color))
 		var skeys_f := ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef", "exp"]
@@ -1692,30 +1740,35 @@ func _render_pause_menu() -> void:
 		]
 		for hi in range(pwin_t.x, pwin_t.y):
 			var member: Dictionary = GameRegistry.party[hi]
-			var crow := _create_selectable_row(hi == _pause_target_cur, 14.0)
+			var crow := _create_selectable_row(hi == _pause_target_cur, 15.0)
 			var chb := HBoxContainer.new()
-			chb.add_theme_constant_override("separation", 4)
+			chb.add_theme_constant_override("separation", 8)
 			crow.add_child(chb)
 			var nm_l := _make_menu_label(String(member.get("name", "Hero")), 9)
 			nm_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			nm_l.clip_text = true
 			chb.add_child(nm_l)
-			var info_str := ""
+			var stat_col := Color(0.85, 0.92, 0.98, 1.0)
 			if food_sub >= 0:
 				var fidx := clampi(food_sub, 0, skeys_f.size() - 1)
-				info_str = "%s %d  %s:%d/%d" % [
-					String(flabels_f[fidx]), int(member.get(skeys_f[fidx], 0)),
-					hp_term, int(member.get("hp", 0)), int(member.get("maxHp", 0))
-				]
+				var fstat_lbl := _make_menu_label("%s %d" % [String(flabels_f[fidx]), int(member.get(skeys_f[fidx], 0))], 8, stat_col, HORIZONTAL_ALIGNMENT_RIGHT)
+				fstat_lbl.custom_minimum_size = Vector2(54.0, 0.0)
+				chb.add_child(fstat_lbl)
+				var fhp_lbl := _make_menu_label("%s %d/%d" % [hp_term, int(member.get("hp", 0)), int(member.get("maxHp", 0))], 8, stat_col, HORIZONTAL_ALIGNMENT_RIGHT)
+				fhp_lbl.custom_minimum_size = Vector2(72.0, 0.0)
+				chb.add_child(fhp_lbl)
 			else:
 				var st_f := int(member.get("status_flags", 0))
 				var st_lbl := "DTH" if int(member.get("hp", 0)) <= 0 else GameRegistry.format_status_flags(st_f)
-				info_str = "%s:%d/%d %s:%d/%d %s" % [
-					hp_term, int(member.get("hp", 0)), int(member.get("maxHp", 0)),
-					mp_term, int(member.get("mp", 0)), int(member.get("maxMp", 0)),
-					st_lbl
-				]
-			chb.add_child(_make_menu_label(info_str, 8, Color(0.85, 0.92, 0.98, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+				var thp_lbl := _make_menu_label("%s %d/%d" % [hp_term, int(member.get("hp", 0)), int(member.get("maxHp", 0))], 8, stat_col, HORIZONTAL_ALIGNMENT_RIGHT)
+				thp_lbl.custom_minimum_size = Vector2(68.0, 0.0)
+				chb.add_child(thp_lbl)
+				var tmp_lbl := _make_menu_label("%s %d/%d" % [mp_term, int(member.get("mp", 0)), int(member.get("maxMp", 0))], 8, stat_col, HORIZONTAL_ALIGNMENT_RIGHT)
+				tmp_lbl.custom_minimum_size = Vector2(60.0, 0.0)
+				chb.add_child(tmp_lbl)
+				var tst_lbl := _make_menu_label(st_lbl, 8, highlight_color if not st_lbl.is_empty() else stat_col, HORIZONTAL_ALIGNMENT_RIGHT)
+				tst_lbl.custom_minimum_size = Vector2(26.0, 0.0)
+				chb.add_child(tst_lbl)
 			pvb.add_child(crow)
 
 
@@ -1725,12 +1778,68 @@ func _get_system_menu_options() -> Array[Dictionary]:
 		{"id": "save", "label": "Save Game"},
 		{"id": "load", "label": "Load Game"},
 		{"id": "battle_msg_speed", "label": "Battle Msg: %s" % spd_lbl},
+		{"id": "music_volume", "label": "Music Vol: %d%%" % int(round(AudioDirector.music_volume * 100.0))},
+		{"id": "sfx_volume", "label": "SFX Vol: %d%%" % int(round(AudioDirector.sfx_volume * 100.0))},
 		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
 	]
 	if show_debug_settings:
 		opts.append({"id": "encounters", "label": "Encounters: %s" % ("ON" if GameRegistry.encounters_enabled else "OFF")})
 	opts.append({"id": "title", "label": "Return to Title"})
 	return opts
+
+
+func _get_title_settings_options() -> Array[Dictionary]:
+	var spd_lbl := BattleSystem.BATTLE_MSG_SPEED_LABELS[clampi(BattleSystem.battle_message_speed, 0, BattleSystem.BATTLE_MSG_SPEED_LABELS.size() - 1)]
+	return [
+		{"id": "music_volume", "label": "Music Vol: %d%%" % int(round(AudioDirector.music_volume * 100.0))},
+		{"id": "sfx_volume", "label": "SFX Vol: %d%%" % int(round(AudioDirector.sfx_volume * 100.0))},
+		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
+		{"id": "battle_msg_speed", "label": "Battle Msg: %s" % spd_lbl},
+		{"id": "back", "label": "Back"},
+	]
+
+
+func open_title_settings_menu() -> void:
+	if has_active_menu():
+		return
+	push_menu("title_settings")
+	_mode = "title_settings"
+	_title_settings_cur = 0
+	AudioDirector.play_sfx(choice_confirm_sfx, 10)
+	_render_title_settings()
+	await modal_closed
+	_hide_menu_overlay()
+	pop_menu()
+	_mode = ""
+
+
+func _render_title_settings() -> void:
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(312.0, 204.0)
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(312.0, 204.0)
+	_panel_box.visible = false
+	if _menu_bg_rect != null:
+		_menu_bg_rect.visible = true
+	if _menu_windows_root != null:
+		_menu_windows_root.visible = true
+	_clear_menu_windows()
+
+	var title_win := _create_menu_window(Vector2(14.0, 10.0), Vector2(96.0, 22.0), false, 6.0, 2.0)
+	title_win.add_child(_make_menu_label("Settings", menu_font_size, highlight_color))
+
+	var opts := _get_title_settings_options()
+	_title_settings_cur = clampi(_title_settings_cur, 0, maxi(0, opts.size() - 1))
+	var body_win := _create_menu_window(Vector2(14.0, 36.0), Vector2(vp.x - 28.0, vp.y - 68.0), false, 6.0, 4.0)
+	var svb := VBoxContainer.new()
+	svb.add_theme_constant_override("separation", 2)
+	body_win.add_child(svb)
+	for i in range(opts.size()):
+		var row := _create_selectable_row(i == _title_settings_cur, 16.0)
+		row.add_child(_make_menu_label(String(opts[i]["label"]), menu_font_size))
+		svb.add_child(row)
+
+	var footer_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
+	footer_win.add_child(_make_menu_label("[U/D: Select  L/R: Adjust  Esc: Back]", 9, get_default_text_color()))
 
 
 func _find_equipped_hero_idx_for_item(item_id: int) -> int:
@@ -2142,11 +2251,66 @@ func _render_shop() -> void:
 		if m_footer.is_empty() and _shop_mode == "trade":
 			var sel_it: Dictionary = GameRegistry.items_by_id.get(_shop_items[_shop_cursor], {})
 			m_footer = _format_item_effect(sel_it)
+		elif m_footer.is_empty() and _shop_mode == "skill":
+			var sel_sk: Dictionary = GameRegistry.classes_by_id.get(_shop_items[_shop_cursor], {})
+			m_footer = _format_skill_description(sel_sk)
 		elif m_footer.is_empty():
 			m_footer = "[L/R: Hero   Enter: Learn   Esc: Exit]"
 
 	var mdesc := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
-	mdesc.add_child(_make_menu_label(m_footer, 9, highlight_color if not _shop_msg.is_empty() else get_default_text_color()))
+	var mdesc_fsize := 8 if (_shop_mode == "skill" and _shop_msg.is_empty()) else 9
+	var mdesc_lbl := _make_menu_label(m_footer, mdesc_fsize, highlight_color if not _shop_msg.is_empty() else get_default_text_color())
+	mdesc_lbl.clip_text = true
+	mdesc.add_child(mdesc_lbl)
+
+
+func _format_skill_description(sk: Dictionary) -> String:
+	if sk.is_empty():
+		return ""
+	var parts: PackedStringArray = PackedStringArray()
+	var ab_id := int(sk.get("ability_id", 0))
+	if ab_id > 0 and ab_id < SKILL_ABILITY_NAMES.size() and not SKILL_ABILITY_NAMES[ab_id].is_empty():
+		parts.append(SKILL_ABILITY_NAMES[ab_id])
+	var smods: Array = sk.get("stat_mods", [])
+	var stat_labels := [
+		GameRegistry.get_term("str", "STR"),
+		GameRegistry.get_term("def", "DEF"),
+		GameRegistry.get_term("sta", "STA"),
+		GameRegistry.get_term("int", "INT"),
+		GameRegistry.get_term("agi", "AGI"),
+		GameRegistry.get_term("luck", "Luck"),
+		GameRegistry.get_term("m_def", "M DEF"),
+	]
+	var mod_parts := PackedStringArray()
+	for si in range(mini(smods.size(), stat_labels.size())):
+		var sv := int(smods[si])
+		if sv != 0:
+			mod_parts.append("%s%s" % [String(stat_labels[si]), _format_signed_delta(sv)])
+	if not mod_parts.is_empty():
+		parts.append(" ".join(mod_parts))
+	var satks: Array = sk.get("s_atk_learns", [])
+	if not satks.is_empty():
+		var first_sid := int(satks[0])
+		var first_sm: Dictionary = GameRegistry.magics_by_id.get(first_sid, {})
+		var first_name := String(first_sm.get("name", "S ATK#%d" % first_sid))
+		if satks.size() > 1:
+			parts.append("%s: %s (+%d)" % [GameRegistry.get_term("s_atk", "S ATK"), first_name, satks.size() - 1])
+		else:
+			parts.append("%s: %s" % [GameRegistry.get_term("s_atk", "S ATK"), first_name])
+	var req_item := int(sk.get("req_item_id", 0))
+	if req_item > 0:
+		var rit: Dictionary = GameRegistry.items_by_id.get(req_item, {})
+		if not rit.is_empty():
+			parts.append("Req: %s" % String(rit.get("name", "Item#%d" % req_item)))
+	var req_lv := int(sk.get("req_level", 255))
+	if req_lv != 255 and GameRegistry.is_game_system_enabled(1):
+		parts.append("Lv.%d+" % req_lv)
+	var req_prev := int(sk.get("req_prev_skill_id", 0))
+	if req_prev > 0:
+		var psk: Dictionary = GameRegistry.classes_by_id.get(req_prev, {})
+		if not psk.is_empty():
+			parts.append("From: %s" % String(psk.get("name", "")))
+	return " | ".join(parts) if not parts.is_empty() else "No special ability"
 
 
 func open_save_menu() -> void:
@@ -2391,11 +2555,9 @@ func _handle_slot_picker_input(event: InputEvent) -> void:
 
 	var slot_count := GameRegistry.get_save_slot_count()
 	if event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down"):
-		var dy := 1 if event.is_action_pressed("ui_down") else -1
-		_slot_picker_cursor = (_slot_picker_cursor + dy + slot_count) % slot_count
-		_slot_picker_msg = ""
-		AudioDirector.play_sfx(cursor_move_sfx)
-		_render_slot_picker()
+		var act := "ui_down" if event.is_action_pressed("ui_down") else "ui_up"
+		_reset_scroll_hold(act)
+		_step_menu_scroll_action(act, false)
 	elif event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
 		AudioDirector.play_sfx(cancel_sfx, 10)
 		_close_slot_picker(false)
@@ -2651,6 +2813,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			await _handle_slot_picker_input(event)
 		return
 
+	if _mode == "title_settings":
+		_handle_title_settings_input(event)
+		get_viewport().set_input_as_handled()
+		return
+
 	if _mode == "modal":
 		if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") or _is_left_click(event):
 			modal_closed.emit()
@@ -2704,8 +2871,8 @@ func _handle_inn_input(event: InputEvent) -> void:
 			if _inn_cost > 0:
 				GameRegistry.change_currency(-_inn_cost)
 			GameRegistry.revive_and_restore_party()
-			if not AudioDirector.play_jingle(5, 0):
-				AudioDirector.play_sfx(10, 10)
+			if not AudioDirector.play_jingle(5, 0, -1.0, true):
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			_panel_box.visible = false
 			modal_closed.emit()
 		elif _inn_cursor == 1:
@@ -2714,6 +2881,313 @@ func _handle_inn_input(event: InputEvent) -> void:
 			modal_closed.emit()
 		else:
 			AudioDirector.play_sfx(error_sfx, 10)
+
+
+func _reset_scroll_hold(action: String) -> void:
+	_scroll_hold_action = action
+	_scroll_hold_timer = menu_scroll_initial_delay_sec
+
+
+func _get_active_scroll_hold_action() -> String:
+	if _custom_save_load_active:
+		return ""
+	if _slot_picker_active and not _slot_picker_confirm.is_empty():
+		return ""
+	for act in ["ui_down", "ui_up", "ui_right", "ui_left"]:
+		if Input.is_action_pressed(act):
+			return act
+	return ""
+
+
+func _step_index(cur: int, delta: int, total: int, is_repeat: bool) -> int:
+	if total <= 0:
+		return 0
+	if is_repeat:
+		return clampi(cur + delta, 0, total - 1)
+	return (cur + delta + total) % total
+
+
+func _adjust_pause_system_option(opt_id: String, dx: int, is_repeat: bool) -> bool:
+	if opt_id == "music_volume":
+		var prev := AudioDirector.music_volume
+		AudioDirector.adjust_music_volume(float(dx) * 0.1)
+		if is_equal_approx(prev, AudioDirector.music_volume):
+			return false
+		AudioDirector.play_sfx(cursor_move_sfx)
+		return true
+	if opt_id == "sfx_volume":
+		var prev := AudioDirector.sfx_volume
+		AudioDirector.adjust_sfx_volume(float(dx) * 0.1)
+		if is_equal_approx(prev, AudioDirector.sfx_volume):
+			return false
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+		return true
+	if is_repeat:
+		return false
+	if opt_id == "battle_msg_speed":
+		var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
+		BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + dx + cnt) % cnt
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+		return true
+	if opt_id == "audio":
+		AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+		return true
+	return false
+
+
+func _step_menu_scroll_action(action: String, is_repeat: bool) -> bool:
+	var dy := 1 if action == "ui_down" else (-1 if action == "ui_up" else 0)
+	var dx := 1 if action == "ui_right" else (-1 if action == "ui_left" else 0)
+	if dx == 0 and dy == 0:
+		return false
+
+	if _mode in ["save", "slot_picker"] or (_mode == "pause" and _slot_picker_active):
+		if not _slot_picker_active or not _slot_picker_confirm.is_empty() or dy == 0:
+			return false
+		var slot_count := GameRegistry.get_save_slot_count()
+		var next_slot := _step_index(_slot_picker_cursor, dy, slot_count, is_repeat)
+		if is_repeat and next_slot == _slot_picker_cursor:
+			return false
+		_slot_picker_cursor = next_slot
+		_slot_picker_msg = ""
+		AudioDirector.play_sfx(cursor_move_sfx)
+		_render_slot_picker()
+		return true
+
+	if _mode == "title_settings":
+		var opts := _get_title_settings_options()
+		if dy != 0:
+			var next_cur := _step_index(_title_settings_cur, dy, opts.size(), is_repeat)
+			if is_repeat and next_cur == _title_settings_cur:
+				return false
+			_title_settings_cur = next_cur
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_title_settings()
+			return true
+		var opt_id := String(opts[clampi(_title_settings_cur, 0, opts.size() - 1)]["id"])
+		if _adjust_pause_system_option(opt_id, dx, is_repeat):
+			_render_title_settings()
+			return true
+		return false
+
+	if _mode == "pause":
+		if _pause_target_picking:
+			var step_t := dy if dy != 0 else dx
+			var pn := maxi(1, GameRegistry.party.size())
+			var next_t := _step_index(_pause_target_cur, step_t, pn, is_repeat)
+			if is_repeat and next_t == _pause_target_cur:
+				return false
+			_pause_target_cur = next_t
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+			return true
+		if _pause_tab == "equip" and _equip_slot_picking:
+			var step_e := dy if dy != 0 else dx
+			var n := maxi(1, _equip_slot_choices.size())
+			var next_e := _step_index(_equip_slot_cur, step_e, n, is_repeat)
+			if is_repeat and next_e == _equip_slot_cur:
+				return false
+			_equip_slot_cur = next_e
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_pause_menu()
+			return true
+		if dx != 0:
+			if _pause_tab in ["magic", "satk", "equip", "status"] and not GameRegistry.party.is_empty():
+				if is_repeat:
+					return false
+				_pause_hero_idx = (_pause_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
+				_pause_sub_cur = 0
+				_pause_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_pause_menu()
+				return true
+			if _pause_tab == "item":
+				var ilen := _pause_list_len()
+				var next_i := _step_index(_pause_sub_cur, dx, ilen, is_repeat)
+				if is_repeat and next_i == _pause_sub_cur:
+					return false
+				_pause_sub_cur = next_i
+				_pause_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_pause_menu()
+				return true
+			if _pause_tab == "system":
+				var sopts := _get_system_menu_options()
+				var s_id := String(sopts[clampi(_pause_sub_cur, 0, sopts.size() - 1)]["id"])
+				if _adjust_pause_system_option(s_id, dx, is_repeat):
+					_render_pause_menu()
+					return true
+				return false
+			if _pause_tab == "main":
+				if is_repeat:
+					return false
+				var tlen := _get_pause_tabs().size()
+				_pause_main_cur = (_pause_main_cur + dx + tlen) % tlen
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_pause_menu()
+				return true
+			return false
+		var max_len := _pause_list_len()
+		if _pause_tab == "main":
+			var next_m := _step_index(_pause_main_cur, dy, max_len, is_repeat)
+			if is_repeat and next_m == _pause_main_cur:
+				return false
+			_pause_main_cur = next_m
+		elif _pause_tab == "item":
+			var step := 2 if max_len > 2 else 1
+			var cand := _pause_sub_cur + dy * step
+			if is_repeat:
+				if cand < 0 or cand >= max_len:
+					return false
+			else:
+				if cand >= max_len:
+					cand = _pause_sub_cur % 2
+					if cand >= max_len:
+						cand = 0
+				elif cand < 0:
+					var col := _pause_sub_cur % 2
+					var last_row := (max_len - 1) / 2
+					cand = last_row * 2 + col
+					if cand >= max_len:
+						cand = max_len - 1
+			_pause_sub_cur = cand
+			_pause_msg = ""
+		else:
+			var next_s := _step_index(_pause_sub_cur, dy, max_len, is_repeat)
+			if is_repeat and next_s == _pause_sub_cur:
+				return false
+			_pause_sub_cur = next_s
+			_pause_msg = ""
+		AudioDirector.play_sfx(cursor_move_sfx)
+		_render_pause_menu()
+		return true
+
+	if _mode == "shop":
+		if _shop_mode == "item" and _shop_stage in ["buy_confirm", "sell_confirm"]:
+			var prev_q := _shop_confirm_qty
+			if dy != 0:
+				var q_delta := -dy
+				if is_repeat:
+					_shop_confirm_qty = clampi(_shop_confirm_qty + q_delta, 1, _shop_confirm_max_qty)
+				elif _shop_confirm_qty + q_delta > _shop_confirm_max_qty:
+					_shop_confirm_qty = 1
+				elif _shop_confirm_qty + q_delta < 1:
+					_shop_confirm_qty = _shop_confirm_max_qty
+				else:
+					_shop_confirm_qty += q_delta
+			elif dx != 0:
+				var q_step := 10 if _shop_confirm_max_qty > 10 else 1
+				_shop_confirm_qty = clampi(_shop_confirm_qty + dx * q_step, 1, _shop_confirm_max_qty)
+			if is_repeat and _shop_confirm_qty == prev_q:
+				return false
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_shop()
+			return true
+		if _shop_mode == "item" and _shop_stage == "root":
+			if dx != 0 and not is_repeat:
+				_shop_root_cur = 1 - _shop_root_cur
+				_shop_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_shop()
+				return true
+			return false
+		if dx != 0:
+			if _shop_mode == "item" and _shop_stage == "sell":
+				var sids := _get_sellable_inventory_ids()
+				if sids.is_empty():
+					return false
+				var next_sc := _step_index(_shop_cursor, dx, sids.size(), is_repeat)
+				if is_repeat and next_sc == _shop_cursor:
+					return false
+				_shop_cursor = next_sc
+				_shop_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_shop()
+				return true
+			if is_repeat:
+				return false
+			if _shop_mode == "skill" and not GameRegistry.party.is_empty():
+				_shop_hero_idx = (_shop_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
+				_shop_msg = ""
+			elif _shop_mode == "trade":
+				var offers := _get_sellable_inventory_ids()
+				if not offers.is_empty():
+					_shop_trade_offer_idx = (_shop_trade_offer_idx + dx + offers.size()) % offers.size()
+					_shop_msg = ""
+			AudioDirector.play_sfx(cursor_move_sfx)
+			_render_shop()
+			return true
+		var is_sell_view := (_shop_mode == "item" and _shop_stage == "sell")
+		var list_len := _get_sellable_inventory_ids().size() if is_sell_view else _shop_items.size()
+		if list_len <= 0:
+			return false
+		if is_sell_view and list_len > 2:
+			var cand := _shop_cursor + dy * 2
+			if is_repeat:
+				if cand < 0 or cand >= list_len:
+					return false
+			else:
+				if cand >= list_len:
+					cand = _shop_cursor % 2
+					if cand >= list_len:
+						cand = 0
+				elif cand < 0:
+					var col := _shop_cursor % 2
+					var last_row := (list_len - 1) / 2
+					cand = last_row * 2 + col
+					if cand >= list_len:
+						cand = list_len - 1
+			_shop_cursor = cand
+		else:
+			var next_c := _step_index(_shop_cursor, dy, list_len, is_repeat)
+			if is_repeat and next_c == _shop_cursor:
+				return false
+			_shop_cursor = next_c
+		_shop_msg = ""
+		AudioDirector.play_sfx(cursor_move_sfx)
+		_render_shop()
+		return true
+
+	return false
+
+
+func _handle_title_settings_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
+		AudioDirector.play_sfx(cancel_sfx, 10)
+		_hide_menu_overlay()
+		modal_closed.emit()
+		return
+	for act in ["ui_up", "ui_down", "ui_left", "ui_right"]:
+		if event.is_action_pressed(act):
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
+			return
+	if event.is_action_pressed("ui_accept"):
+		var opts := _get_title_settings_options()
+		var opt_id := String(opts[clampi(_title_settings_cur, 0, opts.size() - 1)]["id"])
+		match opt_id:
+			"music_volume":
+				var next_m := 0.0 if AudioDirector.music_volume >= 0.99 else AudioDirector.music_volume + 0.1
+				AudioDirector.set_music_volume(next_m)
+				AudioDirector.play_sfx(cursor_move_sfx)
+			"sfx_volume":
+				var next_s := 0.0 if AudioDirector.sfx_volume >= 0.99 else AudioDirector.sfx_volume + 0.1
+				AudioDirector.set_sfx_volume(next_s)
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			"audio":
+				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			"battle_msg_speed":
+				var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
+				BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + 1) % cnt
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			"back":
+				AudioDirector.play_sfx(cancel_sfx, 10)
+				_hide_menu_overlay()
+				modal_closed.emit()
+				return
+		_render_title_settings()
 
 
 func _handle_pause_input(event: InputEvent) -> void:
@@ -2728,15 +3202,13 @@ func _handle_pause_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cancel_sfx, 10)
 			_render_pause_menu()
 		elif event.is_action_pressed("ui_up") or event.is_action_pressed("ui_left"):
-			var pn := maxi(1, GameRegistry.party.size())
-			_pause_target_cur = (_pause_target_cur - 1 + pn) % pn
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_pause_menu()
+			var act := "ui_up" if event.is_action_pressed("ui_up") else "ui_left"
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
 		elif event.is_action_pressed("ui_down") or event.is_action_pressed("ui_right"):
-			var pn := maxi(1, GameRegistry.party.size())
-			_pause_target_cur = (_pause_target_cur + 1) % pn
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_pause_menu()
+			var act := "ui_down" if event.is_action_pressed("ui_down") else "ui_right"
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
 		elif event.is_action_pressed("ui_accept"):
 			_confirm_pause_target_choice()
 			_render_pause_menu()
@@ -2749,15 +3221,13 @@ func _handle_pause_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cancel_sfx, 10)
 			_render_pause_menu()
 		elif event.is_action_pressed("ui_up") or event.is_action_pressed("ui_left"):
-			var n := maxi(1, _equip_slot_choices.size())
-			_equip_slot_cur = (_equip_slot_cur - 1 + n) % n
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_pause_menu()
+			var act := "ui_up" if event.is_action_pressed("ui_up") else "ui_left"
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
 		elif event.is_action_pressed("ui_down") or event.is_action_pressed("ui_right"):
-			var n := maxi(1, _equip_slot_choices.size())
-			_equip_slot_cur = (_equip_slot_cur + 1) % n
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_pause_menu()
+			var act := "ui_down" if event.is_action_pressed("ui_down") else "ui_right"
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
 		elif event.is_action_pressed("ui_accept"):
 			_confirm_equip_slot_choice()
 			_render_pause_menu()
@@ -2817,6 +3287,7 @@ func _handle_pause_input(event: InputEvent) -> void:
 				elif bool(it.get("can_drop", true)):
 					GameRegistry.add_item(iid, -1)
 					_pause_msg = "Dropped %s." % String(it.get("name", ""))
+					AudioDirector.play_sfx(choice_confirm_sfx, 10)
 					var next_len := GameRegistry.get_inventory_and_equipped_ids().size()
 					_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, next_len - 1))
 				else:
@@ -2830,65 +3301,11 @@ func _handle_pause_input(event: InputEvent) -> void:
 			_render_pause_menu()
 			return
 
-	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
-		var dx := 1 if event.is_action_pressed("ui_right") else -1
-		if _pause_tab in ["magic", "satk", "equip", "status"] and not GameRegistry.party.is_empty():
-			_pause_hero_idx = (_pause_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
-			_pause_sub_cur = 0
-			_pause_msg = ""
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_pause_menu()
-		elif _pause_tab == "item":
-			var ilen := _pause_list_len()
-			_pause_sub_cur = (_pause_sub_cur + dx + ilen) % ilen
-			_pause_msg = ""
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_pause_menu()
-		elif _pause_tab == "system":
-			var sopts := _get_system_menu_options()
-			var s_id := String(sopts[clampi(_pause_sub_cur, 0, sopts.size() - 1)]["id"])
-			if s_id == "battle_msg_speed":
-				var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
-				BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + dx + cnt) % cnt
-				AudioDirector.play_sfx(choice_confirm_sfx, 10)
-				_render_pause_menu()
-			elif s_id == "audio":
-				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
-				AudioDirector.play_sfx(choice_confirm_sfx, 10)
-				_render_pause_menu()
-		elif _pause_tab == "main":
-			var tlen := _get_pause_tabs().size()
-			_pause_main_cur = (_pause_main_cur + dx + tlen) % tlen
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_pause_menu()
-		return
-
-	if event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down"):
-		var dy := 1 if event.is_action_pressed("ui_down") else -1
-		var max_len := _pause_list_len()
-		if _pause_tab == "main":
-			_pause_main_cur = (_pause_main_cur + dy + max_len) % max_len
-		elif _pause_tab == "item":
-			var step := 2 if max_len > 2 else 1
-			var cand := _pause_sub_cur + dy * step
-			if cand >= max_len:
-				cand = _pause_sub_cur % 2
-				if cand >= max_len:
-					cand = 0
-			elif cand < 0:
-				var col := _pause_sub_cur % 2
-				var last_row := (max_len - 1) / 2
-				cand = last_row * 2 + col
-				if cand >= max_len:
-					cand = max_len - 1
-			_pause_sub_cur = cand
-			_pause_msg = ""
-		else:
-			_pause_sub_cur = (_pause_sub_cur + dy + max_len) % max_len
-			_pause_msg = ""
-		AudioDirector.play_sfx(cursor_move_sfx)
-		_render_pause_menu()
-		return
+	for act in ["ui_left", "ui_right", "ui_up", "ui_down"]:
+		if event.is_action_pressed(act):
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
+			return
 
 	if event.is_action_pressed("ui_accept"):
 		await _confirm_pause_action()
@@ -3083,8 +3500,17 @@ func _confirm_pause_action() -> void:
 				var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
 				BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + 1) % cnt
 				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			"music_volume":
+				var next_m := 0.0 if AudioDirector.music_volume >= 0.99 else AudioDirector.music_volume + 0.1
+				AudioDirector.set_music_volume(next_m)
+				AudioDirector.play_sfx(cursor_move_sfx)
+			"sfx_volume":
+				var next_s := 0.0 if AudioDirector.sfx_volume >= 0.99 else AudioDirector.sfx_volume + 0.1
+				AudioDirector.set_sfx_volume(next_s)
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			"audio":
 				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			"encounters":
 				GameRegistry.encounters_enabled = not GameRegistry.encounters_enabled
 			"title":
@@ -3133,7 +3559,7 @@ func _apply_pause_item_on_hero(iid: int, hero_idx: int, eq_hero_idx: int) -> voi
 			_pause_msg += " — Broke!"
 			AudioDirector.play_sfx(30, 10)
 		else:
-			AudioDirector.play_sfx(10, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+			AudioDirector.play_sfx(choice_confirm_sfx, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
 	elif itype == 7:
 		var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
 		var pwr := int(it.get("power", 0))
@@ -3156,7 +3582,7 @@ func _apply_pause_item_on_hero(iid: int, hero_idx: int, eq_hero_idx: int) -> voi
 			_pause_msg += " — Broke!"
 			AudioDirector.play_sfx(30, 10)
 		else:
-			AudioDirector.play_sfx(10, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
+			AudioDirector.play_sfx(choice_confirm_sfx, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
 	elif int(it.get("attached_magic_id", 0)) > 0:
 		var mag_id := int(it.get("attached_magic_id", 0))
 		var mg: Dictionary = GameRegistry.magics_by_id.get(mag_id, {})
@@ -3192,7 +3618,7 @@ func _apply_pause_item_on_hero(iid: int, hero_idx: int, eq_hero_idx: int) -> voi
 			_pause_msg += " — Broke!"
 			AudioDirector.play_sfx(30, 10)
 		else:
-			AudioDirector.play_sfx(10, 10)
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
 
 
 func _apply_pause_magic_on_hero(mid: int, target_idx: int) -> void:
@@ -3238,7 +3664,7 @@ func _apply_pause_magic_on_hero(mid: int, target_idx: int) -> void:
 			GameRegistry.change_hero_hp(target_idx, hp_amt)
 	var tname := "Party" if target_all else String(GameRegistry.party[target_idx].get("name", "Hero"))
 	_pause_msg = "Cast %s on %s!" % [String(mg.get("name", "")), tname]
-	AudioDirector.play_sfx(10, 10)
+	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 
 
 func _confirm_equip_slot_choice() -> void:
@@ -3284,25 +3710,13 @@ func _handle_shop_input(event: InputEvent) -> void:
 			_shop_msg = ""
 			AudioDirector.play_sfx(cancel_sfx, 10)
 			_render_shop()
-		elif event.is_action_pressed("ui_up"):
-			_shop_confirm_qty = 1 if _shop_confirm_qty >= _shop_confirm_max_qty else (_shop_confirm_qty + 1)
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_shop()
-		elif event.is_action_pressed("ui_down"):
-			_shop_confirm_qty = _shop_confirm_max_qty if _shop_confirm_qty <= 1 else (_shop_confirm_qty - 1)
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_shop()
-		elif event.is_action_pressed("ui_right"):
-			var step := 10 if _shop_confirm_max_qty > 10 else 1
-			_shop_confirm_qty = mini(_shop_confirm_max_qty, _shop_confirm_qty + step)
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_shop()
-		elif event.is_action_pressed("ui_left"):
-			var step := 10 if _shop_confirm_max_qty > 10 else 1
-			_shop_confirm_qty = maxi(1, _shop_confirm_qty - step)
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_shop()
-		elif event.is_action_pressed("ui_accept"):
+			return
+		for act in ["ui_up", "ui_down", "ui_left", "ui_right"]:
+			if event.is_action_pressed(act):
+				_reset_scroll_hold(act)
+				_step_menu_scroll_action(act, false)
+				return
+		if event.is_action_pressed("ui_accept"):
 			_confirm_shop_action()
 			_render_shop()
 		return
@@ -3313,10 +3727,9 @@ func _handle_shop_input(event: InputEvent) -> void:
 			_hide_menu_overlay()
 			modal_closed.emit()
 		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
-			_shop_root_cur = 1 - _shop_root_cur
-			_shop_msg = ""
-			AudioDirector.play_sfx(cursor_move_sfx)
-			_render_shop()
+			var act := "ui_right" if event.is_action_pressed("ui_right") else "ui_left"
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
 		elif event.is_action_pressed("ui_accept"):
 			_shop_stage = "sell" if _shop_root_cur == 1 else "buy"
 			_shop_sell_tab = (_shop_stage == "sell")
@@ -3339,54 +3752,18 @@ func _handle_shop_input(event: InputEvent) -> void:
 			modal_closed.emit()
 		return
 
-	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
-		var dx := 1 if event.is_action_pressed("ui_right") else -1
-		if _shop_mode == "item" and _shop_stage == "sell":
-			var sids := _get_sellable_inventory_ids()
-			if not sids.is_empty():
-				_shop_cursor = (_shop_cursor + dx + sids.size()) % sids.size()
-				_shop_msg = ""
-				AudioDirector.play_sfx(cursor_move_sfx)
-				_render_shop()
+	for act in ["ui_left", "ui_right", "ui_up", "ui_down"]:
+		if event.is_action_pressed(act):
+			_reset_scroll_hold(act)
+			_step_menu_scroll_action(act, false)
 			return
-		elif _shop_mode == "skill" and not GameRegistry.party.is_empty():
-			_shop_hero_idx = (_shop_hero_idx + dx + GameRegistry.party.size()) % GameRegistry.party.size()
-			_shop_msg = ""
-		elif _shop_mode == "trade":
-			var offers := _get_sellable_inventory_ids()
-			if not offers.is_empty():
-				_shop_trade_offer_idx = (_shop_trade_offer_idx + dx + offers.size()) % offers.size()
-				_shop_msg = ""
-		AudioDirector.play_sfx(cursor_move_sfx)
-		_render_shop()
-		return
 
 	var is_sell_view := (_shop_mode == "item" and _shop_stage == "sell")
 	var list_len := _get_sellable_inventory_ids().size() if is_sell_view else _shop_items.size()
 	if list_len <= 0:
 		return
 
-	if event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down"):
-		var dy := 1 if event.is_action_pressed("ui_down") else -1
-		if is_sell_view and list_len > 2:
-			var cand := _shop_cursor + dy * 2
-			if cand >= list_len:
-				cand = _shop_cursor % 2
-				if cand >= list_len:
-					cand = 0
-			elif cand < 0:
-				var col := _shop_cursor % 2
-				var last_row := (list_len - 1) / 2
-				cand = last_row * 2 + col
-				if cand >= list_len:
-					cand = list_len - 1
-			_shop_cursor = cand
-		else:
-			_shop_cursor = (_shop_cursor + dy + list_len) % list_len
-		_shop_msg = ""
-		AudioDirector.play_sfx(cursor_move_sfx)
-		_render_shop()
-	elif event.is_action_pressed("ui_accept"):
+	if event.is_action_pressed("ui_accept"):
 		if _shop_mode == "item" and _shop_stage == "buy":
 			var buy_iid := _shop_items[clampi(_shop_cursor, 0, _shop_items.size() - 1)]
 			var bit: Dictionary = GameRegistry.items_by_id.get(buy_iid, {})
@@ -3433,9 +3810,6 @@ func _confirm_shop_action() -> void:
 		var hero := GameRegistry.party[clampi(_shop_hero_idx, 0, maxi(0, GameRegistry.party.size() - 1))] if not GameRegistry.party.is_empty() else {}
 		if GameRegistry.can_hero_change_skill(hero, sid):
 			var sk: Dictionary = GameRegistry.classes_by_id.get(sid, {})
-			var req_item := int(sk.get("req_item_id", 0))
-			if req_item > 0:
-				GameRegistry.add_item(req_item, -1)
 			GameRegistry.change_hero_skill(int(hero.get("id", 1)), sid)
 			_shop_msg = "%s learned %s!" % [String(hero.get("name", "")), String(sk.get("name", ""))]
 			AudioDirector.play_sfx(shop_transaction_sfx, 10)

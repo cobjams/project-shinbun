@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from converter.binary_structs import (
     ITEM_BREAK_RATE_TABLE,
+    MAGIC_VERB_TEMPLATES,
     MONSTER_DROP_RATE_TABLE,
     MONSTER_GFX_ATTACK_SUBTYPE_TABLE,
     OFFICIAL_TERMINOLOGY_DEFAULTS,
@@ -938,7 +939,8 @@ def export_game_data(
         is_special_attack = bool(effect_byte & 0x01)
         range_val = rec[16] & 0x03
         magic_class = (rec[16] >> 2) & 0x03
-        verb_id = rec[17]
+        verb_id = rec[17] & 0x1F
+        verb_template = MAGIC_VERB_TEMPLATES[verb_id] if 0 <= verb_id < len(MAGIC_VERB_TEMPLATES) else "Cast %s!"
         effect_name = MAGIC_EFFECT_NAMES.get(effect_id, f"effect_{effect_id}")
         is_heal = effect_id in heal_effect_ids
         magic_mode = "heal" if is_heal else ("attack" if effect_id in (1, 25) else "status")
@@ -961,6 +963,7 @@ def export_game_data(
             "range": range_val,
             "magic_class": magic_class,
             "verb_id": verb_id,
+            "verb_template": verb_template,
             "magic_mode": magic_mode,
             "element": magic_class,
             "is_satk": is_special_attack or (log_id in satk_magic_ids),
@@ -1004,8 +1007,8 @@ def export_game_data(
             "break_rate_pct": break_rate_pct,
             "equip_mask": equip_mask,
             "sub_type": sub_type,
-            "can_drop": not bool(flags_b21 & 0x10),
-            "can_sell": not bool(flags_b21 & 0x20),
+            "can_sell": not bool(flags_b21 & 0x10),
+            "can_drop": not bool(flags_b21 & 0x20),
             "show_stats": bool(flags_b21 & 0x40),
             "cursed": bool(flags_b21 & 0x80),
             "attack_hits": 2 if (extra_b22 & 0x01) else 1,
@@ -1139,6 +1142,7 @@ def export_game_data(
             "sprite_file": m_art.get("sprite_file", ""),
             "width": m_art.get("width", 72),
             "height": m_art.get("height", 120),
+            "is_extra_large": int(m_art.get("width", 72)) >= 240,
             "hp": hp, "mp": mp, "atk": atk, "def": df, "agi": agi, "mdef": mdef,
             "exp": exp, "gold": gold,
             "drop_item_id": drop_item_id,
