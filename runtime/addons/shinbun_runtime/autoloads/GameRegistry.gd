@@ -99,6 +99,7 @@ static func get_magic_status_label(effect_id: int) -> String:
 		6: return "Cure Sleep"
 		7: return "Cure Paralyze"
 		8: return "Cure Petrify"
+		9: return "Cure Curse"
 		10: return "Revive"
 		11: return "Cure All"
 		15: return "Poison"
@@ -107,7 +108,25 @@ static func get_magic_status_label(effect_id: int) -> String:
 		18: return "Sleep"
 		19: return "Paralyze"
 		20: return "Petrify"
+		21: return "Instant KO"
 	return "Status"
+
+
+func get_magic_stat_buff_label(effect_id: int) -> String:
+	match effect_id:
+		9: return "Cure Curse"
+		12: return "%s Down" % get_term("str", "STR")
+		13: return "%s Down" % get_term("def", "DEF")
+		14: return "%s Down" % get_term("agi", "AGI")
+		22: return "%s Up" % get_term("str", "STR")
+		23: return "%s Up" % get_term("def", "DEF")
+		24: return "%s Up" % get_term("agi", "AGI")
+		26: return "Reflect %s" % get_term("magic", "Magic")
+		27: return "Resist %s 100%%" % get_term("magic", "Magic")
+		28: return "Resist %s 50%%" % get_term("magic", "Magic")
+		29: return "Resist %s 50%%" % get_term("s_atk", "S ATK")
+		34: return "Encounter Down"
+	return get_magic_status_label(effect_id)
 
 
 static func format_status_flags(flags: int) -> String:
@@ -1100,9 +1119,12 @@ func can_hero_equip(hero: Dictionary, item: Dictionary) -> bool:
 	if not is_equippable_slot(get_item_slot_kind(item)):
 		return false
 	var mask := int(item.get("equip_mask", 0))
-	if mask == 0:
+	if mask == 0 or mask == 0xFFFF:
 		return true
-	return (mask & (1 << (int(hero.get("id", 1)) - 1))) != 0
+	var hid := int(hero.get("id", 1))
+	if hid <= 0 or hid >= 16:
+		return false
+	return (mask & (1 << hid)) != 0
 
 
 func get_other_hand_slot(slot: String) -> String:

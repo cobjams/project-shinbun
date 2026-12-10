@@ -21,6 +21,7 @@ const MAP_OBJECT_YSORT_NUDGE_Y := 2.0
 
 @export_group("Event Runtime Rules")
 @export var allow_npc_turn_to_face: bool = true
+@export var auto_refresh_events_on_state_change: bool = false
 @export var wide_object_sprite_threshold: int = 0x72
 @export var npc_step_duration_sec: float = 0.200
 @export var npc_fast_step_duration_sec: float = 0.125
@@ -73,7 +74,7 @@ func _ready() -> void:
 	GameRegistry.currency_changed.connect(_on_state_changed_1)
 	GameRegistry.party_changed.connect(_on_state_changed_1)
 	GameRegistry.system_flag_changed.connect(_on_state_changed_2)
-	GameRegistry.game_loaded.connect(_on_state_changed_1)
+	GameRegistry.game_loaded.connect(_on_game_loaded)
 	PartyCaterpillar.step_completed.connect(_on_party_step_completed)
 
 
@@ -95,12 +96,19 @@ func _ensure_pages_synced() -> void:
 		refresh_all_event_sprites()
 
 
+func _on_game_loaded(_slot: int) -> void:
+	if _active_map != null:
+		refresh_all_event_sprites()
+
+
 func _on_state_changed_1(_arg: Variant) -> void:
-	_mark_pages_dirty()
+	if auto_refresh_events_on_state_change:
+		_mark_pages_dirty()
 
 
 func _on_state_changed_2(_a: Variant, _b: Variant) -> void:
-	_mark_pages_dirty()
+	if auto_refresh_events_on_state_change:
+		_mark_pages_dirty()
 
 
 func _on_party_step_completed(tile_pos: Vector2i, facing: int) -> void:
@@ -252,7 +260,8 @@ func run_map_intro(map_node: Node2D) -> void:
 	_cutscene_depth += 1
 	await map_node.call("run_intro")
 	_cutscene_depth = maxi(0, _cutscene_depth - 1)
-	refresh_all_event_sprites()
+	if auto_refresh_events_on_state_change:
+		refresh_all_event_sprites()
 
 
 func _on_event_area_entered(other_area: Area2D, ev_idx: int) -> void:
@@ -986,7 +995,8 @@ func execute_event_index(ev_idx: int) -> void:
 					found_treasure_sw = true
 		if not found_treasure_sw:
 			GameRegistry.disabled_events[ev_idx] = true
-		refresh_event_sprite(ev_idx, false)
+		refresh_event_sprite(ev_idx, true)
+		_rebuild_moving_list()
 	var fname := String(pg.get("func_name", ""))
 	if fname == "" or not _active_map.has_method(fname):
 		return
@@ -1014,7 +1024,8 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 		if not _active_event_stack.is_empty():
 			_active_event_stack.pop_back()
 		_speaking_event_id = -1
-		refresh_all_event_sprites()
+		if auto_refresh_events_on_state_change:
+			refresh_all_event_sprites()
 		event_finished.emit(event_id)
 
 
@@ -1102,7 +1113,6 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 				await _active_map.call(fname)
 				if not _active_event_stack.is_empty():
 					_active_event_stack.pop_back()
-				refresh_event_sprite(idx, true)
 				_rebuild_moving_list()
 				return
 
@@ -1187,6 +1197,77 @@ func _resolve_event_step_duration(speed: int) -> float:
 	return base
 
 
+func _is_event_ghost_or_hidden(ev_idx: int) -> bool:
+	var st: Dictionary = _event_states.get(ev_idx, {})
+	if st.is_empty() or bool(st.get("hidden", false)) or bool(st.get("ghost_override", false)):
+		return true
+	var pg: Dictionary = st.get("active_page", {})
+	if not pg.is_empty() and bool(pg.get("is_ghost", false)):
+		return true
+	return false
+
+
+func _can_event_step_to(ev_idx: int, target_origin: Vector2i, check_party: bool = true) -> bool:
+	if _active_map == null or not _event_states.has(ev_idx):
+		return false
+	if _is_event_ghost_or_hidden(ev_idx):
+		return target_origin.x >= 0 and target_origin.y >= 0 and target_origin.x < _map_size.x and target_origin.y < _map_size.y
+	var st: Dictionary = _event_states[ev_idx]
+	var offsets: Array = st.get("occupied_offsets", [])
+	if offsets.is_empty():
+		offsets = [{"dx": 0, "dy": 0}]
+	for cell in offsets:
+		var cp := target_origin + Vector2i(int((cell as Dictionary).get("dx", 0)), int((cell as Dictionary).get("dy", 0)))
+		if not is_tile_passable(cp, ev_idx):
+			return false
+		if check_party and PartyCaterpillar.is_tile_occupied_by_party(cp):
+			return false
+	return true
+
+
+func _find_event_bfs_path(ev_idx: int, start_tile: Vector2i, target_tile: Vector2i, check_party: bool = true) -> Array[Vector2i]:
+	if start_tile == target_tile:
+		return []
+	var queue: Array[Vector2i] = [start_tile]
+	var parent: Dictionary = {start_tile: start_tile}
+	var max_nodes := maxi(64, _map_size.x * _map_size.y)
+	var best_tile := start_tile
+	var best_dist := absi(target_tile.x - start_tile.x) + absi(target_tile.y - start_tile.y)
+	var found := false
+	var q_idx := 0
+	while q_idx < queue.size() and parent.size() < max_nodes:
+		var cur := queue[q_idx]
+		q_idx += 1
+		if cur == target_tile:
+			found = true
+			best_tile = cur
+			break
+		for dir_vec in PS1_DIRS:
+			var nxt := cur + dir_vec
+			if parent.has(nxt):
+				continue
+			if not _can_event_step_to(ev_idx, nxt, check_party):
+				continue
+			parent[nxt] = cur
+			var d := absi(target_tile.x - nxt.x) + absi(target_tile.y - nxt.y)
+			if d < best_dist:
+				best_dist = d
+				best_tile = nxt
+			queue.append(nxt)
+	var goal := target_tile if found else best_tile
+	if goal == start_tile:
+		return []
+	var rev_path: Array[Vector2i] = []
+	var trace := goal
+	while trace != start_tile:
+		rev_path.append(trace)
+		if not parent.has(trace):
+			return []
+		trace = parent[trace]
+	rev_path.reverse()
+	return rev_path
+
+
 func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 	if _active_event_stack.is_empty() or dir_val < 0 or dir_val > 3:
 		return
@@ -1195,7 +1276,18 @@ func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 		return
 	var dur := _resolve_event_step_duration(speed)
 	var keep_facing := (speed & 0x02) != 0
+	var st: Dictionary = _event_states[ev_idx]
+	var gen := _map_generation
 	for _i in range(maxi(0, steps)):
+		if gen != _map_generation or not _event_states.has(ev_idx):
+			return
+		var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
+		if not _can_event_step_to(ev_idx, next_tile, true):
+			var ov_type := String(st.get("sprite_type", ""))
+			if ov_type != "map_object" and not keep_facing:
+				st["facing"] = dir_val & 3
+				refresh_event_sprite(ev_idx, false)
+			break
 		await _step_event_one(ev_idx, dir_val, dur, keep_facing)
 
 
@@ -1208,12 +1300,39 @@ func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
 	var dur := _resolve_event_step_duration(speed)
 	var keep_facing := (speed & 0x02) != 0
 	var st: Dictionary = _event_states[ev_idx]
-	while st["grid_pos"].x != target_tile.x:
-		var dx_dir := 1 if target_tile.x > st["grid_pos"].x else 3
-		await _step_event_one(ev_idx, dx_dir, dur, keep_facing)
-	while st["grid_pos"].y != target_tile.y:
-		var dy_dir := 2 if target_tile.y > st["grid_pos"].y else 0
-		await _step_event_one(ev_idx, dy_dir, dur, keep_facing)
+	var clamped_target := Vector2i(
+		clampi(target_tile.x, 0, maxi(0, _map_size.x - 1)),
+		clampi(target_tile.y, 0, maxi(0, _map_size.y - 1))
+	)
+	if _is_event_ghost_or_hidden(ev_idx):
+		while st["grid_pos"].x != clamped_target.x:
+			var dx_dir := 1 if clamped_target.x > st["grid_pos"].x else 3
+			await _step_event_one(ev_idx, dx_dir, dur, keep_facing)
+		while st["grid_pos"].y != clamped_target.y:
+			var dy_dir := 2 if clamped_target.y > st["grid_pos"].y else 0
+			await _step_event_one(ev_idx, dy_dir, dur, keep_facing)
+		return
+	var gen := _map_generation
+	var path := _find_event_bfs_path(ev_idx, st["grid_pos"], clamped_target, true)
+	var idx := 0
+	var replanned := false
+	while idx < path.size():
+		if gen != _map_generation or not _event_states.has(ev_idx):
+			return
+		var cur_pos: Vector2i = st["grid_pos"]
+		var nxt: Vector2i = path[idx]
+		if not _can_event_step_to(ev_idx, nxt, true):
+			if replanned:
+				break
+			replanned = true
+			path = _find_event_bfs_path(ev_idx, cur_pos, clamped_target, true)
+			idx = 0
+			continue
+		var step_dir := PS1_DIRS.find(nxt - cur_pos)
+		if step_dir < 0:
+			break
+		await _step_event_one(ev_idx, step_dir, dur, keep_facing)
+		idx += 1
 
 
 func _step_event_one(ev_idx: int, dir_val: int, dur: float, keep_facing: bool = false) -> void:
@@ -1405,7 +1524,7 @@ func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: D
 			_append_unique_dir(cands_adj, 3 if dx > 0 else 1)
 		for d in cands_adj:
 			var np := gpos + PS1_DIRS[d]
-			if np != target_pos and is_tile_passable(np, ev_idx):
+			if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx):
 				return d
 		return -1
 
@@ -1423,7 +1542,7 @@ func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: D
 					_append_unique_dir(cands_yield, d)
 			for d in cands_yield:
 				var np := gpos + PS1_DIRS[d]
-				if np != target_pos and is_tile_passable(np, ev_idx) and (absi(target_pos.x - np.x) + absi(target_pos.y - np.y)) >= dist:
+				if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx) and (absi(target_pos.x - np.x) + absi(target_pos.y - np.y)) >= dist:
 					return d
 
 	var x_dir := 1 if dx > 0 else (3 if dx < 0 else -1)
@@ -1442,7 +1561,7 @@ func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: D
 
 	for d in cands:
 		var np := gpos + PS1_DIRS[d]
-		if np != target_pos and is_tile_passable(np, ev_idx):
+		if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx):
 			return d
 	return -1
 
@@ -1461,7 +1580,7 @@ func _choose_flee_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i) -> int:
 		_append_unique_dir(cands, x_dir)
 	for d in cands:
 		var np := gpos + PS1_DIRS[d]
-		if np != target_pos and is_tile_passable(np, ev_idx):
+		if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx):
 			return d
 	return -1
 
@@ -1566,6 +1685,8 @@ func _process(delta: float) -> void:
 			var cp := np + Vector2i(int((cell as Dictionary).get("dx", 0)), int((cell as Dictionary).get("dy", 0)))
 			if cp == PartyCaterpillar.leader_tile:
 				hits_player = true
+			elif PartyCaterpillar.is_tile_occupied_by_party(cp):
+				path_clear = false
 			if not is_tile_passable(cp, ev_idx):
 				path_clear = false
 		if hits_player:

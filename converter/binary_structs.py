@@ -39,13 +39,13 @@ class StructLayout:
 
 
 def clean_ascii(raw: bytes, preserve_spaces: bool = False) -> str:
-    """Decode RPG Maker PS1 null/0xFF/0xDB-terminated ASCII string (`0xA6` -> `'`)."""
+    """Decode RPG Maker PS1 null/0xFF/0xDB-terminated ASCII string (`0xA6` -> `"`)."""
     out: List[str] = []
     for b in raw:
         if b in (0x00, 0xFF, 0xDB):
             break
         if b == 0xA6:
-            out.append("'")
+            out.append('"')
         elif 32 <= b < 127:
             out.append(chr(b))
     joined = "".join(out)

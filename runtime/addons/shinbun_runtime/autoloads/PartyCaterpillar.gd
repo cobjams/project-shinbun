@@ -211,6 +211,22 @@ func get_follower_facing(follower_index: int) -> int:
 	return leader_facing
 
 
+func get_occupied_party_tiles() -> Array[Vector2i]:
+	var tiles: Array[Vector2i] = []
+	if not hero_visible or hero_ghost or GameRegistry.party.is_empty():
+		return tiles
+	tiles.append(leader_tile)
+	for i in range(1, GameRegistry.party.size()):
+		var ft := get_follower_tile(i)
+		if not tiles.has(ft):
+			tiles.append(ft)
+	return tiles
+
+
+func is_tile_occupied_by_party(tile_pos: Vector2i) -> bool:
+	return tile_pos in get_occupied_party_tiles()
+
+
 func set_party_display_mode(mode: int) -> void:
 	match mode:
 		1:

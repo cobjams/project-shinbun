@@ -65,7 +65,7 @@ signal ui_theme_changed()
 		window_border_color = val
 		_refresh_ui_theme()
 @export var highlight_color: Color = Color(0.97, 0.82, 0.28, 1.0)
-@export var dialogue_box_height_px: float = 62.0
+@export var dialogue_box_height_px: float = 66.0
 @export var show_dialogue_continue_arrow: bool = true:
 	set(val):
 		show_dialogue_continue_arrow = val
@@ -179,6 +179,9 @@ var _pause_target_cur: int = 0
 var _pause_target_kind: String = "" # "item" | "magic" | "satk"
 var _pause_target_id: int = 0
 var _pause_target_eq_hero_idx: int = -1
+var _pause_confirm_kind: String = "" # "" | "return_title" | "drop_item"
+var _pause_confirm_cur: int = 1
+var _pause_confirm_item_id: int = 0
 
 var _inn_cost: int = 0
 var _inn_cursor: int = 0
@@ -231,7 +234,7 @@ func _process(delta: float) -> void:
 	if _mode == "message1" and _dialogue_open and _scroll_tween != null and _scroll_tween.is_valid() and _scroll_tween.is_running():
 		var mult := maxf(1.0, quick_scroll_speed_multiplier) if (allow_dpad_quick_scroll and _is_any_dpad_pressed()) else 1.0
 		_scroll_tween.set_speed_scale(mult)
-	if menu_continuous_scroll and _mode in ["pause", "shop", "save", "slot_picker", "title_settings"]:
+	if menu_continuous_scroll and _mode in ["pause", "shop", "save", "slot_picker", "title_settings"] and _pause_confirm_kind.is_empty():
 		var held := _get_active_scroll_hold_action()
 		if held.is_empty():
 			_scroll_hold_action = ""
@@ -316,9 +319,9 @@ func get_window_style(gold_border: bool = false) -> StyleBox:
 			sbox.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
 			sbox.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
 			sbox.content_margin_left = 7.0
-			sbox.content_margin_top = 6.0
+			sbox.content_margin_top = 5.0
 			sbox.content_margin_right = 7.0
-			sbox.content_margin_bottom = 6.0
+			sbox.content_margin_bottom = 5.0
 			sbox.modulate_color = Color(1.06, 1.04, 0.96, 1.0) if gold_border else Color.WHITE
 			return sbox
 	return _make_window_style(gold_border)
@@ -832,11 +835,35 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 		_balloon_label.modulate.a = 1.0
 
 
-func _fit_dialogue_box_for_chunk(_chunk: String, vp: Vector2) -> void:
+func _get_dialogue_box_margins() -> Dictionary:
+	var sb: StyleBox = null
+	if _dialogue_box != null:
+		sb = _dialogue_box.get_theme_stylebox("panel")
+	if sb == null:
+		sb = get_window_style(false)
+	return {
+		"left": sb.get_margin(SIDE_LEFT),
+		"right": sb.get_margin(SIDE_RIGHT),
+		"top": sb.get_margin(SIDE_TOP),
+		"bottom": sb.get_margin(SIDE_BOTTOM),
+	}
+
+
+func _fit_dialogue_box_for_chunk(chunk: String, vp: Vector2) -> void:
 	var bottom_margin := 6.0
 	var top_margin := 6.0
 	var box_w := maxf(140.0, vp.x - 24.0)
-	var box_h := clampf(dialogue_box_height_px, 46.0, maxf(46.0, vp.y - top_margin - bottom_margin))
+	var margins := _get_dialogue_box_margins()
+	var inner_w := maxf(80.0, box_w - float(margins["left"]) - float(margins["right"]))
+	var vert_m := float(margins["top"]) + float(margins["bottom"])
+	var line_sp := _dialogue_label.get_theme_constant("line_spacing") if _dialogue_label != null else 2
+	var font := _dialogue_label.get_theme_font("font") if _dialogue_label != null else null
+	var line_h := ceilf(font.get_height(dialogue_font_size)) if font != null else float(dialogue_font_size + 4)
+	var raw_lines := maxi(1, chunk.split("\n").size())
+	var measured := _measure_text_size(_dialogue_label, chunk, HORIZONTAL_ALIGNMENT_LEFT, inner_w, dialogue_font_size)
+	var est_lines := maxi(raw_lines, int(ceil(measured.y / maxf(1.0, line_h))))
+	var needed_inner_h := maxf(measured.y, float(est_lines) * line_h) + float(maxi(0, est_lines - 1)) * float(line_sp) + 2.0
+	var box_h := clampf(maxf(dialogue_box_height_px, ceilf(needed_inner_h + vert_m)), 46.0, maxf(46.0, vp.y - top_margin - bottom_margin))
 	var box_y := clampf(vp.y - bottom_margin - box_h, top_margin, maxf(top_margin, vp.y - bottom_margin - box_h))
 	_dialogue_box.custom_minimum_size = Vector2(box_w, box_h)
 	_dialogue_box.size = Vector2(box_w, box_h)
@@ -985,7 +1012,9 @@ func show_message(text: String, style: int = 0) -> void:
 		for i in range(0, maxi(1, lines.size()), 3):
 			chunks.append("\n".join(lines.slice(i, mini(lines.size(), i + 3))))
 	else:
-		var paginate_w := maxf(100.0, vp.x - 42.0)
+		var dlg_box_w := maxf(140.0, vp.x - 24.0)
+		var dlg_margins := _get_dialogue_box_margins()
+		var paginate_w := maxf(100.0, dlg_box_w - float(dlg_margins["left"]) - float(dlg_margins["right"]) - 4.0)
 		var max_dlg_lines := 3 if dialogue_font_size >= 10 else 4
 		chunks = _paginate_dialogue_text(text, paginate_w, dialogue_font_size, max_dlg_lines)
 		_fit_dialogue_box_for_chunk(chunks[0], vp)
@@ -1231,20 +1260,37 @@ func _format_magic_effect(mg: Dictionary) -> String:
 	var scope := "All" if rng >= 1 else "Single"
 	var hp_term := GameRegistry.get_term("hp", "HP")
 	var mp_term := GameRegistry.get_term("mp", "MP")
+	var str_term := GameRegistry.get_term("str", "STR")
+	var def_term := GameRegistry.get_term("def", "DEF")
+	var agi_term := GameRegistry.get_term("agi", "AGI")
+	var mag_term := GameRegistry.get_term("magic", "Magic")
+	var satk_term := GameRegistry.get_term("s_atk", "S ATK")
 	match eff:
 		1: return "Power: %d (%s)" % [pwr, scope]
 		2: return "%s +%d (%s)" % [hp_term, pwr, scope]
 		3, 4, 5, 6, 7, 8: return "%s (%s)" % [GameRegistry.get_magic_status_label(eff), scope]
+		9: return "Cure Curse (%s)" % scope
 		10: return "Revive (%s)" % scope
 		11: return "Full Restore (%s)" % scope
-		12, 13, 14: return "Debuff (%s)" % scope
+		12: return "%s -%d (%s)" % [str_term, pwr, scope]
+		13: return "%s -%d (%s)" % [def_term, pwr, scope]
+		14: return "%s -%d (%s)" % [agi_term, pwr, scope]
 		15, 16, 17, 18, 19, 20: return "%s (%s)" % [GameRegistry.get_magic_status_label(eff), scope]
 		21: return "Instant KO (%s)" % scope
-		22, 23, 24: return "Buff +%d (%s)" % [pwr, scope]
+		22: return "%s +%d (%s)" % [str_term, pwr, scope]
+		23: return "%s +%d (%s)" % [def_term, pwr, scope]
+		24: return "%s +%d (%s)" % [agi_term, pwr, scope]
 		25: return "Drain %d (%s)" % [pwr, scope]
-		26, 27, 28, 29: return "Barrier (%s)" % scope
+		26: return "Reflect %s (%s)" % [mag_term, scope]
+		27: return "Resist %s 100%% (%s)" % [mag_term, scope]
+		28: return "Resist %s 50%% (%s)" % [mag_term, scope]
+		29: return "Resist %s 50%% (%s)" % [satk_term, scope]
 		30: return "Scan Enemy"
 		31: return "Escape"
+		32: return "Teleport"
+		33: return "Escape Dungeon"
+		34: return "Encounter Down"
+		35: return "Check Item"
 		36: return "%s +%d (%s)" % [mp_term, pwr, scope]
 	return "Power: %d" % pwr
 
@@ -1288,6 +1334,9 @@ func close_pause_menu(clear_bgm_pause: bool = false) -> void:
 	_slot_picker_active = false
 	_slot_picker_confirm = ""
 	_slot_picker_msg = ""
+	_pause_confirm_kind = ""
+	_pause_confirm_cur = 1
+	_pause_confirm_item_id = 0
 	_hide_menu_overlay()
 	if _mode == "pause" or "pause_menu" in _stack:
 		modal_closed.emit()
@@ -1356,6 +1405,9 @@ func open_pause_menu() -> void:
 	_pause_target_kind = ""
 	_pause_target_id = 0
 	_pause_target_eq_hero_idx = -1
+	_pause_confirm_kind = ""
+	_pause_confirm_cur = 1
+	_pause_confirm_item_id = 0
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	_render_pause_menu()
 	await modal_closed
@@ -1706,9 +1758,42 @@ func _render_pause_menu() -> void:
 
 	if _pause_target_picking:
 		footer_text = "[U/D: Target   Enter: Confirm   Esc: Cancel]"
+	elif not _pause_confirm_kind.is_empty():
+		footer_text = "[L/R: Select   Enter: Confirm   Esc: Cancel]"
 	var footer_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
-	var fcol := get_default_text_color() if (_pause_target_picking or _pause_msg.is_empty()) else highlight_color
+	var fcol := get_default_text_color() if (_pause_target_picking or not _pause_confirm_kind.is_empty() or _pause_msg.is_empty()) else highlight_color
 	footer_win.add_child(_make_menu_label(footer_text, 9, fcol))
+
+	if not _pause_confirm_kind.is_empty():
+		var confirm_title := "Confirm?"
+		var confirm_sub := ""
+		if _pause_confirm_kind == "return_title":
+			confirm_title = "Return to Main Menu?"
+			confirm_sub = "Unsaved progress will be lost."
+		elif _pause_confirm_kind == "drop_item":
+			var cit: Dictionary = GameRegistry.items_by_id.get(_pause_confirm_item_id, {})
+			confirm_title = "Drop %s?" % String(cit.get("name", "Item"))
+		var cpop_w := clampf(vp.x - 48.0, 200.0, 248.0)
+		var cpop_h := 64.0 if not confirm_sub.is_empty() else 50.0
+		var cpop_win := _create_menu_window(Vector2(roundf((vp.x - cpop_w) * 0.5), roundf((vp.y - cpop_h) * 0.5) - 6.0), Vector2(cpop_w, cpop_h), true, 8.0, 6.0)
+		var cvb := VBoxContainer.new()
+		cvb.add_theme_constant_override("separation", 4)
+		cpop_win.add_child(cvb)
+		cvb.add_child(_make_menu_label(confirm_title, menu_font_size, highlight_color, HORIZONTAL_ALIGNMENT_CENTER))
+		if not confirm_sub.is_empty():
+			cvb.add_child(_make_menu_label(confirm_sub, 8, get_default_text_color(), HORIZONTAL_ALIGNMENT_CENTER))
+		var chb := HBoxContainer.new()
+		chb.alignment = BoxContainer.ALIGNMENT_CENTER
+		chb.add_theme_constant_override("separation", 18)
+		cvb.add_child(chb)
+		var yes_row := _create_selectable_row(_pause_confirm_cur == 0, 14.0)
+		yes_row.custom_minimum_size = Vector2(54.0, 14.0)
+		yes_row.add_child(_make_menu_label("Yes", menu_font_size, highlight_color if _pause_confirm_cur == 0 else get_default_text_color(), HORIZONTAL_ALIGNMENT_CENTER))
+		chb.add_child(yes_row)
+		var no_row := _create_selectable_row(_pause_confirm_cur == 1, 14.0)
+		no_row.custom_minimum_size = Vector2(54.0, 14.0)
+		no_row.add_child(_make_menu_label("No", menu_font_size, highlight_color if _pause_confirm_cur == 1 else get_default_text_color(), HORIZONTAL_ALIGNMENT_CENTER))
+		chb.add_child(no_row)
 
 	if _pause_target_picking and not GameRegistry.party.is_empty():
 		_pause_target_cur = clampi(_pause_target_cur, 0, GameRegistry.party.size() - 1)
@@ -3195,6 +3280,21 @@ func _handle_pause_input(event: InputEvent) -> void:
 		await _handle_slot_picker_input(event)
 		return
 
+	if not _pause_confirm_kind.is_empty():
+		if event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
+			_resolve_pause_confirm(false)
+		elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up"):
+			_pause_confirm_cur = 0
+			AudioDirector.play_sfx(cursor_move_sfx, 10)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down"):
+			_pause_confirm_cur = 1
+			AudioDirector.play_sfx(cursor_move_sfx, 10)
+			_render_pause_menu()
+		elif event.is_action_pressed("ui_accept"):
+			_resolve_pause_confirm(_pause_confirm_cur == 0)
+		return
+
 	if _pause_target_picking:
 		if event.is_action_pressed("ui_cancel") or GameRegistry.is_menu_action_pressed(event):
 			_pause_target_picking = false
@@ -3285,11 +3385,11 @@ func _handle_pause_input(event: InputEvent) -> void:
 					_pause_msg = "Unequip before dropping!"
 					AudioDirector.play_sfx(error_sfx, 10)
 				elif bool(it.get("can_drop", true)):
-					GameRegistry.add_item(iid, -1)
-					_pause_msg = "Dropped %s." % String(it.get("name", ""))
+					_pause_confirm_kind = "drop_item"
+					_pause_confirm_item_id = iid
+					_pause_confirm_cur = 1
+					_pause_msg = ""
 					AudioDirector.play_sfx(choice_confirm_sfx, 10)
-					var next_len := GameRegistry.get_inventory_and_equipped_ids().size()
-					_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, next_len - 1))
 				else:
 					_pause_msg = "Cannot drop this item!"
 					AudioDirector.play_sfx(error_sfx, 10)
@@ -3522,10 +3622,37 @@ func _confirm_pause_action() -> void:
 			"encounters":
 				GameRegistry.encounters_enabled = not GameRegistry.encounters_enabled
 			"title":
-				AudioDirector.clear_menu_bgm_pause()
-				_hide_menu_overlay()
-				modal_closed.emit()
-				MapDirector.return_to_title()
+				_pause_confirm_kind = "return_title"
+				_pause_confirm_cur = 1
+				_pause_msg = ""
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+
+
+func _resolve_pause_confirm(confirmed: bool) -> void:
+	var kind := _pause_confirm_kind
+	var iid := _pause_confirm_item_id
+	_pause_confirm_kind = ""
+	_pause_confirm_cur = 1
+	_pause_confirm_item_id = 0
+	if not confirmed:
+		AudioDirector.play_sfx(cancel_sfx, 10)
+		_render_pause_menu()
+		return
+	if kind == "return_title":
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+		AudioDirector.clear_menu_bgm_pause()
+		_hide_menu_overlay()
+		modal_closed.emit()
+		MapDirector.return_to_title()
+	elif kind == "drop_item":
+		if GameRegistry.get_item_count(iid) > 0:
+			var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
+			GameRegistry.add_item(iid, -1)
+			_pause_msg = "Dropped %s." % String(it.get("name", ""))
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			var next_len := GameRegistry.get_inventory_and_equipped_ids().size()
+			_pause_sub_cur = clampi(_pause_sub_cur, 0, maxi(0, next_len - 1))
+		_render_pause_menu()
 
 
 func _confirm_pause_target_choice() -> void:

@@ -88,7 +88,7 @@ MAGIC_EFFECT_NAMES: Dict[int, str] = {
     6: "cure_sleep",
     7: "cure_paralyze",
     8: "cure_petrify",
-    9: "none",
+    9: "cure_curse",
     10: "revive",
     11: "cure_all",
     12: "atk_down",
@@ -111,6 +111,10 @@ MAGIC_EFFECT_NAMES: Dict[int, str] = {
     29: "phys_half_res",
     30: "scan",
     31: "escape",
+    32: "teleport",
+    33: "escape_dungeon",
+    34: "encounter_down",
+    35: "check_item",
     36: "mp_restore",
 }
 
@@ -292,7 +296,7 @@ def disassemble_bytecode(
         while pos < n and code[pos] != 0x00:
             b = code[pos]
             if b == 0xA6:
-                chars.append("'")
+                chars.append('"')
             elif 32 <= b < 127:
                 chars.append(chr(b))
             pos += 1

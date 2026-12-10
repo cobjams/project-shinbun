@@ -793,6 +793,21 @@ class TestBinaryParsers(unittest.TestCase):
 
         self.assertEqual(clean_ascii(b"  My  Game  \x00"), "My  Game")
         self.assertEqual(clean_ascii(b"  My  Game  \x00", preserve_spaces=True).rstrip(" "), "  My  Game")
+        self.assertEqual(clean_ascii(b"\xa6OFFICE\"\x00"), '"OFFICE"')
+        cmds, _ = disassemble_bytecode(
+            b"\x10\x00\x01\xa6Hello\"\x00\x00",
+            [1] * 92,
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+        )
+        self.assertEqual(cmds[0]["text"], '"Hello"')
+        from converter.mcr_transcoder.data_exporter import MAGIC_EFFECT_NAMES
+        self.assertEqual(MAGIC_EFFECT_NAMES[9], "cure_curse")
+        self.assertEqual(MAGIC_EFFECT_NAMES[34], "encounter_down")
 
     def test_text_formatter_dialogue_and_scrolling(self) -> None:
         self.assertTrue(is_speaker_header("Alice:"))

@@ -572,6 +572,34 @@ func _run_all_tests() -> void:
 				"sprite_file": "_test_obj48.png", "trigger_byte": 122, "conditions": [],
 			}],
 		},
+		{
+			"event_id": 27, "x": 3, "y": 5,
+			"pages": [
+				{
+					"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1,
+					"sprite_file": "_test_char.png", "trigger_byte": 2, "func_name": "ev_27_p0",
+					"conditions": [{"type": "switch_on", "switch_id": 77}],
+				},
+				{
+					"page_index": 1, "sprite_type": "none", "sprite_id": 0,
+					"sprite_file": "", "trigger_byte": 0, "func_name": "ev_27_p1", "conditions": [],
+				},
+			],
+		},
+		{
+			"event_id": 28, "x": 1, "y": 8,
+			"pages": [{
+				"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1,
+				"sprite_file": "_test_char.png", "trigger_byte": 2, "conditions": [],
+			}],
+		},
+		{
+			"event_id": 29, "x": 2, "y": 8,
+			"pages": [{
+				"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1,
+				"sprite_file": "_test_char.png", "trigger_byte": 2, "conditions": [],
+			}],
+		},
 	]
 	for t_i in range(test_ev_defs.size()):
 		var td: Dictionary = test_ev_defs[t_i]
@@ -589,7 +617,7 @@ func _run_all_tests() -> void:
 		ev_root.add_child(area)
 
 	var ev_script := GDScript.new()
-	ev_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 15\nvar EVENT_DEFS := []\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\n"
+	ev_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 15\nvar EVENT_DEFS := []\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\nfunc ev_27_p0() -> void:\n\tpass\nfunc ev_27_p1() -> void:\n\tpass\n"
 	ev_script.reload()
 	layer_map.set_script(ev_script)
 	layer_map.set("EVENT_DEFS", test_ev_defs)
@@ -632,10 +660,197 @@ func _run_all_tests() -> void:
 	EventDirector.refresh_event_sprite(0, false)
 	_assert(ev_a.position == Vector2(48.0, 264.0) and is_equal_approx(float(st_a.get("applied_ysort_nudge", -1.0)), 0.0), "Switching Event A to none keeps nudge at 0.0")
 
+	# #8: Switch change does NOT auto-rerender event graphics until map load or call_map_event
+	GameRegistry.set_switch(77, false)
+	EventDirector.bind_map(layer_map, false)
+	await get_tree().process_frame
+	var st_27: Dictionary = EventDirector.get("_event_states")[3]
+	_assert(not bool(st_27.get("applied_visible", true)), "Event 27 starts hidden while switch 77 is OFF")
+	GameRegistry.set_switch(77, true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(not bool(st_27.get("applied_visible", true)), "Event 27 stays hidden after switch 77 turns ON without map reload or CALL_EVENT")
+	await EventDirector.call_map_event(27, 2)
+	_assert(bool(st_27.get("applied_visible", false)), "Event 27 becomes visible when specifically called via call_map_event")
+
+	# #12: NPCs avoid colliding with party, followers, non-walkable tiles, and solid event graphics
+	var saved_party_tiles: Array[Vector2i] = PartyCaterpillar.breadcrumb_tiles.duplicate()
+	var saved_party_vis: bool = PartyCaterpillar.hero_visible
+	var saved_party_ghost: bool = PartyCaterpillar.hero_ghost
+	PartyCaterpillar.hero_visible = true
+	PartyCaterpillar.hero_ghost = false
+	PartyCaterpillar.reset_trail(Vector2i(1, 7), 2)
+	var st_28: Dictionary = EventDirector.get("_event_states")[4]
+	var ev_stk: Array[int] = [4]
+	EventDirector.set("_active_event_stack", ev_stk)
+	_assert((EventDirector.get("_active_event_stack") as Array).size() == 1, "Typed active_event_stack populated")
+	PartyCaterpillar.reset_trail(Vector2i(1, 6), 2)
+	# Move Up 3 steps: (1, 7) is clear, (1, 6) has Party leader -> walks 1 step and stops at (1, 7)
+	await EventDirector.move_active_event(0, 3, 0)
+	_assert(st_28["grid_pos"] == Vector2i(1, 7), "MOVE_SELF up walks to (1, 7) and stops before Party leader at (1, 6), got %s" % [st_28["grid_pos"]])
+	# Move Down 1 step back to (1, 8), then Right 3 steps toward Event 29 at (2, 8) -> stops at (1, 8)
+	await EventDirector.move_active_event(2, 1, 0)
+	_assert(st_28["grid_pos"] == Vector2i(1, 8), "MOVE_SELF down returns to (1, 8), got %s" % [st_28["grid_pos"]])
+	await EventDirector.move_active_event(1, 3, 0)
+	_assert(st_28["grid_pos"] == Vector2i(1, 8), "MOVE_SELF right stops before solid Event 29 at (2, 8), got %s" % [st_28["grid_pos"]])
+	# Move party to (4, 8) with a follower trail at (4, 7) and verify MOVE_EVENT_TO routes around Event 29 at (2, 8) to reach (3, 8)
+	PartyCaterpillar.reset_trail(Vector2i(4, 8), 2)
+	if GameRegistry.party.size() >= 2:
+		PartyCaterpillar.breadcrumb_tiles[1] = Vector2i(2, 7)
+		_assert(not bool(EventDirector.call("_can_event_step_to", 4, Vector2i(2, 7), true)), "NPC avoids party follower tile at (2, 7)")
+		PartyCaterpillar.breadcrumb_tiles[1] = Vector2i(4, 7)
+	await EventDirector.move_active_event_to(Vector2i(3, 8), 0)
+	_assert(st_28["grid_pos"] == Vector2i(3, 8), "MOVE_EVENT_TO routes around Event 29 obstacle to reach (3, 8), got %s" % [st_28["grid_pos"]])
+	var empty_stk: Array[int] = []
+	EventDirector.set("_active_event_stack", empty_stk)
+	PartyCaterpillar.hero_visible = saved_party_vis
+	PartyCaterpillar.hero_ghost = saved_party_ghost
+	PartyCaterpillar.breadcrumb_tiles = saved_party_tiles
+
 	EventDirector.bind_map(null, false)
 	layer_map.queue_free()
 	GameRegistry.map_objects = saved_mos
 	await get_tree().process_frame
+
+	# 12. Large monsters 1:1 pixel sizing + #11 Victory card
+	GameRegistry.monsters_by_id[901] = {"id": 901, "name": "GiantBoss", "width": 240, "height": 120, "hp": 100, "mp": 0, "atk": 10, "def": 5, "agi": 5, "mdef": 5, "exp": 10, "gold": 10, "actions": [], "action_probs": []}
+	GameRegistry.monsters_by_id[902] = {"id": 902, "name": "SmallImp", "width": 48, "height": 48, "hp": 10, "mp": 0, "atk": 3, "def": 2, "agi": 5, "mdef": 1, "exp": 2, "gold": 2, "actions": [], "action_probs": []}
+	BattleSystem.run_battle([901], 0, false, 0)
+	await get_tree().process_frame
+	var xl_rects: Dictionary = BattleSystem.get("_enemy_slot_rects")
+	_assert(xl_rects.has(0) and (xl_rects[0] as Rect2).size == Vector2(240.0, 120.0), "240x120 boss renders at 1:1 (got %s)" % [xl_rects.get(0, Rect2())])
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	BattleSystem.run_battle([902, 902], 0, false, 0)
+	await get_tree().process_frame
+	var sm_rects: Dictionary = BattleSystem.get("_enemy_slot_rects")
+	_assert(sm_rects.has(0) and (sm_rects[0] as Rect2).size == Vector2(48.0, 48.0), "48x48 monster renders at 1:1 (got %s)" % [sm_rects.get(0, Rect2())])
+	var vlogs: Array[String] = ["Hero strikes SmallImp for 99!"]
+	BattleSystem.call("_handle_victory", vlogs)
+	await get_tree().process_frame
+	var vsum: Dictionary = BattleSystem.get("_battle_state").get("victory_summary", {})
+	_assert(int(vsum.get("exp", 0)) == 4 and int(vsum.get("gold", 0)) == 4, "Victory summary tracks EXP/Gold")
+	var sub_vbox := BattleSystem.get("_sub_menu_vbox") as VBoxContainer
+	var v_texts: Array[String] = []
+	for lbl in sub_vbox.find_children("*", "Label", true, false):
+		v_texts.append((lbl as Label).text)
+	var v_joined := "\n".join(v_texts)
+	_assert(v_joined.contains("VICTORY!") and v_joined.contains("+4") and not v_joined.contains("Hero strikes"), "Victory card shows clean summary without combat noise: " + v_joined)
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 13. Confirm dialogues for Return to Title & Item Drop
+	await MapDirector.start_new_game()
+	await get_tree().process_frame
+	GameRegistry.items_by_id[930] = {"id": 930, "name": "TestPotion", "item_type": 7, "sub_type": 0, "power": 20, "can_drop": true, "can_sell": true}
+	GameRegistry.add_item(930, 2)
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "item")
+	MenuStack.set("_pause_sub_cur", GameRegistry.get_inventory_and_equipped_ids().find(930))
+	MenuStack.call("_render_pause_menu")
+	_send_action("shinbun_drop", true)
+	_send_action("shinbun_drop", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_pause_confirm_kind")) == "drop_item" and int(MenuStack.get("_pause_confirm_cur")) == 1, "Drop prompts confirmation defaulting to No")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_pause_confirm_kind")) == "" and GameRegistry.get_item_count(930) == 2, "Cancelling drop keeps item count 2")
+	_send_action("shinbun_drop", true)
+	_send_action("shinbun_drop", false)
+	await get_tree().process_frame
+	_send_action("ui_left", true)
+	_send_action("ui_left", false)
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(GameRegistry.get_item_count(930) == 1, "Confirming drop decrements item count to 1")
+
+	MenuStack.set("_pause_tab", "system")
+	var s_opts: Array = MenuStack.call("_get_system_menu_options")
+	MenuStack.set("_pause_sub_cur", s_opts.size() - 1)
+	MenuStack.call("_render_pause_menu")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_pause_confirm_kind")) == "return_title" and int(MenuStack.get("_pause_confirm_cur")) == 1, "Return to Title prompts confirmation defaulting to No")
+	_send_action("ui_cancel", true)
+	_send_action("ui_cancel", false)
+	await get_tree().process_frame
+	_assert(not MapDirector.is_on_title() and MenuStack.get_active_mode() == "pause", "Cancelling Return to Title stays in pause menu")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_send_action("ui_left", true)
+	_send_action("ui_left", false)
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(MapDirector.is_on_title(), "Confirming Return to Title returns to main menu")
+	await MapDirector.start_new_game()
+	await get_tree().process_frame
+
+	# 14. Specific buff/debuff/barrier labels + monster magic battle messages + confuse/status recovery
+	var eff23 := String(MenuStack.call("_format_magic_effect", {"effect_id": 23, "power": 6, "range": 2}))
+	_assert(eff23 == "DEF +6 (All)", "Effect 23 formats specific stat name (got %s)" % eff23)
+	var eff22 := String(MenuStack.call("_format_magic_effect", {"effect_id": 22, "power": 10, "range": 0}))
+	_assert(eff22 == "STR +10 (Single)", "Effect 22 formats STR +10 (got %s)" % eff22)
+	var eff13 := String(MenuStack.call("_format_magic_effect", {"effect_id": 13, "power": 5, "range": 0}))
+	_assert(eff13 == "DEF -5 (Single)", "Effect 13 formats DEF -5 (got %s)" % eff13)
+	var eff26 := String(MenuStack.call("_format_magic_effect", {"effect_id": 26, "power": 0, "range": 1}))
+	_assert(eff26 == "Reflect Magic (All)", "Effect 26 formats Reflect Magic (got %s)" % eff26)
+
+	var prev_spd: int = BattleSystem.battle_message_speed
+	BattleSystem.battle_message_speed = BattleSystem.BATTLE_MSG_SPEED_NORMAL
+	BattleSystem.set("_battle_state", {"enemies": [{"mon": {"name": "Slime", "mdef": 0, "magic_class": 3, "magic_resist": [0, 0, 0, 0]}, "hp": 30, "maxHp": 30, "status_flags": 0}], "hero_states": [{"atk_mod": 0, "def_mod": 0, "agi_mod": 0, "shield": 0}], "log": "", "banner_text": ""})
+	var mlogs: Array[String] = []
+	await BattleSystem.call("_apply_offensive_magic_to_actor", 13, 8, 3, {}, GameRegistry.party[0], BattleSystem.get("_battle_state")["hero_states"][0], true, 0, 0, false, "Slime", "Jacob+1", "Slime: Jacob+1!", mlogs, false, false, false)
+	_assert(int(BattleSystem.get("_battle_state")["hero_states"][0]["def_mod"]) == -8, "Enemy DEF debuff applies to hero_states def_mod")
+	_assert(mlogs.size() >= 1 and mlogs[0].contains("DEF decreased (-8)"), "Monster debuff logs specific stat effect: " + str(mlogs))
+	_assert(String(BattleSystem.get("_battle_state").get("log", "")).contains("DEF decreased (-8)"), "Monster magic message logged cleanly at Normal speed")
+	BattleSystem.battle_message_speed = prev_spd
+
+	GameRegistry.party[0]["status_flags"] = GameRegistry.STATUS_POISON | GameRegistry.STATUS_CONFUSE | GameRegistry.STATUS_SLEEP | GameRegistry.STATUS_SILENCE
+	BattleSystem.run_battle([902], 0, false, 0)
+	await get_tree().process_frame
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+	var post_flags := int(GameRegistry.party[0].get("status_flags", 0))
+	_assert((post_flags & GameRegistry.STATUS_POISON) != 0 and (post_flags & (GameRegistry.STATUS_CONFUSE | GameRegistry.STATUS_SLEEP | GameRegistry.STATUS_SILENCE)) == 0, "Battle end clears Confuse/Sleep/Silence while keeping Poison (got 0x%X)" % post_flags)
+	GameRegistry.party[0]["status_flags"] = 0
+
+	# 15. 1-based equip_mask ("Who" setting) bitmask check (1 << hero_id)
+	var colby_hook := {"id": 940, "name": "ColbyHook", "item_type": 1, "slot_kind": "rhand", "equip_mask": 0x0009}
+	var jim_mop := {"id": 941, "name": "JimMop", "item_type": 1, "slot_kind": "rhand", "equip_mask": 0x005F}
+	_assert(not GameRegistry.can_hero_equip({"id": 1}, colby_hook), "Hero 1 cannot equip 0x0009 (bit 1 unset)")
+	_assert(GameRegistry.can_hero_equip({"id": 3}, colby_hook), "Hero 3 (Colby) can equip 0x0009 (bit 3 set)")
+	_assert(not GameRegistry.can_hero_equip({"id": 5}, jim_mop), "Hero 5 (Cart) cannot equip 0x005F (bit 5 unset)")
+	_assert(GameRegistry.can_hero_equip({"id": 6}, jim_mop), "Hero 6 (Jim) can equip 0x005F (bit 6 set)")
+
+	# 16. Window skins do not clip 3rd row of dialogue
+	var prev_skin: int = MenuStack.psx_window_skin_style
+	var three_line := "Speaker:\n  Line one of dialogue.\n  Line two and line three!"
+	for skin_id in [0, 1, 2, 3]:
+		MenuStack.psx_window_skin_style = skin_id
+		MenuStack.call("_fit_dialogue_box_for_chunk", three_line, Vector2(312.0, 204.0))
+		var dbox := MenuStack.get("_dialogue_box") as PanelContainer
+		var dlbl := MenuStack.get("_dialogue_label") as Label
+		var dm: Dictionary = MenuStack.call("_get_dialogue_box_margins")
+		var inner_h := dbox.size.y - float(dm["top"]) - float(dm["bottom"])
+		var font := dlbl.get_theme_font("font")
+		var lh := ceilf(font.get_height(MenuStack.dialogue_font_size)) if font != null else 15.0
+		var req_h := 3.0 * lh + 4.0
+		_assert(inner_h >= req_h, "Skin %d dialogue inner_h (%.1f) >= 3-line height (%.1f)" % [skin_id, inner_h, req_h])
+	MenuStack.psx_window_skin_style = prev_skin
 
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
