@@ -660,47 +660,86 @@ func _run_all_tests() -> void:
 	EventDirector.refresh_event_sprite(0, false)
 	_assert(ev_a.position == Vector2(48.0, 264.0) and is_equal_approx(float(st_a.get("applied_ysort_nudge", -1.0)), 0.0), "Switching Event A to none keeps nudge at 0.0")
 
-	# #8: Switch change does NOT auto-rerender event graphics until map load or call_map_event
+	# #8: Switch changes during a running event chain do NOT flip other events' pages until the chain completes
 	GameRegistry.set_switch(77, false)
 	EventDirector.bind_map(layer_map, false)
 	await get_tree().process_frame
 	var st_27: Dictionary = EventDirector.get("_event_states")[3]
 	_assert(not bool(st_27.get("applied_visible", true)), "Event 27 starts hidden while switch 77 is OFF")
+	EventDirector.set("_cutscene_depth", 1)
 	GameRegistry.set_switch(77, true)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_assert(not bool(st_27.get("applied_visible", true)), "Event 27 stays hidden after switch 77 turns ON without map reload or CALL_EVENT")
-	await EventDirector.call_map_event(27, 2)
-	_assert(bool(st_27.get("applied_visible", false)), "Event 27 becomes visible when specifically called via call_map_event")
+	EventDirector.call("_ensure_pages_synced")
+	_assert(not bool(st_27.get("applied_visible", true)), "Event 27 stays hidden while an event chain is still running")
+	EventDirector.set("_cutscene_depth", 0)
+	EventDirector.call("_on_event_chain_finished")
+	_assert(bool(st_27.get("applied_visible", false)), "Event 27 page/graphics update once the event chain completes")
+	GameRegistry.set_switch(77, false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(not bool(st_27.get("applied_visible", true)), "Idle switch change refreshes event pages (door/re-entry flows keep working)")
+	GameRegistry.set_switch(77, true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(bool(st_27.get("applied_visible", false)), "Idle switch ON re-shows Event 27")
 
-	# #12: NPCs avoid colliding with party, followers, non-walkable tiles, and solid event graphics
+	# #12: Scripted NPC paths prefer avoiding the party/NPCs but may share their tile; terrain + solid map objects still block
 	var saved_party_tiles: Array[Vector2i] = PartyCaterpillar.breadcrumb_tiles.duplicate()
 	var saved_party_vis: bool = PartyCaterpillar.hero_visible
 	var saved_party_ghost: bool = PartyCaterpillar.hero_ghost
 	PartyCaterpillar.hero_visible = true
 	PartyCaterpillar.hero_ghost = false
-	PartyCaterpillar.reset_trail(Vector2i(1, 7), 2)
 	var st_28: Dictionary = EventDirector.get("_event_states")[4]
 	var ev_stk: Array[int] = [4]
 	EventDirector.set("_active_event_stack", ev_stk)
 	_assert((EventDirector.get("_active_event_stack") as Array).size() == 1, "Typed active_event_stack populated")
-	PartyCaterpillar.reset_trail(Vector2i(1, 6), 2)
-	# Move Up 3 steps: (1, 7) is clear, (1, 6) has Party leader -> walks 1 step and stops at (1, 7)
-	await EventDirector.move_active_event(0, 3, 0)
-	_assert(st_28["grid_pos"] == Vector2i(1, 7), "MOVE_SELF up walks to (1, 7) and stops before Party leader at (1, 6), got %s" % [st_28["grid_pos"]])
-	# Move Down 1 step back to (1, 8), then Right 3 steps toward Event 29 at (2, 8) -> stops at (1, 8)
-	await EventDirector.move_active_event(2, 1, 0)
+	PartyCaterpillar.reset_trail(Vector2i(1, 7), 2)
+	_assert(not bool(EventDirector.call("_can_event_step_to", 4, Vector2i(1, 7), true)), "Strict check avoids Party leader tile")
+	_assert(bool(EventDirector.call("_can_event_step_to", 4, Vector2i(1, 7), false)), "Overlap check allows sharing Party leader tile")
+	# MOVE_SELF up 2: passes through the Party leader at (1, 7) instead of getting stuck
+	await EventDirector.move_active_event(0, 2, 0)
+	_assert(st_28["grid_pos"] == Vector2i(1, 6), "MOVE_SELF up passes through Party leader to (1, 6), got %s" % [st_28["grid_pos"]])
+	await EventDirector.move_active_event(2, 2, 0)
 	_assert(st_28["grid_pos"] == Vector2i(1, 8), "MOVE_SELF down returns to (1, 8), got %s" % [st_28["grid_pos"]])
-	await EventDirector.move_active_event(1, 3, 0)
-	_assert(st_28["grid_pos"] == Vector2i(1, 8), "MOVE_SELF right stops before solid Event 29 at (2, 8), got %s" % [st_28["grid_pos"]])
-	# Move party to (4, 8) with a follower trail at (4, 7) and verify MOVE_EVENT_TO routes around Event 29 at (2, 8) to reach (3, 8)
+	# MOVE_SELF right 1: shares the tile with character Event 29 at (2, 8)
+	PartyCaterpillar.reset_trail(Vector2i(6, 2), 2)
+	await EventDirector.move_active_event(1, 1, 0)
+	_assert(st_28["grid_pos"] == Vector2i(2, 8), "MOVE_SELF right shares tile with NPC Event 29 at (2, 8), got %s" % [st_28["grid_pos"]])
+	# Solid map object (Event 24 at (2, 11)) still blocks scripted movement
+	await EventDirector.move_active_event(2, 3, 0)
+	_assert(st_28["grid_pos"] == Vector2i(2, 10), "MOVE_SELF down stops before solid map object at (2, 11), got %s" % [st_28["grid_pos"]])
+	await EventDirector.move_active_event(0, 2, 0)
+	await EventDirector.move_active_event(3, 1, 0)
+	_assert(st_28["grid_pos"] == Vector2i(1, 8), "MOVE_SELF back to (1, 8), got %s" % [st_28["grid_pos"]])
+	# MOVE_EVENT_TO prefers a clean detour around NPC Event 29 when one exists
 	PartyCaterpillar.reset_trail(Vector2i(4, 8), 2)
 	if GameRegistry.party.size() >= 2:
-		PartyCaterpillar.breadcrumb_tiles[1] = Vector2i(2, 7)
-		_assert(not bool(EventDirector.call("_can_event_step_to", 4, Vector2i(2, 7), true)), "NPC avoids party follower tile at (2, 7)")
 		PartyCaterpillar.breadcrumb_tiles[1] = Vector2i(4, 7)
 	await EventDirector.move_active_event_to(Vector2i(3, 8), 0)
 	_assert(st_28["grid_pos"] == Vector2i(3, 8), "MOVE_EVENT_TO routes around Event 29 obstacle to reach (3, 8), got %s" % [st_28["grid_pos"]])
+	# MOVE_EVENT_TO along a 1-wide corridor where the Party blocks the only route still completes by sharing the tile
+	var mo_cells: Array[Vector2i] = [Vector2i(3, 7), Vector2i(3, 9), Vector2i(4, 7), Vector2i(4, 9), Vector2i(5, 7), Vector2i(5, 9)]
+	var wall_states: Dictionary = EventDirector.get("_event_states")
+	var wall_st: Dictionary = wall_states[0]
+	var wall_cp: Dictionary = {}
+	for wc in mo_cells:
+		wall_cp[wc] = false
+	var by_tile: Dictionary = EventDirector.get("_events_by_tile")
+	for wc in mo_cells:
+		var lst: Array = by_tile.get(wc, [])
+		lst.append(0)
+		by_tile[wc] = lst
+	var saved_wall_cp: Variant = wall_st.get("cell_passable", {})
+	wall_st["cell_passable"] = wall_cp
+	PartyCaterpillar.reset_trail(Vector2i(4, 8), 1)
+	await EventDirector.move_active_event_to(Vector2i(5, 8), 0)
+	_assert(st_28["grid_pos"] == Vector2i(5, 8), "MOVE_EVENT_TO passes through Party in a 1-wide corridor to reach (5, 8), got %s" % [st_28["grid_pos"]])
+	wall_st["cell_passable"] = saved_wall_cp
+	for wc in mo_cells:
+		var lst2: Array = by_tile.get(wc, [])
+		lst2.erase(0)
+		by_tile[wc] = lst2
 	var empty_stk: Array[int] = []
 	EventDirector.set("_active_event_stack", empty_stk)
 	PartyCaterpillar.hero_visible = saved_party_vis

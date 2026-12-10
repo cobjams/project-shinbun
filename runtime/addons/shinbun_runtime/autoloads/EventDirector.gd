@@ -21,7 +21,15 @@ const MAP_OBJECT_YSORT_NUDGE_Y := 2.0
 
 @export_group("Event Runtime Rules")
 @export var allow_npc_turn_to_face: bool = true
-@export var auto_refresh_events_on_state_change: bool = false
+## When true, switch/variable/party/item changes made while an event (or a chain of
+## nested CALL_EVENT pages) is running do NOT flip other events' active pages or
+## graphics mid-sequence; pages re-evaluate once the whole chain completes, or
+## immediately for an event page invoked directly via CALL_EVENT.
+@export var defer_event_page_refresh_during_events: bool = true
+## When true, scripted NPC paths (MOVE_SELF / MOVE_EVENT_TO) may share a tile with
+## the party or another character event when avoiding them is impossible;
+## non-walkable tiles and solid map objects still block.
+@export var scripted_moves_allow_overlap: bool = true
 @export var wide_object_sprite_threshold: int = 0x72
 @export var npc_step_duration_sec: float = 0.200
 @export var npc_fast_step_duration_sec: float = 0.125
@@ -78,8 +86,20 @@ func _ready() -> void:
 	PartyCaterpillar.step_completed.connect(_on_party_step_completed)
 
 
+func _is_event_chain_active() -> bool:
+	return defer_event_page_refresh_during_events and (_cutscene_depth > 0 or not _active_event_stack.is_empty())
+
+
+func _on_event_chain_finished() -> void:
+	if _active_map == null or _is_event_chain_active():
+		return
+	refresh_all_event_sprites()
+
+
 func _mark_pages_dirty() -> void:
 	_pages_dirty = true
+	if _is_event_chain_active():
+		return
 	if _active_map != null and not _refresh_deferred:
 		_refresh_deferred = true
 		call_deferred("_flush_dirty_pages")
@@ -87,11 +107,15 @@ func _mark_pages_dirty() -> void:
 
 func _flush_dirty_pages() -> void:
 	_refresh_deferred = false
+	if _is_event_chain_active():
+		return
 	if _pages_dirty and _active_map != null:
 		refresh_all_event_sprites()
 
 
 func _ensure_pages_synced() -> void:
+	if _is_event_chain_active():
+		return
 	if _pages_dirty and _active_map != null:
 		refresh_all_event_sprites()
 
@@ -102,13 +126,11 @@ func _on_game_loaded(_slot: int) -> void:
 
 
 func _on_state_changed_1(_arg: Variant) -> void:
-	if auto_refresh_events_on_state_change:
-		_mark_pages_dirty()
+	_mark_pages_dirty()
 
 
 func _on_state_changed_2(_a: Variant, _b: Variant) -> void:
-	if auto_refresh_events_on_state_change:
-		_mark_pages_dirty()
+	_mark_pages_dirty()
 
 
 func _on_party_step_completed(tile_pos: Vector2i, facing: int) -> void:
@@ -260,8 +282,7 @@ func run_map_intro(map_node: Node2D) -> void:
 	_cutscene_depth += 1
 	await map_node.call("run_intro")
 	_cutscene_depth = maxi(0, _cutscene_depth - 1)
-	if auto_refresh_events_on_state_change:
-		refresh_all_event_sprites()
+	_on_event_chain_finished()
 
 
 func _on_event_area_entered(other_area: Area2D, ev_idx: int) -> void:
@@ -845,7 +866,7 @@ func _does_event_override_tile_passable(ev_idx: int, check_tile: Vector2i) -> bo
 	return false
 
 
-func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1) -> bool:
+func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1, ignore_char_events: bool = false) -> bool:
 	if _active_map == null:
 		return true
 	if tile_pos.x < 0 or tile_pos.y < 0 or tile_pos.x >= _map_size.x or tile_pos.y >= _map_size.y:
@@ -854,6 +875,8 @@ func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1) -> bool:
 	for h in _find_events_at(tile_pos):
 		var eidx := int(h["idx"])
 		if eidx == ignore_event_idx:
+			continue
+		if ignore_char_events and _is_char_event(eidx):
 			continue
 		if _is_event_blocking(eidx, tile_pos):
 			return false
@@ -1024,9 +1047,10 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 		if not _active_event_stack.is_empty():
 			_active_event_stack.pop_back()
 		_speaking_event_id = -1
-		if auto_refresh_events_on_state_change:
-			refresh_all_event_sprites()
+		_on_event_chain_finished()
 		event_finished.emit(event_id)
+	else:
+		_on_event_chain_finished()
 
 
 func request_page_loop() -> void:
@@ -1114,6 +1138,7 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 				if not _active_event_stack.is_empty():
 					_active_event_stack.pop_back()
 				_rebuild_moving_list()
+				_on_event_chain_finished()
 				return
 
 
@@ -1207,6 +1232,19 @@ func _is_event_ghost_or_hidden(ev_idx: int) -> bool:
 	return false
 
 
+func _is_char_event(ev_idx: int) -> bool:
+	var st: Dictionary = _event_states.get(ev_idx, {})
+	if st.is_empty():
+		return false
+	var pg: Dictionary = st.get("active_page", {})
+	var ov_type := String(st.get("sprite_type", ""))
+	var stype := ov_type if ov_type != "" else String(pg.get("sprite_type", "none"))
+	return stype == "builtin_char" or stype == "custom_char"
+
+
+## check_party=true: strict avoidance (terrain, solid events, character events, party).
+## check_party=false: overlap mode for scripted paths (terrain + solid map objects only;
+## may share a tile with the party or another character event).
 func _can_event_step_to(ev_idx: int, target_origin: Vector2i, check_party: bool = true) -> bool:
 	if _active_map == null or not _event_states.has(ev_idx):
 		return false
@@ -1218,7 +1256,7 @@ func _can_event_step_to(ev_idx: int, target_origin: Vector2i, check_party: bool 
 		offsets = [{"dx": 0, "dy": 0}]
 	for cell in offsets:
 		var cp := target_origin + Vector2i(int((cell as Dictionary).get("dx", 0)), int((cell as Dictionary).get("dy", 0)))
-		if not is_tile_passable(cp, ev_idx):
+		if not is_tile_passable(cp, ev_idx, not check_party):
 			return false
 		if check_party and PartyCaterpillar.is_tile_occupied_by_party(cp):
 			return false
@@ -1282,7 +1320,7 @@ func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 		if gen != _map_generation or not _event_states.has(ev_idx):
 			return
 		var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
-		if not _can_event_step_to(ev_idx, next_tile, true):
+		if not _can_event_step_to(ev_idx, next_tile, true) and not (scripted_moves_allow_overlap and _can_event_step_to(ev_idx, next_tile, false)):
 			var ov_type := String(st.get("sprite_type", ""))
 			if ov_type != "map_object" and not keep_facing:
 				st["facing"] = dir_val & 3
@@ -1313,7 +1351,7 @@ func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
 			await _step_event_one(ev_idx, dy_dir, dur, keep_facing)
 		return
 	var gen := _map_generation
-	var path := _find_event_bfs_path(ev_idx, st["grid_pos"], clamped_target, true)
+	var path := _plan_scripted_event_path(ev_idx, st["grid_pos"], clamped_target)
 	var idx := 0
 	var replanned := false
 	while idx < path.size():
@@ -1322,17 +1360,35 @@ func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
 		var cur_pos: Vector2i = st["grid_pos"]
 		var nxt: Vector2i = path[idx]
 		if not _can_event_step_to(ev_idx, nxt, true):
-			if replanned:
-				break
-			replanned = true
-			path = _find_event_bfs_path(ev_idx, cur_pos, clamped_target, true)
-			idx = 0
-			continue
+			# Prefer a clean detour around the party / other NPCs; otherwise share the tile.
+			var detour := _find_event_bfs_path(ev_idx, cur_pos, clamped_target, true)
+			if not replanned and not detour.is_empty() and detour[detour.size() - 1] == clamped_target:
+				replanned = true
+				path = detour
+				idx = 0
+				continue
+			if not (scripted_moves_allow_overlap and _can_event_step_to(ev_idx, nxt, false)):
+				if replanned:
+					break
+				replanned = true
+				path = _plan_scripted_event_path(ev_idx, cur_pos, clamped_target)
+				idx = 0
+				continue
 		var step_dir := PS1_DIRS.find(nxt - cur_pos)
 		if step_dir < 0:
 			break
 		await _step_event_one(ev_idx, step_dir, dur, keep_facing)
 		idx += 1
+
+
+## Strict path avoiding the party and character events when one reaches the target;
+## otherwise an overlap-allowed path (terrain + solid map objects only).
+func _plan_scripted_event_path(ev_idx: int, start_tile: Vector2i, target_tile: Vector2i) -> Array[Vector2i]:
+	var strict := _find_event_bfs_path(ev_idx, start_tile, target_tile, true)
+	if not scripted_moves_allow_overlap or (not strict.is_empty() and strict[strict.size() - 1] == target_tile):
+		return strict
+	var relaxed := _find_event_bfs_path(ev_idx, start_tile, target_tile, false)
+	return relaxed if not relaxed.is_empty() else strict
 
 
 func _step_event_one(ev_idx: int, dir_val: int, dur: float, keep_facing: bool = false) -> void:
