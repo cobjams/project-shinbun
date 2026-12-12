@@ -111,6 +111,7 @@ const WEAPON_SUBTYPE_STAGES: Dictionary = {
 @export var battle_bar_font_size: int = 10
 @export var battle_card_font_size: int = 12
 @export var battle_submenu_font_size: int = 10
+@export var battle_victory_font_size: int = 12
 
 @export_group("Battle Audio & Styling")
 @export var battle_scene_path: String = "res://addons/shinbun_runtime/scenes/BattleScene.tscn"
@@ -353,6 +354,7 @@ func _apply_battle_ui_theme() -> void:
 	if _action_banner_label != null:
 		_action_banner_label.add_theme_color_override("font_color", MenuStack.get_default_text_color())
 	if _active:
+		_rebuild_enemy_slots(false, true)
 		_render_battle()
 
 
@@ -832,14 +834,45 @@ func _is_enemy_index_targeted(en_idx: int) -> bool:
 	return en_idx in hits
 
 
+func _get_battle_layout(vp: Vector2) -> Dictionary:
+	var card_h := 56.0
+	var cards_y := maxf(124.0, vp.y - 58.0)
+	var strip_h := 20.0
+	if _action_strip_panel != null:
+		var sbox := _action_strip_panel.get_theme_stylebox("panel")
+		if sbox != null:
+			var pad_v := sbox.get_margin(SIDE_TOP) + sbox.get_margin(SIDE_BOTTOM)
+			var f: Font = null
+			if _action_banner_label != null:
+				f = _action_banner_label.get_theme_font("font")
+			if f == null:
+				f = MenuStack.get_ui_bitmap_font(false, true)
+			var font_h := ceilf(f.get_height(battle_bar_font_size)) if f != null else float(battle_bar_font_size) + 4.0
+			strip_h = maxf(20.0, ceilf(pad_v + font_h))
+	var strip_gap := maxf(4.0, attacker_step_px + 2.0)
+	var strip_y := maxf(94.0, cards_y - strip_h - strip_gap)
+	var arena_top := 2.0
+	var arena_h := maxf(120.0, strip_y - arena_top)
+	var visible_arena_h := maxf(64.0, strip_y - arena_top)
+	return {
+		"card_h": card_h,
+		"cards_y": cards_y,
+		"strip_h": strip_h,
+		"strip_y": strip_y,
+		"arena_top": arena_top,
+		"arena_h": arena_h,
+		"visible_arena_h": visible_arena_h,
+	}
+
+
 func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing_visible: bool = false) -> void:
 	var enemies: Array = _battle_state.get("enemies", [])
 	var n := enemies.size()
 	var vp := _get_battle_vp()
-	var cards_y := maxf(124.0, vp.y - 58.0)
-	var strip_y := maxf(102.0, cards_y - 22.0)
-	var arena_top := 2.0
-	var arena_h := maxf(120.0, strip_y - arena_top)
+	var layout := _get_battle_layout(vp)
+	var arena_top := float(layout["arena_top"])
+	var arena_h := float(layout["arena_h"])
+	var visible_arena_h := float(layout["visible_arena_h"])
 	if _battle_enemies_stage != null:
 		_battle_enemies_stage.position = Vector2(0.0, arena_top)
 		_battle_enemies_stage.size = Vector2(vp.x, arena_h)
@@ -885,12 +918,11 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 	var gap := clampf((vp.x - total_w) / float(n + 1), 2.0, 28.0)
 	var span_w := total_w + gap * float(maxi(0, n - 1))
 	var cur_x := roundf((vp.x - span_w) * 0.5)
-	var baseline_y := arena_h - 2.0
 
 	for i in range(n):
 		var sz := sizes[i]
-		var sprite_y := maxf(0.0, roundf(baseline_y - sz.y))
-		var lbl_y := minf(sprite_y + sz.y + 1.0, arena_h - 14.0)
+		var sprite_y := maxf(0.0, roundf((visible_arena_h - sz.y) * 0.5))
+		var lbl_y := minf(sprite_y + sz.y + 1.0, visible_arena_h - 14.0)
 		var lbl_w := maxf(sz.x, 82.0)
 		_enemy_slot_rects[i] = Rect2(Vector2(cur_x, arena_top + sprite_y), sz)
 		if _battle_enemies_stage != null:
@@ -1042,12 +1074,13 @@ func _render_battle() -> void:
 	_apply_battle_background(false)
 	var vp := _get_battle_vp()
 	var phase := String(_battle_state.get("phase", "party_cmd"))
-
-	var card_h := 56.0
-	var cards_y := maxf(124.0, vp.y - 58.0)
-	var strip_y := maxf(102.0, cards_y - 22.0)
-	var arena_top := 2.0
-	var arena_h := maxf(120.0, strip_y - arena_top)
+	var layout := _get_battle_layout(vp)
+	var card_h := float(layout["card_h"])
+	var cards_y := float(layout["cards_y"])
+	var strip_h := float(layout["strip_h"])
+	var strip_y := float(layout["strip_y"])
+	var arena_top := float(layout["arena_top"])
+	var arena_h := float(layout["arena_h"])
 	if _battle_enemies_stage != null:
 		_battle_enemies_stage.position = Vector2(0.0, arena_top)
 		_battle_enemies_stage.size = Vector2(vp.x, arena_h)
@@ -1055,7 +1088,7 @@ func _render_battle() -> void:
 
 	if _action_strip_panel != null:
 		_action_strip_panel.position = Vector2(10.0, strip_y)
-		_action_strip_panel.size = Vector2(maxf(180.0, vp.x - 20.0), 20.0)
+		_action_strip_panel.size = Vector2(maxf(180.0, vp.x - 20.0), strip_h)
 		_action_strip_panel.pivot_offset = _action_strip_panel.size * 0.5
 		if _action_banner_tween == null or not _action_banner_tween.is_valid() or not _action_banner_tween.is_running():
 			_action_strip_panel.scale = Vector2.ONE
@@ -1076,14 +1109,14 @@ func _render_battle() -> void:
 			var vsum: Dictionary = _battle_state.get("victory_summary", {})
 			var vdrops: Array = vsum.get("drops", [])
 			var vlups: Array = vsum.get("level_ups", [])
-			var vic_w := clampf(vp.x - 52.0, 200.0, 260.0)
-			var est_h := 68.0
+			var vic_w := clampf(vp.x - 36.0, 224.0, 276.0)
+			var est_h := 78.0
 			if phase == "victory":
 				if not vdrops.is_empty():
-					est_h += 15.0
-				est_h += float(mini(3, vlups.size())) * 15.0
-			var vic_h := clampf(est_h, 66.0, maxf(66.0, cards_y - 10.0))
-			_sub_menu_panel.position = Vector2(roundf((vp.x - vic_w) * 0.5), roundf(maxf(8.0, (cards_y - vic_h) * 0.5)))
+					est_h += 17.0
+				est_h += float(mini(3, vlups.size())) * 17.0
+			var vic_h := clampf(est_h, 78.0, maxf(78.0, cards_y - 10.0))
+			_sub_menu_panel.position = Vector2(roundf((vp.x - vic_w) * 0.5), roundf(maxf(6.0, (cards_y - vic_h) * 0.5)))
 			_sub_menu_panel.size = Vector2(vic_w, vic_h)
 		else:
 			var sub_w := clampf(vp.x - 64.0, 192.0, 268.0)
@@ -1269,12 +1302,15 @@ func _render_battle() -> void:
 		_clear_extra_hbox_scrollbars(_sub_menu_hbox, _sub_menu_vbox)
 		_sub_menu_vbox.add_theme_constant_override("separation", 4 if (phase == "victory" or phase == "defeat") else (0 if phase == "plan" else 1))
 		if phase == "victory":
+			var vic_font := clampi(battle_victory_font_size, 9, 18)
+			var vic_title_font := vic_font + 2
+			var vic_prompt_font := maxi(10, vic_font - 2)
 			var vsum: Dictionary = _battle_state.get("victory_summary", {})
 			var v_exp := int(vsum.get("exp", 0))
 			var v_gold := int(vsum.get("gold", 0))
 			var v_drops: Array = vsum.get("drops", [])
 			var v_lups: Array = vsum.get("level_ups", [])
-			_sub_menu_vbox.add_child(_make_battle_label("VICTORY!", 11, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_CENTER, true))
+			_sub_menu_vbox.add_child(_make_battle_label("VICTORY!", vic_title_font, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_CENTER, true))
 			var vsep := ColorRect.new()
 			vsep.custom_minimum_size = Vector2(0.0, 1.0)
 			vsep.color = Color(0.62, 0.66, 0.74, 0.55)
@@ -1283,17 +1319,17 @@ func _render_battle() -> void:
 			var rew_hb := HBoxContainer.new()
 			rew_hb.add_theme_constant_override("separation", 8)
 			rew_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var exp_lbl := _make_battle_label("%s  +%d" % [GameRegistry.get_term("exp", "EXP"), v_exp], 10, MenuStack.get_default_text_color(), HORIZONTAL_ALIGNMENT_LEFT, true)
+			var exp_lbl := _make_battle_label("%s  +%d" % [GameRegistry.get_term("exp", "EXP"), v_exp], vic_font, MenuStack.get_default_text_color(), HORIZONTAL_ALIGNMENT_LEFT, true)
 			exp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			rew_hb.add_child(exp_lbl)
 			if GameRegistry.is_game_system_enabled(9) or v_gold > 0:
-				rew_hb.add_child(_make_battle_label("%s  +%d" % [GameRegistry.get_term("currency", "Gold"), v_gold], 10, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_RIGHT, true))
+				rew_hb.add_child(_make_battle_label("%s  +%d" % [GameRegistry.get_term("currency", "Gold"), v_gold], vic_font, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_RIGHT, true))
 			_sub_menu_vbox.add_child(rew_hb)
 			if not v_drops.is_empty():
 				var drop_names := PackedStringArray()
 				for d in v_drops:
 					drop_names.append(String(d))
-				var drop_lbl := _make_battle_label("Found: %s" % ", ".join(drop_names), 9, MenuStack.get_default_text_color(), HORIZONTAL_ALIGNMENT_LEFT, true)
+				var drop_lbl := _make_battle_label("Found: %s" % ", ".join(drop_names), vic_font, MenuStack.get_default_text_color(), HORIZONTAL_ALIGNMENT_LEFT, true)
 				drop_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				_sub_menu_vbox.add_child(drop_lbl)
 			var lv_term := GameRegistry.get_term("level", "Lv")
@@ -1306,22 +1342,33 @@ func _render_battle() -> void:
 					for m in lmgs:
 						m_strs.append(String(m))
 					lu_txt += " (+%s)" % ", ".join(m_strs)
-				var lu_lbl := _make_battle_label(lu_txt, 9, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_LEFT, true)
+				var lu_lbl := _make_battle_label(lu_txt, vic_font, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_LEFT, true)
 				lu_lbl.clip_text = true
 				_sub_menu_vbox.add_child(lu_lbl)
 			var prompt_col := MenuStack.get_default_text_color()
 			prompt_col.a = 0.85
-			_sub_menu_vbox.add_child(_make_battle_label("Press OK to continue", 8, prompt_col, HORIZONTAL_ALIGNMENT_CENTER, true))
+			_sub_menu_vbox.add_child(_make_battle_label("Press OK to continue", vic_prompt_font, prompt_col, HORIZONTAL_ALIGNMENT_CENTER, true))
+			if _sub_menu_panel != null:
+				var fitted_h := clampf(maxf(_sub_menu_panel.size.y, _sub_menu_panel.get_combined_minimum_size().y), 78.0, maxf(78.0, cards_y - 10.0))
+				_sub_menu_panel.size.y = fitted_h
+				_sub_menu_panel.position.y = roundf(maxf(6.0, (cards_y - fitted_h) * 0.5))
 		elif phase == "defeat" and bool(_battle_state.get("allow_loss", false)):
+			var def_font := clampi(battle_victory_font_size, 9, 18)
+			var def_title_font := def_font + 2
+			var def_prompt_font := maxi(10, def_font - 2)
 			var leader_name_d := String(GameRegistry.party[0].get("name", "Hero")) if not GameRegistry.party.is_empty() else "Hero"
-			_sub_menu_vbox.add_child(_make_battle_label("DEFEATED", 11, Color(0.95, 0.35, 0.30, 1.0), HORIZONTAL_ALIGNMENT_CENTER, true))
+			_sub_menu_vbox.add_child(_make_battle_label("DEFEATED", def_title_font, Color(0.95, 0.35, 0.30, 1.0), HORIZONTAL_ALIGNMENT_CENTER, true))
 			var dsep := ColorRect.new()
 			dsep.custom_minimum_size = Vector2(0.0, 1.0)
 			dsep.color = Color(0.62, 0.66, 0.74, 0.55)
 			dsep.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_sub_menu_vbox.add_child(dsep)
-			_sub_menu_vbox.add_child(_make_battle_label("%s's Party was Defeated.." % leader_name_d, 9, MenuStack.get_default_text_color(), HORIZONTAL_ALIGNMENT_CENTER, true))
-			_sub_menu_vbox.add_child(_make_battle_label("Press OK to continue", 8, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_CENTER, true))
+			_sub_menu_vbox.add_child(_make_battle_label("%s's Party was Defeated.." % leader_name_d, def_font, MenuStack.get_default_text_color(), HORIZONTAL_ALIGNMENT_CENTER, true))
+			_sub_menu_vbox.add_child(_make_battle_label("Press OK to continue", def_prompt_font, MenuStack.highlight_color, HORIZONTAL_ALIGNMENT_CENTER, true))
+			if _sub_menu_panel != null:
+				var fitted_h := clampf(maxf(_sub_menu_panel.size.y, _sub_menu_panel.get_combined_minimum_size().y), 78.0, maxf(78.0, cards_y - 10.0))
+				_sub_menu_panel.size.y = fitted_h
+				_sub_menu_panel.position.y = roundf(maxf(6.0, (cards_y - fitted_h) * 0.5))
 		elif phase == "magic" or phase == "satk":
 			var hdr_t := "%s  (Esc: Back)" % (GameRegistry.get_term("s_atk", "S ATK") if phase == "satk" else GameRegistry.get_term("magic", "Magic"))
 			_sub_menu_vbox.add_child(_make_battle_label(hdr_t, 9, MenuStack.highlight_color))

@@ -148,6 +148,7 @@ static func format_status_flags(flags: int) -> String:
 @export var max_snapshots: int = 20
 @export var default_currency_name: String = "Gold"
 @export var save_slot_count: int = 3
+@export var event_take_item_removes_equipped: bool = true
 
 @export_group("Database Registries")
 @export var game_title: String = ""
@@ -496,13 +497,60 @@ func has_item_including_equipped(item_id: int) -> bool:
 	return false
 
 
-func add_item(item_id: int, delta: int = 1) -> void:
+func add_item(item_id: int, delta: int = 1, include_equipped: bool = false) -> void:
+	if delta < 0 and include_equipped:
+		remove_item(item_id, -delta, true)
+		return
 	var next_count := clampi(get_item_count(item_id) + delta, 0, max_inventory_stack)
 	if next_count == 0:
 		inventory.erase(item_id)
 	else:
 		inventory[item_id] = next_count
 	inventory_changed.emit(item_id, next_count)
+
+
+func remove_item(item_id: int, count: int = 1, include_equipped: bool = false) -> int:
+	if item_id <= 0 or count <= 0:
+		return 0
+	var bag_count := get_item_count(item_id)
+	var from_bag := mini(count, bag_count)
+	if from_bag > 0:
+		var next_count := clampi(bag_count - from_bag, 0, max_inventory_stack)
+		if next_count == 0:
+			inventory.erase(item_id)
+		else:
+			inventory[item_id] = next_count
+		inventory_changed.emit(item_id, next_count)
+	var remaining := count - from_bag
+	var removed := from_bag
+	var equip_changed := false
+	if include_equipped and remaining > 0:
+		for member in party:
+			if remaining <= 0:
+				break
+			var eq_var: Variant = member.get("equip", {})
+			if typeof(eq_var) != TYPE_DICTIONARY:
+				continue
+			var eq := eq_var as Dictionary
+			for slot in EQUIP_SLOT_NAMES:
+				if int(eq.get(slot, 0)) == item_id:
+					eq[slot] = 0
+					member["equip"] = eq
+					equip_changed = true
+					removed += 1
+					remaining -= 1
+					if remaining <= 0:
+						break
+	if equip_changed:
+		party_changed.emit(party)
+		if from_bag == 0:
+			inventory_changed.emit(item_id, get_item_count(item_id))
+	return removed
+
+
+func take_item(item_id: int, count: int = 1, include_equipped: Variant = null) -> int:
+	var allow_eq: bool = event_take_item_removes_equipped if include_equipped == null else bool(include_equipped)
+	return remove_item(item_id, count, allow_eq)
 
 
 func get_positive_inventory_ids() -> Array[int]:

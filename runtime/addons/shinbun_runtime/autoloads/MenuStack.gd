@@ -387,27 +387,45 @@ func _build_com681_bitmap_font(tex: Texture2D, with_fallback: bool = true) -> Fo
 	font.set_cache_descent(0, 12, 2.0)
 	font.set_texture_image(0, fsz, 0, mask)
 	for ch in range(0x20, 0x7F):
-		if ch == 0x20:
-			font.set_glyph_advance(0, 12, ch, Vector2(4.0, 0.0))
-			continue
-		var u := (ch & 0xF) * 16
-		var v := (ch >> 4) * 16
-		var max_x := -1
-		for gy in range(12):
-			var row_off := (v + gy) * w + u
-			for gx in range(12):
-				if mask_bytes[(row_off + gx) * 2 + 1] > 128:
-					if gx > max_x:
-						max_x = gx
-		var gw := clampi(max_x + 1, 2, 12) if max_x >= 0 else 5
-		font.set_glyph_texture_idx(0, fsz, ch, 0)
-		font.set_glyph_uv_rect(0, fsz, ch, Rect2(float(u), float(v), float(gw), 12.0))
-		font.set_glyph_size(0, fsz, ch, Vector2(float(gw), 12.0))
-		font.set_glyph_offset(0, fsz, ch, Vector2(0.0, -10.0))
-		font.set_glyph_advance(0, 12, ch, Vector2(float(gw + 1), 0.0))
+		_register_com681_glyph(font, fsz, mask_bytes, w, h, ch, ch)
+	# COMDATA[681] stores opening double quote at 0xA6 and closing double quote at 0x22.
+	_register_com681_glyph(font, fsz, mask_bytes, w, h, 0x201C, 0xA6)
+	_register_com681_glyph(font, fsz, mask_bytes, w, h, 0x201D, 0x22)
+	_register_com681_glyph(font, fsz, mask_bytes, w, h, 0x2019, 0x27)
 	if with_fallback and ThemeDB.fallback_font != null:
 		font.fallbacks = [ThemeDB.fallback_font]
 	return font
+
+
+func _register_com681_glyph(
+	font: FontFile,
+	fsz: Vector2i,
+	mask_bytes: PackedByteArray,
+	tex_w: int,
+	tex_h: int,
+	codepoint: int,
+	cell_idx: int,
+) -> void:
+	if cell_idx == 0x20:
+		font.set_glyph_advance(0, 12, codepoint, Vector2(4.0, 0.0))
+		return
+	var u := (cell_idx & 0xF) * 16
+	var v := (cell_idx >> 4) * 16
+	if u + 12 > tex_w or v + 12 > tex_h:
+		return
+	var max_x := -1
+	for gy in range(12):
+		var row_off := (v + gy) * tex_w + u
+		for gx in range(12):
+			if mask_bytes[(row_off + gx) * 2 + 1] > 128:
+				if gx > max_x:
+					max_x = gx
+	var gw := clampi(max_x + 1, 2, 12) if max_x >= 0 else 5
+	font.set_glyph_texture_idx(0, fsz, codepoint, 0)
+	font.set_glyph_uv_rect(0, fsz, codepoint, Rect2(float(u), float(v), float(gw), 12.0))
+	font.set_glyph_size(0, fsz, codepoint, Vector2(float(gw), 12.0))
+	font.set_glyph_offset(0, fsz, codepoint, Vector2(0.0, -10.0))
+	font.set_glyph_advance(0, 12, codepoint, Vector2(float(gw + 1), 0.0))
 
 
 func apply_ui_font_to_label(lbl: Label, font_size: int, compact: bool = false, with_shadow: bool = true, with_fallback: bool = true) -> void:
@@ -920,7 +938,27 @@ func is_scrolling_heading_line(raw_line: String, idx: int, lines: PackedStringAr
 	return false
 
 
+static func format_psx_quotes(text: String) -> String:
+	if text.find("\"") < 0:
+		return text
+	var n := text.length()
+	var out := ""
+	for i in range(n):
+		var c := text.substr(i, 1)
+		if c == "\"":
+			var prev_c := text.substr(i - 1, 1) if i > 0 else ""
+			var next_c := text.substr(i + 1, 1) if i + 1 < n else ""
+			var is_open_ctx := (i == 0) or (prev_c in [" ", "\t", "\n", "\r", "(", "[", "{", "-", "\u2014"])
+			var has_inner_char := (i + 1 < n) and not (next_c in [" ", "\t", "\n", "\r", "\"", ")", "]", "}", ".", ",", "!", "?", ":", ";"])
+			if is_open_ctx and has_inner_char:
+				out += "\u201c"
+				continue
+		out += c
+	return out
+
+
 func show_message(text: String, style: int = 0) -> void:
+	text = format_psx_quotes(text)
 	if ScreenFX.is_pre_fade_intro():
 		await ScreenFX.finish_pre_fade_intro()
 
@@ -1072,7 +1110,7 @@ func show_choices(options: Array) -> int:
 		return 0
 	_choice_options.clear()
 	for opt in options:
-		_choice_options.append(String(opt))
+		_choice_options.append(format_psx_quotes(String(opt)))
 	_choice_index = 0
 	_waiting_choice = true
 	_mode = "choice"

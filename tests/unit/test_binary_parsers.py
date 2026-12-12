@@ -793,7 +793,7 @@ class TestBinaryParsers(unittest.TestCase):
 
         self.assertEqual(clean_ascii(b"  My  Game  \x00"), "My  Game")
         self.assertEqual(clean_ascii(b"  My  Game  \x00", preserve_spaces=True).rstrip(" "), "  My  Game")
-        self.assertEqual(clean_ascii(b"\xa6OFFICE\"\x00"), '"OFFICE"')
+        self.assertEqual(clean_ascii(b"\xa6OFFICE\"\x00"), '\u201cOFFICE"')
         cmds, _ = disassemble_bytecode(
             b"\x10\x00\x01\xa6Hello\"\x00\x00",
             [1] * 92,
@@ -804,7 +804,7 @@ class TestBinaryParsers(unittest.TestCase):
             {},
             {},
         )
-        self.assertEqual(cmds[0]["text"], '"Hello"')
+        self.assertEqual(cmds[0]["text"], '\u201cHello"')
         from converter.mcr_transcoder.data_exporter import MAGIC_EFFECT_NAMES
         self.assertEqual(MAGIC_EFFECT_NAMES[9], "cure_curse")
         self.assertEqual(MAGIC_EFFECT_NAMES[34], "encounter_down")
@@ -2058,6 +2058,101 @@ class TestBinaryParsers(unittest.TestCase):
         mons = {m["id"]: m for m in sys_out["monsters"]}
         self.assertFalse(mons[1]["is_extra_large"])
         self.assertTrue(mons[2]["is_extra_large"])
+
+    def test_sparse_high_logical_item_250_and_take_item_emission(self) -> None:
+        import json
+        from converter.mcr_transcoder.data_exporter import export_game_data
+        from converter.mcr_transcoder.godot_emitter import _emit_cmd_gdscript
+
+        exe = bytearray(0x2000)
+        com = {681: None}
+        sys_buf = bytearray(0x2400)
+        sys_buf[0x06:0x18] = b"SparseItem250".ljust(18, b"\x00")
+        sig = b"\x22" * 16
+        sys_buf[0x18:0x28] = sig
+
+        mag_off = 0x15B4
+        mag_slots = 2
+        itm_off = mag_off + mag_slots * 40
+        itm_slots = 4
+        her_off = itm_off + itm_slots * 24
+        her_slots = 2
+        cls_off = her_off + 0x7C + her_slots * 260
+        cls_slots = 2
+        mon_off = cls_off + cls_slots * 52
+        mon_slots = 2
+        sys_start = mon_off + mon_slots * 52
+
+        struct.pack_into("<IH", sys_buf, 0x0224, mag_slots * 40, mag_slots)
+        struct.pack_into("<IH", sys_buf, 0x0318, itm_slots * 24, itm_slots)
+        struct.pack_into("<IH", sys_buf, 0x0420, 0x7C + her_slots * 260, her_slots)
+        struct.pack_into("<IH", sys_buf, 0x043C, cls_slots * 52, cls_slots)
+        struct.pack_into("<IH", sys_buf, 0x0458, mon_slots * 52, mon_slots)
+        struct.pack_into("<IH", sys_buf, 0x0560, 0, 0)
+        struct.pack_into("<IH", sys_buf, 0x0580, 19, 1)
+        for i in range(mag_slots):
+            sys_buf[0x022A + i] = i
+        for i in range(3):
+            sys_buf[0x031E + i] = i
+        sys_buf[0x031E + 250] = 3
+        for i in range(her_slots):
+            sys_buf[0x0426 + i] = i
+        for i in range(cls_slots):
+            sys_buf[0x0442 + i] = i
+        for i in range(mon_slots):
+            sys_buf[0x045E + i] = i
+        struct.pack_into("<H", sys_buf, 0x0588 + 2, 1)
+
+        # Physical item 0 sentinel (0xDB), 1..2 normal, 3 mapped by logical ID 250 -> Grease Scoop
+        sys_buf[itm_off] = 0xDB
+        for phys, nm, price in [(1, b"Rusty Hook", 50), (2, b"Keen Hook", 150), (3, b"Grease Scoop", 700)]:
+            io = itm_off + phys * 24
+            sys_buf[io : io + 12] = nm.ljust(12, b"\x00")
+            sys_buf[io + 12] = price & 0xFF
+            sys_buf[io + 13] = (price >> 8) & 0xFF
+            sys_buf[io + 14] = (price >> 16) & 0xFF
+            sys_buf[io + 18] = 0x01
+            sys_buf[io + 19] = 0x1F
+
+        sys_buf[cls_off + 52 : cls_off + 64] = b"Base".ljust(12, b"\x00")
+        ho = her_off + 0x7C + 260
+        sys_buf[ho : ho + 12] = b"Hero".ljust(12, b"\x00")
+        sys_buf[ho + 251] = 1
+        sys_buf[ho + 258] = 1 << 2
+        sys_buf[mon_off + 52 : mon_off + 64] = b"Slime".ljust(12, b"\x00")
+        sys_buf[sys_start : sys_start + 12] = b"Map1".ljust(12, b"\x00")
+        sys_buf[sys_start + 12] = 2
+
+        sce_buf = bytearray(0x900)
+        sce_buf[0x04:0x14] = sig
+        struct.pack_into("<H", sce_buf, 0x34 + 2, 1)
+        struct.pack_into("<H", sce_buf, 0x07F8, 1)
+        sce_buf[0x0807] = 1
+        struct.pack_into("<H5sIBH", sce_buf, 0x082C, 14, b"\x00" * 5, 0, 0, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            (out_dir / "assets" / "tilesets").mkdir(parents=True)
+            (out_dir / "assets" / "sprites").mkdir(parents=True)
+            (out_dir / "assets" / "monsters").mkdir(parents=True)
+            (out_dir / "assets" / "tilesets" / "manifest.json").write_text(json.dumps({
+                "primary_tilesets": {"0": {"default_width": 20, "default_height": 14, "c1": 1, "c2": 1, "l1_comdata": 0, "l2_comdata": None, "pass_meta": [0]}},
+                "global_l2": {"atlas_file": "tileset_global_l2.png", "pass_meta": [0] * 194, "tile_coords": []},
+            }), encoding="utf-8")
+            (out_dir / "assets" / "sprites" / "manifest.json").write_text(json.dumps({"builtin_characters": {}, "custom_characters": {}}), encoding="utf-8")
+            (out_dir / "assets" / "monsters" / "manifest.json").write_text(json.dumps([{"id": 1, "physical_index": 1, "width": 48, "height": 48, "sprite_file": "m1.png"}]), encoding="utf-8")
+            res = export_game_data(bytes(exe), com, bytes(sys_buf), bytes(sce_buf), out_dir)
+
+        itms = {it["id"]: it for it in res["system"]["items"]}
+        self.assertIn(250, itms)
+        self.assertEqual(itms[250]["name"], "Grease Scoop")
+        self.assertEqual(itms[250]["price"], 700)
+        self.assertEqual(itms[250]["physical_index"], 3)
+        self.assertNotIn(3, itms)
+        self.assertNotIn(4, itms)
+
+        lines = _emit_cmd_gdscript({"op": "TAKE_ITEM", "item_id": 250}, "\t")
+        self.assertEqual(lines, ["\tGameRegistry.take_item(250, 1)"])
 
 
 if __name__ == "__main__":

@@ -767,17 +767,34 @@ func _run_all_tests() -> void:
 	await get_tree().process_frame
 	var sm_rects: Dictionary = BattleSystem.get("_enemy_slot_rects")
 	_assert(sm_rects.has(0) and (sm_rects[0] as Rect2).size == Vector2(48.0, 48.0), "48x48 monster renders at 1:1 (got %s)" % [sm_rects.get(0, Rect2())])
+	var layout_sm: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
+	var expected_sm_y := float(layout_sm["arena_top"]) + roundf((float(layout_sm["visible_arena_h"]) - 48.0) * 0.5)
+	_assert(absf((sm_rects[0] as Rect2).position.y - expected_sm_y) <= 1.0, "48x48 monster vertically centered at y=%.1f (got %.1f)" % [expected_sm_y, (sm_rects[0] as Rect2).position.y])
 	var vlogs: Array[String] = ["Hero strikes SmallImp for 99!"]
 	BattleSystem.call("_handle_victory", vlogs)
 	await get_tree().process_frame
 	var vsum: Dictionary = BattleSystem.get("_battle_state").get("victory_summary", {})
 	_assert(int(vsum.get("exp", 0)) == 4 and int(vsum.get("gold", 0)) == 4, "Victory summary tracks EXP/Gold")
 	var sub_vbox := BattleSystem.get("_sub_menu_vbox") as VBoxContainer
+	var sub_panel := BattleSystem.get("_sub_menu_panel") as PanelContainer
 	var v_texts: Array[String] = []
+	var v_title_fs := 0
+	var v_reward_fs := 0
+	var v_prompt_fs := 0
 	for lbl in sub_vbox.find_children("*", "Label", true, false):
-		v_texts.append((lbl as Label).text)
+		var l := lbl as Label
+		v_texts.append(l.text)
+		var lfs := l.get_theme_font_size("font_size")
+		if l.text == "VICTORY!":
+			v_title_fs = lfs
+		elif l.text.contains("+4"):
+			v_reward_fs = lfs
+		elif l.text.contains("Press OK"):
+			v_prompt_fs = lfs
 	var v_joined := "\n".join(v_texts)
 	_assert(v_joined.contains("VICTORY!") and v_joined.contains("+4") and not v_joined.contains("Hero strikes"), "Victory card shows clean summary without combat noise: " + v_joined)
+	_assert(v_title_fs >= 14 and v_reward_fs >= 12 and v_prompt_fs >= 10, "Victory box font sizes increased (title=%d, reward=%d, prompt=%d)" % [v_title_fs, v_reward_fs, v_prompt_fs])
+	_assert(sub_panel.position.y + sub_panel.size.y < float(layout_sm["cards_y"]), "Victory panel stays above hero cards")
 	BattleSystem.set("_battle_finished_won", true)
 	BattleSystem.set("_battle_ended_cleanly", true)
 	BattleSystem.emit_signal("_modal_closed")
@@ -856,8 +873,12 @@ func _run_all_tests() -> void:
 	_assert(String(BattleSystem.get("_battle_state").get("log", "")).contains("DEF decreased (-8)"), "Monster magic message logged cleanly at Normal speed")
 	BattleSystem.battle_message_speed = prev_spd
 
+	var prev_hp := int(GameRegistry.party[0].get("hp", 30))
+	var prev_max_hp := int(GameRegistry.party[0].get("maxHp", 30))
+	GameRegistry.party[0]["maxHp"] = 999
+	GameRegistry.party[0]["hp"] = 999
 	GameRegistry.party[0]["status_flags"] = GameRegistry.STATUS_POISON | GameRegistry.STATUS_CONFUSE | GameRegistry.STATUS_SLEEP | GameRegistry.STATUS_SILENCE
-	BattleSystem.run_battle([902], 0, false, 0)
+	BattleSystem.run_battle([902], 0, true, 1)
 	await get_tree().process_frame
 	BattleSystem.set("_battle_finished_won", true)
 	BattleSystem.set("_battle_ended_cleanly", true)
@@ -866,6 +887,8 @@ func _run_all_tests() -> void:
 	var post_flags := int(GameRegistry.party[0].get("status_flags", 0))
 	_assert((post_flags & GameRegistry.STATUS_POISON) != 0 and (post_flags & (GameRegistry.STATUS_CONFUSE | GameRegistry.STATUS_SLEEP | GameRegistry.STATUS_SILENCE)) == 0, "Battle end clears Confuse/Sleep/Silence while keeping Poison (got 0x%X)" % post_flags)
 	GameRegistry.party[0]["status_flags"] = 0
+	GameRegistry.party[0]["maxHp"] = prev_max_hp
+	GameRegistry.party[0]["hp"] = prev_hp
 
 	# 15. 1-based equip_mask ("Who" setting) bitmask check (1 << hero_id)
 	var colby_hook := {"id": 940, "name": "ColbyHook", "item_type": 1, "slot_kind": "rhand", "equip_mask": 0x0009}
@@ -890,6 +913,54 @@ func _run_all_tests() -> void:
 		var req_h := 3.0 * lh + 4.0
 		_assert(inner_h >= req_h, "Skin %d dialogue inner_h (%.1f) >= 3-line height (%.1f)" % [skin_id, inner_h, req_h])
 	MenuStack.psx_window_skin_style = prev_skin
+
+	# 17. Opening quotes (0x201C -> 0xA6) vs closing quotes (0x22)
+	var q_fmt := MenuStack.format_psx_quotes('It says: "OFFICE" and ("Test")')
+	_assert(q_fmt == 'It says: \u201cOFFICE" and (\u201cTest")', "format_psx_quotes converts opening quotes only (got %s)" % q_fmt)
+	var font_img := Image.create(256, 240, false, Image.FORMAT_RGBA8)
+	font_img.fill(Color(0, 0, 0, 0))
+	font_img.set_pixel((0x22 & 0xF) * 16 + 3, (0x22 >> 4) * 16 + 1, Color(1, 1, 1, 1))
+	font_img.set_pixel((0xA6 & 0xF) * 16 + 2, (0xA6 >> 4) * 16 + 1, Color(1, 1, 1, 1))
+	var test_font := MenuStack.call("_build_com681_bitmap_font", ImageTexture.create_from_image(font_img), false) as FontFile
+	_assert(test_font != null, "Synthetic COM681 bitmap font builds")
+	var uv_open: Rect2 = test_font.get_glyph_uv_rect(0, Vector2i(12, 0), 0x201C)
+	var uv_close: Rect2 = test_font.get_glyph_uv_rect(0, Vector2i(12, 0), 0x22)
+	_assert(uv_open.position == Vector2(float((0xA6 & 0xF) * 16), float((0xA6 >> 4) * 16)), "U+201C maps to cell 0xA6 (got %s)" % [uv_open])
+	_assert(uv_close.position == Vector2(float((0x22 & 0xF) * 16), float((0x22 >> 4) * 16)), "ASCII 0x22 maps to cell 0x22 (got %s)" % [uv_close])
+
+	# 18. Battle message strip clears hero cards (including forward-step) across skins 0..3
+	BattleSystem.run_battle([902], 0, false, 0)
+	await get_tree().process_frame
+	for skin_id in [0, 1, 2, 3]:
+		MenuStack.psx_window_skin_style = skin_id
+		BattleSystem.call("_apply_battle_ui_theme")
+		var strip_panel := BattleSystem.get("_action_strip_panel") as PanelContainer
+		var blay: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
+		var strip_bottom := strip_panel.position.y + strip_panel.size.y
+		var stepped_card_top := float(blay["cards_y"]) - BattleSystem.attacker_step_px
+		_assert(strip_bottom <= stepped_card_top, "Skin %d battle strip bottom (%.1f) <= stepped hero card top (%.1f)" % [skin_id, strip_bottom, stepped_card_top])
+	MenuStack.psx_window_skin_style = prev_skin
+	BattleSystem.call("_apply_battle_ui_theme")
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 19. Event take_item removes equipped items when not in bag, bag-first otherwise, and respects flag
+	GameRegistry.items_by_id[950] = {"id": 950, "name": "EquipHook", "item_type": 1, "slot_kind": "rhand", "equip_mask": 0xFFFF, "cursed": true}
+	GameRegistry.party[0]["equip"] = {"head": 0, "body": 0, "rhand": 950, "lhand": 0, "acc1": 0, "acc2": 0}
+	GameRegistry.add_item(950, 1)
+	_assert(GameRegistry.take_item(950, 1) == 1, "take_item removes bag copy first")
+	_assert(GameRegistry.get_item_count(950) == 0 and int(GameRegistry.party[0]["equip"]["rhand"]) == 950, "Bag removed first while equipped copy remains")
+	GameRegistry.event_take_item_removes_equipped = false
+	_assert(GameRegistry.take_item(950, 1) == 0 and int(GameRegistry.party[0]["equip"]["rhand"]) == 950, "Respects event_take_item_removes_equipped = false")
+	GameRegistry.event_take_item_removes_equipped = true
+	_assert(GameRegistry.take_item(950, 1) == 1 and int(GameRegistry.party[0]["equip"]["rhand"]) == 0, "take_item removes equipped item when enabled")
+	GameRegistry.party[0]["equip"]["lhand"] = 950
+	GameRegistry.add_item(950, -1)
+	_assert(int(GameRegistry.party[0]["equip"]["lhand"]) == 950, "Plain add_item(id, -1) stays bag-only")
+	GameRegistry.add_item(950, -1, true)
+	_assert(int(GameRegistry.party[0]["equip"]["lhand"]) == 0, "add_item(id, -1, true) removes equipped item")
 
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)

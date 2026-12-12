@@ -39,13 +39,13 @@ class StructLayout:
 
 
 def clean_ascii(raw: bytes, preserve_spaces: bool = False) -> str:
-    """Decode RPG Maker PS1 null/0xFF/0xDB-terminated ASCII string (`0xA6` -> `"`)."""
+    """Decode RPG Maker PS1 null/0xFF/0xDB-terminated ASCII string (`0xA6` -> opening quote `“`)."""
     out: List[str] = []
     for b in raw:
         if b in (0x00, 0xFF, 0xDB):
             break
         if b == 0xA6:
-            out.append('"')
+            out.append("\u201c")
         elif 32 <= b < 127:
             out.append(chr(b))
     joined = "".join(out)
@@ -373,6 +373,11 @@ RMSYS_CUSTOM_TITLE_BG_OFFSET = 0x0157
 RMSYS_SLOT_STRIDE = 12
 RMSYS_SIGNATURE_OFFSET = 0x0018
 RMSYS_SIGNATURE_LEN = 16
+RMSYS_MAGIC_REMAP_LEN = 231
+RMSYS_ITEM_REMAP_LEN = 251
+RMSYS_HERO_REMAP_LEN = 16
+RMSYS_CLASS_REMAP_LEN = 16
+RMSYS_MONSTER_REMAP_LEN = 251
 
 RMSYS_OFFSETS: Dict[str, Tuple[int, Optional[int]]] = {
     "game_title": (0x0006, 18),
@@ -383,11 +388,11 @@ RMSYS_OFFSETS: Dict[str, Tuple[int, Optional[int]]] = {
     "title_text": (0x0163, 18),
     "credit_titles": (0x0175, 4 * 12),
     "title_credits": (0x01A5, 4 * 18),
-    "magic_remap": (0x022A, None),
-    "item_remap": (0x031E, None),
-    "hero_remap": (0x0426, None),
-    "class_remap": (0x0442, None),
-    "monster_remap": (0x045E, None),
+    "magic_remap": (0x022A, RMSYS_MAGIC_REMAP_LEN),
+    "item_remap": (0x031E, RMSYS_ITEM_REMAP_LEN),
+    "hero_remap": (0x0426, RMSYS_HERO_REMAP_LEN),
+    "class_remap": (0x0442, RMSYS_CLASS_REMAP_LEN),
+    "monster_remap": (0x045E, RMSYS_MONSTER_REMAP_LEN),
     "field_header": (0x0560, 6),
     "map_to_sys": (0x0588, 100 * 2),
     "terminology": (0x1530, 22 * 6),
@@ -595,11 +600,11 @@ def parse_rmsys_layout(sys_data: bytes) -> RmSysLayout:
         fpos += rec_sz
         fidx += 1
 
-    magic_remap = tuple(sys_data[0x022A : 0x022A + mag_slots])
-    item_remap = tuple(sys_data[0x031E : 0x031E + itm_slots])
-    hero_remap = tuple(sys_data[0x0426 : 0x0426 + her_slots])
-    class_remap = tuple(sys_data[0x0442 : 0x0442 + cls_slots])
-    monster_remap = tuple(sys_data[0x045E : 0x045E + mon_slots])
+    magic_remap = tuple(sys_data[0x022A : 0x022A + RMSYS_MAGIC_REMAP_LEN])
+    item_remap = tuple(sys_data[0x031E : 0x031E + RMSYS_ITEM_REMAP_LEN])
+    hero_remap = tuple(sys_data[0x0426 : 0x0426 + RMSYS_HERO_REMAP_LEN])
+    class_remap = tuple(sys_data[0x0442 : 0x0442 + RMSYS_CLASS_REMAP_LEN])
+    monster_remap = tuple(sys_data[0x045E : 0x045E + RMSYS_MONSTER_REMAP_LEN])
 
     pos = sys_maps_start
     spans: List[Dict[str, Any]] = []

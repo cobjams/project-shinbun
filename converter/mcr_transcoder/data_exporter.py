@@ -296,7 +296,7 @@ def disassemble_bytecode(
         while pos < n and code[pos] != 0x00:
             b = code[pos]
             if b == 0xA6:
-                chars.append('"')
+                chars.append("\u201c")
             elif 32 <= b < 127:
                 chars.append(chr(b))
             pos += 1
@@ -892,9 +892,13 @@ def export_game_data(
     classes: List[Dict[str, Any]] = []
     classes_by_id: Dict[int, Dict[str, Any]] = {}
     satk_magic_ids = set()
-    for log_id in range(1, resolved_layout.cls_slots):
+    for log_id in range(1, len(resolved_layout.class_remap)):
         phys_id = resolved_layout.class_remap[log_id]
+        if phys_id <= 0 or phys_id >= resolved_layout.cls_slots:
+            continue
         off = resolved_layout.cls_off + phys_id * 52
+        if off + 52 > len(sys_data):
+            continue
         rec = sys_data[off : off + 52]
         if rec[0] == 0xDB:
             continue
@@ -930,9 +934,13 @@ def export_game_data(
     magics: List[Dict[str, Any]] = []
     magics_by_id: Dict[int, Dict[str, Any]] = {}
     heal_effect_ids = (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 36)
-    for log_id in range(1, resolved_layout.mag_slots):
+    for log_id in range(1, len(resolved_layout.magic_remap)):
         phys_id = resolved_layout.magic_remap[log_id]
+        if phys_id <= 0 or phys_id >= resolved_layout.mag_slots:
+            continue
         off = resolved_layout.mag_off + phys_id * 40
+        if off + 40 > len(sys_data):
+            continue
         rec = sys_data[off : off + 40]
         if rec[0] == 0xDB:
             continue
@@ -981,9 +989,13 @@ def export_game_data(
     items: List[Dict[str, Any]] = []
     items_by_id: Dict[int, Dict[str, Any]] = {}
     slot_lo_map = {1: "rhand", 2: "body", 3: "lhand", 4: "head", 5: "acc", 6: "tool", 7: "consumable", 8: "tool", 9: "key_item", 10: "consumable", 11: "key_item"}
-    for log_id in range(1, resolved_layout.itm_slots):
+    for log_id in range(1, len(resolved_layout.item_remap)):
         phys_id = resolved_layout.item_remap[log_id]
+        if phys_id <= 0 or phys_id >= resolved_layout.itm_slots:
+            continue
         off = resolved_layout.itm_off + phys_id * 24
+        if off + 24 > len(sys_data):
+            continue
         rec = sys_data[off : off + 24]
         if rec[0] == 0xDB:
             continue
@@ -1026,9 +1038,13 @@ def export_game_data(
 
     heroes: List[Dict[str, Any]] = []
     heroes_by_id: Dict[int, Dict[str, Any]] = {}
-    for log_id in range(1, resolved_layout.her_slots):
+    for log_id in range(1, len(resolved_layout.hero_remap)):
         phys_id = resolved_layout.hero_remap[log_id]
+        if phys_id <= 0 or phys_id >= resolved_layout.her_slots:
+            continue
         off = resolved_layout.her_rec_off + phys_id * 260
+        if off + 260 > len(sys_data):
+            continue
         rec = sys_data[off : off + 260]
         if rec[0] == 0xDB:
             continue
@@ -1047,7 +1063,7 @@ def export_game_data(
                 spr_file = vfiles[pal_var]
             else:
                 spr_file = binfo.get("file", "char_builtin_01.png")
-        max_learn_mid = min(230, resolved_layout.mag_slots - 1)
+        max_learn_mid = min(230, len(resolved_layout.magic_remap) - 1)
         learn_table = [
             {"magic_id": mid, "magic_name": magics_by_id[mid]["name"], "level": rec[20 + mid]}
             for mid in range(1, max_learn_mid + 1)
@@ -1090,9 +1106,13 @@ def export_game_data(
     monsters: List[Dict[str, Any]] = []
     monsters_by_id: Dict[int, Dict[str, Any]] = {}
     mon_manifest_by_phys = {m.get("physical_index", m["id"] - 1): m for m in mon_manifest}
-    for log_id in range(1, resolved_layout.mon_slots):
+    for log_id in range(1, len(resolved_layout.monster_remap)):
         phys_id = resolved_layout.monster_remap[log_id]
+        if phys_id <= 0 or phys_id >= resolved_layout.mon_slots:
+            continue
         off = resolved_layout.mon_off + phys_id * 52
+        if off + 52 > len(sys_data):
+            continue
         rec = sys_data[off : off + 52]
         if rec[0] == 0xDB:
             continue
@@ -1260,7 +1280,7 @@ def export_game_data(
         sy = int(blk["sys_index"])
         zones_out: List[Dict[str, Any]] = []
         for z in blk["zones"]:
-            valid_mids = [m for m in z["monster_ids"] if 1 <= m < resolved_layout.mon_slots]
+            valid_mids = [m for m in z["monster_ids"] if m in monsters_by_id]
             zones_out.append({
                 "x": z["x"],
                 "y": z["y"],
@@ -1556,9 +1576,9 @@ def export_game_data(
     her_hdr_cnt = sys_data[resolved_layout.her_off + 7] if resolved_layout.her_off + 12 <= len(sys_data) else 0
     her_hdr_party = [
         b for b in sys_data[resolved_layout.her_off + 8 : resolved_layout.her_off + 8 + min(4, her_hdr_cnt)]
-        if 1 <= b < resolved_layout.her_slots
+        if b in heroes_by_id
     ]
-    init_party = [b for b in sce_hdr["init_party_raw"] if 1 <= b < resolved_layout.her_slots] or her_hdr_party or [1]
+    init_party = [b for b in sce_hdr["init_party_raw"] if b in heroes_by_id] or her_hdr_party or [1]
     system_json: Dict[str, Any] = {
         "game_title": game_title,
         "combined_title": title_text,

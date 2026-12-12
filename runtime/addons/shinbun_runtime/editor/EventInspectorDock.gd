@@ -670,6 +670,14 @@ func _humanize_line(line: String) -> String:
 			var delta := int(args[1]) if args.size() >= 2 else 1
 			var verb := "Give" if delta >= 0 else "Take"
 			return "%s Item: %s (#%d) x%d" % [verb, String(_items_by_id.get(iid, "Item#%d" % iid)), iid, absi(delta)]
+		"GameRegistry.take_item":
+			var iid := int(args[0]) if args.size() >= 1 else 0
+			var qty := int(args[1]) if args.size() >= 2 else 1
+			return "Take Item: %s (#%d) x%d" % [String(_items_by_id.get(iid, "Item#%d" % iid)), iid, absi(qty)]
+		"GameRegistry.remove_item":
+			var iid := int(args[0]) if args.size() >= 1 else 0
+			var qty := int(args[1]) if args.size() >= 2 else 1
+			return "Remove Item: %s (#%d) x%d" % [String(_items_by_id.get(iid, "Item#%d" % iid)), iid, absi(qty)]
 		"GameRegistry.change_currency":
 			return "Change %s: %+d" % [_currency_term, int(args[0]) if args.size() >= 1 else 0]
 		"GameRegistry.change_hero_stat":

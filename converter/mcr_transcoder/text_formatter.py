@@ -15,7 +15,7 @@ _TRAIL_HYPHEN_RE = re.compile(r"[A-Za-z]-$")
 _LOWER_START_RE = re.compile(r"^[a-z]")
 _MULTI_SPACE_RE = re.compile(r" {2,}")
 _DIVIDER_RE = re.compile(r"^[\-\=\*\.\!\?\s]+$")
-_TERMINAL_PUNCT = (".", "!", "?", '"', "'", "-", ":")
+_TERMINAL_PUNCT = (".", "!", "?", '"', "\u201d", "'", "-", ":")
 
 
 def is_speaker_header(line: str) -> bool:
@@ -158,7 +158,7 @@ def format_scrolling_text(lines: List[str]) -> str:
             continue
         if (
             cur
-            and not cur.lstrip().startswith(("'", '"'))
+            and not cur.lstrip().startswith(("'", '"', "\u201c"))
             and not cur.rstrip().endswith(_TERMINAL_PUNCT)
             and stripped.endswith(":")
             and not _DIVIDER_RE.match(stripped)

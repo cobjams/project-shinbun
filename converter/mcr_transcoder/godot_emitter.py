@@ -435,7 +435,7 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op == "GIVE_ITEM":
         return [f"{indent}GameRegistry.add_item({int(cmd.get('item_id', 0))}, 1)"]
     if op == "TAKE_ITEM":
-        return [f"{indent}GameRegistry.add_item({int(cmd.get('item_id', 0))}, -1)"]
+        return [f"{indent}GameRegistry.take_item({int(cmd.get('item_id', 0))}, 1)"]
     if op == "CHANGE_GOLD":
         return [f"{indent}GameRegistry.change_currency({int(cmd.get('amount', 0))})"]
     if op == "CHANGE_STAT":

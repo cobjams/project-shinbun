@@ -39,10 +39,12 @@ from converter.mcr_transcoder.mcr_reader import (
 DEFAULT_MCR_DIR = ROOT / "input" / "memory_cards"
 
 
-def _count_active_records(data: bytes, remap: tuple, rec_base: int, rec_stride: int) -> int:
+def _count_active_records(data: bytes, remap: tuple, rec_base: int, rec_stride: int, phys_slots: int) -> int:
     count = 0
     for log_id in range(1, len(remap)):
         phys_id = remap[log_id]
+        if phys_id <= 0 or phys_id >= phys_slots:
+            continue
         off = rec_base + phys_id * rec_stride
         if off + rec_stride <= len(data) and data[off] != 0xDB:
             count += 1
@@ -59,11 +61,11 @@ def inspect_rmsys_payload(dec: bytes) -> List[str]:
         f"  - Custom Title BG Slot (`0x0157`): `{layout.custom_title_bg_name or '—'}`",
     ]
 
-    n_mag = _count_active_records(dec, layout.magic_remap, layout.mag_off, 40)
-    n_itm = _count_active_records(dec, layout.item_remap, layout.itm_off, 24)
-    n_her = _count_active_records(dec, layout.hero_remap, layout.her_rec_off, 260)
-    n_cls = _count_active_records(dec, layout.class_remap, layout.cls_off, 52)
-    n_mon = _count_active_records(dec, layout.monster_remap, layout.mon_off, 52)
+    n_mag = _count_active_records(dec, layout.magic_remap, layout.mag_off, 40, layout.mag_slots)
+    n_itm = _count_active_records(dec, layout.item_remap, layout.itm_off, 24, layout.itm_slots)
+    n_her = _count_active_records(dec, layout.hero_remap, layout.her_rec_off, 260, layout.her_slots)
+    n_cls = _count_active_records(dec, layout.class_remap, layout.cls_off, 52, layout.cls_slots)
+    n_mon = _count_active_records(dec, layout.monster_remap, layout.mon_off, 52, layout.mon_slots)
     map_to_sys = struct.unpack_from("<100H", dec, RMSYS_OFFSETS["map_to_sys"][0])
     active_maps = sum(1 for m in map_to_sys if m > 0)
 
