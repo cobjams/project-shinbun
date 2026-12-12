@@ -54,6 +54,7 @@ var _step_followers: Array[Dictionary] = []
 var _poison_flash_tints: Dictionary = {}
 var _poison_flash_tweens: Dictionary = {}
 var poison_flash_count: int = 0
+var _debug_noclip_visual: bool = false
 
 
 func _ready() -> void:
@@ -119,10 +120,24 @@ func _get_member_sprite(member_idx: int) -> Sprite2D:
 func _apply_member_modulate(member_idx: int, spr: Sprite2D) -> void:
 	if spr == null or not is_instance_valid(spr):
 		return
-	var alpha := 0.55 if hero_ghost else 1.0
-	var base := Color(1.0, 1.0, 1.0, alpha)
+	var base := Color(1.0, 1.0, 1.0, 1.0)
+	if _debug_noclip_visual:
+		base = Color(0.80, 0.95, 1.0, 0.50)
+	elif hero_ghost:
+		base = Color(1.0, 1.0, 1.0, 0.55)
 	var tint: Color = _poison_flash_tints.get(member_idx, Color.WHITE)
 	spr.modulate = Color(base.r * tint.r, base.g * tint.g, base.b * tint.b, base.a * tint.a)
+
+
+func set_debug_noclip_visual(active: bool) -> void:
+	if _debug_noclip_visual == active:
+		return
+	_debug_noclip_visual = active
+	sync_party_sprites()
+
+
+func is_debug_noclip_visual() -> bool:
+	return _debug_noclip_visual
 
 
 func flash_poisoned_members() -> void:
@@ -358,7 +373,7 @@ func apply_hero_effect(arg: int) -> void:
 
 
 func sync_party_sprites() -> void:
-	var z_val := 11 if hero_ghost else 2
+	var z_val := 11 if (hero_ghost or _debug_noclip_visual) else 2
 	if leader_node != null:
 		leader_node.z_index = z_val
 		var lspr := leader_node.get_node_or_null("LeaderSprite") as Sprite2D
@@ -442,6 +457,8 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 			dur = fast_step_duration_sec
 		else:
 			dur = hero_step_duration_sec
+		if target_node == null and not EventDirector.is_busy() and GameRegistry.is_playtest_debug_available() and GameRegistry.debug_walk_speed_mult > 1.0:
+			dur = dur / GameRegistry.debug_walk_speed_mult
 	var actor := target_node if target_node != null else leader_node
 
 	if actor != null and dur > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():

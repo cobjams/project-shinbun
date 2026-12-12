@@ -136,6 +136,8 @@ func _on_state_changed_2(_a: Variant, _b: Variant) -> void:
 func _on_party_step_completed(tile_pos: Vector2i, facing: int) -> void:
 	_last_touch_step_token = ""
 	_ensure_pages_synced()
+	if GameRegistry.is_debug_noclip_active():
+		return
 	if not is_busy() and not MenuStack.has_active_menu():
 		trigger_touch_at(tile_pos, facing)
 
@@ -287,6 +289,8 @@ func run_map_intro(map_node: Node2D) -> void:
 
 func _on_event_area_entered(other_area: Area2D, ev_idx: int) -> void:
 	if other_area == null or not other_area.is_in_group("player_hitbox"):
+		return
+	if GameRegistry.is_debug_noclip_active():
 		return
 	if is_busy() or MenuStack.has_active_menu() or _active_map == null:
 		return
@@ -919,7 +923,7 @@ func _trigger_dir_allows(pg: Dictionary, move_dir: int) -> bool:
 
 
 func check_blocking_touch_at(target_tile: Vector2i, move_dir: int) -> bool:
-	if is_busy() or _active_map == null:
+	if is_busy() or _active_map == null or GameRegistry.is_debug_noclip_active():
 		return false
 	var blocked := not is_tile_passable(target_tile)
 	for h in _find_events_at(target_tile):
@@ -936,7 +940,7 @@ func check_blocking_touch_at(target_tile: Vector2i, move_dir: int) -> bool:
 
 
 func trigger_touch_at(tile_pos: Vector2i, move_dir: int) -> bool:
-	if is_busy() or _active_map == null:
+	if is_busy() or _active_map == null or GameRegistry.is_debug_noclip_active():
 		return false
 	for h in _find_events_at(tile_pos):
 		var eidx := int(h["idx"])
@@ -1746,6 +1750,8 @@ func _process(delta: float) -> void:
 			if not is_tile_passable(cp, ev_idx):
 				path_clear = false
 		if hits_player:
+			if GameRegistry.is_debug_noclip_active():
+				continue
 			if is_touch_ev and not bool(GameRegistry.disabled_events.get(ev_idx, false)) and _trigger_dir_allows(pg_m, (dir + 2) & 3):
 				_last_touch_step_token = "%d:%d,%d" % [ev_idx, PartyCaterpillar.leader_tile.x, PartyCaterpillar.leader_tile.y]
 				execute_event_index(ev_idx)
@@ -1815,3 +1821,150 @@ func stub_remove_equip(hero_id: int) -> void:
 
 func stub_display_text_card(text: String) -> void:
 	await transition_next_scenario(text)
+
+
+# --- PLAYTEST DEBUG INSPECTION HELPERS ---
+
+func get_current_map_debug_paths() -> Dictionary:
+	var mid := GameRegistry.current_map_id
+	var info := GameRegistry.get_map_info(mid)
+	var scene_path := String(info.get("scene_path", ""))
+	var script_path := String(info.get("script_path", ""))
+	if _active_map != null:
+		if not _active_map.scene_file_path.is_empty():
+			scene_path = _active_map.scene_file_path
+		var scr := _active_map.get_script() as Script
+		if scr != null and not scr.resource_path.is_empty():
+			script_path = scr.resource_path
+	return {
+		"map_id": mid,
+		"map_name": String(info.get("name", "Map#%02d" % mid)),
+		"scene_path": scene_path,
+		"script_path": script_path,
+	}
+
+
+func get_map_events_debug_summary() -> Array[Dictionary]:
+	_ensure_pages_synced()
+	var out: Array[Dictionary] = []
+	for idx in range(_event_defs.size()):
+		var ev_def: Dictionary = _event_defs[idx]
+		var st: Dictionary = _event_states.get(idx, {})
+		var gpos: Vector2i = st.get("grid_pos", Vector2i(int(ev_def.get("x", 0)), int(ev_def.get("y", 0))))
+		var pg: Dictionary = st.get("active_page", {})
+		var pg_idx := int(pg.get("page_index", -1)) if not pg.is_empty() else -1
+		var trig := String(pg.get("trigger_kind", "none")) if not pg.is_empty() else "inactive"
+		var fname := String(pg.get("func_name", "")) if not pg.is_empty() else ""
+		out.append({
+			"event_index": idx,
+			"event_id": int(ev_def.get("event_id", idx)),
+			"x": gpos.x,
+			"y": gpos.y,
+			"page_count": (ev_def.get("pages", []) as Array).size(),
+			"active_page_index": pg_idx,
+			"trigger_kind": trig,
+			"func_name": fname,
+			"is_treasure": bool(ev_def.get("is_treasure", false)),
+			"disabled": bool(GameRegistry.disabled_events.get(idx, false)),
+			"hidden": bool(st.get("hidden", false)),
+		})
+	return out
+
+
+func find_inspectable_event_index(player_tile: Vector2i, player_facing: int) -> int:
+	_ensure_pages_synced()
+	if _active_map == null or _event_defs.is_empty():
+		return -1
+	var target := player_tile + PS1_DIRS[player_facing & 3]
+	for check_tile in [target, player_tile]:
+		var hits := _find_events_at(check_tile)
+		if not hits.is_empty():
+			return int(hits[0]["idx"])
+		for idx in range(_event_defs.size()):
+			var st: Dictionary = _event_states.get(idx, {})
+			var gpos: Vector2i = st.get("grid_pos", Vector2i(int(_event_defs[idx].get("x", -1)), int(_event_defs[idx].get("y", -1))))
+			if gpos == check_tile:
+				return idx
+	var best_idx := -1
+	var best_dist := 999999
+	for idx in range(_event_defs.size()):
+		var st: Dictionary = _event_states.get(idx, {})
+		var gpos: Vector2i = st.get("grid_pos", Vector2i(int(_event_defs[idx].get("x", -1)), int(_event_defs[idx].get("y", -1))))
+		var d := absi(gpos.x - target.x) + absi(gpos.y - target.y)
+		if d <= 1 and d < best_dist:
+			best_dist = d
+			best_idx = idx
+	return best_idx
+
+
+func get_current_map_referenced_switches() -> Dictionary:
+	var sw_set: Dictionary = {}
+	var tr_set: Dictionary = {}
+	for raw_ev in _event_defs:
+		if typeof(raw_ev) != TYPE_DICTIONARY:
+			continue
+		var ev_def := raw_ev as Dictionary
+		var is_tr := bool(ev_def.get("is_treasure", false))
+		for raw_pg in ev_def.get("pages", []):
+			if typeof(raw_pg) != TYPE_DICTIONARY:
+				continue
+			for raw_c in (raw_pg as Dictionary).get("conditions", []):
+				if typeof(raw_c) != TYPE_DICTIONARY:
+					continue
+				var c := raw_c as Dictionary
+				var ctype := String(c.get("type", ""))
+				var cid := int(c.get("id", 0))
+				if cid <= 0:
+					continue
+				if ctype == "treasure_switch" or (is_tr and ctype == "switch"):
+					tr_set[cid] = true
+				elif ctype == "switch":
+					sw_set[cid] = true
+	var sw_list: Array[int] = []
+	for k in sw_set.keys():
+		sw_list.append(int(k))
+	sw_list.sort()
+	var tr_list: Array[int] = []
+	for k in tr_set.keys():
+		tr_list.append(int(k))
+	tr_list.sort()
+	return {"switches": sw_list, "treasure_switches": tr_list}
+
+
+func request_editor_inspect_event(event_index: int) -> Dictionary:
+	_ensure_pages_synced()
+	var paths := get_current_map_debug_paths()
+	if _active_map == null or event_index < 0 or event_index >= _event_defs.size():
+		return {"sent": false, "reason": "No event selected."}
+	var st: Dictionary = _event_states.get(event_index, {})
+	var pg: Dictionary = st.get("active_page", {})
+	var pg_idx := int(pg.get("page_index", 0)) if not pg.is_empty() else 0
+	var fname := String(pg.get("func_name", "")) if not pg.is_empty() else ""
+	var ev_def: Dictionary = _event_defs[event_index]
+	var eid := int(ev_def.get("event_id", event_index))
+	var payload: Array = [
+		String(paths.get("scene_path", "")),
+		String(paths.get("script_path", "")),
+		event_index,
+		pg_idx,
+		fname,
+	]
+	if EngineDebugger.is_active():
+		EngineDebugger.send_message("shinbun:inspect_event", payload)
+		return {
+			"sent": true,
+			"event_index": event_index,
+			"event_id": eid,
+			"page_index": pg_idx,
+			"reason": "Sent Ev#%02d (ID%03d P%d) to Editor." % [event_index, eid, pg_idx],
+		}
+	return {
+		"sent": false,
+		"event_index": event_index,
+		"event_id": eid,
+		"page_index": pg_idx,
+		"reason": "Ev#%02d ID%03d P%d @ (%d,%d) %s" % [
+			event_index, eid, pg_idx, int(ev_def.get("x", 0)), int(ev_def.get("y", 0)),
+			fname if not fname.is_empty() else String(paths.get("script_path", "")).get_file()
+		],
+	}

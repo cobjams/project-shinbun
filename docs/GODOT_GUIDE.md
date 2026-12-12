@@ -11,8 +11,9 @@ build/<game_title>/
 ├── project.godot                   # Configured for 312x224 native viewport (936x672 window), 60 FPS, Nearest filter
 ├── icon.svg
 ├── addons/shinbun_runtime/         # Self-contained Godot 4 plugin & runtime framework
-│   ├── plugin.cfg / plugin.gd      # Registers the "Shinbun Events" editor bottom dock
-│   ├── editor/EventInspectorDock.gd
+│   ├── plugin.cfg / plugin.gd      # Registers the "Shinbun Events" dock & EditorDebugBridge
+│   ├── debug/PlaytestDebugUI.gd    # Editor Playtest Debug Menu & compact HUD overlay
+│   ├── editor/                     # EventInspectorDock.gd, EditorDebugBridge.gd
 │   ├── autoloads/                  # GameRegistry, ScreenFX, AudioDirector, PartyCaterpillar,
 │   │                               # BattleSystem, MenuStack, EventDirector, MapDirector, TouchControls
 │   ├── resources/SystemDatabaseResource.gd
@@ -40,7 +41,29 @@ Project Shinbun enables its editor plugin (`res://addons/shinbun_runtime/plugin.
 
 ---
 
-## 3. Editing Maps, Events, and Databases
+## 3. Playtest Debug Mode
+
+When you launch a project from the Godot Editor (`OS.has_feature("editor")` or `EngineDebugger.is_active()`), `shinbun_runtime` automatically enables **Playtest Debug Mode**. In exported release builds it stays disabled unless you explicitly enable `GameRegistry.force_playtest_debug_mode` or `MenuStack.show_debug_settings` in the Inspector.
+
+### Opening & Hotkeys
+- **Debug Menu:** Open via **Title Screen → Debug**, **Pause Menu → System → Playtest Debug...**, or press **`F9`** (`shinbun_debug_menu`) at any time outside cutscenes and battles.
+- **Compact HUD Overlay:** Press **`F10`** (`shinbun_debug_hud`) or toggle **Debug HUD** in the Debug Menu to show live Map ID/name, `(X, Y)` tile, facing, active BGM ID, encounter step count / zone probability, and active debug flags.
+- **Live Event Inspection:** Press **`F8`** (`shinbun_debug_inspect`) on any map—or use **Inspect Event (Editor)** inside the Debug Menu—to inspect the event in front of or under the player (or pick any event on the map). Through `EditorDebugBridge.gd` (`EngineDebugger`), Godot automatically opens the map scene, selects the `Ev_*` node, opens the **Shinbun Events** bottom dock, and jumps to the active page tab.
+- **Noclip Traversal:** Hold **`Ctrl`** (or gamepad **`L1`** / `shinbun_debug_noclip`), or toggle **Noclip** in the Debug Menu, to walk through walls and bypass **all** map events (blocking touch, step-on touch, overlap, and autonomous NPC touch) while staying clamped within map bounds. The party renders translucent above objects (`z_index = 11`) while Noclip is active.
+
+### Debug Menu Tools
+- **Map Selection / Warp:** Warp to any dungeon/town map using automatically discovered in-game entry locations (game start, field map towns, incoming `change_map` warps, escape points) or custom `(X, Y)` coordinates, or jump directly to any Field/World Map.
+- **Encounters (Session Override):** Toggle random encounters ON/OFF for the current session without modifying the underlying saved `encounters_enabled` flag.
+- **Party, Level & Skills:** Add/remove roster heroes, change party leader, full heal/revive, set any hero's level (`1..99`, recalculating stats/EXP/spells up or down), adjust Skill Levels, and learn Skills—checking hero eligibility, level, previous skill, and stat requirements while automatically adding any required weapon/item and activating any required switch.
+- **Items & Currency:** Add/remove any database item (with `All / Weapon / Armor / Med / Key` category filters and `±1` / `+10` steps) and adjust currency using the game's configured currency term.
+- **Switches & Variables:** Inspect and toggle **Map SW** (switches & treasure switches referenced by the current map), all Event Switches, Treasure Switches, Variables, and per-map Disabled Events.
+- **Battle Test & Battle Debug:** Build a 1–6 monster formation (respecting extra-large monsters) and BGM to run a non-destructive battle test (`BattleSystem.run_battle_test()`). Party HP/MP/status, inventory, and currency are restored afterward, and defeat never triggers Game Over. **Battle God Mode** and **Battle One-Hit KO** can be toggled from either the Debug Menu or mid-battle via **Battle → Config**.
+- **Walk Speed:** Cycle `1x`, `2x`, and `4x` overworld walking speed.
+- **`[DEBUG]` Save Slot Tagging:** Save files track `"debug_tainted": true` **only** once a gameplay-altering debug action/cheat is used during the run (read-only tools like the Debug HUD, Inspect Event, and non-destructive Battle Tests do not taint saves). Tainted slots display a `[DEBUG]` badge in the Save/Load slot picker, and loading a tainted save preserves the flag until a clean New Game is started.
+
+---
+
+## 4. Editing Maps, Events, and Databases
 
 ### Map Scenes (`scenes/maps/Map_*.tscn`)
 Each map scene contains dedicated `TileMapLayer` nodes matching PS1 RPG Maker's rendering order:
@@ -67,7 +90,7 @@ Open `res://resources/system_database.tres` in Godot's **Inspector** to edit:
 
 ---
 
-## 4. Customizing Fidelity vs. Freedom (Autoload Inspector Settings)
+## 5. Customizing Fidelity vs. Freedom (Autoload Inspector Settings)
 
 Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can tweak engine rules, visuals, and timings without touching converter code—either in code or by attaching/inspecting the autoload scripts.
 
@@ -76,8 +99,9 @@ Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can 
 - `max_inventory_stack` (`int`, default `9999`) / `max_stat_cap` (`int`, default `9999`)
 - `respect_game_system_flags` (`bool`, default `true`) — Honors in-game switches that disable Menu, Save, or Run.
 - `enforce_ps1_snapshot_cap` (`bool`, default `false`) / `max_snapshots` (`int`, default `20`)
-- `save_slot_count` (`int`, default `3`) & `active_save_slot` (`int`) — Multi-slot save helpers (`get_slot_summary()`, `has_any_save()`, `find_most_recent_slot()`, `delete_save_slot()`) and thumbnail helpers (`save_slot_thumbnail()`, `load_slot_thumbnail()`, `capture_viewport_thumbnail()`).
-- InputMap actions `shinbun_menu` (default `M` / Start / Joypad Y) and `shinbun_drop` (default `X` / `Delete` / Joypad X), checked via `is_menu_action_pressed()` and `is_drop_action_pressed()`.
+- `save_slot_count` (`int`, default `3`) & `active_save_slot` (`int`) — Multi-slot save helpers (`get_slot_summary()`, `has_any_save()`, `find_most_recent_slot()`, `delete_save_slot()`) and thumbnail helpers (`save_slot_thumbnail()`, `load_slot_thumbnail()`, `capture_viewport_thumbnail()`), plus `debug_tainted` tracking.
+- `force_playtest_debug_mode` (`bool`, default `false`) — Forces Playtest Debug Mode on even in exported builds (`is_playtest_debug_available()`).
+- InputMap actions `shinbun_menu` (default `M` / Start / Joypad Y), `shinbun_drop` (default `X` / `Delete` / Joypad X), `shinbun_l1`/`shinbun_r1`, and Playtest Debug actions `shinbun_debug_menu` (`F9`), `shinbun_debug_noclip` (`Ctrl` / Joypad `L1`), `shinbun_debug_hud` (`F10`), and `shinbun_debug_inspect` (`F8`).
 
 ### `MenuStack` (`addons/shinbun_runtime/autoloads/MenuStack.gd`)
 - `use_psx_window_skin` (`bool`, default `true`) — Toggle between authentic PS1 9-slice window skins and modern flat Godot panels.
@@ -88,7 +112,8 @@ Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can 
   - `3`: `Classic Bevel (OVL[15])`
 - `use_psx_bitmap_font` (`bool`, default `true`) & `psx_bitmap_font_shadow` (`bool`, default `true`)
 - Modern fallback colors (`window_bg_color`, `window_border_color`, `highlight_color`) and dialogue speeds (`typewriter_cps`, `message1_scroll_px_per_sec`, `balloon_expand_sec`).
-- Multi-slot Save/Load UI (`open_save_menu()`, `open_load_menu()`) and `game_over_auto_load_save` (reloads `active_save_slot` or `find_most_recent_slot()` across all slots).
+- Multi-slot Save/Load UI (`open_save_menu()`, `open_load_menu()`, with `[DEBUG]` badges on debug-tainted saves) and `game_over_auto_load_save` (reloads `active_save_slot` or `find_most_recent_slot()` across all slots).
+- `show_debug_settings` (`bool`, default `false`) — Inspector override to expose Playtest Debug Mode (`open_debug_menu()`, `show_debug_toast()`) outside the Godot Editor.
 - Extension hooks for custom Save/Load UIs: `custom_save_load_handler` (`set_custom_save_load_handler()` / `clear_custom_save_load_handler()`), `save_menu_requested(source)` / `load_menu_requested(source)` signals with `claim_save_load_request()` / `complete_save_load_request()`, `close_pause_menu()`, `set_pause_status_message()`, `get_active_mode()`, and `get_cached_save_thumbnail()`.
 
 ### `BattleSystem` (`addons/shinbun_runtime/autoloads/BattleSystem.gd`)
@@ -97,6 +122,7 @@ Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can 
   - `1`: `Custom Texture` — Uses `custom_battle_bg_texture`.
   - `2`: `Title BG Fallback` — Uses `fallback_title_bg_id`.
 - `battle_map_dim_color`, `battle_enter_dim_sec`, and battle SFX IDs (`battle_start_sfx`, `battle_victory_sfx`, `battle_flee_sfx`, `choice_confirm_sfx`, `cursor_move_sfx`).
+- `run_battle_test(monster_ids, battle_bgm_id)` — Non-destructive battle tester that snapshots/restores party, inventory, and currency and suppresses Game Over on defeat; battle `Config` also exposes God Mode and One-Hit KO toggles during Playtest Debug Mode.
 
 ### `ScreenFX` (`addons/shinbun_runtime/autoloads/ScreenFX.gd`)
 - `use_ps1_stepped_fade` (`bool`, default `true`) & `ps1_fade_steps` (`int`, default `8`) — Toggle stepped PS1 hardware fades vs. smooth linear fades.
@@ -122,7 +148,7 @@ Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can 
 
 ---
 
-## 5. Exporting Your Game (Desktop, Web, Mobile)
+## 6. Exporting Your Game (Desktop, Web, Mobile)
 
 Generated projects default to Godot's **GL Compatibility** renderer (`--renderer compatibility`), which gives maximum compatibility across:
 - **Windows / macOS / Linux** desktops

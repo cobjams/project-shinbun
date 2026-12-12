@@ -241,11 +241,18 @@ func _setup_field_ui() -> void:
 func _refresh_title_menu() -> void:
 	if _title_menu_lbl == null:
 		return
+	var show_dbg := GameRegistry.is_playtest_debug_available()
+	var opt_count := 4 if show_dbg else 3
+	_title_cursor = clampi(_title_cursor, 0, opt_count - 1)
 	var new_pre := "▶ " if _title_cursor == 0 else "  "
 	var load_pre := "▶ " if _title_cursor == 1 else "  "
 	var set_pre := "▶ " if _title_cursor == 2 else "  "
 	var load_txt := "%sLoad Game" % load_pre if GameRegistry.has_any_save() else "%sLoad (Empty)" % load_pre
-	_title_menu_lbl.text = "%sNew Game   |   %s   |   %sSettings" % [new_pre, load_txt, set_pre]
+	var base_txt := "%sNew Game  |  %s  |  %sSettings" % [new_pre, load_txt, set_pre]
+	if show_dbg:
+		var dbg_pre := "▶ " if _title_cursor == 3 else "  "
+		base_txt += "  |  %sDebug" % dbg_pre
+	_title_menu_lbl.text = base_txt
 
 
 func return_to_title() -> void:
@@ -272,6 +279,7 @@ func return_to_title() -> void:
 	EventDirector.bind_map(null)
 	EventDirector.reset_runtime_state()
 	PartyCaterpillar.is_stepping = false
+	PartyCaterpillar.set_debug_noclip_visual(false)
 	player_leader.visible = false
 	player_leader.modulate = Color.WHITE
 	actor_container.visible = false
@@ -611,24 +619,54 @@ func _open_title_settings_menu() -> void:
 		_refresh_title_menu()
 
 
+func _open_debug_menu_from_main(source: String) -> void:
+	await MenuStack.open_debug_menu(source)
+	if on_title and not use_custom_title_screen:
+		_refresh_title_menu()
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if MenuStack.has_active_menu() or EventDirector.is_busy():
+	if GameRegistry.is_playtest_debug_available() and not BattleSystem.is_active():
+		if event.is_action_pressed(GameRegistry.ACTION_DEBUG_HUD):
+			GameRegistry.set_debug_hud_visible(not GameRegistry.debug_hud_visible)
+			MenuStack.show_debug_toast("Debug HUD: %s" % ("ON" if GameRegistry.debug_hud_visible else "OFF"))
+			get_viewport().set_input_as_handled()
+			return
+		if not MenuStack.has_active_menu() and not EventDirector.is_busy():
+			if event.is_action_pressed(GameRegistry.ACTION_DEBUG_MENU):
+				var src := "title" if on_title else ("field" if in_field_map else "map")
+				_open_debug_menu_from_main(src)
+				get_viewport().set_input_as_handled()
+				return
+			if event.is_action_pressed(GameRegistry.ACTION_DEBUG_INSPECT) and not on_title and not in_field_map and current_map_node != null:
+				var ev_idx := EventDirector.find_inspectable_event_index(PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing)
+				if ev_idx >= 0:
+					var res := EventDirector.request_editor_inspect_event(ev_idx)
+					MenuStack.show_debug_toast(String(res.get("reason", "Inspected event.")))
+				else:
+					MenuStack.show_debug_toast("No event nearby to inspect.")
+				get_viewport().set_input_as_handled()
+				return
+	if MenuStack.has_active_menu() or EventDirector.is_busy() or BattleSystem.is_active():
 		return
 	if on_title:
 		if use_custom_title_screen:
 			return
+		var opt_count := 4 if GameRegistry.is_playtest_debug_available() else 3
 		if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up"):
-			_title_cursor = (_title_cursor + 2) % 3
+			_title_cursor = (_title_cursor + opt_count - 1) % opt_count
 			AudioDirector.play_sfx(2, 10)
 			_refresh_title_menu()
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down"):
-			_title_cursor = (_title_cursor + 1) % 3
+			_title_cursor = (_title_cursor + 1) % opt_count
 			AudioDirector.play_sfx(2, 10)
 			_refresh_title_menu()
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_accept") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
-			if _title_cursor == 2:
+			if _title_cursor == 3 and opt_count >= 4:
+				_open_debug_menu_from_main("title")
+			elif _title_cursor == 2:
 				_open_title_settings_menu()
 			elif _title_cursor == 1 and GameRegistry.has_any_save():
 				AudioDirector.play_sfx(1, 10)
@@ -686,10 +724,12 @@ func _get_held_move_dir() -> int:
 
 
 func _can_player_walk() -> bool:
-	return not (on_title or in_field_map or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or PartyCaterpillar.is_stepping)
+	return not (on_title or in_field_map or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or BattleSystem.is_active() or PartyCaterpillar.is_stepping)
 
 
 func _process(_delta: float) -> void:
+	var noclip_vis := (not on_title and not in_field_map and current_map_node != null and GameRegistry.is_debug_noclip_active())
+	PartyCaterpillar.set_debug_noclip_visual(noclip_vis)
 	if _walking_loop or not _can_player_walk():
 		return
 	var hdir := _get_held_move_dir()
@@ -703,20 +743,28 @@ func _run_walk_loop(initial_dir: int) -> void:
 	while move_dir >= 0 and _can_player_walk():
 		PartyCaterpillar.set_leader_facing(move_dir)
 		var next_tile := PartyCaterpillar.leader_tile + PartyCaterpillar.PS1_DIRS[move_dir & 3]
-		if EventDirector.check_blocking_touch_at(next_tile, move_dir):
-			break
-		if not EventDirector.is_tile_passable(next_tile):
-			var col_sfx := int(GameRegistry.config.get("collision_sfx", 0))
-			var now_ms := Time.get_ticks_msec()
-			if col_sfx > 0 and now_ms - _last_bump_sfx_ms >= 320:
-				_last_bump_sfx_ms = now_ms
-				AudioDirector.play_sfx(col_sfx, 10)
-			break
+		var noclip := GameRegistry.is_debug_noclip_active()
+		if noclip:
+			var mb := EventDirector.get_map_size()
+			if mb.x > 0 and mb.y > 0 and (next_tile.x < 0 or next_tile.y < 0 or next_tile.x >= mb.x or next_tile.y >= mb.y):
+				break
+			GameRegistry.mark_debug_tainted("noclip")
+		else:
+			if EventDirector.check_blocking_touch_at(next_tile, move_dir):
+				break
+			if not EventDirector.is_tile_passable(next_tile):
+				var col_sfx := int(GameRegistry.config.get("collision_sfx", 0))
+				var now_ms := Time.get_ticks_msec()
+				if col_sfx > 0 and now_ms - _last_bump_sfx_ms >= 320:
+					_last_bump_sfx_ms = now_ms
+					AudioDirector.play_sfx(col_sfx, 10)
+				break
 		await PartyCaterpillar.step_direction(move_dir)
 		GameRegistry.step_count += 1
 		GameRegistry.steps_since_battle += 1
-		GameRegistry.tick_overworld_poison()
-		await _check_random_encounter(PartyCaterpillar.leader_tile)
+		if not noclip:
+			GameRegistry.tick_overworld_poison()
+			await _check_random_encounter(PartyCaterpillar.leader_tile)
 		if not _can_player_walk():
 			break
 		move_dir = _get_held_move_dir()
@@ -758,8 +806,56 @@ func _build_random_encounter_group(matched_mids: Array, party_size_override: int
 	return group
 
 
+func get_encounter_zone_debug_info(tile_pos: Vector2i) -> Dictionary:
+	if current_map_node == null:
+		return {"prob_level": 0, "threshold": 0, "monster_count": 0}
+	var ez_val: Variant = current_map_node.get("encounter_zone")
+	var ez: Dictionary = ez_val if typeof(ez_val) == TYPE_DICTIONARY else {}
+	if ez.is_empty():
+		var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
+		var sy := int(minfo.get("sys_index", 0))
+		if sy > 0:
+			ez = GameRegistry.encounter_zones_by_sys.get(sy, {})
+	if ez.is_empty():
+		return {"prob_level": 0, "threshold": 0, "monster_count": 0}
+	var matched_mids: Array = []
+	var prob_lv := 0
+	var zones: Array = ez.get("zones", [])
+	for raw_z in zones:
+		var z: Dictionary = raw_z
+		if not bool(z.get("enabled", true)):
+			continue
+		var zmids: Array = z.get("monster_ids", [])
+		if zmids.is_empty():
+			continue
+		var in_zone := bool(z.get("is_auto", false))
+		if not in_zone:
+			var zx := int(z.get("x", 0))
+			var zy := int(z.get("y", 0))
+			var zw := int(z.get("w", 0))
+			var zh := int(z.get("h", 0))
+			in_zone = (tile_pos.x >= zx and tile_pos.x < zx + zw and tile_pos.y >= zy and tile_pos.y < zy + zh)
+		if in_zone:
+			matched_mids = zmids
+			prob_lv = int(z.get("prob_level", 0))
+			break
+	if matched_mids.is_empty() and ez.has("rate"):
+		matched_mids = ez.get("monster_ids", [])
+		prob_lv = clampi(int(ez.get("rate", 0)), 0, 9)
+	if prob_lv <= 0 or matched_mids.is_empty():
+		return {"prob_level": 0, "threshold": 0, "monster_count": 0}
+	var tbl: Array = GameRegistry.engine_formulas.get("encounter_prob_table", DEFAULT_ENCOUNTER_PROB_TABLE)
+	var row: Array = tbl[clampi(prob_lv - 1, 0, tbl.size() - 1)]
+	var step_idx := clampi(GameRegistry.steps_since_battle, 0, row.size() - 1)
+	return {
+		"prob_level": prob_lv,
+		"threshold": int(row[step_idx]),
+		"monster_count": matched_mids.size(),
+	}
+
+
 func _check_random_encounter(tile_pos: Vector2i) -> void:
-	if not GameRegistry.encounters_enabled or current_map_node == null or EventDirector.is_busy():
+	if not GameRegistry.are_encounters_active() or current_map_node == null or EventDirector.is_busy():
 		return
 	var ez_val: Variant = current_map_node.get("encounter_zone")
 	var ez: Dictionary = ez_val if typeof(ez_val) == TYPE_DICTIONARY else {}

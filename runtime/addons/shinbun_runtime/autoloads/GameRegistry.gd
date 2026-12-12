@@ -13,6 +13,7 @@ signal system_loaded()
 signal game_saved(slot: int)
 signal game_loaded(slot: int)
 signal save_slot_deleted(slot: int)
+signal debug_state_changed()
 
 const DEFAULT_EXP_TABLE: Array[int] = [
 	0, 0, 10, 25, 47, 80, 129, 202, 311, 474, 718, 1084, 1633,
@@ -51,6 +52,10 @@ const ACTION_MENU: StringName = &"shinbun_menu"
 const ACTION_DROP: StringName = &"shinbun_drop"
 const ACTION_L1: StringName = &"shinbun_l1"
 const ACTION_R1: StringName = &"shinbun_r1"
+const ACTION_DEBUG_MENU: StringName = &"shinbun_debug_menu"
+const ACTION_DEBUG_NOCLIP: StringName = &"shinbun_debug_noclip"
+const ACTION_DEBUG_HUD: StringName = &"shinbun_debug_hud"
+const ACTION_DEBUG_INSPECT: StringName = &"shinbun_debug_inspect"
 const SAVE_THUMB_SIZE := Vector2i(104, 68)
 
 
@@ -150,6 +155,9 @@ static func format_status_flags(flags: int) -> String:
 @export var save_slot_count: int = 3
 @export var event_take_item_removes_equipped: bool = true
 
+@export_group("Playtest Debug Mode")
+@export var force_playtest_debug_mode: bool = false
+
 @export_group("Database Registries")
 @export var game_title: String = ""
 @export var engine_source: String = ""
@@ -194,6 +202,18 @@ var encounters_enabled: bool = true
 var active_save_slot: int = 0
 var _tex_cache: Dictionary = {}
 
+# Playtest Debug Mode session state (not persisted in saves except debug_tainted).
+var debug_tainted: bool = false
+var debug_encounters_override: int = -1 # -1 = game default, 0 = session OFF, 1 = session ON
+var debug_noclip_toggle: bool = false
+var debug_hud_visible: bool = false
+var debug_walk_speed_mult: float = 1.0
+var debug_battle_god_mode: bool = false
+var debug_battle_instant_win: bool = false
+var _debug_mode_override: Variant = null
+var _debug_noclip_hold_override: bool = false
+var _map_entries_cache: Dictionary = {}
+
 
 func _ready() -> void:
 	ensure_default_input_actions()
@@ -228,6 +248,10 @@ static func ensure_default_input_actions() -> void:
 		InputMap.action_add_event(ACTION_DROP, j_x)
 	_ensure_action_bindings(ACTION_L1, [KEY_Q, KEY_PAGEUP, KEY_BRACKETLEFT], [JOY_BUTTON_LEFT_SHOULDER])
 	_ensure_action_bindings(ACTION_R1, [KEY_E, KEY_PAGEDOWN, KEY_BRACKETRIGHT], [JOY_BUTTON_RIGHT_SHOULDER])
+	_ensure_action_bindings(ACTION_DEBUG_MENU, [KEY_F9], [])
+	_ensure_action_bindings(ACTION_DEBUG_NOCLIP, [KEY_CTRL], [JOY_BUTTON_LEFT_SHOULDER])
+	_ensure_action_bindings(ACTION_DEBUG_HUD, [KEY_F10], [])
+	_ensure_action_bindings(ACTION_DEBUG_INSPECT, [KEY_F8], [])
 
 
 static func _ensure_action_bindings(action: StringName, keycodes: Array[Key], joy_buttons: Array[JoyButton]) -> void:
@@ -313,6 +337,7 @@ func load_system_database(res_path: String = "res://resources/system_database.tr
 			_index_field_maps(_array_or_empty(loaded.get("field_maps")))
 			_index_encounter_zones(_array_or_empty(loaded.get("encounter_zones")))
 			_index_map_directory(_array_or_empty(loaded.get("map_directory")))
+			_map_entries_cache.clear()
 			system_loaded.emit()
 			return true
 	return load_system_json()
@@ -832,6 +857,7 @@ func reset_for_new_game() -> void:
 	step_count = 0
 	steps_since_battle = 0
 	last_battle_won = true
+	debug_tainted = false
 	PartyCaterpillar.restore_persisted_state(true, false, {})
 	var hids := heroes_by_id.keys()
 	hids.sort()
@@ -1659,6 +1685,7 @@ func get_slot_summary(slot: int) -> Dictionary:
 		"step_count": 0,
 		"modified_time": 0,
 		"has_thumbnail": FileAccess.file_exists(thumb_path),
+		"debug_tainted": false,
 	}
 	if not FileAccess.file_exists(path):
 		return summary
@@ -1686,6 +1713,7 @@ func get_slot_summary(slot: int) -> Dictionary:
 	summary["gold"] = int(data.get("gold", 0))
 	summary["step_count"] = int(data.get("step_count", 0))
 	summary["modified_time"] = int(FileAccess.get_modified_time(path))
+	summary["debug_tainted"] = bool(data.get("debug_tainted", false))
 	return summary
 
 
@@ -1786,6 +1814,7 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 		"audio_state": AudioDirector.get_persisted_audio_state(),
 		"battle_message_speed": BattleSystem.battle_message_speed,
 		"start_battle_auto": BattleSystem.start_battle_auto,
+		"debug_tainted": debug_tainted,
 	}
 	sf.store_string(JSON.stringify(payload))
 	sf.close()
@@ -1886,6 +1915,7 @@ func load_game(slot: int = 0) -> Dictionary:
 		BattleSystem.battle_message_speed = clampi(int(data["battle_message_speed"]), 0, 4)
 	if data.has("start_battle_auto"):
 		BattleSystem.start_battle_auto = bool(data["start_battle_auto"])
+	debug_tainted = bool(data.get("debug_tainted", false))
 	currency_changed.emit(currency)
 	party_changed.emit(party)
 	active_save_slot = slot
@@ -1903,3 +1933,474 @@ func load_game(slot: int = 0) -> Dictionary:
 		"screen_colors": data.get("screen_colors", {}),
 		"audio_state": data.get("audio_state", {}),
 	}
+
+
+# ==============================================================================
+# PLAYTEST DEBUG MODE HELPERS
+# ==============================================================================
+
+func is_playtest_debug_available() -> bool:
+	if _debug_mode_override != null:
+		return bool(_debug_mode_override)
+	if force_playtest_debug_mode or OS.has_feature("editor") or EngineDebugger.is_active():
+		return true
+	if MenuStack != null and bool(MenuStack.show_debug_settings):
+		return true
+	return false
+
+
+func set_debug_mode_test_override(val: Variant) -> void:
+	_debug_mode_override = val
+	debug_state_changed.emit()
+
+
+func mark_debug_tainted(_reason: String = "") -> void:
+	if debug_tainted:
+		return
+	debug_tainted = true
+	debug_state_changed.emit()
+
+
+func is_debug_noclip_active() -> bool:
+	if not is_playtest_debug_available():
+		return false
+	if debug_noclip_toggle or _debug_noclip_hold_override:
+		return true
+	if InputMap.has_action(ACTION_DEBUG_NOCLIP) and Input.is_action_pressed(ACTION_DEBUG_NOCLIP):
+		return true
+	return false
+
+
+func set_debug_encounters_override(enabled: bool) -> void:
+	debug_encounters_override = 1 if enabled else 0
+	mark_debug_tainted("encounters")
+	debug_state_changed.emit()
+
+
+func clear_debug_encounters_override() -> void:
+	debug_encounters_override = -1
+	debug_state_changed.emit()
+
+
+func are_encounters_active() -> bool:
+	if is_playtest_debug_available() and debug_encounters_override >= 0:
+		return debug_encounters_override == 1
+	return encounters_enabled
+
+
+func set_debug_walk_speed_mult(mult: float) -> void:
+	var clamped := clampf(mult, 1.0, 4.0)
+	if is_equal_approx(debug_walk_speed_mult, clamped):
+		return
+	debug_walk_speed_mult = clamped
+	if clamped > 1.0:
+		mark_debug_tainted("walk_speed")
+	debug_state_changed.emit()
+
+
+func set_debug_battle_god_mode(enabled: bool) -> void:
+	if debug_battle_god_mode == enabled:
+		return
+	debug_battle_god_mode = enabled
+	if enabled:
+		mark_debug_tainted("battle_god_mode")
+	debug_state_changed.emit()
+
+
+func set_debug_battle_instant_win(enabled: bool) -> void:
+	if debug_battle_instant_win == enabled:
+		return
+	debug_battle_instant_win = enabled
+	if enabled:
+		mark_debug_tainted("battle_instant_win")
+	debug_state_changed.emit()
+
+
+func set_debug_noclip_toggle(enabled: bool) -> void:
+	if debug_noclip_toggle == enabled:
+		return
+	debug_noclip_toggle = enabled
+	if enabled:
+		mark_debug_tainted("noclip")
+	debug_state_changed.emit()
+
+
+func set_debug_hud_visible(visible_flag: bool) -> void:
+	if debug_hud_visible == visible_flag:
+		return
+	debug_hud_visible = visible_flag
+	debug_state_changed.emit()
+
+
+func set_hero_level_debug(hero_id: int, target_level: int) -> Dictionary:
+	var lv := clampi(target_level, 1, 99)
+	var hero := get_or_create_roster_hero(hero_id)
+	var base := create_hero(hero_id)
+	var base_lv := clampi(int(base.get("level", 1)), 1, 99)
+	var cur_cid := int(hero.get("class_id", base.get("class_id", 1)))
+	var cur_cname := String(hero.get("class_name", base.get("class_name", "Default")))
+	var cls_info: Dictionary = classes_by_id.get(cur_cid, {})
+	var smods: Array = cls_info.get("stat_mods", [0, 0, 0, 0, 0, 0, 0])
+	var gr: Array = base.get("growth", [2, 2, 4, 1, 1, 1, 1])
+
+	var d_str := clampi((int(gr[0]) if gr.size() > 0 else 2) + (int(smods[0]) if smods.size() > 0 else 0), 0, 99)
+	var d_def := clampi((int(gr[1]) if gr.size() > 1 else 2) + (int(smods[1]) if smods.size() > 1 else 0), 0, 99)
+	var d_hp := clampi((int(gr[2]) if gr.size() > 2 else 4) + (int(smods[2]) if smods.size() > 2 else 0), 0, 99)
+	var d_mp := clampi((int(gr[3]) if gr.size() > 3 else 1) + (int(smods[3]) if smods.size() > 3 else 0), 0, 99)
+	var d_agi := clampi((int(gr[4]) if gr.size() > 4 else 1) + (int(smods[4]) if smods.size() > 4 else 0), 0, 99)
+	var d_luck := clampi((int(gr[5]) if gr.size() > 5 else 1) + (int(smods[5]) if smods.size() > 5 else 0), 0, 99)
+	var d_mdef := clampi((int(gr[6]) if gr.size() > 6 else 1) + (int(smods[6]) if smods.size() > 6 else 0), 0, 99)
+
+	var steps := lv - base_lv
+	var next_str := clampi(int(base.get("str", 10)) + steps * d_str, 1, max_stat_cap)
+	var next_def := clampi(int(base.get("def", 10)) + steps * d_def, 1, max_stat_cap)
+	var next_hp := clampi(int(base.get("maxHp", 30)) + steps * d_hp, 1, max_stat_cap)
+	var next_mp := clampi(int(base.get("maxMp", 0)) + steps * d_mp, 0, max_stat_cap)
+	var next_agi := clampi(int(base.get("agi", 5)) + steps * d_agi, 1, max_stat_cap)
+	var next_luck := clampi(int(base.get("luck", 5)) + steps * d_luck, 0, max_stat_cap)
+	var next_mdef := clampi(int(base.get("mdef", 5)) + steps * d_mdef, 0, max_stat_cap)
+	var next_exp := get_exp_for_level(lv)
+
+	var next_mgs: Array = []
+	for mid in base.get("magics", []):
+		var imid := int(mid)
+		if imid > 0 and not next_mgs.has(imid):
+			next_mgs.append(imid)
+	for entry in base.get("learn_table", []):
+		var lmid := int((entry as Dictionary).get("magic_id", 0))
+		if int((entry as Dictionary).get("level", 999)) <= lv and lmid > 0 and not next_mgs.has(lmid):
+			next_mgs.append(lmid)
+
+	var s_lvs: Dictionary = {}
+	var raw_slvs: Variant = hero.get("skill_levels", {})
+	if typeof(raw_slvs) == TYPE_DICTIONARY:
+		s_lvs = (raw_slvs as Dictionary).duplicate()
+	if cur_cid > 0:
+		s_lvs[str(cur_cid)] = maxi(1, lv)
+	if is_game_system_enabled(10) and cur_cid > 0:
+		var sk_lv := maxi(1, int(s_lvs.get(str(cur_cid), 1)))
+		var satks: Array = cls_info.get("s_atk_learns_by_lv", cls_info.get("s_atk_learns", []))
+		for lv_i in range(mini(sk_lv, satks.size())):
+			var smid := int(satks[lv_i])
+			if smid > 0 and not next_mgs.has(smid):
+				next_mgs.append(smid)
+
+	for target in _get_hero_targets(hero_id):
+		target["level"] = lv
+		target["exp"] = next_exp
+		target["class_id"] = cur_cid
+		target["class_name"] = cur_cname
+		target["str"] = next_str
+		target["def"] = next_def
+		target["sta"] = next_hp
+		target["maxHp"] = next_hp
+		target["hp"] = next_hp
+		target["int"] = next_mp
+		target["maxMp"] = next_mp
+		target["mp"] = next_mp
+		target["agi"] = next_agi
+		target["luck"] = next_luck
+		target["mdef"] = next_mdef
+		target["status_flags"] = 0
+		target["skill_levels"] = s_lvs.duplicate()
+		target["magics"] = next_mgs.duplicate()
+
+	mark_debug_tainted("hero_level")
+	party_changed.emit(party)
+	return get_or_create_roster_hero(hero_id)
+
+
+func evaluate_hero_skill_conditions(hero: Dictionary, skill_id: int) -> Dictionary:
+	var cls_info: Dictionary = classes_by_id.get(skill_id, {})
+	if hero.is_empty() or cls_info.is_empty():
+		return {
+			"valid": false,
+			"hero_eligible": false,
+			"req_level": 255,
+			"level_ok": false,
+			"req_prev_skill_id": 0,
+			"prev_skill_ok": false,
+			"missing_stats": [],
+			"stats_ok": false,
+			"req_item_id": 0,
+			"item_ok": false,
+			"req_switch_id": 0,
+			"switch_ok": false,
+			"can_learn_now": false,
+			"can_learn_with_auto_prereqs": false,
+			"summary": "Invalid",
+		}
+	var hid := int(hero.get("id", 0))
+	var mask := int(cls_info.get("eligible_hero_mask", 0xFFFF))
+	var hero_eligible := true
+	if hid > 0 and mask != 0 and mask != 0xFFFF:
+		if (mask & (1 << hid)) == 0 and (mask & (1 << (hid - 1))) == 0:
+			hero_eligible = false
+
+	var req_lv := int(cls_info.get("req_level", 255))
+	var level_ok := true
+	if req_lv != 255:
+		if not is_game_system_enabled(1):
+			level_ok = false
+		elif int(hero.get("level", 1)) < req_lv:
+			level_ok = false
+
+	var req_prev := int(cls_info.get("req_prev_skill_id", 0))
+	var s_lvs: Dictionary = hero.get("skill_levels", {}) if typeof(hero.get("skill_levels", {})) == TYPE_DICTIONARY else {}
+	var prev_skill_ok := (req_prev <= 0) or (int(hero.get("class_id", 0)) == req_prev) or (int(s_lvs.get(str(req_prev), 0)) > 0)
+
+	var req_stats: Array = cls_info.get("req_stats", [])
+	var stat_keys := ["str", "def", "maxHp", "maxMp", "agi", "luck", "mdef"]
+	var stat_labels := [
+		get_term("str", "STR"), get_term("def", "DEF"),
+		get_term("hp", "HP"), get_term("mp", "MP"),
+		get_term("agi", "AGI"), get_term("luck", "LUK"),
+		get_term("m_def", "MDF"),
+	]
+	var missing_stats: Array[String] = []
+	for i in range(mini(req_stats.size(), stat_keys.size())):
+		var rv := int(req_stats[i])
+		if rv != 0xFFFF and int(hero.get(stat_keys[i], 0)) < rv:
+			missing_stats.append("%s %d" % [stat_labels[i], rv])
+	var stats_ok := missing_stats.is_empty()
+
+	var req_item := int(cls_info.get("req_item_id", 0))
+	var item_ok := (req_item <= 0) or has_item_including_equipped(req_item)
+
+	var raw_sw := int(cls_info.get("req_switch_id", 0xFFFF))
+	var req_sw := raw_sw if (raw_sw != 0xFFFF and raw_sw > 0) else 0
+	var switch_ok := (req_sw <= 0) or get_switch(req_sw)
+
+	var can_learn_with_auto := hero_eligible and level_ok and prev_skill_ok and stats_ok
+	var can_learn_now := can_learn_with_auto and item_ok and switch_ok
+
+	var summary := "OK"
+	if not hero_eligible:
+		summary = "Ineligible"
+	elif not level_ok:
+		summary = "Need Lv.%d" % req_lv if req_lv != 255 else "Lv Disabled"
+	elif not prev_skill_ok:
+		var prev_name := String(classes_by_id.get(req_prev, {}).get("name", "Skill#%d" % req_prev))
+		summary = "Need %s" % prev_name
+	elif not stats_ok:
+		summary = "Need %s" % missing_stats[0]
+	elif not can_learn_now:
+		var auto_parts: PackedStringArray = PackedStringArray()
+		if req_item > 0 and not item_ok:
+			var iname := String(items_by_id.get(req_item, {}).get("name", "Item#%d" % req_item))
+			auto_parts.append("+%s" % iname)
+		if req_sw > 0 and not switch_ok:
+			auto_parts.append("+SW#%d" % req_sw)
+		summary = "Auto: %s" % ", ".join(auto_parts)
+
+	return {
+		"valid": true,
+		"hero_eligible": hero_eligible,
+		"req_level": req_lv,
+		"level_ok": level_ok,
+		"req_prev_skill_id": req_prev,
+		"prev_skill_ok": prev_skill_ok,
+		"missing_stats": missing_stats,
+		"stats_ok": stats_ok,
+		"req_item_id": req_item,
+		"item_ok": item_ok,
+		"req_switch_id": req_sw,
+		"switch_ok": switch_ok,
+		"can_learn_now": can_learn_now,
+		"can_learn_with_auto_prereqs": can_learn_with_auto,
+		"summary": summary,
+	}
+
+
+func debug_learn_hero_skill(hero_id: int, skill_id: int, auto_satisfy_item_and_switch: bool = true) -> Dictionary:
+	var hero := get_or_create_roster_hero(hero_id)
+	var cond := evaluate_hero_skill_conditions(hero, skill_id)
+	if not bool(cond.get("valid", false)):
+		return {"ok": false, "reason": "Invalid skill.", "added_item_id": 0, "activated_switch_id": 0}
+	if not bool(cond.get("can_learn_with_auto_prereqs", false)):
+		return {"ok": false, "reason": String(cond.get("summary", "Conditions not met")), "added_item_id": 0, "activated_switch_id": 0}
+	var req_item := int(cond.get("req_item_id", 0))
+	var req_sw := int(cond.get("req_switch_id", 0))
+	var item_ok := bool(cond.get("item_ok", true))
+	var switch_ok := bool(cond.get("switch_ok", true))
+	if not auto_satisfy_item_and_switch and (not item_ok or not switch_ok):
+		return {"ok": false, "reason": String(cond.get("summary", "Missing item/switch")), "added_item_id": 0, "activated_switch_id": 0}
+
+	var added_item_id := 0
+	var activated_switch_id := 0
+	if req_item > 0 and not item_ok:
+		add_item(req_item, 1)
+		added_item_id = req_item
+	if req_sw > 0 and not switch_ok:
+		set_switch(req_sw, true)
+		activated_switch_id = req_sw
+
+	change_hero_skill(hero_id, skill_id)
+	mark_debug_tainted("hero_skill")
+	var cls_name := String(classes_by_id.get(skill_id, {}).get("name", "Skill#%d" % skill_id))
+	var extras: PackedStringArray = PackedStringArray()
+	if added_item_id > 0:
+		extras.append("+%s" % String(items_by_id.get(added_item_id, {}).get("name", "Item#%d" % added_item_id)))
+	if activated_switch_id > 0:
+		extras.append("+SW#%d" % activated_switch_id)
+	var msg := "Learned %s" % cls_name
+	if not extras.is_empty():
+		msg += " (%s)" % ", ".join(extras)
+	return {
+		"ok": true,
+		"reason": msg,
+		"added_item_id": added_item_id,
+		"activated_switch_id": activated_switch_id,
+	}
+
+
+func debug_set_hero_skill_level(hero_id: int, skill_id: int, skill_level: int) -> void:
+	if skill_id <= 0:
+		return
+	var lv := clampi(skill_level, 1, 99)
+	var cls_info: Dictionary = classes_by_id.get(skill_id, {})
+	var satks: Array = cls_info.get("s_atk_learns_by_lv", cls_info.get("s_atk_learns", []))
+	var updated := false
+	for target in _get_hero_targets(hero_id):
+		var s_lvs: Variant = target.get("skill_levels", {})
+		if typeof(s_lvs) != TYPE_DICTIONARY:
+			s_lvs = {}
+			target["skill_levels"] = s_lvs
+		(s_lvs as Dictionary)[str(skill_id)] = lv
+		if is_game_system_enabled(10):
+			var mgs: Array = target.get("magics", [])
+			for lv_idx in range(mini(lv, satks.size())):
+				var smid := int(satks[lv_idx])
+				if smid > 0 and not mgs.has(smid):
+					mgs.append(smid)
+		updated = true
+	if updated:
+		mark_debug_tainted("hero_skill_level")
+		party_changed.emit(party)
+
+
+func capture_battle_test_snapshot() -> Dictionary:
+	var roster_copy: Dictionary = {}
+	for k in hero_roster.keys():
+		roster_copy[int(k)] = (hero_roster[k] as Dictionary).duplicate(true)
+	var party_ids: Array[int] = []
+	var party_copy: Array[Dictionary] = []
+	for member in party:
+		party_ids.append(int(member.get("id", 0)))
+		party_copy.append(member.duplicate(true))
+	return {
+		"hero_roster": roster_copy,
+		"party_ids": party_ids,
+		"party_copy": party_copy,
+		"inventory": inventory.duplicate(true),
+		"currency": currency,
+		"last_battle_won": last_battle_won,
+		"prohibit_escape": prohibit_escape,
+	}
+
+
+func restore_battle_test_snapshot(snap: Dictionary) -> void:
+	if snap.is_empty():
+		return
+	hero_roster.clear()
+	var rc: Dictionary = snap.get("hero_roster", {})
+	for k in rc.keys():
+		hero_roster[int(k)] = (rc[k] as Dictionary).duplicate(true)
+	party.clear()
+	var pcopy: Array = snap.get("party_copy", [])
+	for raw_m in pcopy:
+		var m := (raw_m as Dictionary).duplicate(true)
+		var hid := int(m.get("id", 0))
+		if hid > 0:
+			hero_roster[hid] = m
+			party.append(hero_roster[hid] as Dictionary)
+		else:
+			party.append(m)
+	inventory = (snap.get("inventory", {}) as Dictionary).duplicate(true)
+	currency = int(snap.get("currency", currency))
+	last_battle_won = bool(snap.get("last_battle_won", true))
+	prohibit_escape = bool(snap.get("prohibit_escape", false))
+	currency_changed.emit(currency)
+	party_changed.emit(party)
+
+
+func _ensure_map_entries_index() -> void:
+	if not _map_entries_cache.is_empty():
+		return
+	var by_map: Dictionary = {}
+	var add_entry := func(mid: int, tx: int, ty: int, facing: int, label: String) -> void:
+		if mid <= 0:
+			return
+		if not by_map.has(mid):
+			by_map[mid] = []
+		var arr: Array = by_map[mid]
+		for existing in arr:
+			var ed := existing as Dictionary
+			if int(ed.get("x", -1)) == tx and int(ed.get("y", -1)) == ty:
+				return
+		arr.append({
+			"x": maxi(0, tx),
+			"y": maxi(0, ty),
+			"facing": facing,
+			"label": label,
+		})
+
+	if not startup.is_empty():
+		add_entry.call(
+			int(startup.get("map_id", 1)),
+			int(startup.get("x", 0)),
+			int(startup.get("y", 0)),
+			int(startup.get("facing", 2)),
+			"Game Start"
+		)
+
+	for raw_fid in field_maps_by_id.keys():
+		var fm: Dictionary = field_maps_by_id[raw_fid]
+		var fname := String(fm.get("name", "Field#%d" % int(raw_fid)))
+		for raw_t in fm.get("towns", []):
+			if typeof(raw_t) != TYPE_DICTIONARY:
+				continue
+			var td := raw_t as Dictionary
+			var dmid := int(td.get("dest_map_id", 0))
+			if dmid > 0:
+				var tname := String(td.get("name", fname))
+				add_entry.call(dmid, int(td.get("dest_x", 0)), int(td.get("dest_y", 0)), 2, "Field: %s" % tname)
+
+	var rx := RegEx.new()
+	rx.compile("change_map\\(\\s*(\\d+)\\s*,\\s*Vector2i\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)")
+	var dir_ids := map_directory.keys()
+	dir_ids.sort()
+	for raw_mid in dir_ids:
+		var mid := int(raw_mid)
+		var info: Dictionary = map_directory[raw_mid]
+		var ex := int(info.get("escape_x", -1))
+		var ey := int(info.get("escape_y", -1))
+		if ex >= 0 and ey >= 0:
+			add_entry.call(mid, ex, ey, 2, "Escape Point")
+		var src_name := String(info.get("name", "Map#%02d" % mid))
+		var spath := String(info.get("script_path", ""))
+		if not spath.is_empty() and FileAccess.file_exists(spath):
+			var sf := FileAccess.open(spath, FileAccess.READ)
+			if sf != null:
+				var txt := sf.get_as_text()
+				sf.close()
+				for m in rx.search_all(txt):
+					var dst_mid := int(m.get_string(1))
+					var dx := int(m.get_string(2))
+					var dy := int(m.get_string(3))
+					add_entry.call(dst_mid, dx, dy, -1, "From %s" % src_name)
+
+	_map_entries_cache = by_map
+
+
+func get_map_entry_locations(map_id: int) -> Array[Dictionary]:
+	_ensure_map_entries_index()
+	var res: Array[Dictionary] = []
+	var raw_arr: Variant = _map_entries_cache.get(map_id, [])
+	if typeof(raw_arr) == TYPE_ARRAY:
+		for item in (raw_arr as Array):
+			if typeof(item) == TYPE_DICTIONARY:
+				res.append((item as Dictionary).duplicate())
+	if res.is_empty():
+		res.append({"x": 1, "y": 1, "facing": 2, "label": "Default"})
+	return res

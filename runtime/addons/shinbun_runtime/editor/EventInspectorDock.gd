@@ -241,6 +241,22 @@ func inspect_context(map_root: Node, selected_event_index: int = -1, select_intr
 	_refresh_page_detail()
 
 
+func select_page_by_index(page_index: int) -> void:
+	if _selected_is_intro or _selected_event_idx < 0 or _selected_event_idx >= _event_defs.size():
+		return
+	var ev_def: Dictionary = _event_defs[_selected_event_idx]
+	var pages: Array = ev_def.get("pages", [])
+	for tab_i in range(pages.size()):
+		if int((pages[tab_i] as Dictionary).get("page_index", tab_i)) == page_index:
+			_selected_page_tab = tab_i
+			if _page_tabs != null and tab_i < _page_tabs.tab_count:
+				_updating_ui = true
+				_page_tabs.current_tab = tab_i
+				_updating_ui = false
+			_refresh_page_detail()
+			return
+
+
 func _ensure_db_loaded(force_reload: bool) -> void:
 	if _db_loaded and not force_reload:
 		return

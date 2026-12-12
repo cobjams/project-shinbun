@@ -151,11 +151,15 @@ shinbun render-maps --project-dir build/<game_title>
 | **Battle** | Navigate commands & targets | Arrow keys |
 | **Battle** | Confirm / Advance battle log | `Enter`, `Space` (or Left Mouse Click on battle log prompts) |
 | **Battle** | Cancel sub-menu | `Esc` |
+| **Editor Playtest Debug** | Open Playtest Debug Menu | `F9` (also on Title Screen and **Pause → System**) |
+| **Editor Playtest Debug** | Toggle compact Debug HUD | `F10` |
+| **Editor Playtest Debug** | Inspect facing/under event in Godot Editor | `F8` |
+| **Editor Playtest Debug** | Noclip (walk through walls & bypass events) | Hold `Ctrl` or Gamepad `L1` (or toggle in Debug Menu) |
 
 On mobile devices (Android, iOS, or mobile Web) or when Godot's touch emulation is enabled, **TouchControls** automatically displays a transparent multi-touch D-pad and 4-button diamond (`OK`, `BACK`, `MENU`, `DROP`) inside centered widescreen pillarboxes.
 
 ### Where Are In-Game Saves Stored?
-When you save inside the Godot game (at Save Points or via the Pause Menu's Save option, when enabled), Godot supports 3 save slots by default (`user://save_slot_0.json` through `user://save_slot_2.json`, plus per-slot `user://save_slot_<N>_thumb.png` thumbnails) in your operating system's standard Godot user-data folder. Your original `.mcr` memory card files are **never** touched.
+When you save inside the Godot game (at Save Points or via the Pause Menu's Save option, when enabled), Godot supports 3 save slots by default (`user://save_slot_0.json` through `user://save_slot_2.json`, plus per-slot `user://save_slot_<N>_thumb.png` thumbnails) in your operating system's standard Godot user-data folder. Saves created after using Playtest Debug cheats are automatically labeled `[DEBUG]` in the Save/Load slot picker so they are easy to tell apart from clean playthrough saves. Your original `.mcr` memory card files are **never** touched.
 
 ---
 

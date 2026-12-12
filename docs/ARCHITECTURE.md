@@ -88,16 +88,16 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 
 | Component | Role |
 | :--- | :--- |
-| `GameRegistry` | Loads `system_database.tres`, tracks party, inventory, switches, gold, system flags, default `shinbun_menu`/`shinbun_drop` InputMap actions, `active_save_slot`, and multi-slot `user://save_slot_*.json` + `_thumb.png` save/load/delete helpers |
+| `GameRegistry` | Loads `system_database.tres`, tracks party, inventory, switches, gold, system flags, default `shinbun_*` InputMap actions, `active_save_slot`, multi-slot `user://save_slot_*.json` + `_thumb.png` helpers, and Playtest Debug session state (`debug_tainted`, session encounter override, level/skill/map-entry/battle-snapshot helpers) |
 | `ScreenFX` | Native `312×224` transitions (6 teleport fade/melt/shimmer modes), stepped fades, tinting, flash, screen shake, Message 2 banners, 12 `SCREEN_EFFECT` modes, `DISPLAY_TITLE` animations, and `is_title_overlay_active()` |
 | `AudioDirector` | Looping BGM playback (`bgm_loop_offsets`), volume/tempo ramps, save/recall/restore BGM state, and 8-voice SPU pitch-scaled SFX pool |
-| `PartyCaterpillar` | 24 px grid movement, ping-pong 4-step walk cycle, caterpillar follower trail, and ghost/disappear states |
-| `BattleSystem` | `BattleScene.tscn`, dimmed-map `OVL[15]` backdrop, MIPS-derived AGI turn order, physical/magic/skill formulas, drops/breaks, and victory/flee/game-over flows |
-| `MenuStack` | PSX 9-slice window skins & bitmap fonts, speech balloons, scrolling/banner messages, choices, Inn, Item/Skill/Trade shops, built-in 3-slot Save/Load/Overwrite/Erase UI, Pause menu, and custom Save/Load delegation hooks |
-| `EventDirector` | Page condition evaluator (`0..N-1` highest-to-lowest), pre-fade intro execution, `CALL_EVENT` takeover, NPC autonomous movement, and touch/check triggers |
+| `PartyCaterpillar` | 24 px grid movement, ping-pong 4-step walk cycle, caterpillar follower trail, ghost/disappear states, debug walk-speed scaling, and translucent Noclip visuals |
+| `BattleSystem` | `BattleScene.tscn`, dimmed-map `OVL[15]` backdrop, MIPS-derived AGI turn order, physical/magic/skill formulas, drops/breaks, victory/flee/game-over flows, non-destructive `run_battle_test()`, and debug God Mode / One-Hit KO |
+| `MenuStack` / `PlaytestDebugUI.gd` | PSX 9-slice window skins & bitmap fonts, speech balloons, scrolling/banner messages, choices, Inn, Item/Skill/Trade shops, built-in 3-slot Save/Load/Overwrite/Erase UI (with `[DEBUG]` badges), Pause menu, custom Save/Load delegation hooks, and the editor-gated Playtest Debug Menu + compact HUD overlay |
+| `EventDirector` | Page condition evaluator (`0..N-1` highest-to-lowest), pre-fade intro execution, `CALL_EVENT` takeover, NPC autonomous movement, touch/check triggers (bypassed during Noclip), and live event-inspection helpers |
 | `MapDirector` | Coordinates map scene transitions (`Main.tscn` / `Main.gd`), Field/World Map navigation, save reloads, `title_entered`/`title_exited` signals, `use_custom_title_screen`, `open_pause_on_cancel`, and camera-clamp APIs |
 | `TouchControls` | Auto-enabled on mobile/emulate-touch (off on desktop/headless), frames runtime layers and registered custom overlays inside a centered `SubViewport`, and renders a safe-area multi-touch D-pad + 4-button diamond |
-| `plugin.gd` / `EventInspectorDock.gd` | `@tool` EditorPlugin adding the **Shinbun Events** bottom dock synced to the active map scene and selected `Ev_*` node |
+| `plugin.gd` / `EventInspectorDock.gd` / `EditorDebugBridge.gd` | `@tool` EditorPlugin adding the **Shinbun Events** bottom dock synced to the active map scene and selected `Ev_*` node, plus an `EditorDebuggerPlugin` receiving `shinbun:inspect_event` requests from live playtest sessions |
 
 ---
 

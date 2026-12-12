@@ -242,7 +242,7 @@ func _get_battle_submenu_list_len(phase: String) -> int:
 	if phase == "plan":
 		return _get_battle_plan_rows().size()
 	if phase == "config":
-		return 5
+		return 7 if GameRegistry.is_playtest_debug_available() else 5
 	var cur_hi := clampi(int(_battle_state.get("cmd_hero_idx", 0)), 0, maxi(0, GameRegistry.party.size() - 1))
 	var hero := GameRegistry.party[cur_hi] if not GameRegistry.party.is_empty() else {}
 	if phase in ["magic", "satk"]:
@@ -400,6 +400,32 @@ func is_in_battle() -> bool:
 
 func _speed_dt(base_sec: float) -> float:
 	return maxf(0.01, base_sec * clampf(battle_speed_mult, 0.4, 2.5))
+
+
+func is_active() -> bool:
+	return _active
+
+
+func _is_debug_god_mode() -> bool:
+	return GameRegistry.is_playtest_debug_available() and GameRegistry.debug_battle_god_mode
+
+
+func _is_debug_instant_win() -> bool:
+	return GameRegistry.is_playtest_debug_available() and GameRegistry.debug_battle_instant_win
+
+
+func run_battle_test(monster_ids: Array, battle_bgm_id: int = 0) -> bool:
+	var snap := GameRegistry.capture_battle_test_snapshot()
+	if GameRegistry.party.is_empty():
+		var hids := GameRegistry.heroes_by_id.keys()
+		hids.sort()
+		if not hids.is_empty():
+			GameRegistry.add_hero_by_id(int(hids[0]))
+		else:
+			GameRegistry.add_hero_by_id(1)
+	var won := await run_battle(monster_ids, battle_bgm_id, false, 0, true)
+	GameRegistry.restore_battle_test_snapshot(snap)
+	return won
 
 
 func run_battle(
@@ -1466,8 +1492,13 @@ func _render_battle() -> void:
 				["Target Enemy HP", "On" if show_enemy_hp_on_target else "Off"],
 				["Audio", "On" if AudioDirector.audio_enabled else "Off"],
 			]
+			if GameRegistry.is_playtest_debug_available():
+				cfg_rows.append(["[Dbg] God Mode", "On" if GameRegistry.debug_battle_god_mode else "Off"])
+				cfg_rows.append(["[Dbg] One-Hit KO", "On" if GameRegistry.debug_battle_instant_win else "Off"])
 			var sc := clampi(int(_battle_state.get("sub_cursor", 0)), 0, cfg_rows.size() - 1)
-			for i in range(cfg_rows.size()):
+			var win_start := clampi(sc - 2, 0, maxi(0, cfg_rows.size() - 5))
+			var win_end := mini(cfg_rows.size(), win_start + 5)
+			for i in range(win_start, win_end):
 				var row := _make_battle_row(i == sc, 12.0)
 				var rhb := HBoxContainer.new()
 				row.add_child(rhb)
@@ -2160,7 +2191,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
 			return
-		var cfg_cnt := 5
+		var cfg_cnt := _get_battle_submenu_list_len("config")
 		if event.is_action_pressed("ui_up"):
 			_battle_scroll_action = "ui_up"
 			_battle_scroll_timer = MenuStack.menu_scroll_initial_delay_sec
@@ -2184,6 +2215,10 @@ func _handle_battle_input(event: InputEvent) -> void:
 					show_enemy_hp_on_target = not show_enemy_hp_on_target
 				4:
 					AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
+				5:
+					GameRegistry.set_debug_battle_god_mode(not GameRegistry.debug_battle_god_mode)
+				6:
+					GameRegistry.set_debug_battle_instant_win(not GameRegistry.debug_battle_instant_win)
 			AudioDirector.play_sfx(choice_confirm_sfx)
 			_render_battle()
 		return
@@ -2763,10 +2798,11 @@ func _resolve_battle_round() -> void:
 				break
 			var h: Dictionary = GameRegistry.party[hi]
 			if _is_hero_alive(h) and (int(h.get("status_flags", 0)) & 0x01) != 0:
-				h["hp"] = maxi(0, int(h["hp"]) - 4)
+				var pdmg := 0 if _is_debug_god_mode() else 4
+				h["hp"] = maxi(0, int(h["hp"]) - pdmg)
 				_ensure_hero_card_visible(hi)
-				_spawn_damage_popup(_get_hero_popup_pos(hi), "4", Color(0.75, 0.45, 1.0))
-				await _show_action_banner("%s takes 4 poison damage!" % String(h.get("name", "")), 0.32, true)
+				_spawn_damage_popup(_get_hero_popup_pos(hi), str(pdmg), Color(0.75, 0.45, 1.0))
+				await _show_action_banner("%s takes %d poison damage!" % [String(h.get("name", "")), pdmg], 0.32, true)
 				if not _is_hero_alive(h):
 					AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 					_render_battle()
@@ -2918,6 +2954,8 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 					false
 				)
 				var cdmg := int(res_c.get("dmg", -1))
+				if _is_debug_god_mode() and cdmg > 0:
+					cdmg = 0
 				if cdmg < 0:
 					AudioDirector.play_sfx(battle_miss_sfx, 10)
 					_spawn_damage_popup(_get_hero_popup_pos(ally_idx), "MISS", Color(0.85, 0.85, 0.90))
@@ -3061,6 +3099,9 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				)
 				var dmg := int(res.get("dmg", -1))
 				var is_crit := bool(res.get("crit", false))
+				if _is_debug_instant_win():
+					dmg = maxi(9999, int(en.get("hp", 1)))
+					is_crit = true
 				var pop_pos := _get_enemy_popup_pos(en_i)
 				if dmg < 0:
 					AudioDirector.play_sfx(battle_miss_sfx, 10)
@@ -3245,7 +3286,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 			if not _is_hero_alive(h):
 				continue
 			var stats := GameRegistry.get_hero_combat_stats(h)
-			var dmg := maxi(1, blast_pwr - int(stats.get("guard", 0)))
+			var dmg := 0 if _is_debug_god_mode() else maxi(1, blast_pwr - int(stats.get("guard", 0)))
 			h["hp"] = maxi(0, int(h["hp"]) - dmg)
 			_ensure_hero_card_visible(th)
 			_shake_party_card(th)
@@ -3361,6 +3402,9 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 	)
 	var dmg := int(res.get("dmg", -1))
 	var is_crit := bool(res.get("crit", false)) or is_crit_blow
+	if _is_debug_god_mode() and dmg >= 0:
+		dmg = 0
+		is_crit = false
 	if dmg < 0:
 		AudioDirector.play_sfx(battle_miss_sfx, 10)
 		_spawn_damage_popup(_get_hero_popup_pos(th), "MISS", Color(0.85, 0.85, 0.90))
@@ -3385,7 +3429,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 			await get_tree().create_timer(_speed_dt(0.34)).timeout
 
 		# OVL[15] 0x801279b0: monster actions 233..237 inflict Poison/Paralyze/Sleep/Petrify/Deadly Blow
-		if act_id >= 233 and act_id <= 237 and _is_hero_alive(h) and dmg > 0 and (randi() % 100) < 35:
+		if act_id >= 233 and act_id <= 237 and _is_hero_alive(h) and dmg > 0 and not _is_debug_god_mode() and (randi() % 100) < 35:
 			AudioDirector.play_sfx(battle_status_inflict_sfx, 10)
 			match act_id:
 				233:
@@ -4152,6 +4196,10 @@ func _apply_offensive_magic_to_actor(
 		var base := float(pwr) * (1.0 - float(res_pct) / 100.0) * mult * (2.0 if magic_2x else 1.0) * shield_mult
 		var variance := base * randf_range(-0.1, 0.1)
 		var dmg := maxi(1, int(round(base + variance))) if pwr > 0 else 0
+		if tgt_is_hero and _is_debug_god_mode():
+			dmg = 0
+		elif not tgt_is_hero and caster_is_hero and _is_debug_instant_win():
+			dmg = maxi(9999, int(target.get("hp", 1)))
 		target["hp"] = maxi(0, int(target.get("hp", 0)) - dmg)
 		if eff == 25 and dmg > 0:
 			caster["hp"] = mini(int(caster.get("maxHp", 20)), int(caster.get("hp", 0)) + dmg)
@@ -4186,7 +4234,9 @@ func _apply_offensive_magic_to_actor(
 			stat_lbl = GameRegistry.get_term("agi", "AGI")
 		await _push_battle_log("%s's %s decreased (-%d)!" % [tname, stat_lbl, pwr], log_lines, 0.24)
 	elif eff >= 15 and eff <= 21:
-		if (randi() % 100) >= res_pct:
+		if tgt_is_hero and _is_debug_god_mode():
+			await _push_battle_log("%s resisted %s!" % [tname, mname], log_lines, 0.24)
+		elif (randi() % 100) >= res_pct:
 			AudioDirector.play_sfx(battle_status_inflict_sfx, 10)
 			if eff == 21:
 				target["hp"] = 0

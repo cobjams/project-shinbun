@@ -3,8 +3,10 @@ extends EditorPlugin
 ## EditorPlugin entry point for Project Shinbun Runtime.
 
 const EventInspectorDockScript := preload("res://addons/shinbun_runtime/editor/EventInspectorDock.gd")
+const EditorDebugBridgeScript := preload("res://addons/shinbun_runtime/editor/EditorDebugBridge.gd")
 
 var _dock: Control = null
+var _debug_bridge: EditorDebuggerPlugin = null
 var _selection: EditorSelection = null
 var _syncing_selection: bool = false
 var _sync_pending: bool = false
@@ -17,6 +19,10 @@ func _enter_tree() -> void:
 	_dock.open_script_requested.connect(_on_open_script_requested)
 	_dock.select_node_requested.connect(_on_select_node_requested)
 	add_control_to_bottom_panel(_dock, "Shinbun Events")
+
+	_debug_bridge = EditorDebugBridgeScript.new()
+	_debug_bridge.inspect_event_requested.connect(_on_debug_inspect_event_requested)
+	add_debugger_plugin(_debug_bridge)
 
 	var ed := get_editor_interface()
 	if ed != null:
@@ -34,6 +40,9 @@ func _exit_tree() -> void:
 	if _selection != null and _selection.selection_changed.is_connected(_on_editor_selection_changed):
 		_selection.selection_changed.disconnect(_on_editor_selection_changed)
 	_selection = null
+	if _debug_bridge != null:
+		remove_debugger_plugin(_debug_bridge)
+		_debug_bridge = null
 	if _dock != null:
 		remove_control_from_bottom_panel(_dock)
 		_dock.queue_free()
@@ -134,3 +143,69 @@ func _on_select_node_requested(node: Node) -> void:
 	_selection.clear()
 	_selection.add_node(node)
 	set_deferred("_syncing_selection", false)
+
+
+func _on_debug_inspect_event_requested(scene_path: String, script_path: String, event_index: int, page_index: int, func_name: String) -> void:
+	if not Engine.is_editor_hint():
+		return
+	var ed := get_editor_interface()
+	if ed == null:
+		return
+	if not scene_path.is_empty() and ResourceLoader.exists(scene_path):
+		ed.open_scene_from_path(scene_path)
+		call_deferred("_focus_inspected_event_in_scene", event_index, page_index, script_path, func_name)
+	elif not script_path.is_empty() and ResourceLoader.exists(script_path):
+		_open_script_by_func(script_path, func_name)
+
+
+func _focus_inspected_event_in_scene(event_index: int, page_index: int, script_path: String, func_name: String) -> void:
+	var ed := get_editor_interface()
+	if ed == null:
+		return
+	var scene_root := ed.get_edited_scene_root()
+	var map_root := _find_map_root(scene_root)
+	if map_root != null:
+		var ev_node := _find_event_node_by_index(map_root, event_index)
+		if ev_node != null:
+			_on_select_node_requested(ev_node)
+		if _dock != null:
+			_dock.call("inspect_context", map_root, event_index, false)
+			_dock.call("select_page_by_index", page_index)
+			make_bottom_panel_item_visible(_dock)
+		return
+	if not script_path.is_empty() and ResourceLoader.exists(script_path):
+		_open_script_by_func(script_path, func_name)
+
+
+func _find_event_node_by_index(root: Node, event_index: int) -> Node:
+	if root == null or event_index < 0:
+		return null
+	var prefix := "Ev_%03d_" % event_index
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur.has_meta("event_index") and int(cur.get_meta("event_index")) == event_index:
+			return cur
+		if String(cur.name).begins_with(prefix):
+			return cur
+		for ch in cur.get_children():
+			stack.append(ch)
+	return null
+
+
+func _open_script_by_func(script_path: String, func_name: String) -> void:
+	var ed := get_editor_interface()
+	if ed == null:
+		return
+	var scr := ResourceLoader.load(script_path) as Script
+	if scr == null:
+		return
+	var target_line := 1
+	if not func_name.is_empty():
+		var lines := scr.source_code.split("\n")
+		var needle := "func %s(" % func_name
+		for i in range(lines.size()):
+			if lines[i].strip_edges().begins_with(needle):
+				target_line = i + 1
+				break
+	_on_open_script_requested(scr, target_line)

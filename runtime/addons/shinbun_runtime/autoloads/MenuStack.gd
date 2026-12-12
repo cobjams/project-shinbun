@@ -103,6 +103,8 @@ signal ui_theme_changed()
 @export_group("Debug / Test Play Options")
 @export var show_debug_settings: bool = false
 
+const PlaytestDebugUIScript := preload("res://addons/shinbun_runtime/debug/PlaytestDebugUI.gd")
+
 const SKILL_ABILITY_NAMES: Array[String] = [
 	"",
 	"1/2 MP Cost",
@@ -198,6 +200,9 @@ var _shop_msg: String = ""
 var _shop_confirm_item_id: int = 0
 var _shop_confirm_qty: int = 1
 var _shop_confirm_max_qty: int = 1
+var _debug_ui: Node = null
+var _debug_from_pause: bool = false
+var _deferred_debug_action: Dictionary = {}
 
 var _panel_box: PanelContainer
 var _panel_vbox: VBoxContainer
@@ -227,14 +232,20 @@ func _ready() -> void:
 	layer = 40
 	_build_dialogue_and_choice_ui()
 	_build_overlay_panels()
+	_debug_ui = PlaytestDebugUIScript.new()
+	_debug_ui.name = "PlaytestDebugUI"
+	add_child(_debug_ui)
+	_debug_ui.call("attach", self)
 	_refresh_ui_theme()
 
 
 func _process(delta: float) -> void:
+	if _debug_ui != null:
+		_debug_ui.call("tick", delta)
 	if _mode == "message1" and _dialogue_open and _scroll_tween != null and _scroll_tween.is_valid() and _scroll_tween.is_running():
 		var mult := maxf(1.0, quick_scroll_speed_multiplier) if (allow_dpad_quick_scroll and _is_any_dpad_pressed()) else 1.0
 		_scroll_tween.set_speed_scale(mult)
-	if menu_continuous_scroll and _mode in ["pause", "shop", "save", "slot_picker", "title_settings"] and _pause_confirm_kind.is_empty():
+	if menu_continuous_scroll and _mode in ["pause", "shop", "save", "slot_picker", "title_settings", "debug"] and _pause_confirm_kind.is_empty():
 		var held := _get_active_scroll_hold_action()
 		if held.is_empty():
 			_scroll_hold_action = ""
@@ -481,6 +492,8 @@ func _refresh_ui_theme() -> void:
 	apply_ui_font_to_label(_balloon_label, 9, false, false, false)
 	apply_ui_font_to_label(_scroll_label, 10, false, false)
 	apply_ui_font_to_label(_modal_label, 10, false, true)
+	if _debug_ui != null:
+		_debug_ui.call("apply_theme")
 	ui_theme_changed.emit()
 
 
@@ -1453,6 +1466,65 @@ func open_pause_menu() -> void:
 	pop_menu()
 	_mode = ""
 	AudioDirector.resume_bgm_from_menu()
+	if not _deferred_debug_action.is_empty():
+		var act := _deferred_debug_action.duplicate(true)
+		_deferred_debug_action.clear()
+		await _execute_debug_action(act)
+
+
+func show_debug_toast(text: String, duration_sec: float = 2.4) -> void:
+	if _debug_ui != null:
+		_debug_ui.call("show_toast", text, duration_sec)
+
+
+func get_debug_ui() -> Node:
+	return _debug_ui
+
+
+func open_debug_menu(source: String = "map") -> void:
+	if not GameRegistry.is_playtest_debug_available() or has_active_menu() or _debug_ui == null:
+		return
+	_debug_from_pause = false
+	_deferred_debug_action.clear()
+	push_menu("debug")
+	_mode = "debug"
+	_debug_ui.call("prepare_open", source)
+	AudioDirector.play_sfx(choice_confirm_sfx, 10)
+	_debug_ui.call("render")
+	await modal_closed
+	_hide_menu_overlay()
+	pop_menu()
+	_mode = ""
+	if not _deferred_debug_action.is_empty():
+		var act := _deferred_debug_action.duplicate(true)
+		_deferred_debug_action.clear()
+		await _execute_debug_action(act)
+
+
+func _execute_debug_action(act: Dictionary) -> void:
+	var atype := String(act.get("type", ""))
+	if atype == "warp_map":
+		if MapDirector.is_on_title() and GameRegistry.party.is_empty():
+			GameRegistry.reset_for_new_game()
+			GameRegistry.mark_debug_tainted("warp_map")
+		PartyCaterpillar.set_hero_visible(true)
+		ScreenFX.reset_screen_colors_immediate()
+		await MapDirector.change_map(
+			int(act.get("map_id", 1)),
+			act.get("tile", Vector2i(1, 1)) as Vector2i,
+			0,
+			int(act.get("facing", 2))
+		)
+	elif atype == "warp_field":
+		if MapDirector.is_on_title() and GameRegistry.party.is_empty():
+			GameRegistry.reset_for_new_game()
+			GameRegistry.mark_debug_tainted("warp_field")
+		await MapDirector.enter_field_map(int(act.get("field_id", 1)), 0, 0)
+	elif atype == "battle_test":
+		var mids: Array = act.get("monster_ids", [])
+		var bgm_id := int(act.get("bgm_id", 0))
+		if not mids.is_empty():
+			await BattleSystem.run_battle_test(mids, bgm_id)
 
 
 func _windowed_slice_bounds(total: int, cursor: int, max_rows: int) -> Vector2i:
@@ -1905,8 +1977,8 @@ func _get_system_menu_options() -> Array[Dictionary]:
 		{"id": "sfx_volume", "label": "SFX Vol: %d%%" % int(round(AudioDirector.sfx_volume * 100.0))},
 		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
 	]
-	if show_debug_settings:
-		opts.append({"id": "encounters", "label": "Encounters: %s" % ("ON" if GameRegistry.encounters_enabled else "OFF")})
+	if GameRegistry.is_playtest_debug_available():
+		opts.append({"id": "playtest_debug", "label": "Playtest Debug..."})
 	opts.append({"id": "title", "label": "Return to Title"})
 	return opts
 
@@ -2604,7 +2676,10 @@ func _render_slot_picker() -> void:
 		var title_col := highlight_color if selected else (default_col if exists else muted_col)
 		var body_col := default_col if exists else muted_col
 		if exists:
-			vb.add_child(_make_menu_label("SLOT %d   %s" % [slot + 1, String(summary.get("map_name", ""))], 9, title_col))
+			var is_dbg_save := bool(summary.get("debug_tainted", false))
+			var slot_hdr := ("SLOT %d [DEBUG]  %s" if is_dbg_save else "SLOT %d   %s") % [slot + 1, String(summary.get("map_name", ""))]
+			var hdr_col := Color(1.0, 0.72, 0.30, 1.0) if (is_dbg_save and not selected) else title_col
+			vb.add_child(_make_menu_label(slot_hdr, 9, hdr_col))
 			vb.add_child(_make_menu_label("%s  Lv.%d   Party: %d" % [
 				String(summary.get("leader_name", "Hero")), int(summary.get("leader_level", 1)), int(summary.get("party_size", 0))
 			], 8, body_col))
@@ -2941,6 +3016,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
+	if _mode == "debug":
+		if _debug_ui != null:
+			var should_close := bool(_debug_ui.call("handle_input", event))
+			if should_close:
+				var act: Dictionary = _debug_ui.call("consume_pending_action")
+				if _debug_from_pause:
+					_debug_from_pause = false
+					if act.is_empty():
+						_mode = "pause"
+						_render_pause_menu()
+					else:
+						_deferred_debug_action = act
+						close_pause_menu(String(act.get("type", "")) in ["warp_map", "warp_field"])
+				else:
+					_deferred_debug_action = act
+					modal_closed.emit()
+		get_viewport().set_input_as_handled()
+		return
+
 	if _mode == "modal":
 		if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") or _is_left_click(event):
 			modal_closed.emit()
@@ -3077,6 +3171,11 @@ func _step_menu_scroll_action(action: String, is_repeat: bool) -> bool:
 		AudioDirector.play_sfx(cursor_move_sfx)
 		_render_slot_picker()
 		return true
+
+	if _mode == "debug":
+		if _debug_ui != null:
+			return bool(_debug_ui.call("step_scroll", action, is_repeat))
+		return false
 
 	if _mode == "title_settings":
 		var opts := _get_title_settings_options()
@@ -3657,8 +3756,16 @@ func _confirm_pause_action() -> void:
 			"audio":
 				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
 				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			"playtest_debug":
+				if _debug_ui != null:
+					_debug_from_pause = true
+					_mode = "debug"
+					_debug_ui.call("prepare_open", "pause")
+					AudioDirector.play_sfx(choice_confirm_sfx, 10)
+					_debug_ui.call("render")
+					return
 			"encounters":
-				GameRegistry.encounters_enabled = not GameRegistry.encounters_enabled
+				GameRegistry.set_debug_encounters_override(not GameRegistry.are_encounters_active())
 			"title":
 				_pause_confirm_kind = "return_title"
 				_pause_confirm_cur = 1
