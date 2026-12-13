@@ -684,10 +684,11 @@ func _run_all_tests() -> void:
 	await get_tree().process_frame
 	_assert(bool(st_27.get("applied_visible", false)), "Idle switch ON re-shows Event 27")
 
-	# #12: Scripted NPC paths prefer avoiding the party/NPCs but may share their tile; terrain + solid map objects still block
+	# #12: Scripted MOVE_SELF/MOVE_EVENT_TO support wall-crossing while detouring around party/NPCs on walkable routes
 	var saved_party_tiles: Array[Vector2i] = PartyCaterpillar.breadcrumb_tiles.duplicate()
 	var saved_party_vis: bool = PartyCaterpillar.hero_visible
 	var saved_party_ghost: bool = PartyCaterpillar.hero_ghost
+	var saved_move_mode: int = EventDirector.scripted_move_mode
 	PartyCaterpillar.hero_visible = true
 	PartyCaterpillar.hero_ghost = false
 	var st_28: Dictionary = EventDirector.get("_event_states")[4]
@@ -695,30 +696,43 @@ func _run_all_tests() -> void:
 	EventDirector.set("_active_event_stack", ev_stk)
 	_assert((EventDirector.get("_active_event_stack") as Array).size() == 1, "Typed active_event_stack populated")
 	PartyCaterpillar.reset_trail(Vector2i(1, 7), 2)
-	_assert(not bool(EventDirector.call("_can_event_step_to", 4, Vector2i(1, 7), true)), "Strict check avoids Party leader tile")
-	_assert(bool(EventDirector.call("_can_event_step_to", 4, Vector2i(1, 7), false)), "Overlap check allows sharing Party leader tile")
-	# MOVE_SELF up 2: passes through the Party leader at (1, 7) instead of getting stuck
+	_assert(not bool(EventDirector.call("_can_event_step_to", 4, Vector2i(1, 7), true)), "Autonomous check avoids Party leader tile")
+	_assert(not bool(EventDirector.call("_can_event_step_to", 4, Vector2i(2, 11), false)), "Terrain+object check flags solid map object at (2, 11)")
+	# MOVE_SELF up 2: passes through the Party leader at (1, 7) to (1, 6)
 	await EventDirector.move_active_event(0, 2, 0)
 	_assert(st_28["grid_pos"] == Vector2i(1, 6), "MOVE_SELF up passes through Party leader to (1, 6), got %s" % [st_28["grid_pos"]])
-	await EventDirector.move_active_event(2, 2, 0)
-	_assert(st_28["grid_pos"] == Vector2i(1, 8), "MOVE_SELF down returns to (1, 8), got %s" % [st_28["grid_pos"]])
-	# MOVE_SELF right 1: shares the tile with character Event 29 at (2, 8)
-	PartyCaterpillar.reset_trail(Vector2i(6, 2), 2)
+	# MOVE_SELF right 1 & down 6: crosses solid map object at (2, 11) ("falling" over wall) to (2, 12)
 	await EventDirector.move_active_event(1, 1, 0)
-	_assert(st_28["grid_pos"] == Vector2i(2, 8), "MOVE_SELF right shares tile with NPC Event 29 at (2, 8), got %s" % [st_28["grid_pos"]])
-	# Solid map object (Event 24 at (2, 11)) still blocks scripted movement
-	await EventDirector.move_active_event(2, 3, 0)
-	_assert(st_28["grid_pos"] == Vector2i(2, 10), "MOVE_SELF down stops before solid map object at (2, 11), got %s" % [st_28["grid_pos"]])
-	await EventDirector.move_active_event(0, 2, 0)
+	await EventDirector.move_active_event(2, 6, 0)
+	_assert(st_28["grid_pos"] == Vector2i(2, 12), "MOVE_SELF crosses solid map object at (2, 11) to (2, 12), got %s" % [st_28["grid_pos"]])
+	# MOVE_SELF stops cleanly at map boundary (y=0)
+	await EventDirector.move_active_event(0, 15, 0)
+	_assert(st_28["grid_pos"] == Vector2i(2, 0), "MOVE_SELF stops at map edge y=0, got %s" % [st_28["grid_pos"]])
+	# Return to (2, 10) and test MOVE_EVENT_TO crossing solid map object at (2, 11) in DETOUR_AROUND_PARTY mode
+	await EventDirector.move_active_event(2, 10, 0)
+	var wall_plan: Array = EventDirector.call("_plan_scripted_event_path", 4, Vector2i(2, 10), Vector2i(2, 12))
+	_assert(wall_plan == [Vector2i(2, 11), Vector2i(2, 12)], "MOVE_EVENT_TO crosses solid map object directly without detouring (got %s)" % [wall_plan])
+	await EventDirector.move_active_event_to(Vector2i(2, 12), 0)
+	_assert(st_28["grid_pos"] == Vector2i(2, 12), "MOVE_EVENT_TO completes scripted move over solid map object to (2, 12), got %s" % [st_28["grid_pos"]])
+	# Move back to (1, 8) and test DETOUR_AROUND_PARTY on walkable terrain blocked only by NPC Event 29 at (2, 8)
 	await EventDirector.move_active_event(3, 1, 0)
-	_assert(st_28["grid_pos"] == Vector2i(1, 8), "MOVE_SELF back to (1, 8), got %s" % [st_28["grid_pos"]])
-	# MOVE_EVENT_TO prefers a clean detour around NPC Event 29 when one exists
+	await EventDirector.move_active_event(0, 4, 0)
+	_assert(st_28["grid_pos"] == Vector2i(1, 8), "Returned to (1, 8), got %s" % [st_28["grid_pos"]])
 	PartyCaterpillar.reset_trail(Vector2i(4, 8), 2)
 	if GameRegistry.party.size() >= 2:
 		PartyCaterpillar.breadcrumb_tiles[1] = Vector2i(4, 7)
+	var detour_plan: Array = EventDirector.call("_plan_scripted_event_path", 4, Vector2i(1, 8), Vector2i(3, 8))
+	_assert(not detour_plan.is_empty() and not detour_plan.has(Vector2i(2, 8)) and detour_plan[detour_plan.size() - 1] == Vector2i(3, 8), "DETOUR_AROUND_PARTY detours around Event 29 at (2, 8) on walkable route (got %s)" % [detour_plan])
 	await EventDirector.move_active_event_to(Vector2i(3, 8), 0)
-	_assert(st_28["grid_pos"] == Vector2i(3, 8), "MOVE_EVENT_TO routes around Event 29 obstacle to reach (3, 8), got %s" % [st_28["grid_pos"]])
-	# MOVE_EVENT_TO along a 1-wide corridor where the Party blocks the only route still completes by sharing the tile
+	_assert(st_28["grid_pos"] == Vector2i(3, 8), "MOVE_EVENT_TO reaches (3, 8) via detour, got %s" % [st_28["grid_pos"]])
+	# PS1_AUTHENTIC Inspector toggle skips detour and walks shorter axis first
+	EventDirector.scripted_move_mode = EventDirector.ScriptedMoveMode.PS1_AUTHENTIC
+	var auth_plan: Array = EventDirector.call("_plan_scripted_event_path", 4, Vector2i(1, 8), Vector2i(3, 8))
+	_assert(auth_plan == [Vector2i(2, 8), Vector2i(3, 8)], "PS1_AUTHENTIC takes direct path without detouring (got %s)" % [auth_plan])
+	var axis_plan: Array = EventDirector.call("_build_ps1_direct_path", Vector2i(1, 8), Vector2i(2, 11))
+	_assert(axis_plan.size() == 4 and axis_plan[0] == Vector2i(2, 8) and axis_plan[1] == Vector2i(2, 9), "PS1 direct path walks shorter non-zero axis first (got %s)" % [axis_plan])
+	EventDirector.scripted_move_mode = EventDirector.ScriptedMoveMode.DETOUR_AROUND_PARTY
+	# MOVE_EVENT_TO along a 1-wide corridor where Party blocks the only route falls back to direct path through Party
 	var mo_cells: Array[Vector2i] = [Vector2i(3, 7), Vector2i(3, 9), Vector2i(4, 7), Vector2i(4, 9), Vector2i(5, 7), Vector2i(5, 9)]
 	var wall_states: Dictionary = EventDirector.get("_event_states")
 	var wall_st: Dictionary = wall_states[0]
@@ -734,7 +748,7 @@ func _run_all_tests() -> void:
 	wall_st["cell_passable"] = wall_cp
 	PartyCaterpillar.reset_trail(Vector2i(4, 8), 1)
 	await EventDirector.move_active_event_to(Vector2i(5, 8), 0)
-	_assert(st_28["grid_pos"] == Vector2i(5, 8), "MOVE_EVENT_TO passes through Party in a 1-wide corridor to reach (5, 8), got %s" % [st_28["grid_pos"]])
+	_assert(st_28["grid_pos"] == Vector2i(5, 8), "MOVE_EVENT_TO falls back to PS1 direct path through Party in 1-wide corridor to reach (5, 8), got %s" % [st_28["grid_pos"]])
 	wall_st["cell_passable"] = saved_wall_cp
 	for wc in mo_cells:
 		var lst2: Array = by_tile.get(wc, [])
@@ -742,6 +756,7 @@ func _run_all_tests() -> void:
 		by_tile[wc] = lst2
 	var empty_stk: Array[int] = []
 	EventDirector.set("_active_event_stack", empty_stk)
+	EventDirector.scripted_move_mode = saved_move_mode
 	PartyCaterpillar.hero_visible = saved_party_vis
 	PartyCaterpillar.hero_ghost = saved_party_ghost
 	PartyCaterpillar.breadcrumb_tiles = saved_party_tiles

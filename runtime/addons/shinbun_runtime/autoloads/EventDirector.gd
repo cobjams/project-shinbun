@@ -19,6 +19,11 @@ const PS1_DIRS: Array[Vector2i] = [
 # and characters, so AddPrim prepends them in front of YSortLayer2 (row*24 + 1) at the same tile row.
 const MAP_OBJECT_YSORT_NUDGE_Y := 2.0
 
+enum ScriptedMoveMode {
+	PS1_AUTHENTIC = 0,
+	DETOUR_AROUND_PARTY = 1,
+}
+
 @export_group("Event Runtime Rules")
 @export var allow_npc_turn_to_face: bool = true
 ## When true, switch/variable/party/item changes made while an event (or a chain of
@@ -26,10 +31,12 @@ const MAP_OBJECT_YSORT_NUDGE_Y := 2.0
 ## graphics mid-sequence; pages re-evaluate once the whole chain completes, or
 ## immediately for an event page invoked directly via CALL_EVENT.
 @export var defer_event_page_refresh_during_events: bool = true
-## When true, scripted NPC paths (MOVE_SELF / MOVE_EVENT_TO) may share a tile with
-## the party or another character event when avoiding them is impossible;
-## non-walkable tiles and solid map objects still block.
-@export var scripted_moves_allow_overlap: bool = true
+## Controls collision handling for scripted MOVE_SELF (0x4F) and MOVE_EVENT_TO (0x50).
+## Autonomous NPCs (move_type 1..5) always avoid impassable tiles, solid events, and the party.
+@export_enum("PS1 Authentic (Direct)", "Detour Around Party/NPCs") var scripted_move_mode: int = ScriptedMoveMode.DETOUR_AROUND_PARTY
+## Maximum extra steps over Manhattan distance allowed for a DETOUR_AROUND_PARTY detour
+## before falling back to the PS1 direct path.
+@export var scripted_detour_max_extra_steps: int = 4
 @export var wide_object_sprite_threshold: int = 0x72
 @export var npc_step_duration_sec: float = 0.200
 @export var npc_fast_step_duration_sec: float = 0.125
@@ -1310,6 +1317,41 @@ func _find_event_bfs_path(ev_idx: int, start_tile: Vector2i, target_tile: Vector
 	return rev_path
 
 
+func _is_in_map_bounds(tile_pos: Vector2i) -> bool:
+	return tile_pos.x >= 0 and tile_pos.y >= 0 and tile_pos.x < _map_size.x and tile_pos.y < _map_size.y
+
+
+## Match RPG3.EXE 0x80039E50: walk the shorter non-zero axis first, then the remaining axis
+## (ties walk Y first). Used for PS1-faithful scripted MOVE_EVENT_TO Choreography.
+func _build_ps1_direct_path(start_tile: Vector2i, target_tile: Vector2i) -> Array[Vector2i]:
+	var path: Array[Vector2i] = []
+	var dx := target_tile.x - start_tile.x
+	var dy := target_tile.y - start_tile.y
+	if dx == 0 and dy == 0:
+		return path
+	var cur := start_tile
+	var x_first := (absi(dx) < absi(dy) and dx != 0) or dy == 0
+	if x_first:
+		var sx := 1 if dx > 0 else -1
+		while cur.x != target_tile.x:
+			cur.x += sx
+			path.append(cur)
+		var sy := 1 if dy > 0 else -1
+		while cur.y != target_tile.y:
+			cur.y += sy
+			path.append(cur)
+	else:
+		var sy := 1 if dy > 0 else -1
+		while cur.y != target_tile.y:
+			cur.y += sy
+			path.append(cur)
+		var sx := 1 if dx > 0 else -1
+		while cur.x != target_tile.x:
+			cur.x += sx
+			path.append(cur)
+	return path
+
+
 func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 	if _active_event_stack.is_empty() or dir_val < 0 or dir_val > 3:
 		return
@@ -1324,7 +1366,9 @@ func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 		if gen != _map_generation or not _event_states.has(ev_idx):
 			return
 		var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
-		if not _can_event_step_to(ev_idx, next_tile, true) and not (scripted_moves_allow_overlap and _can_event_step_to(ev_idx, next_tile, false)):
+		# RPG3.EXE 0x80039718 -> 0x8002AE1C stops MOVE_SELF only on return 2 (out of bounds),
+		# ignoring impassable tiles, objects, NPCs, and the party so scripted jumps/falls work.
+		if not _is_in_map_bounds(next_tile):
 			var ov_type := String(st.get("sprite_type", ""))
 			if ov_type != "map_object" and not keep_facing:
 				st["facing"] = dir_val & 3
@@ -1346,53 +1390,40 @@ func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
 		clampi(target_tile.x, 0, maxi(0, _map_size.x - 1)),
 		clampi(target_tile.y, 0, maxi(0, _map_size.y - 1))
 	)
-	if _is_event_ghost_or_hidden(ev_idx):
-		while st["grid_pos"].x != clamped_target.x:
-			var dx_dir := 1 if clamped_target.x > st["grid_pos"].x else 3
-			await _step_event_one(ev_idx, dx_dir, dur, keep_facing)
-		while st["grid_pos"].y != clamped_target.y:
-			var dy_dir := 2 if clamped_target.y > st["grid_pos"].y else 0
-			await _step_event_one(ev_idx, dy_dir, dur, keep_facing)
-		return
 	var gen := _map_generation
 	var path := _plan_scripted_event_path(ev_idx, st["grid_pos"], clamped_target)
-	var idx := 0
-	var replanned := false
-	while idx < path.size():
+	for nxt in path:
 		if gen != _map_generation or not _event_states.has(ev_idx):
 			return
-		var cur_pos: Vector2i = st["grid_pos"]
-		var nxt: Vector2i = path[idx]
-		if not _can_event_step_to(ev_idx, nxt, true):
-			# Prefer a clean detour around the party / other NPCs; otherwise share the tile.
-			var detour := _find_event_bfs_path(ev_idx, cur_pos, clamped_target, true)
-			if not replanned and not detour.is_empty() and detour[detour.size() - 1] == clamped_target:
-				replanned = true
-				path = detour
-				idx = 0
-				continue
-			if not (scripted_moves_allow_overlap and _can_event_step_to(ev_idx, nxt, false)):
-				if replanned:
-					break
-				replanned = true
-				path = _plan_scripted_event_path(ev_idx, cur_pos, clamped_target)
-				idx = 0
-				continue
-		var step_dir := PS1_DIRS.find(nxt - cur_pos)
+		var step_dir := PS1_DIRS.find(nxt - st["grid_pos"])
 		if step_dir < 0:
 			break
 		await _step_event_one(ev_idx, step_dir, dur, keep_facing)
-		idx += 1
 
 
-## Strict path avoiding the party and character events when one reaches the target;
-## otherwise an overlap-allowed path (terrain + solid map objects only).
+## In DETOUR_AROUND_PARTY mode: check the PS1 direct path first. If it crosses impassable
+## terrain or a solid map object (e.g. falling over a wall), run the direct path verbatim.
+## Only when the direct path is walkable terrain blocked solely by the party/NPCs, take a
+## short walkable BFS detour (<= manhattan + scripted_detour_max_extra_steps) if available.
 func _plan_scripted_event_path(ev_idx: int, start_tile: Vector2i, target_tile: Vector2i) -> Array[Vector2i]:
-	var strict := _find_event_bfs_path(ev_idx, start_tile, target_tile, true)
-	if not scripted_moves_allow_overlap or (not strict.is_empty() and strict[strict.size() - 1] == target_tile):
-		return strict
-	var relaxed := _find_event_bfs_path(ev_idx, start_tile, target_tile, false)
-	return relaxed if not relaxed.is_empty() else strict
+	var direct := _build_ps1_direct_path(start_tile, target_tile)
+	if direct.is_empty():
+		return direct
+	if scripted_move_mode == ScriptedMoveMode.PS1_AUTHENTIC or _is_event_ghost_or_hidden(ev_idx):
+		return direct
+	var has_actor_blocker := false
+	for tile in direct:
+		if not _can_event_step_to(ev_idx, tile, false):
+			return direct
+		if not _can_event_step_to(ev_idx, tile, true):
+			has_actor_blocker = true
+	if not has_actor_blocker:
+		return direct
+	var detour := _find_event_bfs_path(ev_idx, start_tile, target_tile, true)
+	var max_len := direct.size() + maxi(0, scripted_detour_max_extra_steps)
+	if not detour.is_empty() and detour[detour.size() - 1] == target_tile and detour.size() <= max_len:
+		return detour
+	return direct
 
 
 func _step_event_one(ev_idx: int, dir_val: int, dur: float, keep_facing: bool = false) -> void:
