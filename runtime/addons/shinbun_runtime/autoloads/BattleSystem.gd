@@ -470,8 +470,11 @@ func run_battle(
 			AudioDirector.play_bgm(battle_bgm_id, false, -1.0, true)
 
 	var hero_states: Array = []
-	for _i in range(GameRegistry.party.size()):
-		hero_states.append({"guarding": false, "charge": false, "atk_mod": 0, "def_mod": 0, "agi_mod": 0, "shield": 0, "queued": {}})
+	for h in GameRegistry.party:
+		var rand_ab := 0
+		if GameRegistry.hero_has_ability(h, GameRegistry.ABILITY_RANDOM) and not GameRegistry.RANDOM_ABILITY_POOL.is_empty():
+			rand_ab = GameRegistry.RANDOM_ABILITY_POOL[randi() % GameRegistry.RANDOM_ABILITY_POOL.size()]
+		hero_states.append({"guarding": false, "charge": false, "atk_mod": 0, "def_mod": 0, "agi_mod": 0, "shield": 0, "random_ability_id": rand_ab, "queued": {}})
 
 	var names := PackedStringArray()
 	for en in enemies:
@@ -594,13 +597,27 @@ func _is_hero_alive(h: Dictionary) -> bool:
 	return int(h.get("hp", 0)) > 0 and (int(h.get("status_flags", 0)) & 0x04) == 0
 
 
+func _hero_has_battle_ability(hero: Dictionary, ability_id: int) -> bool:
+	if GameRegistry.hero_has_ability(hero, ability_id):
+		return true
+	if _battle_state.is_empty() or not GameRegistry.hero_has_ability(hero, GameRegistry.ABILITY_RANDOM):
+		return false
+	var hstates: Array = _battle_state.get("hero_states", [])
+	var hid := int(hero.get("id", -1))
+	for hi in range(mini(GameRegistry.party.size(), hstates.size())):
+		var ph: Dictionary = GameRegistry.party[hi]
+		if ph == hero or (hid > 0 and int(ph.get("id", -2)) == hid):
+			return int((hstates[hi] as Dictionary).get("random_ability_id", 0)) == ability_id
+	return false
+
+
 func _is_hero_controllable(h: Dictionary) -> bool:
 	if not _is_hero_alive(h):
 		return false
 	var st := int(h.get("status_flags", 0))
 	if (st & 0x02) != 0 or (st & 0x10) != 0 or (st & 0x20) != 0:
 		return false
-	if GameRegistry.hero_has_ability(h, 14):
+	if _hero_has_battle_ability(h, GameRegistry.ABILITY_AI):
 		return false
 	return true
 
@@ -1971,7 +1988,7 @@ func _get_hero_spell_list(hero: Dictionary, satk_only: bool) -> Array[int]:
 
 func _get_spell_cost(hero: Dictionary, mg: Dictionary) -> int:
 	var c := int(mg.get("mp_cost", 0))
-	if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(hero, 1):
+	if not bool(mg.get("is_special_attack", false)) and _hero_has_battle_ability(hero, GameRegistry.ABILITY_HALF_MP_COST):
 		c = maxi(1, c / 2) if c > 0 else 0
 	return c
 
@@ -2770,7 +2787,7 @@ func _resolve_battle_round() -> void:
 			continue
 		var stats := GameRegistry.get_hero_combat_stats(h)
 		var agi := maxi(0, int(stats.get("agi", 5)) + int(hstates[hi].get("agi_mod", 0)))
-		if GameRegistry.hero_has_ability(h, 7):
+		if _hero_has_battle_ability(h, GameRegistry.ABILITY_FIRST_ATTACK):
 			agi += 10000
 		actors.append({"is_hero": true, "idx": hi, "agi": agi})
 
@@ -2905,7 +2922,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 		else:
 			await _show_action_banner("%s is asleep!" % hname, 0.36, true)
 			return
-	if GameRegistry.hero_has_ability(h, 6):
+	if _hero_has_battle_ability(h, GameRegistry.ABILITY_BATTLE_HEAL):
 		var heal_turn := maxi(1, int(h.get("maxHp", 20)) / 16)
 		h["hp"] = mini(int(h.get("maxHp", 20)), int(h.get("hp", 0)) + heal_turn)
 
@@ -3028,7 +3045,8 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			return
 		await _step_hero_card(hi, true)
 		await _show_action_banner(format_magic_summon_message(hname, mg), 0.34, true)
-		await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, true)
+		var hero_magic_2x := not bool(mg.get("is_special_attack", false)) and _hero_has_battle_ability(h, GameRegistry.ABILITY_DOUBLE_MAGIC_DAMAGE)
+		await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, true, hero_magic_2x)
 		await _step_hero_card(hi, false)
 		return
 
@@ -3057,9 +3075,11 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 		var hand: Dictionary = atk_hands[hand_idx]
 		var weap: Dictionary = hand["item"]
 		var hits := maxi(1, int(weap.get("attack_hits", 1)))
+		if hand_idx == 0 and _hero_has_battle_ability(h, GameRegistry.ABILITY_ATTACK_PLUS_1):
+			hits += 1
 		var w_sub := int(weap.get("sub_type", 1)) if not weap.is_empty() else 3
 		var w_range := int(weap.get("attack_range", 0))
-		var w_class := int(weap.get("magic_class", 3))
+		var w_class := 3 if _hero_has_battle_ability(h, GameRegistry.ABILITY_NO_CLASS) else int(weap.get("magic_class", 3))
 		var hand_flip_h := bool(hand.get("flip_h", true))
 		for _h_i in range(hits):
 			var next_alive := _find_next_alive_enemy_idx(cur_tidx)
@@ -3084,7 +3104,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 					0,
 					w_class,
 					false,
-					false,
+					_hero_has_battle_ability(h, GameRegistry.ABILITY_CRITICAL_HIT_UP),
 					false,
 					bool(hs.get("charge", false)),
 					false,
@@ -3115,7 +3135,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 					_flash_enemy(en_i)
 					_spawn_damage_popup(pop_pos, str(dmg), MenuStack.highlight_color if is_crit else Color.WHITE)
 					en["hp"] = maxi(0, int(en["hp"]) - dmg)
-					if GameRegistry.hero_has_ability(h, 4) and dmg > 0:
+					if _hero_has_battle_ability(h, GameRegistry.ABILITY_HP_DRAIN) and dmg > 0:
 						var drain := maxi(1, dmg / 4)
 						h["hp"] = mini(int(h.get("maxHp", 20)), int(h["hp"]) + drain)
 						_render_battle()
@@ -3457,7 +3477,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 			AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 			_render_battle()
 			await _show_action_banner("%s Has Been Defeated!" % hname, 0.58, true)
-		elif GameRegistry.hero_has_ability(h, 2) and not is_crit_blow:
+		elif _hero_has_battle_ability(h, GameRegistry.ABILITY_COUNTER_ATTACK) and not is_crit_blow:
 			var c_dmg := maxi(1, (int(stats["atk_r"]) - int(mon.get("def", 0))) / 2)
 			en["hp"] = maxi(0, int(en["hp"]) - c_dmg)
 			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
@@ -3467,7 +3487,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 			if not _is_enemy_alive(en):
 				AudioDirector.play_sfx(battle_enemy_defeat_sfx, 10)
 				_sync_enemy_slots_visuals()
-		if GameRegistry.hero_has_ability(h, 3) and dmg > 0 and not is_crit_blow:
+		if _hero_has_battle_ability(h, GameRegistry.ABILITY_REFLECT_ATTACK) and dmg > 0 and not is_crit_blow:
 			en["hp"] = maxi(0, int(en["hp"]) - maxi(1, dmg / 2))
 			if not _is_enemy_alive(en):
 				AudioDirector.play_sfx(battle_enemy_defeat_sfx, 10)
@@ -4016,7 +4036,7 @@ func _execute_magic_action(
 	var eff := int(mg.get("effect_id", 1))
 	var pwr := int(mg.get("power", 0))
 	var rng := int(mg.get("range", 0))
-	var mclass := int(mg.get("magic_class", 3))
+	var mclass := 3 if (caster_is_hero and _hero_has_battle_ability(caster, GameRegistry.ABILITY_NO_CLASS)) else int(mg.get("magic_class", 3))
 	var mname := String(mg.get("name", "Magic"))
 	var is_satk := bool(mg.get("is_special_attack", false)) or bool(mg.get("is_satk", false))
 	var summon_msg := format_magic_summon_message(cname, mg)
@@ -4177,7 +4197,7 @@ func _apply_offensive_magic_to_actor(
 		return
 	var shield_mult := 0.5 if ((shield == 3 and not is_satk) or (shield == 4 and is_satk)) else 1.0
 
-	if tgt_is_hero and GameRegistry.hero_has_ability(target, 15):
+	if tgt_is_hero and _hero_has_battle_ability(target, GameRegistry.ABILITY_RESIST_MAGIC):
 		await _push_battle_log("%s resisted %s!" % [tname, mname], log_lines, 0.24)
 		return
 	var mdef := int(GameRegistry.get_hero_combat_stats(target).get("mdef", 0)) if tgt_is_hero else int(target["mon"].get("mdef", 0))
@@ -4371,7 +4391,7 @@ func _handle_victory(log_lines: Array[String]) -> void:
 	var drops := PackedStringArray()
 	var find_bonus := 0
 	for h in GameRegistry.party:
-		if _is_hero_alive(h) and GameRegistry.hero_has_ability(h, 10):
+		if _is_hero_alive(h) and _hero_has_battle_ability(h, GameRegistry.ABILITY_TREASURE_FIND_UP):
 			find_bonus += 20
 	for en in _battle_state.get("enemies", []):
 		var mon: Dictionary = en["mon"]
@@ -4384,7 +4404,7 @@ func _handle_victory(log_lines: Array[String]) -> void:
 			drops.append(String(GameRegistry.items_by_id.get(did, {}).get("name", "Item#%d" % did)))
 	var has_exp_up := false
 	for h in GameRegistry.party:
-		if _is_hero_alive(h) and GameRegistry.hero_has_ability(h, 11):
+		if _is_hero_alive(h) and _hero_has_battle_ability(h, GameRegistry.ABILITY_EXP_UP):
 			has_exp_up = true
 			break
 	if has_exp_up:

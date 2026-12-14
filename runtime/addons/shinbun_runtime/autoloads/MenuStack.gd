@@ -107,20 +107,20 @@ const PlaytestDebugUIScript := preload("res://addons/shinbun_runtime/debug/Playt
 
 const SKILL_ABILITY_NAMES: Array[String] = [
 	"",
+	"First Attack",
+	"Treasure Find UP",
 	"1/2 MP Cost",
-	"Counter Attack",
-	"Reflect Attack",
-	"HP Drain",
+	"2 x Magic Damage",
 	"Critical Hit UP",
 	"Battle Heal",
-	"First Attack",
+	"Counter Attack",
 	"Attack +1",
-	"2x Magic Damage",
-	"Treasure Find UP",
+	"Reflect Attack",
+	"HP Drain",
 	"EXP UP",
 	"No Class",
 	"Random Ability",
-	"Auto AI",
+	"AI",
 	"Resist Magic",
 ]
 
@@ -213,6 +213,7 @@ var custom_save_load_handler: Variant = null
 var _custom_save_load_active: bool = false
 var _save_load_request_claimed: bool = false
 var _cached_save_thumb: Image = null
+var _capturing_save_thumb: bool = false
 var _slot_picker_active: bool = false
 var _slot_picker_source: String = ""
 var _slot_picker_is_load: bool = false
@@ -236,6 +237,11 @@ func _ready() -> void:
 	_debug_ui.name = "PlaytestDebugUI"
 	add_child(_debug_ui)
 	_debug_ui.call("attach", self)
+	if MapDirector != null:
+		if not MapDirector.map_changed.is_connected(_on_map_changed_clear_thumb):
+			MapDirector.map_changed.connect(_on_map_changed_clear_thumb)
+		if not MapDirector.title_entered.is_connected(clear_cached_save_thumbnail):
+			MapDirector.title_entered.connect(clear_cached_save_thumbnail)
 	_refresh_ui_theme()
 
 
@@ -708,7 +714,7 @@ func pop_menu() -> String:
 
 
 func has_active_menu() -> bool:
-	return not _stack.is_empty() or _dialogue_open or _waiting_choice or _mode != "" or BattleSystem.is_in_battle()
+	return not _stack.is_empty() or _dialogue_open or _waiting_choice or _mode != "" or _capturing_save_thumb or BattleSystem.is_in_battle()
 
 
 func _ensure_balloon_textures() -> bool:
@@ -1251,7 +1257,7 @@ func _format_signed_delta(val: int) -> String:
 	return "+%d" % val if val >= 0 else "%d" % val
 
 
-func _format_item_effect(it: Dictionary) -> String:
+func _format_item_effect(it: Dictionary, compact: bool = false) -> String:
 	if it.is_empty():
 		return ""
 	var itype := int(it.get("item_type", 0))
@@ -1270,7 +1276,14 @@ func _format_item_effect(it: Dictionary) -> String:
 	var pwr_s := _format_signed_delta(pwr)
 	match itype:
 		1:
-			return "%s: %s" % [str_term, pwr_s]
+			var atk_term := GameRegistry.get_term("attack", "Attack")
+			var hits := int(it.get("attack_hits", 1))
+			var hits_lbl := "Double" if hits >= 2 else "Single"
+			var rng_idx := int(it.get("attack_range", 0))
+			var rng_lbl := "All" if rng_idx == 2 else ("Group" if rng_idx == 1 else "Single")
+			if compact:
+				return "%s:%s %s/%s" % [atk_term, pwr_s, "2x" if hits >= 2 else "1x", rng_lbl]
+			return "Weapon: %s:%s %s Atk:%s" % [atk_term, pwr_s, hits_lbl, rng_lbl]
 		2, 3, 4:
 			return "%s: %s" % [def_term, pwr_s]
 		5:
@@ -1407,6 +1420,44 @@ func get_cached_save_thumbnail() -> Image:
 	return _cached_save_thumb
 
 
+func clear_cached_save_thumbnail() -> void:
+	_cached_save_thumb = null
+
+
+func _on_map_changed_clear_thumb(_map_id: int, _map_node: Node2D) -> void:
+	clear_cached_save_thumbnail()
+
+
+func _capture_clean_save_thumbnail() -> Image:
+	_cached_save_thumb = null
+	if _dialogue_box != null:
+		_dialogue_box.visible = false
+	if _choice_box != null:
+		_choice_box.visible = false
+	if _balloon_root != null:
+		_balloon_root.visible = false
+	if _panel_box != null:
+		_panel_box.visible = false
+	if _menu_bg_rect != null:
+		_menu_bg_rect.visible = false
+	if _menu_windows_root != null:
+		_menu_windows_root.visible = false
+	var target_vp := get_viewport()
+	if TouchControls != null and TouchControls.is_game_frame_active():
+		var gvp := TouchControls.get_game_viewport()
+		if gvp != null:
+			target_vp = gvp
+	if DisplayServer.get_name() != "headless" and is_inside_tree():
+		_capturing_save_thumb = true
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(target_vp)
+		_capturing_save_thumb = false
+	else:
+		_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(target_vp)
+	return _cached_save_thumb
+
+
 func _try_delegate_save_load(action: String, source: String) -> Dictionary:
 	_save_load_request_claimed = false
 	if custom_save_load_handler is Callable:
@@ -1438,7 +1489,7 @@ func _try_delegate_save_load(action: String, source: String) -> Dictionary:
 func open_pause_menu() -> void:
 	if has_active_menu():
 		return
-	_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
+	await _capture_clean_save_thumbnail()
 	push_menu("pause_menu")
 	_mode = "pause"
 	AudioDirector.pause_bgm_for_menu()
@@ -1465,6 +1516,7 @@ func open_pause_menu() -> void:
 	_hide_menu_overlay()
 	pop_menu()
 	_mode = ""
+	clear_cached_save_thumbnail()
 	AudioDirector.resume_bgm_from_menu()
 	if not _deferred_debug_action.is_empty():
 		var act := _deferred_debug_action.duplicate(true)
@@ -1659,7 +1711,10 @@ func _render_pause_menu() -> void:
 			if footer_text.is_empty():
 				var sel_it: Dictionary = GameRegistry.items_by_id.get(ids[_pause_sub_cur], {})
 				var eff := _format_item_effect(sel_it)
-				footer_text = "%s   [Enter:Use  X:Drop  S:Sort]" % eff if not eff.is_empty() else "[Enter:Use  X:Drop  S:Sort]"
+				if int(sel_it.get("item_type", 0)) == 1:
+					footer_text = eff
+				else:
+					footer_text = "%s   [Enter:Use  X:Drop  S:Sort]" % eff if not eff.is_empty() else "[Enter:Use  X:Drop  S:Sort]"
 	elif _pause_tab in ["magic", "satk"]:
 		var hero: Dictionary = _selected_pause_hero()
 		var satk_only := (_pause_tab == "satk")
@@ -1759,7 +1814,7 @@ func _render_pause_menu() -> void:
 				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				nm.clip_text = true
 				rhb.add_child(nm)
-				rhb.add_child(_make_menu_label(_format_item_effect(git), 8, tcol, HORIZONTAL_ALIGNMENT_RIGHT))
+				rhb.add_child(_make_menu_label(_format_item_effect(git, true), 8, tcol, HORIZONTAL_ALIGNMENT_RIGHT))
 				gvb.add_child(row)
 			_add_scrollbar_to_hbox(ghb, gears.size(), 5, win.x)
 		if _equip_slot_picking and not _equip_slot_choices.is_empty():
@@ -1792,7 +1847,11 @@ func _render_pause_menu() -> void:
 			if footer_text.is_empty():
 				footer_text = "[U/D: Slot  Enter: Confirm  Esc: Cancel]"
 		elif footer_text.is_empty():
-			footer_text = "[Enter:Equip  X:Unequip  L/R:Hero  Esc:Back]"
+			if not gears.is_empty():
+				var sel_git: Dictionary = GameRegistry.items_by_id.get(gears[_pause_sub_cur], {})
+				footer_text = _format_item_effect(sel_git)
+			if footer_text.is_empty():
+				footer_text = "[Enter:Equip  X:Unequip  L/R:Hero  Esc:Back]"
 	elif _pause_tab == "status":
 		var hero: Dictionary = _selected_pause_hero()
 		var cstats := GameRegistry.get_hero_combat_stats(hero)
@@ -1872,7 +1931,10 @@ func _render_pause_menu() -> void:
 		footer_text = "[L/R: Select   Enter: Confirm   Esc: Cancel]"
 	var footer_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
 	var fcol := get_default_text_color() if (_pause_target_picking or not _pause_confirm_kind.is_empty() or _pause_msg.is_empty()) else highlight_color
-	footer_win.add_child(_make_menu_label(footer_text, 9, fcol))
+	var footer_fsize := 8 if footer_text.length() > 32 else 9
+	var footer_lbl := _make_menu_label(footer_text, footer_fsize, fcol)
+	footer_lbl.clip_text = true
+	footer_win.add_child(footer_lbl)
 
 	if not _pause_confirm_kind.is_empty():
 		var confirm_title := "Confirm?"
@@ -2271,7 +2333,9 @@ func _render_shop() -> void:
 
 			var desc_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
 			var fcol := highlight_color if not _shop_msg.is_empty() else get_default_text_color()
-			desc_win.add_child(_make_menu_label(footer_txt, menu_font_size, fcol))
+			var desc_lbl := _make_menu_label(footer_txt, 8 if footer_txt.length() > 32 else menu_font_size, fcol)
+			desc_lbl.clip_text = true
+			desc_win.add_child(desc_lbl)
 			return
 
 		if _shop_stage == "buy_confirm" or _shop_stage == "sell_confirm":
@@ -2302,7 +2366,9 @@ func _render_shop() -> void:
 			var eff_txt := _format_item_effect(it)
 			if eff_txt.is_empty():
 				eff_txt = String(it.get("name", ""))
-			cdesc_win.add_child(_make_menu_label(eff_txt, menu_font_size))
+			var cdesc_lbl := _make_menu_label(eff_txt, 8 if eff_txt.length() > 32 else menu_font_size)
+			cdesc_lbl.clip_text = true
+			cdesc_win.add_child(cdesc_lbl)
 
 			var conf_w := minf(206.0, vp.x - 36.0)
 			var conf_x := roundf((vp.x - conf_w) * 0.5)
@@ -2381,7 +2447,9 @@ func _render_shop() -> void:
 
 		var sdesc_win := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
 		var sfcol := highlight_color if not _shop_msg.is_empty() else get_default_text_color()
-		sdesc_win.add_child(_make_menu_label(s_footer, menu_font_size, sfcol))
+		var sdesc_lbl := _make_menu_label(s_footer, 8 if s_footer.length() > 32 else menu_font_size, sfcol)
+		sdesc_lbl.clip_text = true
+		sdesc_win.add_child(sdesc_lbl)
 		return
 
 	# _shop_mode == "skill" | "trade"
@@ -2453,10 +2521,23 @@ func _render_shop() -> void:
 			m_footer = "[L/R: Hero   Enter: Learn   Esc: Exit]"
 
 	var mdesc := _create_menu_window(Vector2(14.0, vp.y - 28.0), Vector2(vp.x - 28.0, 20.0), false, 6.0, 2.0)
-	var mdesc_fsize := 8 if (_shop_mode == "skill" and _shop_msg.is_empty()) else 9
+	var mdesc_fsize := 8 if ((_shop_mode == "skill" and _shop_msg.is_empty()) or m_footer.length() > 32) else 9
 	var mdesc_lbl := _make_menu_label(m_footer, mdesc_fsize, highlight_color if not _shop_msg.is_empty() else get_default_text_color())
 	mdesc_lbl.clip_text = true
 	mdesc.add_child(mdesc_lbl)
+
+
+func format_skill_ability_name(ability_id: int) -> String:
+	if ability_id <= 0 or ability_id >= SKILL_ABILITY_NAMES.size():
+		return ""
+	match ability_id:
+		GameRegistry.ABILITY_HALF_MP_COST:
+			return "1/2 %s Cost" % GameRegistry.get_term("mp", "MP")
+		GameRegistry.ABILITY_DOUBLE_MAGIC_DAMAGE:
+			return "2 x %s Damage" % GameRegistry.get_term("magic", "Magic")
+		GameRegistry.ABILITY_EXP_UP:
+			return "%s UP" % GameRegistry.get_term("exp", "EXP")
+	return SKILL_ABILITY_NAMES[ability_id]
 
 
 func _format_skill_description(sk: Dictionary) -> String:
@@ -2464,8 +2545,9 @@ func _format_skill_description(sk: Dictionary) -> String:
 		return ""
 	var parts: PackedStringArray = PackedStringArray()
 	var ab_id := int(sk.get("ability_id", 0))
-	if ab_id > 0 and ab_id < SKILL_ABILITY_NAMES.size() and not SKILL_ABILITY_NAMES[ab_id].is_empty():
-		parts.append(SKILL_ABILITY_NAMES[ab_id])
+	var ab_name := format_skill_ability_name(ab_id)
+	if not ab_name.is_empty():
+		parts.append(ab_name)
 	var smods: Array = sk.get("stat_mods", [])
 	var stat_labels := [
 		GameRegistry.get_term("str", "STR"),
@@ -2509,7 +2591,7 @@ func _format_skill_description(sk: Dictionary) -> String:
 
 
 func open_save_menu() -> void:
-	_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
+	await _capture_clean_save_thumbnail()
 	push_menu("save")
 	_mode = "save"
 	AudioDirector.pause_bgm_for_menu()
@@ -2521,6 +2603,7 @@ func open_save_menu() -> void:
 		_hide_menu_overlay()
 		pop_menu()
 		_mode = ""
+		clear_cached_save_thumbnail()
 		AudioDirector.resume_bgm_from_menu()
 		return
 	if bool(dlg["claimed"]):
@@ -2530,6 +2613,7 @@ func open_save_menu() -> void:
 		_hide_menu_overlay()
 		pop_menu()
 		_mode = ""
+		clear_cached_save_thumbnail()
 		AudioDirector.resume_bgm_from_menu()
 		return
 	_open_slot_picker("save_point")
@@ -2538,6 +2622,7 @@ func open_save_menu() -> void:
 	_hide_menu_overlay()
 	pop_menu()
 	_mode = ""
+	clear_cached_save_thumbnail()
 	AudioDirector.resume_bgm_from_menu()
 
 
@@ -2813,15 +2898,13 @@ func _activate_slot_picker_selection() -> void:
 
 
 func _commit_slot_save(slot: int) -> void:
+	var thumb := _cached_save_thumb
+	if thumb == null:
+		thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
 	var ok := GameRegistry.save_game(
-		slot, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible
+		slot, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible, thumb
 	)
 	if ok:
-		var thumb := _cached_save_thumb
-		if thumb == null:
-			thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
-		if thumb != null:
-			GameRegistry.save_slot_thumbnail(slot, thumb)
 		AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	else:
 		AudioDirector.play_sfx(error_sfx, 10)
@@ -3649,7 +3732,7 @@ func _confirm_pause_action() -> void:
 		var eff := int(mg.get("effect_id", 0))
 		var rng := int(mg.get("range", 0))
 		var cost := int(mg.get("mp_cost", 0))
-		if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(h, 1):
+		if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(h, GameRegistry.ABILITY_HALF_MP_COST):
 			cost = maxi(1, cost / 2) if cost > 0 else 0
 		if eff == 31 and not GameRegistry.prohibit_escape:
 			var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
@@ -3911,7 +3994,7 @@ func _apply_pause_magic_on_hero(mid: int, target_idx: int) -> void:
 	var eff := int(mg.get("effect_id", 0))
 	var rng := int(mg.get("range", 0))
 	var cost := int(mg.get("mp_cost", 0))
-	if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(caster, 1):
+	if not bool(mg.get("is_special_attack", false)) and GameRegistry.hero_has_ability(caster, GameRegistry.ABILITY_HALF_MP_COST):
 		cost = maxi(1, cost / 2) if cost > 0 else 0
 	if int(caster.get("mp", 0)) < cost:
 		_pause_msg = "Cannot use right now."

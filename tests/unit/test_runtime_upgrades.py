@@ -467,7 +467,7 @@ func _run_all_tests() -> void:
 	# #6: Skill shop accepts equipped req_item, does NOT remove it, and shows description in lower panel
 	GameRegistry.items_by_id[920] = {"id": 920, "name": "KeyGear", "item_type": 1, "power": 3, "equip_mask": 0, "can_drop": false, "can_sell": true}
 	GameRegistry.party[0]["equip"]["rhand"] = 920
-	GameRegistry.classes_by_id[95] = {"id": 95, "name": "TestClass", "ability_id": 1, "stat_mods": [2, 0, 0, 0, 0, 0, 0], "s_atk_learns": [], "req_item_id": 920, "req_level": 255, "req_prev_skill_id": 0, "req_switch_id": 0xFFFF, "eligible_hero_mask": 0xFFFF}
+	GameRegistry.classes_by_id[95] = {"id": 95, "name": "TestClass", "ability_id": 3, "stat_mods": [2, 0, 0, 0, 0, 0, 0], "s_atk_learns": [], "req_item_id": 920, "req_level": 255, "req_prev_skill_id": 0, "req_switch_id": 0xFFFF, "eligible_hero_mask": 0xFFFF}
 	_assert(GameRegistry.can_hero_change_skill(GameRegistry.party[0], 95), "Skill condition satisfied by equipped item")
 	MenuStack.open_shop([95], "skill")
 	await get_tree().process_frame
@@ -1070,6 +1070,70 @@ func _run_all_tests() -> void:
 	EventDirector.disable_current_event()
 	_assert(bool(GameRegistry.disabled_events.get(4, false)) and not bool(GameRegistry.disabled_events.get(0, false)), "Treasure disable stays isolated from normal events")
 	EventDirector.set("_active_event_stack", stk_empty)
+
+	# Bug 1: Save thumbnail cache invalidation & atomic thumbnail write before game_saved
+	var dummy_thumb := Image.create(32, 24, false, Image.FORMAT_RGBA8)
+	dummy_thumb.fill(Color(0.8, 0.3, 0.2, 1.0))
+	MenuStack.set("_cached_save_thumb", dummy_thumb)
+	MapDirector.notify_map_changed(2, null)
+	_assert(MenuStack.get_cached_save_thumbnail() == null, "map_changed clears cached save thumbnail")
+	MenuStack.set("_cached_save_thumb", dummy_thumb)
+	MapDirector.notify_title_entered()
+	_assert(MenuStack.get_cached_save_thumbnail() == null, "title_entered clears cached save thumbnail")
+	GameRegistry.delete_save_slot(0)
+	var thumb_seen_on_signal: Array[bool] = [false]
+	var sig_cb := func(saved_slot: int) -> void:
+		thumb_seen_on_signal[0] = (saved_slot == 0 and FileAccess.file_exists(GameRegistry.get_save_thumbnail_path(0)))
+	GameRegistry.game_saved.connect(sig_cb, CONNECT_ONE_SHOT)
+	_assert(GameRegistry.save_game(0, Vector2i(1, 1), 2, true, dummy_thumb), "save_game with thumbnail returns true")
+	_assert(thumb_seen_on_signal[0], "Thumbnail exists on disk before game_saved signal fires")
+	GameRegistry.delete_save_slot(0)
+
+	# Bug 2: Weapon item details (Single/Double x Single/Group/All + compact mode)
+	GameRegistry.terminology["attack"] = "Attack"
+	var w_ss := {"id": 930, "name": "Keen Hook", "item_type": 1, "power": 8, "attack_hits": 1, "attack_range": 0}
+	var w_dg := {"id": 931, "name": "Frost-B Hook", "item_type": 1, "power": 50, "attack_hits": 2, "attack_range": 1}
+	var w_da := {"id": 932, "name": "Fine Broom", "item_type": 1, "power": 15, "attack_hits": 2, "attack_range": 2}
+	_assert(String(MenuStack.call("_format_item_effect", w_ss)) == "Weapon: Attack:+8 Single Atk:Single", "Weapon 1x/Single detail format")
+	_assert(String(MenuStack.call("_format_item_effect", w_dg)) == "Weapon: Attack:+50 Double Atk:Group", "Weapon 2x/Group detail format")
+	_assert(String(MenuStack.call("_format_item_effect", w_da)) == "Weapon: Attack:+15 Double Atk:All", "Weapon 2x/All detail format")
+	_assert(String(MenuStack.call("_format_item_effect", w_ss, true)) == "Attack:+8 1x/Single", "Weapon compact equip format")
+
+	# Bug 3: PSX 16-entry Skill Ability table & BattleSystem wiring
+	GameRegistry.terminology["mp"] = "MP"
+	GameRegistry.terminology["magic"] = "Moves"
+	GameRegistry.terminology["exp"] = "Whimsy"
+	var expected_abilities: Array[String] = [
+		"",
+		"First Attack",
+		"Treasure Find UP",
+		"1/2 MP Cost",
+		"2 x Moves Damage",
+		"Critical Hit UP",
+		"Battle Heal",
+		"Counter Attack",
+		"Attack +1",
+		"Reflect Attack",
+		"HP Drain",
+		"Whimsy UP",
+		"No Class",
+		"Random Ability",
+		"AI",
+		"Resist Magic",
+	]
+	for ab_i in range(expected_abilities.size()):
+		_assert(MenuStack.format_skill_ability_name(ab_i) == expected_abilities[ab_i], "Ability %d matches PSX table" % ab_i)
+	GameRegistry.classes_by_id[96] = {"id": 96, "name": "FirstClass", "ability_id": GameRegistry.ABILITY_FIRST_ATTACK}
+	GameRegistry.classes_by_id[97] = {"id": 97, "name": "HalfMpClass", "ability_id": GameRegistry.ABILITY_HALF_MP_COST}
+	GameRegistry.classes_by_id[98] = {"id": 98, "name": "AiClass", "ability_id": GameRegistry.ABILITY_AI}
+	var test_mg := {"id": 99, "mp_cost": 10, "is_special_attack": false}
+	var ab_hero := {"id": 99, "name": "TestHero", "hp": 50, "maxHp": 50, "status_flags": 0, "class_id": 96}
+	_assert(int(BattleSystem.call("_get_spell_cost", ab_hero, test_mg)) == 10, "First Attack (1) does NOT halve MP cost")
+	ab_hero["class_id"] = 97
+	_assert(int(BattleSystem.call("_get_spell_cost", ab_hero, test_mg)) == 5, "1/2 MP Cost (3) halves MP cost")
+	_assert(bool(BattleSystem.call("_is_hero_controllable", ab_hero)), "Half MP hero is controllable")
+	ab_hero["class_id"] = 98
+	_assert(not bool(BattleSystem.call("_is_hero_controllable", ab_hero)), "AI (14) hero is not manually controllable")
 
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)

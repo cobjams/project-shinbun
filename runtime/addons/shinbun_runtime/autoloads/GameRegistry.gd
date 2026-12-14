@@ -48,6 +48,23 @@ const PLAN_AID_MAGIC := 7
 const PLAN_AID_SATK := 8
 const PLAN_AID_ITEM := 9
 const PLAN_ALL_ENABLED_MASK := 0x3FF
+const ABILITY_NONE := 0
+const ABILITY_FIRST_ATTACK := 1
+const ABILITY_TREASURE_FIND_UP := 2
+const ABILITY_HALF_MP_COST := 3
+const ABILITY_DOUBLE_MAGIC_DAMAGE := 4
+const ABILITY_CRITICAL_HIT_UP := 5
+const ABILITY_BATTLE_HEAL := 6
+const ABILITY_COUNTER_ATTACK := 7
+const ABILITY_ATTACK_PLUS_1 := 8
+const ABILITY_REFLECT_ATTACK := 9
+const ABILITY_HP_DRAIN := 10
+const ABILITY_EXP_UP := 11
+const ABILITY_NO_CLASS := 12
+const ABILITY_RANDOM := 13
+const ABILITY_AI := 14
+const ABILITY_RESIST_MAGIC := 15
+const RANDOM_ABILITY_POOL: Array[int] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15]
 const ACTION_MENU: StringName = &"shinbun_menu"
 const ACTION_DROP: StringName = &"shinbun_drop"
 const ACTION_L1: StringName = &"shinbun_l1"
@@ -1761,13 +1778,20 @@ func load_slot_thumbnail(slot: int) -> Texture2D:
 
 
 func capture_viewport_thumbnail(vp: Viewport) -> Image:
-	if DisplayServer.get_name() == "headless" or vp == null:
+	if DisplayServer.get_name() == "headless":
 		return null
-	var tex := vp.get_texture()
+	var target_vp := vp
+	if TouchControls != null and TouchControls.is_game_frame_active():
+		var gvp := TouchControls.get_game_viewport()
+		if gvp != null:
+			target_vp = gvp
+	if target_vp == null:
+		return null
+	var tex := target_vp.get_texture()
 	return resize_save_thumbnail(tex.get_image() if tex != null else null)
 
 
-func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int = 2, hero_visible: bool = true) -> bool:
+func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int = 2, hero_visible: bool = true, thumbnail: Image = null) -> bool:
 	var sf := FileAccess.open(get_save_path(slot), FileAccess.WRITE)
 	if sf == null:
 		return false
@@ -1819,6 +1843,8 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 	sf.store_string(JSON.stringify(payload))
 	sf.close()
 	active_save_slot = slot
+	if thumbnail != null:
+		save_slot_thumbnail(slot, thumbnail)
 	game_saved.emit(slot)
 	return true
 
