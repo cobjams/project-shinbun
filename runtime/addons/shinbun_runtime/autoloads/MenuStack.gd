@@ -951,7 +951,7 @@ func is_scrolling_heading_line(raw_line: String, idx: int, lines: PackedStringAr
 	return false
 
 
-static func format_psx_quotes(text: String) -> String:
+func format_psx_quotes(text: String) -> String:
 	if text.find("\"") < 0:
 		return text
 	var n := text.length()

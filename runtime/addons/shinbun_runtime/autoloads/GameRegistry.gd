@@ -59,7 +59,7 @@ const ACTION_DEBUG_INSPECT: StringName = &"shinbun_debug_inspect"
 const SAVE_THUMB_SIZE := Vector2i(104, 68)
 
 
-static func get_medicine_cure_mask(sub_type: int) -> int:
+func get_medicine_cure_mask(sub_type: int) -> int:
 	match sub_type:
 		2: return STATUS_POISON
 		3: return STATUS_SILENCE
@@ -71,7 +71,7 @@ static func get_medicine_cure_mask(sub_type: int) -> int:
 	return 0
 
 
-static func get_magic_cure_mask(effect_id: int) -> int:
+func get_magic_cure_mask(effect_id: int) -> int:
 	match effect_id:
 		3: return STATUS_POISON
 		4: return STATUS_SILENCE
@@ -83,7 +83,7 @@ static func get_magic_cure_mask(effect_id: int) -> int:
 	return 0
 
 
-static func get_medicine_status_label(sub_type: int) -> String:
+func get_medicine_status_label(sub_type: int) -> String:
 	match sub_type:
 		2: return "Cure Poison"
 		3: return "Cure Silence"
@@ -96,7 +96,7 @@ static func get_medicine_status_label(sub_type: int) -> String:
 	return "Cure Status"
 
 
-static func get_magic_status_label(effect_id: int) -> String:
+func get_magic_status_label(effect_id: int) -> String:
 	match effect_id:
 		3: return "Cure Poison"
 		4: return "Cure Silence"
@@ -134,7 +134,7 @@ func get_magic_stat_buff_label(effect_id: int) -> String:
 	return get_magic_status_label(effect_id)
 
 
-static func format_status_flags(flags: int) -> String:
+func format_status_flags(flags: int) -> String:
 	if (flags & STATUS_PETRIFY) != 0: return "PET"
 	if (flags & STATUS_PARALYZE) != 0: return "PAR"
 	if (flags & STATUS_POISON) != 0: return "POS"
@@ -223,7 +223,7 @@ func _exit_tree() -> void:
 	_tex_cache.clear()
 
 
-static func ensure_default_input_actions() -> void:
+func ensure_default_input_actions() -> void:
 	if not InputMap.has_action(ACTION_MENU):
 		InputMap.add_action(ACTION_MENU)
 		var k_menu := InputEventKey.new()
@@ -254,7 +254,7 @@ static func ensure_default_input_actions() -> void:
 	_ensure_action_bindings(ACTION_DEBUG_INSPECT, [KEY_F8], [])
 
 
-static func _ensure_action_bindings(action: StringName, keycodes: Array[Key], joy_buttons: Array[JoyButton]) -> void:
+func _ensure_action_bindings(action: StringName, keycodes: Array[Key], joy_buttons: Array[JoyButton]) -> void:
 	if InputMap.has_action(action):
 		return
 	InputMap.add_action(action)
@@ -268,7 +268,7 @@ static func _ensure_action_bindings(action: StringName, keycodes: Array[Key], jo
 		InputMap.action_add_event(action, jev)
 
 
-static func _is_shoulder_pressed(event: InputEvent, action: StringName, keycodes: Array[Key], joy_btn: JoyButton) -> bool:
+func _is_shoulder_pressed(event: InputEvent, action: StringName, keycodes: Array[Key], joy_btn: JoyButton) -> bool:
 	if event == null:
 		return false
 	if InputMap.has_action(action):
@@ -282,15 +282,15 @@ static func _is_shoulder_pressed(event: InputEvent, action: StringName, keycodes
 	return false
 
 
-static func is_l1_action_pressed(event: InputEvent) -> bool:
+func is_l1_action_pressed(event: InputEvent) -> bool:
 	return _is_shoulder_pressed(event, ACTION_L1, [KEY_Q, KEY_PAGEUP, KEY_BRACKETLEFT], JOY_BUTTON_LEFT_SHOULDER)
 
 
-static func is_r1_action_pressed(event: InputEvent) -> bool:
+func is_r1_action_pressed(event: InputEvent) -> bool:
 	return _is_shoulder_pressed(event, ACTION_R1, [KEY_E, KEY_PAGEDOWN, KEY_BRACKETRIGHT], JOY_BUTTON_RIGHT_SHOULDER)
 
 
-static func is_menu_action_pressed(event: InputEvent) -> bool:
+func is_menu_action_pressed(event: InputEvent) -> bool:
 	if event == null:
 		return false
 	if InputMap.has_action(ACTION_MENU):
@@ -301,7 +301,7 @@ static func is_menu_action_pressed(event: InputEvent) -> bool:
 	return false
 
 
-static func is_drop_action_pressed(event: InputEvent) -> bool:
+func is_drop_action_pressed(event: InputEvent) -> bool:
 	if event == null:
 		return false
 	if InputMap.has_action(ACTION_DROP):
@@ -1733,7 +1733,7 @@ func delete_save_slot(slot: int) -> bool:
 	return false
 
 
-static func resize_save_thumbnail(img: Image) -> Image:
+func resize_save_thumbnail(img: Image) -> Image:
 	if img == null or img.is_empty():
 		return null
 	var copy_img := img.duplicate() as Image

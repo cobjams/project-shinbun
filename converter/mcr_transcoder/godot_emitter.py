@@ -760,6 +760,8 @@ def _emit_map_script(map_data: Dict[str, Any]) -> str:
             "y": int(ev.get("y", 0)),
             "is_treasure": bool(ev.get("is_treasure", False)),
             "is_overlay": bool(ev.get("is_overlay", False)),
+            "is_clone": bool(ev.get("is_clone", False)),
+            "master_index": int(ev.get("master_index", -1)),
             "pages": pages_meta,
         })
 
@@ -952,7 +954,7 @@ def _emit_map_scene(
         py = gy * 24
         ev_node = f"Ev_{idx:03d}_ID{eid:03d}"
         is_treasure = "true" if ev.get("is_treasure") else "false"
-        lines.extend([
+        node_lines = [
             f'[node name="{ev_node}" type="Area2D" parent="Events"]',
             f"position = Vector2({px}, {py})",
             "collision_layer = 2",
@@ -963,6 +965,11 @@ def _emit_map_scene(
             f"metadata/event_id = {eid}",
             f"metadata/grid_pos = Vector2i({gx}, {gy})",
             f"metadata/is_treasure = {is_treasure}",
+        ]
+        if ev.get("is_clone"):
+            node_lines.append("metadata/is_clone = true")
+            node_lines.append(f"metadata/master_index = {int(ev.get('master_index', -1))}")
+        node_lines.extend([
             "",
             f'[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/{ev_node}"]',
             "position = Vector2(12, 12)",
@@ -972,6 +979,7 @@ def _emit_map_scene(
             "centered = false",
             "",
         ])
+        lines.extend(node_lines)
     return "\n".join(lines)
 
 

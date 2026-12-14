@@ -1437,8 +1437,8 @@ def export_game_data(
 
         ep = pos + 7 + pt_size
         raw_events: List[Dict[str, Any]] = []
-        full_events_by_id: Dict[int, Dict[str, Any]] = {}
-        full_events_list: List[Dict[str, Any]] = []
+        full_events_by_id: Dict[int, Tuple[int, Dict[str, Any]]] = {}
+        full_events_list: List[Tuple[int, Dict[str, Any]]] = []
         while ep + 7 <= pos + blen:
             elen = struct.unpack_from("<H", sce_data, ep)[0]
             if elen < 7:
@@ -1456,14 +1456,15 @@ def export_game_data(
                     plen = struct.unpack_from("<H", sce_data, pp)[0]
                     pages.append(parse_page_record(sce_data[pp : pp + plen], pg_idx, b_idx, eid))
                     pp += plen
+                ev_idx = len(raw_events)
                 ev_obj = {
-                    "is_clone": False, "event_id": eid, "x": ex, "y": ey, "flags": eflags,
+                    "is_clone": False, "master_index": -1, "event_id": eid, "x": ex, "y": ey, "flags": eflags,
                     "is_treasure": is_treasure_event_flags(eflags), "is_overlay": bool(eflags & 0x20), "pages": pages,
                 }
                 raw_events.append(ev_obj)
-                if eid not in full_events_by_id or ((full_events_by_id[eid]["flags"] & 3) != 1 and (eflags & 3) == 1):
-                    full_events_by_id[eid] = ev_obj
-                full_events_list.append(ev_obj)
+                if eid not in full_events_by_id or ((full_events_by_id[eid][1]["flags"] & 7) != 1 and (eflags & 7) == 1):
+                    full_events_by_id[eid] = (ev_idx, ev_obj)
+                full_events_list.append((ev_idx, ev_obj))
             ep += elen
 
         resolved_events: List[Dict[str, Any]] = []
@@ -1472,12 +1473,16 @@ def export_game_data(
                 resolved_events.append(ev)
             else:
                 ref_id = ev["ref_id"]
-                target = full_events_by_id.get(ref_id)
-                if target is None and ev["event_id"] in full_events_by_id:
-                    target = full_events_by_id[ev["event_id"]]
-                if target is None and ref_id < len(full_events_list):
-                    target = full_events_list[ref_id]
-                resolved_events.append({**ev, "pages": target["pages"] if target else []})
+                target_pair = full_events_by_id.get(ref_id)
+                if target_pair is None and ev["event_id"] in full_events_by_id:
+                    target_pair = full_events_by_id[ev["event_id"]]
+                if target_pair is None and ref_id < len(full_events_list):
+                    target_pair = full_events_list[ref_id]
+                resolved_events.append({
+                    **ev,
+                    "master_index": target_pair[0] if target_pair is not None else -1,
+                    "pages": target_pair[1]["pages"] if target_pair is not None else [],
+                })
 
         sce_blocks[b_idx] = {
             "sce_index": b_idx, "byte_offset": pos, "byte_length": blen, "header_meta": hdr_meta,

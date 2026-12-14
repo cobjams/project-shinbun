@@ -226,7 +226,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## Returns true when running on a mobile OS or mobile web runtime.
-static func is_mobile_device() -> bool:
+func is_mobile_device() -> bool:
 	if DisplayServer.get_name() == "headless":
 		return false
 	for feat in ["mobile", "android", "ios", "web_android", "web_ios"]:

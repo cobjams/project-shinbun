@@ -789,7 +789,7 @@ func _resolve_psx_tint_color(r_byte: int, g_byte: int, b_byte: int) -> Color:
 	)
 
 
-static func psx_rgb_to_modulate(rgb: Vector3i) -> Color:
+func psx_rgb_to_modulate(rgb: Vector3i) -> Color:
 	return Color(
 		clampf(float(rgb.x) / 128.0, 0.0, 2.0),
 		clampf(float(rgb.y) / 128.0, 0.0, 2.0),

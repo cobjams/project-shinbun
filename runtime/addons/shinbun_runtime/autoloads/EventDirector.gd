@@ -66,6 +66,7 @@ var _overhead_layer: TileMapLayer = null
 var _event_defs: Array = []
 var _event_states: Dictionary = {}
 var _event_facings: Dictionary = {}
+var _clone_groups: Dictionary = {}
 var _active_event_stack: Array[int] = []
 var _speaking_event_id: int = -1
 var _cutscene_depth: int = 0
@@ -156,6 +157,7 @@ func is_busy() -> bool:
 func reset_runtime_state() -> void:
 	_cutscene_depth = 0
 	_active_event_stack.clear()
+	_clone_groups.clear()
 	_speaking_event_id = -1
 	_last_touch_step_token = ""
 
@@ -169,6 +171,7 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 	_active_map = map_node
 	_event_states.clear()
 	_event_facings.clear()
+	_clone_groups.clear()
 	_events_by_tile.clear()
 	_moving_event_indices.clear()
 	_visual_anim_event_indices.clear()
@@ -282,6 +285,15 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 			"applied_obj_anim_file": "",
 			"applied_obj_anim_frame": -1,
 		}
+	for idx in range(_event_defs.size()):
+		var ev_def_c: Dictionary = _event_defs[idx]
+		if bool(ev_def_c.get("is_clone", false)):
+			var midx := int(ev_def_c.get("master_index", -1))
+			if midx >= 0 and _event_states.has(midx):
+				if not _clone_groups.has(midx):
+					var grp: Array[int] = [midx]
+					_clone_groups[midx] = grp
+				(_clone_groups[midx] as Array[int]).append(idx)
 	refresh_all_event_sprites()
 
 
@@ -395,6 +407,51 @@ func get_active_page(event_data: Dictionary) -> Dictionary:
 	return {}
 
 
+func _get_master_event_index(ev_idx: int) -> int:
+	if not _event_states.has(ev_idx):
+		return ev_idx
+	var ev_def: Dictionary = _event_states[ev_idx]["def"]
+	if bool(ev_def.get("is_treasure", false)):
+		return ev_idx
+	if bool(ev_def.get("is_clone", false)):
+		var midx := int(ev_def.get("master_index", -1))
+		if midx >= 0 and _event_states.has(midx):
+			return midx
+	return ev_idx
+
+
+func _get_linked_event_indices(ev_idx: int) -> Array[int]:
+	if not _event_states.has(ev_idx):
+		return []
+	var ev_def: Dictionary = _event_states[ev_idx]["def"]
+	if bool(ev_def.get("is_treasure", false)):
+		return [ev_idx]
+	var midx := _get_master_event_index(ev_idx)
+	if _clone_groups.has(midx):
+		var out: Array[int] = []
+		for t_idx in (_clone_groups[midx] as Array[int]):
+			if _event_states.has(t_idx):
+				out.append(t_idx)
+		if not out.is_empty():
+			return out
+	return [ev_idx]
+
+
+func _is_event_group_active(ev_idx: int) -> bool:
+	if _active_event_stack.has(ev_idx):
+		return true
+	if not _event_states.has(ev_idx):
+		return false
+	var ev_def: Dictionary = _event_states[ev_idx]["def"]
+	if bool(ev_def.get("is_treasure", false)):
+		return false
+	var midx := _get_master_event_index(ev_idx)
+	for active_idx in _active_event_stack:
+		if _get_master_event_index(active_idx) == midx:
+			return true
+	return false
+
+
 func _sync_event_state_page(ev_idx: int) -> Dictionary:
 	if not _event_states.has(ev_idx):
 		return {}
@@ -404,7 +461,7 @@ func _sync_event_state_page(ev_idx: int) -> Dictionary:
 	st["active_page"] = pg
 	st["move_type"] = int(pg.get("move_type", 0)) if not pg.is_empty() else 0
 	var pidx := int(pg.get("page_index", -1)) if not pg.is_empty() else -1
-	if int(st.get("last_page_idx", -1)) != pidx and not _active_event_stack.has(ev_idx):
+	if int(st.get("last_page_idx", -1)) != pidx and not _is_event_group_active(ev_idx):
 		st["last_page_idx"] = pidx
 		st["sprite_type"] = ""
 		st["sprite_id"] = -1
@@ -1117,6 +1174,8 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 		var allow_treasure := (pass_i == 1)
 		for idx in range(_event_defs.size()):
 			var ev_def: Dictionary = _event_defs[idx]
+			if bool(ev_def.get("is_clone", false)):
+				continue
 			if int(ev_def.get("event_id", -1)) != event_id:
 				continue
 			if not allow_treasure and (bool(ev_def.get("is_treasure", false)) or bool(GameRegistry.disabled_events.get(idx, false))):
@@ -1128,20 +1187,23 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 			var tpg: Dictionary = tpages[clampi(p_idx, 0, tpages.size() - 1)]
 			var fname := String(tpg.get("func_name", ""))
 			if fname != "" and _active_map.has_method(fname):
-				if _event_states.has(idx):
-					var st: Dictionary = _event_states[idx]
-					st["last_page_idx"] = int(tpg.get("page_index", p_idx))
-					st["active_page"] = tpg
-					st["move_type"] = int(tpg.get("move_type", 0))
-					st["sprite_type"] = String(tpg.get("sprite_type", "none"))
-					st["sprite_id"] = int(tpg.get("sprite_id", 0))
-					st["sprite_file"] = String(tpg.get("sprite_file", ""))
-					st["hidden"] = false
-					st["ghost_override"] = bool(tpg.get("is_ghost", false))
-					if tpg.has("initial_facing"):
-						st["facing"] = int(tpg["initial_facing"]) & 3
+				var targets := _get_linked_event_indices(idx)
+				for t_idx in targets:
+					if _event_states.has(t_idx):
+						var st: Dictionary = _event_states[t_idx]
+						st["last_page_idx"] = int(tpg.get("page_index", p_idx))
+						st["active_page"] = tpg
+						st["move_type"] = int(tpg.get("move_type", 0))
+						st["sprite_type"] = String(tpg.get("sprite_type", "none"))
+						st["sprite_id"] = int(tpg.get("sprite_id", 0))
+						st["sprite_file"] = String(tpg.get("sprite_file", ""))
+						st["hidden"] = false
+						st["ghost_override"] = bool(tpg.get("is_ghost", false))
+						if tpg.has("initial_facing"):
+							st["facing"] = int(tpg["initial_facing"]) & 3
 				_active_event_stack.append(idx)
-				refresh_event_sprite(idx, false)
+				for t_idx in targets:
+					refresh_event_sprite(t_idx, false)
 				_rebuild_moving_list()
 				if ScreenFX.is_pre_fade_intro():
 					await ScreenFX.finish_pre_fade_intro()
@@ -1156,8 +1218,10 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 func disable_current_event() -> void:
 	if not _active_event_stack.is_empty():
 		var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
-		GameRegistry.disabled_events[ev_idx] = true
-		refresh_event_sprite(ev_idx, false)
+		for t_idx in _get_linked_event_indices(ev_idx):
+			GameRegistry.disabled_events[t_idx] = true
+			refresh_event_sprite(t_idx, false)
+		_rebuild_moving_list()
 
 
 func pace_event_frames(ps1_frames: int) -> void:
@@ -1197,9 +1261,11 @@ func set_active_event_dir(dir_val: int) -> void:
 	if _active_event_stack.is_empty():
 		return
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
-	if _event_states.has(ev_idx) and dir_val >= 0 and dir_val <= 3:
-		_event_states[ev_idx]["facing"] = dir_val
-		refresh_event_sprite(ev_idx, false)
+	if dir_val >= 0 and dir_val <= 3:
+		for t_idx in _get_linked_event_indices(ev_idx):
+			if _event_states.has(t_idx):
+				_event_states[t_idx]["facing"] = dir_val
+				refresh_event_sprite(t_idx, false)
 	await pace_event_frames(event_dir_command_frames)
 
 
@@ -1209,18 +1275,23 @@ func turn_active_event(delta_dir: int) -> void:
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
 	if not _event_states.has(ev_idx):
 		return
+	var targets := _get_linked_event_indices(ev_idx)
 	var gen := _map_generation
 	if ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or not is_inside_tree() or not ps1_command_pacing_enabled or event_timing_scale <= 0.0:
-		var cur0 := int(_event_states[ev_idx].get("facing", 2))
-		_event_states[ev_idx]["facing"] = (cur0 + delta_dir * 4) & 3
-		refresh_event_sprite(ev_idx, false)
+		for t_idx in targets:
+			if _event_states.has(t_idx):
+				var cur0 := int(_event_states[t_idx].get("facing", 2))
+				_event_states[t_idx]["facing"] = (cur0 + delta_dir * 4) & 3
+				refresh_event_sprite(t_idx, false)
 		return
 	for _step in range(4):
 		if gen != _map_generation or not _event_states.has(ev_idx):
 			return
-		var cur := int(_event_states[ev_idx].get("facing", 2))
-		_event_states[ev_idx]["facing"] = (cur + delta_dir) & 3
-		refresh_event_sprite(ev_idx, false)
+		for t_idx in targets:
+			if _event_states.has(t_idx):
+				var cur := int(_event_states[t_idx].get("facing", 2))
+				_event_states[t_idx]["facing"] = (cur + delta_dir) & 3
+				refresh_event_sprite(t_idx, false)
 		await pace_event_frames(turn_spin_step_frames)
 
 
@@ -1352,6 +1423,59 @@ func _build_ps1_direct_path(start_tile: Vector2i, target_tile: Vector2i) -> Arra
 	return path
 
 
+func _step_events_parallel(step_list: Array[Dictionary], dur: float, keep_facing: bool = false) -> void:
+	if step_list.is_empty():
+		return
+	var gen := _map_generation
+	var active_entries: Array[Dictionary] = []
+	for item in step_list:
+		var t_idx := int(item.get("idx", -1))
+		var dir_val := int(item.get("dir", 2))
+		if not _event_states.has(t_idx):
+			continue
+		var st: Dictionary = _event_states[t_idx]
+		var ov_type := String(st.get("sprite_type", ""))
+		if ov_type != "map_object" and not keep_facing:
+			st["facing"] = dir_val & 3
+		var next_phase := (int(st.get("walk_phase", 0)) + 1) & 3
+		st["walk_phase"] = next_phase
+		st["walk_frame"] = PartyCaterpillar.WALK_FRAME_CYCLE[next_phase]
+		var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
+		st["grid_pos"] = next_tile
+		st["is_moving"] = true
+		refresh_event_sprite(t_idx, false)
+		var ev_area := st["node"] as Area2D
+		var move_target := Vector2(next_tile * PartyCaterpillar.tile_size) + Vector2(0.0, float(st.get("applied_ysort_nudge", 0.0)))
+		active_entries.append({"idx": t_idx, "area": ev_area, "target": move_target})
+	if active_entries.is_empty():
+		return
+	var skip_wait := ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or dur <= 0.001 or not is_inside_tree()
+	if skip_wait:
+		for entry in active_entries:
+			var ev_area := entry["area"] as Area2D
+			if ev_area != null and is_instance_valid(ev_area):
+				ev_area.position = entry["target"]
+	else:
+		var tw: Tween = null
+		for entry in active_entries:
+			var ev_area := entry["area"] as Area2D
+			if ev_area != null and is_instance_valid(ev_area):
+				if tw == null:
+					tw = create_tween().set_parallel(true)
+				tw.tween_property(ev_area, "position", entry["target"], dur)
+		if tw != null:
+			await tw.finished
+		else:
+			await get_tree().create_timer(dur).timeout
+	if gen != _map_generation:
+		return
+	for entry in active_entries:
+		var t_idx := int(entry["idx"])
+		if _event_states.has(t_idx):
+			_event_states[t_idx]["is_moving"] = false
+			refresh_event_sprite(t_idx, false)
+
+
 func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 	if _active_event_stack.is_empty() or dir_val < 0 or dir_val > 3:
 		return
@@ -1360,21 +1484,31 @@ func move_active_event(dir_val: int, steps: int, speed: int = 0) -> void:
 		return
 	var dur := _resolve_event_step_duration(speed)
 	var keep_facing := (speed & 0x02) != 0
-	var st: Dictionary = _event_states[ev_idx]
+	var targets := _get_linked_event_indices(ev_idx)
+	var stopped: Dictionary = {}
 	var gen := _map_generation
 	for _i in range(maxi(0, steps)):
 		if gen != _map_generation or not _event_states.has(ev_idx):
 			return
-		var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
-		# RPG3.EXE 0x80039718 -> 0x8002AE1C stops MOVE_SELF only on return 2 (out of bounds),
-		# ignoring impassable tiles, objects, NPCs, and the party so scripted jumps/falls work.
-		if not _is_in_map_bounds(next_tile):
-			var ov_type := String(st.get("sprite_type", ""))
-			if ov_type != "map_object" and not keep_facing:
-				st["facing"] = dir_val & 3
-				refresh_event_sprite(ev_idx, false)
+		var step_list: Array[Dictionary] = []
+		for t_idx in targets:
+			if stopped.has(t_idx) or not _event_states.has(t_idx):
+				continue
+			var st: Dictionary = _event_states[t_idx]
+			var next_tile: Vector2i = st["grid_pos"] + PS1_DIRS[dir_val & 3]
+			# RPG3.EXE 0x80039718 -> 0x8002AE1C stops MOVE_SELF only on return 2 (out of bounds),
+			# ignoring impassable tiles, objects, NPCs, and the party so scripted jumps/falls work.
+			if not _is_in_map_bounds(next_tile):
+				var ov_type := String(st.get("sprite_type", ""))
+				if ov_type != "map_object" and not keep_facing:
+					st["facing"] = dir_val & 3
+					refresh_event_sprite(t_idx, false)
+				stopped[t_idx] = true
+				continue
+			step_list.append({"idx": t_idx, "dir": dir_val})
+		if step_list.is_empty():
 			break
-		await _step_event_one(ev_idx, dir_val, dur, keep_facing)
+		await _step_events_parallel(step_list, dur, keep_facing)
 
 
 func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
@@ -1385,20 +1519,39 @@ func move_active_event_to(target_tile: Vector2i, speed: int = 0) -> void:
 		return
 	var dur := _resolve_event_step_duration(speed)
 	var keep_facing := (speed & 0x02) != 0
-	var st: Dictionary = _event_states[ev_idx]
 	var clamped_target := Vector2i(
 		clampi(target_tile.x, 0, maxi(0, _map_size.x - 1)),
 		clampi(target_tile.y, 0, maxi(0, _map_size.y - 1))
 	)
 	var gen := _map_generation
-	var path := _plan_scripted_event_path(ev_idx, st["grid_pos"], clamped_target)
-	for nxt in path:
+	var targets := _get_linked_event_indices(ev_idx)
+	var paths: Dictionary = {}
+	var max_steps := 0
+	for t_idx in targets:
+		if not _event_states.has(t_idx):
+			continue
+		var st_t: Dictionary = _event_states[t_idx]
+		var path_t := _plan_scripted_event_path(t_idx, st_t["grid_pos"], clamped_target)
+		paths[t_idx] = path_t
+		if path_t.size() > max_steps:
+			max_steps = path_t.size()
+	for step_i in range(max_steps):
 		if gen != _map_generation or not _event_states.has(ev_idx):
 			return
-		var step_dir := PS1_DIRS.find(nxt - st["grid_pos"])
-		if step_dir < 0:
+		var step_list: Array[Dictionary] = []
+		for t_idx in targets:
+			if not _event_states.has(t_idx) or not paths.has(t_idx):
+				continue
+			var path_t: Array[Vector2i] = paths[t_idx]
+			if step_i >= path_t.size():
+				continue
+			var st_t: Dictionary = _event_states[t_idx]
+			var step_dir := PS1_DIRS.find(path_t[step_i] - st_t["grid_pos"])
+			if step_dir >= 0:
+				step_list.append({"idx": t_idx, "dir": step_dir})
+		if step_list.is_empty():
 			break
-		await _step_event_one(ev_idx, step_dir, dur, keep_facing)
+		await _step_events_parallel(step_list, dur, keep_facing)
 
 
 ## In DETOUR_AROUND_PARTY mode: check the PS1 direct path first. If it crosses impassable
@@ -1463,39 +1616,54 @@ func flash_active_event(frames: int = 10) -> void:
 	if _active_event_stack.is_empty():
 		return
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
-	if not _event_states.has(ev_idx):
-		return
-	var ev_spr := _event_states[ev_idx]["sprite"] as Sprite2D
-	if ev_spr == null or frames <= 0:
+	if not _event_states.has(ev_idx) or frames <= 0:
 		return
 	if ScreenFX.is_pre_fade_intro() or DisplayServer.get_name() == "headless" or not is_inside_tree():
 		return
 	if ps1_command_pacing_enabled and event_timing_scale <= 0.0:
 		return
+	var flash_entries: Array[Dictionary] = []
+	for t_idx in _get_linked_event_indices(ev_idx):
+		if not _event_states.has(t_idx):
+			continue
+		var ev_spr := _event_states[t_idx]["sprite"] as Sprite2D
+		if ev_spr != null and is_instance_valid(ev_spr):
+			flash_entries.append({"idx": t_idx, "spr": ev_spr, "prev_vis": ev_spr.visible})
+	if flash_entries.is_empty():
+		return
 	var gen := _map_generation
 	var scale := event_timing_scale if ps1_command_pacing_enabled else 1.0
 	var half_step_sec := maxf(0.016, ScreenFX.frame_duration_sec * 0.5 * scale)
-	var prev_vis := ev_spr.visible
 	var half_steps := maxi(2, frames * 2)
 	for i in range(half_steps):
-		if gen != _map_generation or not is_instance_valid(ev_spr):
+		if gen != _map_generation:
 			return
-		ev_spr.visible = (i % 2) == 1
+		var vis_now := (i % 2) == 1
+		for entry in flash_entries:
+			var spr := entry["spr"] as Sprite2D
+			if is_instance_valid(spr):
+				spr.visible = vis_now
 		await get_tree().create_timer(half_step_sec).timeout
-	if gen == _map_generation and is_instance_valid(ev_spr):
-		ev_spr.visible = prev_vis
-		if _event_states.has(ev_idx):
-			_event_states[ev_idx]["applied_visible"] = prev_vis
+	if gen == _map_generation:
+		for entry in flash_entries:
+			var t_idx := int(entry["idx"])
+			var spr := entry["spr"] as Sprite2D
+			var prev_vis := bool(entry["prev_vis"])
+			if is_instance_valid(spr):
+				spr.visible = prev_vis
+				if _event_states.has(t_idx):
+					_event_states[t_idx]["applied_visible"] = prev_vis
 
 
 func set_active_event_visible(visible_flag: bool) -> void:
 	if _active_event_stack.is_empty():
 		return
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
-	if _event_states.has(ev_idx):
-		_event_states[ev_idx]["hidden"] = not visible_flag
-		refresh_event_sprite(ev_idx, false)
-		_rebuild_moving_list()
+	for t_idx in _get_linked_event_indices(ev_idx):
+		if _event_states.has(t_idx):
+			_event_states[t_idx]["hidden"] = not visible_flag
+			refresh_event_sprite(t_idx, false)
+	_rebuild_moving_list()
 
 
 func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: String, facing: int = -1) -> void:
@@ -1504,10 +1672,6 @@ func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: Stri
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]
 	if not _event_states.has(ev_idx):
 		return
-	var st: Dictionary = _event_states[ev_idx]
-	st["sprite_type"] = sprite_type
-	st["sprite_id"] = sprite_id
-	st["ghost_override"] = false
 	var chosen_file := sprite_file
 	if sprite_type == "map_object" and sprite_id >= 0:
 		var om := _get_map_object_meta(sprite_id)
@@ -1515,10 +1679,17 @@ func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: Stri
 		var pal := (facing & 3) if facing >= 0 else 0
 		if pal < vfiles.size() and String(vfiles[pal]) != "":
 			chosen_file = String(vfiles[pal])
-	st["sprite_file"] = chosen_file
-	if sprite_type != "map_object" and facing >= 0 and facing <= 3:
-		st["facing"] = facing
-	refresh_event_sprite(ev_idx, false)
+	for t_idx in _get_linked_event_indices(ev_idx):
+		if not _event_states.has(t_idx):
+			continue
+		var st: Dictionary = _event_states[t_idx]
+		st["sprite_type"] = sprite_type
+		st["sprite_id"] = sprite_id
+		st["ghost_override"] = false
+		st["sprite_file"] = chosen_file
+		if sprite_type != "map_object" and facing >= 0 and facing <= 3:
+			st["facing"] = facing
+		refresh_event_sprite(t_idx, false)
 	_rebuild_moving_list()
 	await pace_event_frames(gfx_command_frames)
 

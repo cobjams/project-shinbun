@@ -279,6 +279,13 @@ func _run_all_tests() -> void:
 	ev_x.keycode = KEY_X
 	ev_x.pressed = true
 	_assert(GameRegistry.is_drop_action_pressed(ev_x), "InputEventKey(KEY_X) matches shinbun_drop")
+	var resized_thumb := GameRegistry.resize_save_thumbnail(Image.create(16, 16, false, Image.FORMAT_RGBA8))
+	_assert(resized_thumb != null and resized_thumb.get_size() == GameRegistry.SAVE_THUMB_SIZE, "resize_save_thumbnail scales to SAVE_THUMB_SIZE via autoload instance")
+	_assert(ScreenFX.psx_rgb_to_modulate(Vector3i(128, 128, 128)).is_equal_approx(Color(1.0, 1.0, 1.0, 1.0)), "psx_rgb_to_modulate converts neutral RGB via autoload instance")
+	_assert(not TouchControls.is_mobile_device(), "is_mobile_device returns false in headless mode via autoload instance")
+	var tmp_spr := Sprite2D.new()
+	PartyCaterpillar.apply_char_sprite_frame(tmp_spr, null, 0, 2)
+	tmp_spr.free()
 	MapDirector.open_pause_on_cancel = false
 	_send_action("ui_cancel", true)
 	_send_action("ui_cancel", false)
@@ -977,6 +984,93 @@ func _run_all_tests() -> void:
 	GameRegistry.add_item(950, -1, true)
 	_assert(int(GameRegistry.party[0]["equip"]["lhand"]) == 0, "add_item(id, -1, true) removes equipped item")
 
+	# 20. Duplicate / Clone event group synchronization (MOVE_SELF, SET_EVENT_GFX, CALL_EVENT, UNABLE_TO_EXECUTE, treasure isolation)
+	var dup_map := Node2D.new()
+	dup_map.name = "DupGroupTestMap"
+	var dup_ev_root := Node2D.new()
+	dup_ev_root.name = "Events"
+	dup_map.add_child(dup_ev_root)
+	var dup_defs: Array = [
+		{"event_index": 0, "event_id": 80, "x": 2, "y": 2, "is_treasure": false, "is_overlay": false, "is_clone": false, "master_index": -1, "pages": [{"page_index": 0, "sprite_type": "map_object", "sprite_id": 54, "sprite_file": "obj_36.png", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "check", "trigger_byte": 10, "trigger_dir_mask": 8, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_grp0"}]},
+		{"event_index": 1, "event_id": 80, "x": 4, "y": 2, "is_treasure": false, "is_overlay": false, "is_clone": true, "master_index": 0, "pages": [{"page_index": 0, "sprite_type": "map_object", "sprite_id": 54, "sprite_file": "obj_36.png", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "check", "trigger_byte": 10, "trigger_dir_mask": 8, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_grp0"}]},
+		{"event_index": 2, "event_id": 80, "x": 3, "y": 13, "is_treasure": false, "is_overlay": false, "is_clone": true, "master_index": 0, "pages": [{"page_index": 0, "sprite_type": "map_object", "sprite_id": 54, "sprite_file": "obj_36.png", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "check", "trigger_byte": 10, "trigger_dir_mask": 8, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_grp0"}]},
+		{"event_index": 3, "event_id": 80, "x": 7, "y": 2, "is_treasure": false, "is_overlay": false, "is_clone": false, "master_index": -1, "pages": [{"page_index": 0, "sprite_type": "map_object", "sprite_id": 54, "sprite_file": "obj_36.png", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "check", "trigger_byte": 10, "trigger_dir_mask": 8, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_other"}]},
+		{"event_index": 4, "event_id": 80, "x": 8, "y": 2, "is_treasure": true, "is_overlay": false, "is_clone": false, "master_index": -1, "pages": [{"page_index": 0, "sprite_type": "map_object", "sprite_id": 54, "sprite_file": "obj_36.png", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "check", "trigger_byte": 10, "trigger_dir_mask": 8, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_other"}]},
+		{"event_index": 5, "event_id": 59, "x": 1, "y": 6, "is_treasure": false, "is_overlay": false, "is_clone": false, "master_index": -1, "pages": [{"page_index": 0, "sprite_type": "none", "sprite_id": 0, "sprite_file": "", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "touch", "trigger_byte": 1, "trigger_dir_mask": 0, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_fire_a"}]},
+		{"event_index": 6, "event_id": 61, "x": 2, "y": 6, "is_treasure": false, "is_overlay": false, "is_clone": true, "master_index": 5, "pages": [{"page_index": 0, "sprite_type": "none", "sprite_id": 0, "sprite_file": "", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "touch", "trigger_byte": 1, "trigger_dir_mask": 0, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_fire_a_clone"}]},
+		{"event_index": 7, "event_id": 60, "x": 1, "y": 8, "is_treasure": false, "is_overlay": false, "is_clone": false, "master_index": -1, "pages": [{"page_index": 0, "sprite_type": "none", "sprite_id": 0, "sprite_file": "", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "touch", "trigger_byte": 1, "trigger_dir_mask": 0, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_fire_b"}]},
+		{"event_index": 8, "event_id": 61, "x": 2, "y": 8, "is_treasure": false, "is_overlay": false, "is_clone": true, "master_index": 7, "pages": [{"page_index": 0, "sprite_type": "none", "sprite_id": 0, "sprite_file": "", "initial_facing": 2, "move_type": 0, "fixed_facing": false, "trigger_kind": "touch", "trigger_byte": 1, "trigger_dir_mask": 0, "is_ghost": false, "required_item_id": 0, "conditions": [], "func_name": "run_fire_b_clone"}]},
+	]
+	for dd in dup_defs:
+		var deid := int(dd["event_id"])
+		var didx := int(dd["event_index"])
+		var darea := Area2D.new()
+		darea.name = "Ev_%03d_ID%03d" % [didx, deid]
+		darea.position = Vector2(float(dd["x"]) * 24.0, float(dd["y"]) * 24.0)
+		var dcol := CollisionShape2D.new()
+		dcol.name = "CollisionShape2D"
+		dcol.position = Vector2(12, 12)
+		darea.add_child(dcol)
+		var dspr := Sprite2D.new()
+		dspr.name = "EventSprite"
+		dspr.centered = false
+		darea.add_child(dspr)
+		dup_ev_root.add_child(darea)
+	var dup_script := GDScript.new()
+	dup_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 15\nvar EVENT_DEFS := []\nvar calls: Array = []\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\nfunc run_grp0() -> void:\n\tawait EventDirector.move_active_event(2, 2, 0)\nfunc run_other() -> void:\n\tpass\nfunc run_fire_a() -> void:\n\tcalls.append(\"fire_a\")\n\tawait EventDirector.set_active_event_gfx(\"map_object\", 97, \"obj_61.png\", 0)\nfunc run_fire_a_clone() -> void:\n\tcalls.append(\"fire_a_clone\")\n\tawait EventDirector.set_active_event_gfx(\"map_object\", 97, \"obj_61.png\", 0)\nfunc run_fire_b() -> void:\n\tcalls.append(\"fire_b\")\nfunc run_fire_b_clone() -> void:\n\tcalls.append(\"fire_b_clone\")\n"
+	dup_script.reload()
+	dup_map.set_script(dup_script)
+	dup_map.set("EVENT_DEFS", dup_defs)
+	host.add_child(dup_map)
+	EventDirector.bind_map(dup_map, false)
+	await get_tree().process_frame
+
+	# Trigger MOVE_SELF from clone idx=1: master (0) and clones (1, 2) all move down simultaneously,
+	# clone 2 clamps at y=14 boundary while 0 and 1 advance full 2 steps; unrelated 3 and treasure 4 stay put.
+	EventDirector.execute_event_index(1)
+	await get_tree().process_frame
+	var dup_states: Dictionary = EventDirector.get("_event_states")
+	_assert(dup_states[0]["grid_pos"] == Vector2i(2, 4), "Clone-triggered MOVE_SELF moves master 0 down 2 tiles to (2,4)")
+	_assert(dup_states[1]["grid_pos"] == Vector2i(4, 4), "Clone-triggered MOVE_SELF moves clone 1 down 2 tiles to (4,4)")
+	_assert(dup_states[2]["grid_pos"] == Vector2i(3, 14), "Clone 2 stops at map bottom y=14 while siblings finish moving")
+	_assert(dup_states[3]["grid_pos"] == Vector2i(7, 2), "Unrelated event sharing event_id=80 does not move")
+	_assert(dup_states[4]["grid_pos"] == Vector2i(8, 2), "Treasure event does not move with clone group")
+
+	# Colliding event_id=61 across two separate masters (5 vs 7):
+	# SET_EVENT_GFX from clone idx=6 updates master 5 + clone 6 only, leaving master 7 + clone 8 untouched.
+	var stk6: Array[int] = [6]
+	EventDirector.set("_active_event_stack", stk6)
+	await EventDirector.set_active_event_gfx("map_object", 97, "obj_61.png", 0)
+	_assert(String(dup_states[5].get("sprite_type", "")) == "map_object" and int(dup_states[5].get("sprite_id", -1)) == 97, "SET_EVENT_GFX from clone 6 updates master 5")
+	_assert(String(dup_states[6].get("sprite_type", "")) == "map_object" and int(dup_states[6].get("sprite_id", -1)) == 97, "SET_EVENT_GFX from clone 6 updates clone 6")
+	_assert(String(dup_states[7].get("sprite_type", "")) == "", "SET_EVENT_GFX from clone 6 does not touch separate master 7")
+	_assert(String(dup_states[8].get("sprite_type", "")) == "", "SET_EVENT_GFX from clone 6 does not touch clone 8 even with colliding event_id=61")
+
+	# UNABLE_TO_EXECUTE from clone idx=6 disables master 5 + clone 6 only.
+	EventDirector.disable_current_event()
+	_assert(bool(GameRegistry.disabled_events.get(5, false)) and bool(GameRegistry.disabled_events.get(6, false)), "disable_current_event disables master 5 and clone 6")
+	_assert(not bool(GameRegistry.disabled_events.get(7, false)) and not bool(GameRegistry.disabled_events.get(8, false)), "disable_current_event leaves separate group 7/8 enabled")
+	var stk_empty: Array[int] = []
+	EventDirector.set("_active_event_stack", stk_empty)
+
+	# Re-enable group 5/6 and verify call_map_event skips clones and updates master 5 + clone 6.
+	GameRegistry.disabled_events.erase(5)
+	GameRegistry.disabled_events.erase(6)
+	EventDirector.bind_map(dup_map, false)
+	dup_states = EventDirector.get("_event_states")
+	await EventDirector.call_map_event(59, 1)
+	var dup_calls: Array = dup_map.get("calls")
+	_assert(dup_calls.size() == 1 and String(dup_calls[0]) == "fire_a", "call_map_event invokes master 5 and skips clones")
+	_assert(String(dup_states[5].get("sprite_file", "")) == "obj_61.png" and String(dup_states[6].get("sprite_file", "")) == "obj_61.png", "call_map_event syncs sprite to master 5 and clone 6")
+	_assert(String(dup_states[7].get("sprite_file", "")) == "" and String(dup_states[8].get("sprite_file", "")) == "", "call_map_event does not modify unrelated group 7/8")
+
+	# Treasure isolation: disable_current_event on treasure idx=4 disables only idx=4.
+	var stk4: Array[int] = [4]
+	EventDirector.set("_active_event_stack", stk4)
+	EventDirector.disable_current_event()
+	_assert(bool(GameRegistry.disabled_events.get(4, false)) and not bool(GameRegistry.disabled_events.get(0, false)), "Treasure disable stays isolated from normal events")
+	EventDirector.set("_active_event_stack", stk_empty)
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -1014,12 +1108,21 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "func delete_save_slot(",
             "func save_slot_thumbnail(",
             "func load_slot_thumbnail(",
-            "static func is_menu_action_pressed(",
-            "static func is_drop_action_pressed(",
-            "static func is_l1_action_pressed(",
-            "static func is_r1_action_pressed(",
+            "func is_menu_action_pressed(",
+            "func is_drop_action_pressed(",
+            "func is_l1_action_pressed(",
+            "func is_r1_action_pressed(",
+            "func resize_save_thumbnail(",
         ):
             self.assertIn(sym, reg_text)
+
+        for autoload_path in sorted((ADDON_DIR / "autoloads").glob("*.gd")):
+            autoload_lines = autoload_path.read_text(encoding="utf-8").splitlines()
+            for lineno, line in enumerate(autoload_lines, start=1):
+                self.assertFalse(
+                    line.lstrip().startswith("static func "),
+                    f"{autoload_path.name}:{lineno} must not declare static func on an autoload singleton",
+                )
 
         main_text = (ADDON_DIR / "scenes" / "Main.gd").read_text(encoding="utf-8")
         self.assertNotIn("keycode == KEY_M", main_text)
@@ -1082,6 +1185,11 @@ class TestRuntimeUpgrades(unittest.TestCase):
                 'TouchControls="*res://addons/shinbun_runtime/autoloads/TouchControls.gd"',
                 'TouchControls="*res://addons/shinbun_runtime/autoloads/TouchControls.gd"\nVerifyRunner="*res://VerifyRunner.gd"',
             )
+            pg_text += (
+                "\n[debug]\n\n"
+                "gdscript/warnings/exclude_addons=false\n"
+                "gdscript/warnings/static_called_on_instance=2\n"
+            )
             pg_path.write_text(pg_text, encoding="utf-8")
 
             env = os.environ.copy()
@@ -1106,10 +1214,58 @@ class TestRuntimeUpgrades(unittest.TestCase):
             self.assertIn("VERIFY_ALL_PASSED", proc.stdout, f"Missing pass marker:\n{proc.stdout}")
             self.assertNotIn("SCRIPT ERROR:", proc.stdout)
             self.assertNotIn("Parse Error:", proc.stdout)
+            self.assertNotIn("STATIC_CALLED_ON_INSTANCE", proc.stdout)
             self.assertNotIn("VERIFY_FAIL:", proc.stdout)
         finally:
             if sandbox_dir.exists():
                 shutil.rmtree(sandbox_dir)
+
+    def test_emitter_emits_clone_master_index(self) -> None:
+        from converter.mcr_transcoder.godot_emitter import _emit_map_scene, _emit_map_script
+
+        map_data = {
+            "map_id": 10,
+            "name": "Grind",
+            "width": 20,
+            "height": 20,
+            "bgm_id": 1,
+            "tileset_atlas": "tileset_rec_000.png",
+            "layer1": [[0] * 20 for _ in range(20)],
+            "layer2": [[0] * 20 for _ in range(20)],
+            "layer2_above": [[False] * 20 for _ in range(20)],
+            "intro_event": [],
+            "events": [
+                {
+                    "is_clone": False,
+                    "master_index": -1,
+                    "event_id": 80,
+                    "x": 12,
+                    "y": 31,
+                    "is_treasure": False,
+                    "is_overlay": False,
+                    "pages": [],
+                },
+                {
+                    "is_clone": True,
+                    "master_index": 0,
+                    "event_id": 80,
+                    "x": 14,
+                    "y": 31,
+                    "is_treasure": False,
+                    "is_overlay": False,
+                    "pages": [],
+                },
+            ],
+        }
+        gd = _emit_map_script(map_data)
+        self.assertIn('"is_clone": false', gd)
+        self.assertIn('"master_index": -1', gd)
+        self.assertIn('"is_clone": true', gd)
+        self.assertIn('"master_index": 0', gd)
+
+        tscn = _emit_map_scene(map_data, "res://scripts/maps/map_10_Grind_events.gd")
+        self.assertIn("metadata/is_clone = true", tscn)
+        self.assertIn("metadata/master_index = 0", tscn)
 
 
 if __name__ == "__main__":

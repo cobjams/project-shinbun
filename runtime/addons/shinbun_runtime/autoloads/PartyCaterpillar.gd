@@ -545,7 +545,7 @@ func move_party_to(target_tile: Vector2i, fast_mode: bool = false, step_duration
 			await step_direction(dx_dir, fast_mode, null, step_dur)
 
 
-static func apply_char_sprite_frame(spr: Sprite2D, tex: Texture2D, frame_col: int, facing: int) -> void:
+func apply_char_sprite_frame(spr: Sprite2D, tex: Texture2D, frame_col: int, facing: int) -> void:
 	if spr == null:
 		return
 	spr.texture = tex
