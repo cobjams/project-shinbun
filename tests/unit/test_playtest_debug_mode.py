@@ -55,14 +55,19 @@ func _run_all_tests() -> void:
 	var host := MapDirector.get("_host") as Node
 	_assert(host != null, "Main host present")
 
-	# 1. Availability & Title/System gating
+	var tsm := get_node_or_null("/root/TitleSaveMenu")
+	_assert(tsm != null, "TitleSaveMenu autoload present")
 	GameRegistry.set_debug_mode_test_override(false)
+	tsm.call("_rebuild_title_menu_options")
+	_assert(not ("debug" in tsm.get_menu_option_ids()), "TitleSaveMenu hides Debug option when debug mode disabled")
 	var sys_off: Array = MenuStack.call("_get_system_menu_options")
 	for opt in sys_off:
 		_assert(String(opt["id"]) != "playtest_debug", "Playtest Debug hidden when debug mode disabled")
 	_assert(not GameRegistry.is_debug_noclip_active(), "Noclip inactive when debug mode disabled")
 
 	GameRegistry.set_debug_mode_test_override(true)
+	tsm.call("_rebuild_title_menu_options")
+	_assert("debug" in tsm.get_menu_option_ids(), "TitleSaveMenu displays Debug option when enabled")
 	var sys_on: Array = MenuStack.call("_get_system_menu_options")
 	var has_dbg_opt := false
 	for opt in sys_on:
@@ -70,6 +75,7 @@ func _run_all_tests() -> void:
 			has_dbg_opt = true
 	_assert(has_dbg_opt, "Playtest Debug present in System menu when enabled")
 
+	tsm.call("set_enabled", false)
 	host.call("_refresh_title_menu")
 	var title_lbl := host.get("_title_menu_lbl") as Label
 	_assert(title_lbl != null and title_lbl.text.contains("Debug"), "Title menu displays Debug option when enabled")

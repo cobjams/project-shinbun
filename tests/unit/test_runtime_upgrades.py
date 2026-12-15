@@ -58,20 +58,55 @@ func _run_all_tests() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
-	# 5a. Custom title screen hook & signals (pre-host override -> zero flash)
+	# 5a. Built-in TitleSaveMenu autoload + custom title screen hook & signals
+	var tsm := get_node_or_null("/root/TitleSaveMenu")
+	_assert(tsm != null, "TitleSaveMenu autoload present")
+	_assert(bool(tsm.get("enabled")), "TitleSaveMenu enabled by default")
 	var host := MapDirector.get("_host") as Node
 	_assert(host != null, "Main host registered")
 	var title_layer := host.get("title_layer") as CanvasLayer
 	_assert(title_layer != null, "title_layer present")
 	_assert(MapDirector.is_on_title(), "Starts on title")
+	_assert(MapDirector.use_custom_title_screen, "TitleSaveMenu enables use_custom_title_screen by default")
 	_assert(not title_layer.visible, "Stock title_layer must stay hidden when use_custom_title_screen=true")
+	_assert(tsm.visible and tsm.get_title_state() == tsm.TitleState.ATTRACT, "TitleSaveMenu starts in ATTRACT")
 	_assert(not ScreenFX.is_title_overlay_active(), "ScreenFX title overlay inactive")
 	_assert(_title_entered_count >= 1, "title_entered emitted on startup")
 
+	GameRegistry.set_debug_mode_test_override(false)
 	_send_action("ui_accept", true)
 	_send_action("ui_accept", false)
 	await get_tree().process_frame
 	_assert(MapDirector.is_on_title(), "Stock title input must be suppressed when use_custom_title_screen=true")
+	_assert(tsm.get_title_state() == tsm.TitleState.MENU, "Pressing accept opens TitleSaveMenu start menu")
+	_assert(not ("debug" in tsm.get_menu_option_ids()), "TitleSaveMenu omits Debug option when debug mode disabled")
+
+	GameRegistry.set_debug_mode_test_override(true)
+	tsm.call("_rebuild_title_menu_options")
+	_assert("debug" in tsm.get_menu_option_ids(), "TitleSaveMenu includes Debug option when playtest debug enabled")
+	tsm.call("_open_title_options")
+	await get_tree().process_frame
+	var opts_rows: Array = tsm.get("_options_rows")
+	var has_tsm_tc := false
+	for r in opts_rows:
+		if r is Label and (r as Label).text.contains("Touch Controls"):
+			has_tsm_tc = true
+	_assert(has_tsm_tc, "TitleSaveMenu Options exposes Touch Controls mode row")
+
+	# Save slot card right-side DEBUG badge via SaveSlotHelper
+	GameRegistry.set_debug_encounters_override(false)
+	_assert(GameRegistry.save_game(0, Vector2i(1, 1), 2, true), "Save debug-tainted slot 0")
+	GameRegistry.clear_debug_encounters_override()
+	GameRegistry.debug_tainted = false
+	tsm.call("_open_title_slots")
+	await get_tree().process_frame
+	var title_cards: Array = tsm.get("_title_slot_ui").get("cards")
+	var t_dbg_badge := title_cards[0].get("debug_badge") as Control
+	var t_dbg_lbl := title_cards[0].get("debug_label") as Label
+	var t_l1 := title_cards[0].get("line1") as Label
+	_assert(t_dbg_badge != null and t_dbg_badge.visible and t_dbg_lbl.text == "DEBUG", "TitleSaveMenu shows DEBUG badge on tainted slot")
+	_assert(t_dbg_badge.global_position.x > t_l1.global_position.x, "DEBUG badge appears on right side of slot header")
+	GameRegistry.delete_save_slot(0)
 
 	await MapDirector.start_new_game()
 	await get_tree().process_frame
@@ -84,8 +119,11 @@ func _run_all_tests() -> void:
 	_assert(MapDirector.is_on_title(), "return_to_title sets on_title")
 	_assert(not title_layer.visible, "return_to_title must not flash stock title_layer when use_custom_title_screen=true")
 
-	MapDirector.use_custom_title_screen = false
-	_assert(title_layer.visible, "Disabling use_custom_title_screen on title reveals stock title_layer")
+	tsm.set_enabled(false)
+	_assert(not MapDirector.use_custom_title_screen and title_layer.visible, "TitleSaveMenu.set_enabled(false) reveals stock title_layer")
+	_assert(MenuStack.custom_save_load_handler == null, "TitleSaveMenu.set_enabled(false) clears custom_save_load_handler")
+	tsm.set_enabled(true)
+	_assert(MapDirector.use_custom_title_screen and not title_layer.visible, "TitleSaveMenu.set_enabled(true) re-enables custom title screen")
 	await MapDirector.start_new_game()
 	await get_tree().process_frame
 
@@ -110,6 +148,7 @@ func _run_all_tests() -> void:
 	_assert(MenuStack.get_parent() == gvp, "MenuStack framed inside GameViewport")
 	_assert(EventDirector.get_parent() == gvp, "EventDirector framed inside GameViewport")
 	_assert(host.get_parent() == gvp, "Main/current_scene framed inside GameViewport")
+	_assert(tsm.get_parent() == gvp, "Built-in TitleSaveMenu framed inside GameViewport")
 	_assert(custom_overlay.get_parent() == gvp, "Registered custom overlay framed inside GameViewport")
 
 	TouchControls.set_test_display_metrics(
@@ -245,6 +284,9 @@ func _run_all_tests() -> void:
 	_assert(MenuStack.get_parent() == get_tree().root, "MenuStack restored to root")
 	_assert(host.get_parent() == get_tree().root, "Main restored to root")
 	_assert(get_tree().current_scene == host, "current_scene restored after unframing")
+	_assert(tsm.get_parent() == get_tree().root, "TitleSaveMenu restored to root after unframing")
+	tsm.set_enabled(false)
+	_assert(not MapDirector.use_custom_title_screen and MapDirector.open_pause_on_cancel, "Disabling TitleSaveMenu restores stock title and open_pause_on_cancel")
 	custom_overlay.queue_free()
 
 	# 2. Multi-slot save/load/overwrite/erase, thumbnails, most-recent, game-over non-zero reload
@@ -1509,8 +1551,18 @@ class TestRuntimeUpgrades(unittest.TestCase):
 
         pg_text = (RUNTIME_DIR / "project.godot").read_text(encoding="utf-8")
         self.assertIn('TouchControls="*res://addons/shinbun_runtime/autoloads/TouchControls.gd"', pg_text)
+        self.assertIn('TitleSaveMenu="*res://addons/shinbun_runtime/autoloads/TitleSaveMenu.gd"', pg_text)
         emitter_text = GODOT_EMITTER.read_text(encoding="utf-8")
         self.assertIn('TouchControls="*res://addons/shinbun_runtime/autoloads/TouchControls.gd"', emitter_text)
+        self.assertIn('TitleSaveMenu="*res://addons/shinbun_runtime/autoloads/TitleSaveMenu.gd"', emitter_text)
+
+        tsm_text = (ADDON_DIR / "autoloads" / "TitleSaveMenu.gd").read_text(encoding="utf-8")
+        self.assertNotIn("scripts/custom/", tsm_text)
+        self.assertIn("res://addons/shinbun_runtime/ui/SaveSlotHelper.gd", tsm_text)
+        self.assertIn("func set_enabled(", tsm_text)
+        helper_path = ADDON_DIR / "ui" / "SaveSlotHelper.gd"
+        self.assertTrue(helper_path.is_file(), "SaveSlotHelper.gd must exist under addons/shinbun_runtime/ui/")
+        self.assertIn("DebugBadge", helper_path.read_text(encoding="utf-8"))
 
         reg_text = (ADDON_DIR / "autoloads" / "GameRegistry.gd").read_text(encoding="utf-8")
         for sym in (

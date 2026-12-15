@@ -15,7 +15,8 @@ build/<game_title>/
 │   ├── debug/PlaytestDebugUI.gd    # Editor Playtest Debug Menu & compact HUD overlay
 │   ├── editor/                     # EventInspectorDock.gd, EditorDebugBridge.gd
 │   ├── autoloads/                  # GameRegistry, ScreenFX, AudioDirector, PartyCaterpillar,
-│   │                               # BattleSystem, MenuStack, EventDirector, MapDirector, TouchControls
+│   │                               # BattleSystem, MenuStack, EventDirector, MapDirector, TouchControls, TitleSaveMenu
+│   ├── ui/                         # SaveSlotHelper.gd (thumbnail save-slot card helpers)
 │   ├── resources/SystemDatabaseResource.gd
 │   └── scenes/                     # Main.tscn, Main.gd, BattleScene.tscn
 ├── scenes/maps/                    # Map_<id>_<name>.tscn (TileMapLayer + Area2D event nodes)
@@ -92,7 +93,7 @@ Open `res://resources/system_database.tres` in Godot's **Inspector** to edit:
 
 ## 5. Customizing Fidelity vs. Freedom (Autoload Inspector Settings)
 
-Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can tweak engine rules, visuals, and timings without touching converter code—either in code or by attaching/inspecting the autoload scripts.
+Because `shinbun_runtime` registers its 10 autoloads in `project.godot`, you can tweak engine rules, visuals, and timings without touching converter code—either in code or by attaching/inspecting the autoload scripts.
 
 ### `GameRegistry` (`addons/shinbun_runtime/autoloads/GameRegistry.gd`)
 - `enforce_ps1_party_cap` (`bool`, default `false`) — Leave `false` to allow unlimited party size (`max_party_members = 999`), or enable to enforce PS1's 4-member cap.
@@ -141,6 +142,10 @@ Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can 
 - Supports user-selectable `Auto`, `On`, and `Off` display modes (`Touch Pad` / `Touch Controls` in Title Options and Pause → System Settings, persisted to `user://touch_controls_settings.json`). In `Auto` mode, the on-screen controller automatically hides when a Bluetooth/connected gamepad or physical keyboard input is detected.
 - Renders a safe-area-aware multi-touch D-pad, 4-button diamond (`OK` -> `ui_accept`, `BACK` -> `ui_cancel`, `MENU` -> `shinbun_menu`, `DROP` -> `shinbun_drop`), and shoulder buttons (`L1` -> `shinbun_l1`, `R1` -> `shinbun_r1`) and frames runtime layers inside a centered widescreen `SubViewport`.
 - Testing & custom overlay API: `set_force_enabled(enabled)`, `clear_force_enabled()`, `set_display_mode(mode, persist)`, `cycle_display_mode(step, persist)`, `extra_framed_autoloads`, `register_framed_overlay(target)`, and `unregister_framed_overlay(target)`.
+
+### `TitleSaveMenu` & `SaveSlotHelper` (`addons/shinbun_runtime/autoloads/TitleSaveMenu.gd`, `ui/SaveSlotHelper.gd`)
+- Enabled by default (`enabled = true`, toggleable via Inspector or `TitleSaveMenu.set_enabled(false)` to fall back to the minimal stock `Main`/`MenuStack` title and slot picker).
+- Renders the looping Title Screen attract cycle (`black_hold_sec`, `title_hold_sec`, 2x PS1 fade curves), blurred/dimmed Start Menu (`blur_enabled`, `blur_target_amount`, `blur_target_dim`), 3-slot `Select File` / in-game Save/Load cards with `104×68` screenshot thumbnails and right-side `DEBUG` badges (`ui/SaveSlotHelper.gd`), and Title Options (`Music Vol`, `SFX Vol`, `Audio`, `Battle Msg`, `Window Skin`, `Touch Controls`), plus editor-only **Debug** submenu access.
 
 ### `PartyCaterpillar`, `EventDirector`, & `AudioDirector`
 - **`PartyCaterpillar.gd`:** `tile_size` (`24`), `hero_step_duration_sec` (`0.2`), `fast_step_duration_sec` (`0.125`), `hero_repeat_interval_ms` (`125`).

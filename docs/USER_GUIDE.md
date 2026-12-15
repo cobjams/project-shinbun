@@ -136,8 +136,8 @@ shinbun render-maps --project-dir build/<game_title>
 
 | Context | Action | Keyboard / Mouse |
 | :--- | :--- | :--- |
-| **Title Screen** | Switch New Game / Continue | `Up` / `Down` / `Left` / `Right` |
-| **Title Screen** | Confirm selection | `Enter`, `Space`, or Left Mouse Click |
+| **Title Screen** | Open Start Menu / Navigate options | Any button from attract loop; `Up` / `Down` / `Left` / `Right` |
+| **Title Screen** | Confirm selection / Return | `Enter`, `Space`, or Left Click; `Esc` returns to attract loop |
 | **Overworld / Field Map** | Walk / Move between towns | Arrow keys (`Up` / `Down` / `Left` / `Right`) or Gamepad D-Pad |
 | **Overworld / Field Map** | Talk / Check / Enter town | `Enter` or `Space` |
 | **Overworld / Field Map** | Open Pause Menu | `Esc` or `M` (`shinbun_menu` / Gamepad `Start` or `Y`) |
