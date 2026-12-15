@@ -3296,7 +3296,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				if not mg.is_empty():
 					await _show_action_banner("%s uses %s!" % [hname, String(it.get("name", "Item"))], 0.34, true)
 					await _execute_magic_action(true, hi, mg, int(q.get("target_idx", _first_alive_enemy_idx())), log_lines, false)
-		if bool(brk_res.get("broke", false)):
+		if bool(brk_res.get("broke", false)) or (has_from_eq and bool(brk_res.get("consumed", false))):
 			AudioDirector.play_sfx(battle_cant_flee_sfx, 10)
 			await _show_action_banner("%s Was Broken!" % String(it.get("name", "Item")), 0.45, true)
 		await _step_hero_card(hi, false)

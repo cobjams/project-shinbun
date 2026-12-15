@@ -636,16 +636,19 @@ func roll_item_break(item_id: int, equipped_hero_idx: int = -1, equipped_slot: S
 	var item: Dictionary = items_by_id.get(item_id, {})
 	var brk := get_item_break_rate_pct(item)
 	if brk <= 0:
-		return {"consumed": false, "broke": false, "was_once": false}
+		return {"consumed": false, "broke": false, "was_once": false, "removed_from_equip": false, "break_rate_pct": 0}
 	var hit := (brk >= 100) or ((randi() % 100) < brk)
+	var removed := false
+	var removed_from_equip := false
 	if hit:
-		var removed := false
 		if equipped_hero_idx >= 0 and equipped_hero_idx < party.size() and not equipped_slot.is_empty():
 			var eq_var: Variant = party[equipped_hero_idx].get("equip", {})
 			if typeof(eq_var) == TYPE_DICTIONARY and int((eq_var as Dictionary).get(equipped_slot, 0)) == item_id:
 				(eq_var as Dictionary)[equipped_slot] = 0
 				party_changed.emit(party)
+				inventory_changed.emit(item_id, get_item_count(item_id))
 				removed = true
+				removed_from_equip = true
 		if not removed and get_item_count(item_id) > 0:
 			add_item(item_id, -1)
 			removed = true
@@ -664,14 +667,18 @@ func roll_item_break(item_id: int, equipped_hero_idx: int = -1, equipped_slot: S
 						if int(eq2.get(slot, 0)) == item_id:
 							eq2[slot] = 0
 							party_changed.emit(party)
+							inventory_changed.emit(item_id, get_item_count(item_id))
 							removed = true
+							removed_from_equip = true
 							break
 				if removed:
 					break
 	return {
-		"consumed": hit,
-		"broke": hit and brk < 100,
-		"was_once": hit and brk >= 100,
+		"consumed": removed,
+		"broke": removed and brk < 100,
+		"was_once": removed and brk >= 100,
+		"removed_from_equip": removed_from_equip,
+		"break_rate_pct": brk,
 	}
 
 

@@ -1051,21 +1051,34 @@ func trigger_check_at(player_tile: Vector2i, player_facing: int) -> bool:
 	return true
 
 
-func trigger_use_item_at(player_tile: Vector2i, player_facing: int, item_id: int) -> bool:
+func find_use_item_event_index(player_tile: Vector2i, player_facing: int, item_id: int) -> int:
 	if is_busy() or _active_map == null:
-		return false
+		return -1
+	var it: Dictionary = GameRegistry.items_by_id.get(item_id, {})
 	var check_coords := [player_tile, player_tile + PS1_DIRS[player_facing & 3]]
 	for cp in check_coords:
 		for h in _find_events_at(cp):
 			var pg: Dictionary = h["pg"]
-			var tr := (int(pg.get("trigger_byte", 0)) & 7) if not pg.is_empty() else 0
-			if not pg.is_empty() and (tr == 3 or tr == 4) and int(pg.get("required_item_id", -1)) == item_id:
-				execute_event_index(int(h["idx"]))
-				return true
-	return false
+			if pg.is_empty():
+				continue
+			var tr := int(pg.get("trigger_byte", 0)) & 7
+			var req := int(pg.get("required_item_id", -1))
+			if tr == 4 and req == item_id:
+				return int(h["idx"])
+			if tr == 3 and (req == item_id or (int(it.get("item_type", 0)) == 9 and int(it.get("sub_type", -1)) == req)):
+				return int(h["idx"])
+	return -1
 
 
-func execute_event_index(ev_idx: int) -> void:
+func trigger_use_item_at(player_tile: Vector2i, player_facing: int, item_id: int, broken_item_name: String = "") -> bool:
+	var ev_idx := find_use_item_event_index(player_tile, player_facing, item_id)
+	if ev_idx < 0:
+		return false
+	execute_event_index(ev_idx, broken_item_name)
+	return true
+
+
+func execute_event_index(ev_idx: int, broken_item_name: String = "") -> void:
 	_ensure_pages_synced()
 	if _active_map == null or not _event_states.has(ev_idx):
 		return
@@ -1091,10 +1104,10 @@ func execute_event_index(ev_idx: int) -> void:
 	var fname := String(pg.get("func_name", ""))
 	if fname == "" or not _active_map.has_method(fname):
 		return
-	_run_event_coroutine(ev_idx, int(ev_def.get("event_id", ev_idx)), int(pg.get("page_index", 0)), fname)
+	_run_event_coroutine(ev_idx, int(ev_def.get("event_id", ev_idx)), int(pg.get("page_index", 0)), fname, broken_item_name)
 
 
-func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: String) -> void:
+func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: String, broken_item_name: String = "") -> void:
 	var gen := _map_generation
 	_cutscene_depth += 1
 	_active_event_stack.append(ev_idx)
@@ -1110,6 +1123,17 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 		if is_inside_tree():
 			await get_tree().process_frame
 	_page_loop_requested = false
+	var should_show_break := (not broken_item_name.is_empty()) and MenuStack.show_field_item_break_message and is_inside_tree() and not MapDirector.is_on_title()
+	if should_show_break:
+		if gen == _map_generation and _pages_dirty and _active_map != null:
+			refresh_all_event_sprites()
+		var bumped_depth := (gen != _map_generation)
+		if bumped_depth:
+			_cutscene_depth += 1
+		AudioDirector.play_sfx(MenuStack.item_break_sfx, 10)
+		await MenuStack.show_message("%s Was Broken!" % broken_item_name)
+		if bumped_depth:
+			_cutscene_depth = maxi(0, _cutscene_depth - 1)
 	_cutscene_depth = maxi(0, _cutscene_depth - 1)
 	if gen == _map_generation:
 		if not _active_event_stack.is_empty():

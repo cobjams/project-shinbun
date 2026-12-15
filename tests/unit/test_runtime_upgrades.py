@@ -1233,6 +1233,254 @@ func _run_all_tests() -> void:
 	ab_hero["class_id"] = 98
 	_assert(not bool(BattleSystem.call("_is_hero_controllable", ab_hero)), "AI (14) hero is not manually controllable")
 
+	# Breakable items: roll_item_break, pause-menu notice, field use_item event (*Hook), & Skill Shop
+	GameRegistry.items_by_id[940] = {"id": 940, "name": "SolidHook", "item_type": 1, "sub_type": 1, "power": 10, "break_rate_idx": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[941] = {"id": 941, "name": "TestHook", "item_type": 1, "sub_type": 1, "power": 8, "break_rate_idx": 6, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[942] = {"id": 942, "name": "TestOnce", "item_type": 7, "sub_type": 0, "power": 15, "break_rate_idx": 7, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[943] = {"id": 943, "name": "TestHerb", "item_type": 7, "sub_type": 0, "power": 20, "break_rate_idx": 6, "can_drop": true, "can_sell": true}
+	GameRegistry.inventory.clear()
+	GameRegistry.party.clear()
+	var brk_hero := GameRegistry.create_hero(1)
+	brk_hero["id"] = 1
+	brk_hero["name"] = "BrkHero"
+	brk_hero["hp"] = 5
+	brk_hero["maxHp"] = 50
+	brk_hero["equip"]["rhand"] = 0
+	GameRegistry.party.append(brk_hero)
+
+	GameRegistry.add_item(940, 1)
+	var r0: Dictionary = GameRegistry.roll_item_break(940)
+	_assert(not bool(r0["consumed"]) and not bool(r0["broke"]) and GameRegistry.get_item_count(940) == 1, "0% break_rate never breaks or consumes")
+
+	GameRegistry.add_item(941, 1)
+	var r_bag := {}
+	for _i in range(32):
+		r_bag = GameRegistry.roll_item_break(941)
+		if bool(r_bag.get("consumed", false)):
+			break
+	_assert(bool(r_bag.get("consumed", false)) and bool(r_bag.get("broke", false)) and not bool(r_bag.get("was_once", true)) and not bool(r_bag.get("removed_from_equip", true)), "80% bag item breaks and sets broke=true")
+	_assert(GameRegistry.get_item_count(941) == 0, "Broken bag item removed from inventory")
+
+	brk_hero["equip"]["rhand"] = 941
+	var inv_sig_items: Array[int] = []
+	var on_inv_brk := func(item_id: int, _cnt: int) -> void:
+		inv_sig_items.append(item_id)
+	GameRegistry.inventory_changed.connect(on_inv_brk)
+	var r_eq := {}
+	for _i in range(32):
+		r_eq = GameRegistry.roll_item_break(941, 0)
+		if bool(r_eq.get("consumed", false)):
+			break
+	GameRegistry.inventory_changed.disconnect(on_inv_brk)
+	_assert(bool(r_eq.get("consumed", false)) and bool(r_eq.get("broke", false)) and bool(r_eq.get("removed_from_equip", false)), "Equipped breakable item removes from equip slot")
+	_assert(int(brk_hero["equip"]["rhand"]) == 0 and (941 in inv_sig_items), "Equipped break clears rhand and emits inventory_changed")
+
+	GameRegistry.add_item(942, 1)
+	var r_once: Dictionary = GameRegistry.roll_item_break(942)
+	_assert(bool(r_once["consumed"]) and not bool(r_once["broke"]) and bool(r_once["was_once"]), "100% bag item returns was_once=true and broke=false")
+	brk_hero["equip"]["rhand"] = 942
+	var r_once_eq: Dictionary = GameRegistry.roll_item_break(942, 0)
+	_assert(bool(r_once_eq["consumed"]) and bool(r_once_eq["was_once"]) and bool(r_once_eq["removed_from_equip"]), "100% equipped item sets removed_from_equip=true")
+
+	# Pause-menu medicine break message formatting & toggle
+	var brk_scache := AudioDirector.get("_stream_cache") as Dictionary
+	brk_scache["res://audio/sfx/sfx_030.wav"] = AudioStreamWAV.new()
+	var brk_sfx_ids: Array[int] = []
+	var on_brk_sfx := func(sid: int, _pitch: float) -> void:
+		brk_sfx_ids.append(sid)
+	AudioDirector.sfx_played.connect(on_brk_sfx)
+	MenuStack.show_field_item_break_message = true
+	GameRegistry.add_item(943, 32)
+	var prev_943 := GameRegistry.get_item_count(943)
+	for _i in range(32):
+		MenuStack.call("_apply_pause_item_on_hero", 943, 0, -1)
+		if GameRegistry.get_item_count(943) < prev_943:
+			break
+	var pmsg1: String = String(MenuStack.get("_pause_msg"))
+	_assert(pmsg1.begins_with("TestHerb Was Broken! (") and pmsg1.find("—") == -1, "Pause item break message puts Was Broken! first in ASCII (got %s)" % pmsg1)
+	_assert(MenuStack.item_break_sfx in brk_sfx_ids, "Pause item break plays item_break_sfx")
+	MenuStack.show_field_item_break_message = false
+	prev_943 = GameRegistry.get_item_count(943)
+	for _i in range(32):
+		MenuStack.call("_apply_pause_item_on_hero", 943, 0, -1)
+		if GameRegistry.get_item_count(943) < prev_943:
+			break
+	_assert(String(MenuStack.get("_pause_msg")).find("Was Broken!") == -1, "Disabling show_field_item_break_message suppresses pause break notice")
+	MenuStack.show_field_item_break_message = true
+	GameRegistry.inventory.erase(943)
+
+	# Field use_item event break notice (*Hook) vs empty tile vs 100% one-use bag item
+	var use_map := Node2D.new()
+	var use_ev_root := Node2D.new()
+	use_ev_root.name = "Events"
+	use_map.add_child(use_ev_root)
+	var use_defs: Array = [
+		{
+			"event_index": 0,
+			"event_id": 1,
+			"x": 3,
+			"y": 3,
+			"is_treasure": false,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [{
+				"page_index": 0,
+				"sprite_type": "none",
+				"sprite_id": 0,
+				"sprite_file": "",
+				"initial_facing": 2,
+				"move_type": 0,
+				"fixed_facing": false,
+				"trigger_kind": "use_item",
+				"trigger_byte": 124,
+				"trigger_dir_mask": 120,
+				"is_ghost": false,
+				"required_item_id": 941,
+				"conditions": [],
+				"func_name": "run_hook_use",
+			}],
+		},
+		{
+			"event_index": 1,
+			"event_id": 2,
+			"x": 5,
+			"y": 3,
+			"is_treasure": false,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [{
+				"page_index": 0,
+				"sprite_type": "none",
+				"sprite_id": 0,
+				"sprite_file": "",
+				"initial_facing": 2,
+				"move_type": 0,
+				"fixed_facing": false,
+				"trigger_kind": "use_item",
+				"trigger_byte": 124,
+				"trigger_dir_mask": 120,
+				"is_ghost": false,
+				"required_item_id": 942,
+				"conditions": [],
+				"func_name": "run_once_use",
+			}],
+		},
+	]
+	for udef in use_defs:
+		var uarea := Area2D.new()
+		uarea.position = Vector2(int(udef["x"]) * 24, int(udef["y"]) * 24)
+		var ucol := CollisionShape2D.new()
+		var ushp := RectangleShape2D.new()
+		ushp.size = Vector2(20, 20)
+		ucol.shape = ushp
+		ucol.position = Vector2(12, 12)
+		uarea.add_child(ucol)
+		var uspr := Sprite2D.new()
+		uspr.name = "EventSprite"
+		uspr.centered = false
+		uarea.add_child(uspr)
+		use_ev_root.add_child(uarea)
+	var use_script := GDScript.new()
+	use_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 10\nvar EVENT_DEFS := []\nvar hook_ran := 0\nvar once_ran := 0\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\nfunc run_hook_use() -> void:\n\thook_ran += 1\nfunc run_once_use() -> void:\n\tonce_ran += 1\n"
+	use_script.reload()
+	use_map.set_script(use_script)
+	use_map.set("EVENT_DEFS", use_defs)
+	host.add_child(use_map)
+	EventDirector.bind_map(use_map, false)
+	await get_tree().process_frame
+
+	GameRegistry.inventory.clear()
+	GameRegistry.add_item(941, 1)
+	PartyCaterpillar.leader_tile = Vector2i(0, 0)
+	PartyCaterpillar.leader_facing = 0
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "item")
+	MenuStack.set("_pause_sub_cur", 0)
+	await MenuStack.call("_confirm_pause_action")
+	_assert(String(MenuStack.get("_pause_msg")) == "Used TestHook, nothing happened." and GameRegistry.get_item_count(941) == 1, "Empty tile use_item does not roll or consume TestHook")
+	MenuStack.close_pause_menu(true)
+	await get_tree().process_frame
+
+	GameRegistry.add_item(941, 31)
+	PartyCaterpillar.leader_tile = Vector2i(3, 4)
+	PartyCaterpillar.leader_facing = 0
+	var field_broke := false
+	for _i in range(32):
+		brk_sfx_ids.clear()
+		var before_cnt := GameRegistry.get_item_count(941)
+		var before_ran := int(use_map.get("hook_ran"))
+		MenuStack.open_pause_menu()
+		await get_tree().process_frame
+		MenuStack.set("_pause_tab", "item")
+		MenuStack.set("_pause_sub_cur", 0)
+		await MenuStack.call("_confirm_pause_action")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_assert(int(use_map.get("hook_ran")) == before_ran + 1, "Field use_item event executed for TestHook")
+		if GameRegistry.get_item_count(941) < before_cnt:
+			field_broke = true
+			_assert(bool(MenuStack.get("_dialogue_open")), "Field item break opens Was Broken! message")
+			var dlbl := MenuStack.get("_dialogue_label") as Label
+			_assert(dlbl != null and dlbl.text == "TestHook Was Broken!", "Field item break displays TestHook Was Broken!")
+			_assert(MenuStack.item_break_sfx in brk_sfx_ids, "Field item break plays item_break_sfx")
+			MenuStack.message_dismissed.emit()
+			await get_tree().process_frame
+			_assert(not MenuStack.has_active_menu() and not EventDirector.is_busy(), "Menu and event state clean after dismissing break notice")
+			break
+	_assert(field_broke, "80% TestHook broke within bounded field use_item attempts")
+
+	# 100% bag consumable (Once) on use_item event consumes without Was Broken! dialogue
+	GameRegistry.inventory.clear()
+	GameRegistry.add_item(942, 1)
+	PartyCaterpillar.leader_tile = Vector2i(5, 4)
+	PartyCaterpillar.leader_facing = 0
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "item")
+	MenuStack.set("_pause_sub_cur", 0)
+	await MenuStack.call("_confirm_pause_action")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(int(use_map.get("once_ran")) == 1 and GameRegistry.get_item_count(942) == 0, "100% bag item consumed on use_item event")
+	_assert(not bool(MenuStack.get("_dialogue_open")), "100% one-use bag item does not show Was Broken! dialogue")
+
+	# Skill Shop req_item_id break roll
+	GameRegistry.classes_by_id[99] = {
+		"id": 99,
+		"name": "HookMaster",
+		"eligible_hero_mask": 65535,
+		"req_prev_skill_id": 0,
+		"req_switch_id": 65535,
+		"req_item_id": 941,
+		"req_level": 255,
+		"req_stats": [],
+		"stat_mods": [0, 0, 0, 0, 0, 0, 0],
+		"ability_id": 0,
+	}
+	GameRegistry.inventory.clear()
+	GameRegistry.add_item(941, 32)
+	var shop_items_arr: Array[int] = [99]
+	MenuStack.set("_shop_items", shop_items_arr)
+	MenuStack.set("_shop_mode", "skill")
+	MenuStack.set("_shop_cursor", 0)
+	MenuStack.set("_shop_hero_idx", 0)
+	var shop_broke := false
+	for _i in range(32):
+		brk_sfx_ids.clear()
+		var before_s := GameRegistry.get_item_count(941)
+		MenuStack.call("_confirm_shop_action")
+		if GameRegistry.get_item_count(941) < before_s:
+			shop_broke = true
+			_assert(String(MenuStack.get("_shop_msg")).begins_with("TestHook Was Broken!"), "Skill Shop break shows TestHook Was Broken!")
+			_assert(MenuStack.item_break_sfx in brk_sfx_ids, "Skill Shop break plays item_break_sfx")
+			break
+	_assert(shop_broke, "Skill Shop req_item_id broke within bounded attempts")
+	MenuStack.set("_shop_mode", "item")
+	AudioDirector.sfx_played.disconnect(on_brk_sfx)
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''

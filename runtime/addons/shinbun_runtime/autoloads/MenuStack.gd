@@ -88,6 +88,8 @@ signal ui_theme_changed()
 @export var cancel_sfx: int = 1
 @export var error_sfx: int = 3
 @export var shop_transaction_sfx: int = 4
+@export var item_break_sfx: int = 30
+@export var show_field_item_break_message: bool = true
 
 @export_group("Game Over")
 @export var game_over_enter_sec: float = 1.2
@@ -203,6 +205,7 @@ var _shop_confirm_max_qty: int = 1
 var _debug_ui: Node = null
 var _debug_from_pause: bool = false
 var _deferred_debug_action: Dictionary = {}
+var _deferred_field_item_use: Dictionary = {}
 
 var _panel_box: PanelContainer
 var _panel_vbox: VBoxContainer
@@ -1510,6 +1513,7 @@ func open_pause_menu() -> void:
 	_pause_confirm_kind = ""
 	_pause_confirm_cur = 1
 	_pause_confirm_item_id = 0
+	_deferred_field_item_use.clear()
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	_render_pause_menu()
 	await modal_closed
@@ -1518,6 +1522,18 @@ func open_pause_menu() -> void:
 	_mode = ""
 	clear_cached_save_thumbnail()
 	AudioDirector.resume_bgm_from_menu()
+	if not _deferred_field_item_use.is_empty():
+		var f_act := _deferred_field_item_use.duplicate(true)
+		_deferred_field_item_use.clear()
+		var f_kind := String(f_act.get("kind", ""))
+		var broken_name := String(f_act.get("broken_item_name", ""))
+		if f_kind == "event":
+			EventDirector.execute_event_index(int(f_act.get("ev_idx", -1)), broken_name)
+		elif f_kind == "escape":
+			await MapDirector.change_map(int(f_act.get("map_id", GameRegistry.current_map_id)), f_act.get("tile", Vector2i.ZERO), 0)
+			if not broken_name.is_empty() and show_field_item_break_message and is_inside_tree() and not MapDirector.is_on_title():
+				AudioDirector.play_sfx(item_break_sfx, 10)
+				await show_message("%s Was Broken!" % broken_name)
 	if not _deferred_debug_action.is_empty():
 		var act := _deferred_debug_action.duplicate(true)
 		_deferred_debug_action.clear()
@@ -3694,6 +3710,10 @@ func _pause_list_len() -> int:
 	return 1
 
 
+func _did_item_break(brk_res: Dictionary) -> bool:
+	return bool(brk_res.get("broke", false)) or (bool(brk_res.get("removed_from_equip", false)) and bool(brk_res.get("consumed", false)))
+
+
 func _confirm_pause_action() -> void:
 	if _pause_tab == "main":
 		var tabs := _get_pause_tabs()
@@ -3708,12 +3728,20 @@ func _confirm_pause_action() -> void:
 			return
 		var iid := ids[clampi(_pause_sub_cur, 0, ids.size() - 1)]
 		var it: Dictionary = GameRegistry.items_by_id.get(iid, {})
-		if await EventDirector.trigger_use_item_at(PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, iid):
+		var eq_hero_idx := _find_equipped_hero_idx_for_item(iid) if GameRegistry.get_item_count(iid) <= 0 else -1
+		var ev_idx := EventDirector.find_use_item_event_index(PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, iid)
+		if ev_idx >= 0:
+			var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
+			var did_break := _did_item_break(brk_res)
+			_deferred_field_item_use = {
+				"kind": "event",
+				"ev_idx": ev_idx,
+				"broken_item_name": String(it.get("name", "Item")) if did_break else "",
+			}
 			_hide_menu_overlay()
 			modal_closed.emit()
 			return
 		var itype := int(it.get("item_type", 0))
-		var eq_hero_idx := _find_equipped_hero_idx_for_item(iid) if GameRegistry.get_item_count(iid) <= 0 else -1
 		if itype == 10 or itype == 7:
 			if GameRegistry.party.size() > 1:
 				_pause_target_picking = true
@@ -3735,10 +3763,16 @@ func _confirm_pause_action() -> void:
 				var ex := int(minfo.get("escape_x", -1))
 				var ey := int(minfo.get("escape_y", -1))
 				if ex >= 0 and ey >= 0:
-					GameRegistry.roll_item_break(iid, eq_hero_idx)
+					var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
+					var did_break := _did_item_break(brk_res)
+					_deferred_field_item_use = {
+						"kind": "escape",
+						"map_id": GameRegistry.current_map_id,
+						"tile": Vector2i(ex, ey),
+						"broken_item_name": String(it.get("name", "Item")) if did_break else "",
+					}
 					_hide_menu_overlay()
 					modal_closed.emit()
-					await MapDirector.change_map(GameRegistry.current_map_id, Vector2i(ex, ey), 0)
 					return
 			if eff in [2, 3, 4, 5, 6, 7, 8, 10, 11, 36]:
 				if rng == 0 and GameRegistry.party.size() > 1:
@@ -3956,33 +3990,40 @@ func _apply_pause_item_on_hero(iid: int, hero_idx: int, eq_hero_idx: int) -> voi
 		var delta := int(it.get("power", 0))
 		GameRegistry.change_hero_stat(int(target_hero.get("id", 1)), sname, delta)
 		var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
-		_pause_msg = "%s used %s: %s %s!" % [tname, iname, slabel, _format_signed_delta(delta)]
-		if bool(brk_res.get("broke", false)):
-			_pause_msg += " — Broke!"
-			AudioDirector.play_sfx(30, 10)
+		var did_break := _did_item_break(brk_res)
+		if did_break and show_field_item_break_message:
+			_pause_msg = "%s Was Broken! (%s %s %s)" % [iname, tname, slabel, _format_signed_delta(delta)]
+			AudioDirector.play_sfx(item_break_sfx, 10)
 		else:
+			_pause_msg = "%s used %s: %s %s!" % [tname, iname, slabel, _format_signed_delta(delta)]
 			AudioDirector.play_sfx(choice_confirm_sfx, 10) if delta >= 0 else AudioDirector.play_sfx(error_sfx, 10)
 	elif itype == 7:
 		var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
+		var did_break := _did_item_break(brk_res)
 		var pwr := int(it.get("power", 0))
 		var pwr_str := _format_signed_delta(pwr)
 		var sub := int(it.get("sub_type", 0))
+		var eff_brief := ""
 		if sub == 1:
 			GameRegistry.change_hero_mp(hero_idx, pwr)
-			_pause_msg = "%s used %s: %s %s!" % [tname, iname, GameRegistry.get_term("mp", "MP"), pwr_str]
+			eff_brief = "%s %s" % [GameRegistry.get_term("mp", "MP"), pwr_str]
+			_pause_msg = "%s used %s: %s!" % [tname, iname, eff_brief]
 		elif sub in [2, 3, 4, 5, 6, 7, 9]:
 			var mask := GameRegistry.get_medicine_cure_mask(sub)
 			GameRegistry.cure_hero_status(hero_idx, mask)
-			_pause_msg = "%s used %s: %s!" % [tname, iname, GameRegistry.get_medicine_status_label(sub)]
+			eff_brief = GameRegistry.get_medicine_status_label(sub)
+			_pause_msg = "%s used %s: %s!" % [tname, iname, eff_brief]
 		elif sub == 8:
 			GameRegistry.revive_hero(hero_idx, pwr)
+			eff_brief = "Revived"
 			_pause_msg = "%s used %s: Revived!" % [tname, iname]
 		else:
 			GameRegistry.change_hero_hp(hero_idx, pwr)
-			_pause_msg = "%s used %s: %s %s!" % [tname, iname, GameRegistry.get_term("hp", "HP"), pwr_str]
-		if bool(brk_res.get("broke", false)):
-			_pause_msg += " — Broke!"
-			AudioDirector.play_sfx(30, 10)
+			eff_brief = "%s %s" % [GameRegistry.get_term("hp", "HP"), pwr_str]
+			_pause_msg = "%s used %s: %s!" % [tname, iname, eff_brief]
+		if did_break and show_field_item_break_message:
+			_pause_msg = "%s Was Broken! (%s %s)" % [iname, tname, eff_brief]
+			AudioDirector.play_sfx(item_break_sfx, 10)
 		else:
 			AudioDirector.play_sfx(choice_confirm_sfx, 10) if pwr >= 0 else AudioDirector.play_sfx(error_sfx, 10)
 	elif int(it.get("attached_magic_id", 0)) > 0:
@@ -4015,11 +4056,12 @@ func _apply_pause_item_on_hero(iid: int, hero_idx: int, eq_hero_idx: int) -> voi
 			else:
 				GameRegistry.change_hero_hp(hero_idx, hp_amt)
 		var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
-		_pause_msg = "%s used %s (%s)!" % [tname, iname, String(mg.get("name", ""))]
-		if bool(brk_res.get("broke", false)):
-			_pause_msg += " — Broke!"
-			AudioDirector.play_sfx(30, 10)
+		var did_break := _did_item_break(brk_res)
+		if did_break and show_field_item_break_message:
+			_pause_msg = "%s Was Broken! (%s: %s)" % [iname, tname, String(mg.get("name", ""))]
+			AudioDirector.play_sfx(item_break_sfx, 10)
 		else:
+			_pause_msg = "%s used %s (%s)!" % [tname, iname, String(mg.get("name", ""))]
 			AudioDirector.play_sfx(choice_confirm_sfx, 10)
 
 
@@ -4221,8 +4263,20 @@ func _confirm_shop_action() -> void:
 		if GameRegistry.can_hero_change_skill(hero, sid):
 			var sk: Dictionary = GameRegistry.classes_by_id.get(sid, {})
 			GameRegistry.change_hero_skill(int(hero.get("id", 1)), sid)
-			_shop_msg = "%s learned %s!" % [String(hero.get("name", "")), String(sk.get("name", ""))]
-			AudioDirector.play_sfx(shop_transaction_sfx, 10)
+			var req_item := int(sk.get("req_item_id", 0))
+			var did_break := false
+			var rit_name := ""
+			if req_item > 0:
+				var eq_hi := _find_equipped_hero_idx_for_item(req_item) if GameRegistry.get_item_count(req_item) <= 0 else -1
+				var brk_res := GameRegistry.roll_item_break(req_item, eq_hi)
+				did_break = _did_item_break(brk_res)
+				rit_name = String(GameRegistry.items_by_id.get(req_item, {}).get("name", "Item"))
+			if did_break and show_field_item_break_message:
+				_shop_msg = "%s Was Broken! (%s learned %s)" % [rit_name, String(hero.get("name", "")), String(sk.get("name", ""))]
+				AudioDirector.play_sfx(item_break_sfx, 10)
+			else:
+				_shop_msg = "%s learned %s!" % [String(hero.get("name", "")), String(sk.get("name", ""))]
+				AudioDirector.play_sfx(shop_transaction_sfx, 10)
 		else:
 			_shop_msg = "Requirements not met."
 			AudioDirector.play_sfx(error_sfx, 10)
