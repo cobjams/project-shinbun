@@ -2154,6 +2154,29 @@ class TestBinaryParsers(unittest.TestCase):
         lines = _emit_cmd_gdscript({"op": "TAKE_ITEM", "item_id": 250}, "\t")
         self.assertEqual(lines, ["\tGameRegistry.take_item(250, 1)"])
 
+    def test_ps1_battle_defeat_and_card_recoil_alignment(self) -> None:
+        battle_text = Path("runtime/addons/shinbun_runtime/autoloads/BattleSystem.gd").read_text(encoding="utf-8")
+        spec_text = Path("converter/SPEC.md").read_text(encoding="utf-8")
+
+        self.assertIn("@export var enemy_defeat_duration_sec: float = 0.50", battle_text)
+        self.assertIn("@export var enemy_defeat_additive_dissolve: bool = true", battle_text)
+        self.assertIn("@export var enemy_crit_defeat_stretch_y: float = 2.0", battle_text)
+        self.assertIn("@export var hero_hit_screen_flash: bool = true", battle_text)
+        self.assertIn("@export var hero_hit_screen_shake: bool = false", battle_text)
+        self.assertIn("@export var psx_beveled_party_cards: bool = true", battle_text)
+        self.assertIn("@export var show_critical_hit_banner: bool = true", battle_text)
+        self.assertIn("@export var party_card_slide_in: bool = true", battle_text)
+        self.assertIn("func _play_enemy_defeat_anim(entries: Array, play_sfx: bool = true) -> void:", battle_text)
+        self.assertIn("func _play_party_enter_anim() -> void:", battle_text)
+        self.assertIn("func _attach_psx_card_bevel(card: PanelContainer, highlighted: bool) -> void:", battle_text)
+        self.assertIn("func _get_party_card_row_count() -> int:", battle_text)
+        self.assertIn('"Critical Hit!"', battle_text)
+        self.assertIn("CanvasItemMaterial.BLEND_MODE_ADD", battle_text)
+        self.assertIn('"scale:y", maxf(1.2, enemy_crit_defeat_stretch_y)', battle_text)
+        self.assertIn('tween_property(card, "position:y"', battle_text)
+        self.assertIn('tween_property(tr, "position:y", rest_y - recoil_px', battle_text)
+        self.assertIn("0x8012AD88", spec_text)
+
 
 if __name__ == "__main__":
     unittest.main()

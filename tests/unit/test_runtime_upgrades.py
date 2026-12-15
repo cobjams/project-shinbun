@@ -1007,7 +1007,12 @@ func _run_all_tests() -> void:
 	_assert(uv_open.position == Vector2(float((0xA6 & 0xF) * 16), float((0xA6 >> 4) * 16)), "U+201C maps to cell 0xA6 (got %s)" % [uv_open])
 	_assert(uv_close.position == Vector2(float((0x22 & 0xF) * 16), float((0x22 >> 4) * 16)), "ASCII 0x22 maps to cell 0x22 (got %s)" % [uv_close])
 
-	# 18. Battle message strip clears hero cards (including forward-step) across skins 0..3
+	# 18. Battle message strip clears hero cards (including forward-step), full 4-sided card bottom edge fits across skins 0..3, & PS1 defeat/recoil/bevel/3-row/slide-in defaults
+	_assert(BattleSystem.hero_hit_screen_shake == false, "PS1 default disables full-screen hero hit shake")
+	_assert(BattleSystem.hero_hit_screen_flash == true, "Red screen flash remains enabled by default")
+	_assert(BattleSystem.psx_beveled_party_cards == true, "PS1 2-tone beveled party cards enabled by default")
+	_assert(BattleSystem.party_card_slide_in == true, "Sequential party card slide-in enabled by default")
+	_assert(BattleSystem.show_critical_hit_banner == true, "Action-strip Critical Hit! banner enabled by default")
 	BattleSystem.run_battle([902], 0, false, 0)
 	await get_tree().process_frame
 	for skin_id in [0, 1, 2, 3]:
@@ -1018,6 +1023,42 @@ func _run_all_tests() -> void:
 		var strip_bottom := strip_panel.position.y + strip_panel.size.y
 		var stepped_card_top := float(blay["cards_y"]) - BattleSystem.attacker_step_px
 		_assert(strip_bottom <= stepped_card_top, "Skin %d battle strip bottom (%.1f) <= stepped hero card top (%.1f)" % [skin_id, strip_bottom, stepped_card_top])
+		var cards_box := BattleSystem.get("_party_cards_container") as Control
+		var party_slots: Dictionary = BattleSystem.get("_party_slot_by_idx")
+		_assert(party_slots.has(0), "Skin %d rendered PartyCard_0" % skin_id)
+		var card0 := party_slots[0] as PanelContainer
+		var card_h := maxf(card0.size.y, card0.get_combined_minimum_size().y)
+		var card_bottom := cards_box.position.y + card0.position.y + card_h
+		_assert(card_bottom <= 202.0, "Skin %d party card bottom edge (%.1f) fits within 204px viewport" % [skin_id, card_bottom])
+		var card_sb := card0.get_theme_stylebox("panel")
+		if card_sb is StyleBoxFlat:
+			_assert((card_sb as StyleBoxFlat).border_width_bottom >= 1, "Skin %d flat party card has bottom border" % skin_id)
+		elif card_sb is StyleBoxTexture:
+			_assert((card_sb as StyleBoxTexture).texture_margin_bottom >= 4.0, "Skin %d textured party card preserves bottom frame edge" % skin_id)
+		else:
+			_fail("Skin %d party card missing StyleBox" % skin_id)
+	var prev_magic_flag := GameRegistry.is_game_system_enabled(0)
+	GameRegistry.set_game_system_flag(0, true)
+	var layout_4row: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
+	GameRegistry.set_game_system_flag(0, false)
+	BattleSystem.call("_apply_battle_ui_theme")
+	var layout_3row: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
+	var card0_3row := (BattleSystem.get("_party_slot_by_idx") as Dictionary)[0] as PanelContainer
+	var vbox_3row := card0_3row.get_child(0) as VBoxContainer
+	_assert(int(BattleSystem.call("_get_party_card_row_count")) == 3, "Magic disabled uses 3-row party cards")
+	_assert(vbox_3row.get_child_count() == 3, "3-row party card omits MP row (got %d rows)" % vbox_3row.get_child_count())
+	_assert(float(layout_3row["card_h"]) < float(layout_4row["card_h"]), "3-row card height (%.1f) < 4-row card height (%.1f)" % [float(layout_3row["card_h"]), float(layout_4row["card_h"])])
+	GameRegistry.set_game_system_flag(0, prev_magic_flag)
+	BattleSystem.call("_apply_battle_ui_theme")
+	await BattleSystem.call("_play_party_enter_anim")
+	var card0_post_enter := (BattleSystem.get("_party_slot_by_idx") as Dictionary)[0] as Control
+	_assert(card0_post_enter.position.y == 0.0 and card0_post_enter.modulate.a == 1.0, "Party enter anim finishes cleanly at rest")
+	var bstate_18: Dictionary = BattleSystem.get("_battle_state")
+	(bstate_18["enemies"][0] as Dictionary)["hp"] = 0
+	await BattleSystem.call("_play_enemy_defeat_anim", [{"idx": 0, "crit": true}], false)
+	_assert((BattleSystem.get("_defeating_enemy_indices") as Dictionary).is_empty(), "Crit defeat anim cleans up _defeating_enemy_indices")
+	var eslots_18: Dictionary = BattleSystem.get("_enemy_slot_nodes")
+	_assert(eslots_18.has(0) and not ((eslots_18[0] as Dictionary)["root"] as Control).visible, "Defeated enemy slot hidden cleanly")
 	MenuStack.psx_window_skin_style = prev_skin
 	BattleSystem.call("_apply_battle_ui_theme")
 	BattleSystem.set("_battle_finished_won", true)
