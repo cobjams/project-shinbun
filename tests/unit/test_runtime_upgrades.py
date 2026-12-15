@@ -159,6 +159,10 @@ func _run_all_tests() -> void:
 	_assert(not Input.is_action_pressed("ui_left"), "Touch D-pad releases ui_left")
 	_assert(not Input.is_action_pressed("shinbun_l1"), "Touch L1 releases shinbun_l1")
 	_assert(not Input.is_action_pressed("shinbun_r1"), "Touch R1 releases shinbun_r1")
+	var _step_wait := 0
+	while PartyCaterpillar.is_stepping and _step_wait < 40:
+		_step_wait += 1
+		await get_tree().process_frame
 
 	# Touch MENU & DROP actions
 	_send_touch(2, xf * TouchControls.get_button_center("menu"), true)
@@ -185,6 +189,59 @@ func _run_all_tests() -> void:
 	await get_tree().process_frame
 	_assert(not TouchControls.is_overlay_enabled(), "TouchControls disabled after clear_force_enabled")
 	_assert(not TouchControls.is_game_frame_active(), "Game frame inactive after clear_force_enabled")
+
+	# 1b. TouchControls DisplayMode (Auto / On / Off) and auto-hide on controller / keyboard
+	TouchControls.set_test_mobile_override(true)
+	TouchControls.set_display_mode(TouchControls.DisplayMode.OFF, false)
+	await get_tree().process_frame
+	_assert(not TouchControls.is_overlay_enabled(), "DisplayMode.OFF disables TouchControls on mobile")
+	TouchControls.set_display_mode(TouchControls.DisplayMode.ON, false)
+	await get_tree().process_frame
+	_assert(TouchControls.is_overlay_enabled(), "DisplayMode.ON forces TouchControls on")
+	TouchControls.set_display_mode(TouchControls.DisplayMode.AUTO, false)
+	await get_tree().process_frame
+	_assert(TouchControls.is_overlay_enabled(), "DisplayMode.AUTO enables TouchControls on mobile without external input")
+	TouchControls.set_test_connected_joypads([0])
+	await get_tree().process_frame
+	_assert(not TouchControls.is_overlay_enabled(), "DisplayMode.AUTO auto-hides when controller connected")
+	TouchControls.set_test_connected_joypads([])
+	await get_tree().process_frame
+	_assert(TouchControls.is_overlay_enabled(), "DisplayMode.AUTO restores when controller disconnected")
+	var emu_key := InputEventKey.new()
+	emu_key.device = InputEvent.DEVICE_ID_EMULATION
+	emu_key.keycode = KEY_M
+	emu_key.pressed = true
+	TouchControls.call("_track_external_input", emu_key)
+	_assert(TouchControls.is_overlay_enabled(), "Emulated touch key does not auto-hide TouchControls")
+	var real_key := InputEventKey.new()
+	real_key.device = 0
+	real_key.keycode = KEY_A
+	real_key.pressed = true
+	TouchControls.call("_track_external_input", real_key)
+	await get_tree().process_frame
+	_assert(not TouchControls.is_overlay_enabled(), "Physical keyboard input auto-hides TouchControls")
+	var touch_restore := InputEventScreenTouch.new()
+	touch_restore.index = 0
+	touch_restore.pressed = true
+	TouchControls.call("_track_external_input", touch_restore)
+	await get_tree().process_frame
+	_assert(TouchControls.is_overlay_enabled(), "Screen touch restores TouchControls when only keyboard had been detected")
+	TouchControls.set_test_connected_joypads(null)
+	TouchControls.set_test_mobile_override(null)
+	TouchControls.reset_external_input_detection()
+	TouchControls.set_display_mode(TouchControls.DisplayMode.AUTO, false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var has_tc_sys := false
+	for s_opt in MenuStack.call("_get_system_menu_options"):
+		if String(s_opt["id"]) == "touch_controls":
+			has_tc_sys = true
+	_assert(has_tc_sys, "Pause system settings exposes touch_controls option")
+	var has_tc_title := false
+	for t_opt in MenuStack.call("_get_title_settings_options"):
+		if String(t_opt["id"]) == "touch_controls":
+			has_tc_title = true
+	_assert(has_tc_title, "Title settings exposes touch_controls option")
 	_assert(MenuStack.get_parent() == get_tree().root, "MenuStack restored to root")
 	_assert(host.get_parent() == get_tree().root, "Main restored to root")
 	_assert(get_tree().current_scene == host, "current_scene restored after unframing")
@@ -1151,6 +1208,9 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "func set_test_display_metrics(",
             "func is_overlay_enabled(",
             "func is_game_frame_active(",
+            "enum DisplayMode",
+            "func set_display_mode(",
+            "func has_connected_joypad(",
             '"shinbun_menu"',
             '"shinbun_drop"',
             '"shinbun_l1"',

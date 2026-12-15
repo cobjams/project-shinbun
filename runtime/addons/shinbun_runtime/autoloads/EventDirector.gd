@@ -2027,6 +2027,9 @@ func stub_display_text_card(text: String) -> void:
 
 # --- PLAYTEST DEBUG INSPECTION HELPERS ---
 
+const INSPECT_IPC_PATH: String = "res://.godot/shinbun_inspect_request.json"
+
+
 func get_current_map_debug_paths() -> Dictionary:
 	var mid := GameRegistry.current_map_id
 	var info := GameRegistry.get_map_info(mid)
@@ -2038,6 +2041,8 @@ func get_current_map_debug_paths() -> Dictionary:
 		var scr := _active_map.get_script() as Script
 		if scr != null and not scr.resource_path.is_empty():
 			script_path = scr.resource_path
+	if scene_path.is_empty() and mid > 0:
+		scene_path = GameRegistry.get_map_scene_path(mid)
 	return {
 		"map_id": mid,
 		"map_name": String(info.get("name", "Map#%02d" % mid)),
@@ -2099,38 +2104,164 @@ func find_inspectable_event_index(player_tile: Vector2i, player_facing: int) -> 
 	return best_idx
 
 
-func get_current_map_referenced_switches() -> Dictionary:
-	var sw_set: Dictionary = {}
-	var tr_set: Dictionary = {}
-	for raw_ev in _event_defs:
+func _record_switch_ref(
+	bucket: Dictionary,
+	kind: String,
+	sid: int,
+	dist: int,
+	ex: int,
+	ey: int,
+	eid: int,
+	is_intro: bool
+) -> void:
+	if sid <= 0:
+		return
+	var map_id := GameRegistry.current_map_id
+	if not bucket.has(sid):
+		bucket[sid] = {
+			"kind": kind,
+			"id": sid,
+			"min_dist": dist,
+			"nearest_x": ex,
+			"nearest_y": ey,
+			"nearest_event_id": eid,
+			"is_intro": is_intro,
+			"map_id": map_id,
+		}
+		return
+	var prev: Dictionary = bucket[sid]
+	if not is_intro and (bool(prev.get("is_intro", false)) or dist < int(prev.get("min_dist", 999999))):
+		prev["min_dist"] = dist
+		prev["nearest_x"] = ex
+		prev["nearest_y"] = ey
+		prev["nearest_event_id"] = eid
+		prev["is_intro"] = false
+
+
+func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999, -9999)) -> Dictionary:
+	var pt := PartyCaterpillar.leader_tile if player_tile.x == -9999 else player_tile
+	var sw_info: Dictionary = {}
+	var tr_info: Dictionary = {}
+	var func_to_ev: Dictionary = {}
+
+	for idx in range(_event_defs.size()):
+		var raw_ev: Variant = _event_defs[idx]
 		if typeof(raw_ev) != TYPE_DICTIONARY:
 			continue
 		var ev_def := raw_ev as Dictionary
 		var is_tr := bool(ev_def.get("is_treasure", false))
+		var eid := int(ev_def.get("event_id", idx))
+		var st: Dictionary = _event_states.get(idx, {})
+		var gpos: Vector2i = st.get("grid_pos", Vector2i(int(ev_def.get("x", 0)), int(ev_def.get("y", 0))))
+		var dist := absi(gpos.x - pt.x) + absi(gpos.y - pt.y)
 		for raw_pg in ev_def.get("pages", []):
 			if typeof(raw_pg) != TYPE_DICTIONARY:
 				continue
-			for raw_c in (raw_pg as Dictionary).get("conditions", []):
+			var pg := raw_pg as Dictionary
+			var fname := String(pg.get("func_name", ""))
+			if not fname.is_empty():
+				func_to_ev[fname] = {
+					"dist": dist,
+					"x": gpos.x,
+					"y": gpos.y,
+					"eid": eid,
+					"is_treasure": is_tr,
+				}
+			for raw_c in pg.get("conditions", []):
 				if typeof(raw_c) != TYPE_DICTIONARY:
 					continue
 				var c := raw_c as Dictionary
 				var ctype := String(c.get("type", ""))
-				var cid := int(c.get("id", 0))
+				if not (ctype in ["switch_on", "switch_off", "switch", "treasure_switch"]):
+					continue
+				var cid := int(c.get("switch_id", c.get("id", 0)))
 				if cid <= 0:
 					continue
-				if ctype == "treasure_switch" or (is_tr and ctype == "switch"):
-					tr_set[cid] = true
-				elif ctype == "switch":
-					sw_set[cid] = true
+				if ctype == "treasure_switch" or is_tr:
+					_record_switch_ref(tr_info, "treasure", cid, dist, gpos.x, gpos.y, eid, false)
+				else:
+					_record_switch_ref(sw_info, "switch", cid, dist, gpos.x, gpos.y, eid, false)
+
+	if _active_map != null:
+		var scr := _active_map.get_script() as Script
+		if scr != null:
+			var consts: Dictionary = scr.get_script_constant_map()
+			var raw_intro: Variant = consts.get("INTRO_DEFS", [])
+			if typeof(raw_intro) == TYPE_ARRAY:
+				for raw_ipg in (raw_intro as Array):
+					if typeof(raw_ipg) != TYPE_DICTIONARY:
+						continue
+					for raw_ic in (raw_ipg as Dictionary).get("conditions", []):
+						if typeof(raw_ic) != TYPE_DICTIONARY:
+							continue
+						var ic := raw_ic as Dictionary
+						var ictype := String(ic.get("type", ""))
+						if not (ictype in ["switch_on", "switch_off", "switch"]):
+							continue
+						var icid := int(ic.get("switch_id", ic.get("id", 0)))
+						_record_switch_ref(sw_info, "switch", icid, 999999, 0, 0, -1, true)
+			var src := scr.source_code
+			if not src.is_empty():
+				var rx_sw := RegEx.new()
+				rx_sw.compile("GameRegistry\\.(?:set_switch|get_switch)\\(\\s*(\\d+)")
+				var rx_rng := RegEx.new()
+				rx_rng.compile("GameRegistry\\.set_switch_range\\(\\s*(\\d+)\\s*,\\s*(\\d+)")
+				var rx_tr := RegEx.new()
+				rx_tr.compile("GameRegistry\\.(?:set_treasure_switch|get_treasure_switch)\\(\\s*(\\d+)")
+				var cur_func := ""
+				for raw_line in src.split("\n"):
+					var sline := raw_line.strip_edges()
+					if sline.begins_with("func "):
+						var lp := sline.find("(")
+						cur_func = sline.substr(5, lp - 5).strip_edges() if lp > 5 else ""
+						continue
+					if cur_func.is_empty():
+						continue
+					var ev_meta: Dictionary = func_to_ev.get(cur_func, {})
+					var is_intro_fn := cur_func.begins_with("run_intro")
+					if ev_meta.is_empty() and not is_intro_fn:
+						continue
+					var f_dist := 999999 if is_intro_fn else int(ev_meta.get("dist", 999999))
+					var f_x := 0 if is_intro_fn else int(ev_meta.get("x", 0))
+					var f_y := 0 if is_intro_fn else int(ev_meta.get("y", 0))
+					var f_eid := -1 if is_intro_fn else int(ev_meta.get("eid", -1))
+					for m in rx_sw.search_all(sline):
+						_record_switch_ref(sw_info, "switch", int(m.get_string(1)), f_dist, f_x, f_y, f_eid, is_intro_fn)
+					for m_r in rx_rng.search_all(sline):
+						var s_id := int(m_r.get_string(1))
+						var e_id := int(m_r.get_string(2))
+						if e_id >= s_id and (e_id - s_id) <= 256:
+							for rid in range(s_id, e_id + 1):
+								_record_switch_ref(sw_info, "switch", rid, f_dist, f_x, f_y, f_eid, is_intro_fn)
+						else:
+							_record_switch_ref(sw_info, "switch", s_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
+							_record_switch_ref(sw_info, "switch", e_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
+					for m_t in rx_tr.search_all(sline):
+						_record_switch_ref(tr_info, "treasure", int(m_t.get_string(1)), f_dist, f_x, f_y, f_eid, is_intro_fn)
+
+	var entries: Array[Dictionary] = []
 	var sw_list: Array[int] = []
-	for k in sw_set.keys():
+	for k in sw_info.keys():
 		sw_list.append(int(k))
+		entries.append(sw_info[k])
 	sw_list.sort()
 	var tr_list: Array[int] = []
-	for k in tr_set.keys():
+	for k in tr_info.keys():
 		tr_list.append(int(k))
+		entries.append(tr_info[k])
 	tr_list.sort()
-	return {"switches": sw_list, "treasure_switches": tr_list}
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var da := int(a.get("min_dist", 999999))
+		var db := int(b.get("min_dist", 999999))
+		if da != db:
+			return da < db
+		var ka := String(a.get("kind", "switch"))
+		var kb := String(b.get("kind", "switch"))
+		if ka != kb:
+			return ka == "switch"
+		return int(a.get("id", 0)) < int(b.get("id", 0))
+	)
+	return {"switches": sw_list, "treasure_switches": tr_list, "entries": entries}
 
 
 func request_editor_inspect_event(event_index: int) -> Dictionary:
@@ -2140,25 +2271,53 @@ func request_editor_inspect_event(event_index: int) -> Dictionary:
 		return {"sent": false, "reason": "No event selected."}
 	var st: Dictionary = _event_states.get(event_index, {})
 	var pg: Dictionary = st.get("active_page", {})
+	var ev_def: Dictionary = _event_defs[event_index]
+	if pg.is_empty():
+		var raw_pages: Variant = ev_def.get("pages", [])
+		if typeof(raw_pages) == TYPE_ARRAY and not (raw_pages as Array).is_empty():
+			var pages_arr := raw_pages as Array
+			if typeof(pages_arr[pages_arr.size() - 1]) == TYPE_DICTIONARY:
+				pg = pages_arr[pages_arr.size() - 1] as Dictionary
 	var pg_idx := int(pg.get("page_index", 0)) if not pg.is_empty() else 0
 	var fname := String(pg.get("func_name", "")) if not pg.is_empty() else ""
-	var ev_def: Dictionary = _event_defs[event_index]
 	var eid := int(ev_def.get("event_id", event_index))
+	var mid := int(paths.get("map_id", GameRegistry.current_map_id))
+	var scene_path := String(paths.get("scene_path", ""))
+	var script_path := String(paths.get("script_path", ""))
+	var nonce := Time.get_ticks_usec()
 	var payload: Array = [
-		String(paths.get("scene_path", "")),
-		String(paths.get("script_path", "")),
+		scene_path,
+		script_path,
 		event_index,
 		pg_idx,
 		fname,
+		nonce,
 	]
+	var sent_debugger := false
 	if EngineDebugger.is_active():
 		EngineDebugger.send_message("shinbun:inspect_event", payload)
+		sent_debugger = true
+	var wrote_ipc := false
+	if not GameRegistry.is_exported_build() and DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://.godot")):
+		var ipc_file := FileAccess.open(INSPECT_IPC_PATH, FileAccess.WRITE)
+		if ipc_file != null:
+			ipc_file.store_string(JSON.stringify({
+				"nonce": nonce,
+				"scene_path": scene_path,
+				"script_path": script_path,
+				"event_index": event_index,
+				"page_index": pg_idx,
+				"func_name": fname,
+			}))
+			ipc_file.close()
+			wrote_ipc = true
+	if sent_debugger or wrote_ipc:
 		return {
 			"sent": true,
 			"event_index": event_index,
 			"event_id": eid,
 			"page_index": pg_idx,
-			"reason": "Sent Ev#%02d (ID%03d P%d) to Editor." % [event_index, eid, pg_idx],
+			"reason": "Sent M%02d Ev#%02d (ID%03d P%d) to Editor." % [mid, event_index, eid, pg_idx],
 		}
 	return {
 		"sent": false,
@@ -2167,6 +2326,6 @@ func request_editor_inspect_event(event_index: int) -> Dictionary:
 		"page_index": pg_idx,
 		"reason": "Ev#%02d ID%03d P%d @ (%d,%d) %s" % [
 			event_index, eid, pg_idx, int(ev_def.get("x", 0)), int(ev_def.get("y", 0)),
-			fname if not fname.is_empty() else String(paths.get("script_path", "")).get_file()
+			fname if not fname.is_empty() else script_path.get_file()
 		],
 	}

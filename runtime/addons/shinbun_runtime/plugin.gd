@@ -4,12 +4,17 @@ extends EditorPlugin
 
 const EventInspectorDockScript := preload("res://addons/shinbun_runtime/editor/EventInspectorDock.gd")
 const EditorDebugBridgeScript := preload("res://addons/shinbun_runtime/editor/EditorDebugBridge.gd")
+const INSPECT_IPC_PATH: String = "res://.godot/shinbun_inspect_request.json"
 
 var _dock: Control = null
 var _debug_bridge: EditorDebuggerPlugin = null
 var _selection: EditorSelection = null
 var _syncing_selection: bool = false
 var _sync_pending: bool = false
+var _pending_inspect: Dictionary = {}
+var _last_handled_inspect_nonce: int = 0
+var _suppress_sync_until_ms: int = 0
+var _ipc_poll_accum: float = 0.0
 
 
 func _enter_tree() -> void:
@@ -49,6 +54,37 @@ func _exit_tree() -> void:
 		_dock = null
 
 
+func _process(delta: float) -> void:
+	if not Engine.is_editor_hint():
+		return
+	_ipc_poll_accum += delta
+	if _ipc_poll_accum < 0.35:
+		return
+	_ipc_poll_accum = 0.0
+	if not FileAccess.file_exists(INSPECT_IPC_PATH):
+		return
+	var sf := FileAccess.open(INSPECT_IPC_PATH, FileAccess.READ)
+	var raw_txt := sf.get_as_text() if sf != null else ""
+	if sf != null:
+		sf.close()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(INSPECT_IPC_PATH))
+	var parsed: Variant = JSON.parse_string(raw_txt)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var d := parsed as Dictionary
+	var nonce := int(d.get("nonce", 0))
+	if nonce != 0 and nonce == _last_handled_inspect_nonce:
+		return
+	_on_debug_inspect_event_requested(
+		String(d.get("scene_path", "")),
+		String(d.get("script_path", "")),
+		int(d.get("event_index", -1)),
+		int(d.get("page_index", 0)),
+		String(d.get("func_name", "")),
+		nonce
+	)
+
+
 func _schedule_sync() -> void:
 	if _sync_pending:
 		return
@@ -57,6 +93,9 @@ func _schedule_sync() -> void:
 
 
 func _on_scene_changed(_root: Node) -> void:
+	if not _pending_inspect.is_empty():
+		call_deferred("_process_pending_inspect")
+		return
 	_schedule_sync()
 
 
@@ -69,6 +108,8 @@ func _on_editor_selection_changed() -> void:
 func _sync_from_editor() -> void:
 	_sync_pending = false
 	if _dock == null or not Engine.is_editor_hint():
+		return
+	if not _pending_inspect.is_empty() or Time.get_ticks_msec() < _suppress_sync_until_ms:
 		return
 	var ed := get_editor_interface()
 	if ed == null:
@@ -145,36 +186,85 @@ func _on_select_node_requested(node: Node) -> void:
 	set_deferred("_syncing_selection", false)
 
 
-func _on_debug_inspect_event_requested(scene_path: String, script_path: String, event_index: int, page_index: int, func_name: String) -> void:
+func _on_debug_inspect_event_requested(
+	scene_path: String,
+	script_path: String,
+	event_index: int,
+	page_index: int,
+	func_name: String,
+	nonce: int = 0
+) -> void:
 	if not Engine.is_editor_hint():
 		return
+	if nonce != 0:
+		_last_handled_inspect_nonce = nonce
+	if FileAccess.file_exists(INSPECT_IPC_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(INSPECT_IPC_PATH))
 	var ed := get_editor_interface()
 	if ed == null:
 		return
+	_pending_inspect = {
+		"scene_path": scene_path,
+		"script_path": script_path,
+		"event_index": event_index,
+		"page_index": page_index,
+		"func_name": func_name,
+		"retries": 0,
+	}
+	_suppress_sync_until_ms = Time.get_ticks_msec() + 800
 	if not scene_path.is_empty() and ResourceLoader.exists(scene_path):
-		ed.open_scene_from_path(scene_path)
-		call_deferred("_focus_inspected_event_in_scene", event_index, page_index, script_path, func_name)
-	elif not script_path.is_empty() and ResourceLoader.exists(script_path):
-		_open_script_by_func(script_path, func_name)
+		var cur_root := ed.get_edited_scene_root()
+		if cur_root == null or cur_root.scene_file_path != scene_path:
+			ed.open_scene_from_path(scene_path)
+	call_deferred("_process_pending_inspect")
 
 
-func _focus_inspected_event_in_scene(event_index: int, page_index: int, script_path: String, func_name: String) -> void:
+func _process_pending_inspect() -> void:
+	if _pending_inspect.is_empty() or not Engine.is_editor_hint():
+		return
 	var ed := get_editor_interface()
 	if ed == null:
 		return
+	var scene_path := String(_pending_inspect.get("scene_path", ""))
 	var scene_root := ed.get_edited_scene_root()
+	if not scene_path.is_empty() and ResourceLoader.exists(scene_path):
+		if scene_root == null or scene_root.scene_file_path != scene_path:
+			var retries := int(_pending_inspect.get("retries", 0))
+			if retries < 15:
+				_pending_inspect["retries"] = retries + 1
+				if get_tree() != null:
+					get_tree().create_timer(0.05).timeout.connect(_process_pending_inspect, CONNECT_ONE_SHOT)
+				return
+
+	var req := _pending_inspect.duplicate()
+	_pending_inspect.clear()
+	_suppress_sync_until_ms = Time.get_ticks_msec() + 500
+
+	var script_path := String(req.get("script_path", ""))
+	var event_index := int(req.get("event_index", -1))
+	var page_index := int(req.get("page_index", 0))
+	var func_name := String(req.get("func_name", ""))
+
 	var map_root := _find_map_root(scene_root)
 	if map_root != null:
 		var ev_node := _find_event_node_by_index(map_root, event_index)
 		if ev_node != null:
 			_on_select_node_requested(ev_node)
 		if _dock != null:
+			_dock.call("clear_filter")
 			_dock.call("inspect_context", map_root, event_index, false)
 			_dock.call("select_page_by_index", page_index)
-			make_bottom_panel_item_visible(_dock)
-		return
+		if script_path.is_empty():
+			var mscr := map_root.get_script() as Script
+			if mscr != null:
+				script_path = mscr.resource_path
+
+	var fallback_line := int(_dock.call("get_current_func_line")) if _dock != null else 1
 	if not script_path.is_empty() and ResourceLoader.exists(script_path):
-		_open_script_by_func(script_path, func_name)
+		_open_script_by_func(script_path, func_name, fallback_line)
+
+	if _dock != null:
+		make_bottom_panel_item_visible(_dock)
 
 
 func _find_event_node_by_index(root: Node, event_index: int) -> Node:
@@ -193,14 +283,14 @@ func _find_event_node_by_index(root: Node, event_index: int) -> Node:
 	return null
 
 
-func _open_script_by_func(script_path: String, func_name: String) -> void:
+func _open_script_by_func(script_path: String, func_name: String, fallback_line: int = 1) -> void:
 	var ed := get_editor_interface()
 	if ed == null:
 		return
 	var scr := ResourceLoader.load(script_path) as Script
 	if scr == null:
 		return
-	var target_line := 1
+	var target_line := maxi(1, fallback_line)
 	if not func_name.is_empty():
 		var lines := scr.source_code.split("\n")
 		var needle := "func %s(" % func_name

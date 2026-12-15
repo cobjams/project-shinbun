@@ -228,8 +228,10 @@ var debug_walk_speed_mult: float = 1.0
 var debug_battle_god_mode: bool = false
 var debug_battle_instant_win: bool = false
 var _debug_mode_override: Variant = null
+var _exported_build_override: Variant = null
 var _debug_noclip_hold_override: bool = false
 var _map_entries_cache: Dictionary = {}
+var _map_switches_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -266,7 +268,7 @@ func ensure_default_input_actions() -> void:
 	_ensure_action_bindings(ACTION_L1, [KEY_Q, KEY_PAGEUP, KEY_BRACKETLEFT], [JOY_BUTTON_LEFT_SHOULDER])
 	_ensure_action_bindings(ACTION_R1, [KEY_E, KEY_PAGEDOWN, KEY_BRACKETRIGHT], [JOY_BUTTON_RIGHT_SHOULDER])
 	_ensure_action_bindings(ACTION_DEBUG_MENU, [KEY_F9], [])
-	_ensure_action_bindings(ACTION_DEBUG_NOCLIP, [KEY_CTRL], [JOY_BUTTON_LEFT_SHOULDER])
+	_ensure_action_bindings(ACTION_DEBUG_NOCLIP, [KEY_CTRL], [JOY_BUTTON_RIGHT_SHOULDER])
 	_ensure_action_bindings(ACTION_DEBUG_HUD, [KEY_F10], [])
 	_ensure_action_bindings(ACTION_DEBUG_INSPECT, [KEY_F8], [])
 
@@ -355,6 +357,7 @@ func load_system_database(res_path: String = "res://resources/system_database.tr
 			_index_encounter_zones(_array_or_empty(loaded.get("encounter_zones")))
 			_index_map_directory(_array_or_empty(loaded.get("map_directory")))
 			_map_entries_cache.clear()
+			_map_switches_cache.clear()
 			system_loaded.emit()
 			return true
 	return load_system_json()
@@ -389,6 +392,8 @@ func load_system_json(res_path: String = "res://data/system.json") -> bool:
 	_index_field_maps(data.get("field_maps", []))
 	_index_encounter_zones(data.get("encounter_zones", []))
 	_index_map_directory(data.get("map_directory", []))
+	_map_entries_cache.clear()
+	_map_switches_cache.clear()
 	system_loaded.emit()
 	return true
 
@@ -1965,9 +1970,22 @@ func load_game(slot: int = 0) -> Dictionary:
 # PLAYTEST DEBUG MODE HELPERS
 # ==============================================================================
 
+func is_exported_build() -> bool:
+	if _exported_build_override != null:
+		return bool(_exported_build_override)
+	return (OS.has_feature("template") or OS.has_feature("standalone")) and not OS.has_feature("editor")
+
+
+func set_exported_build_test_override(val: Variant) -> void:
+	_exported_build_override = val
+	debug_state_changed.emit()
+
+
 func is_playtest_debug_available() -> bool:
 	if _debug_mode_override != null:
 		return bool(_debug_mode_override)
+	if is_exported_build():
+		return false
 	if force_playtest_debug_mode or OS.has_feature("editor") or EngineDebugger.is_active():
 		return true
 	if MenuStack != null and bool(MenuStack.show_debug_settings):
@@ -1992,7 +2010,14 @@ func is_debug_noclip_active() -> bool:
 		return false
 	if debug_noclip_toggle or _debug_noclip_hold_override:
 		return true
+	var in_ui := (MenuStack != null and MenuStack.has_active_menu()) or (BattleSystem != null and BattleSystem.is_active())
+	if in_ui:
+		return false
 	if InputMap.has_action(ACTION_DEBUG_NOCLIP) and Input.is_action_pressed(ACTION_DEBUG_NOCLIP):
+		return true
+	if Input.is_key_pressed(KEY_CTRL):
+		return true
+	if InputMap.has_action(ACTION_R1) and Input.is_action_pressed(ACTION_R1):
 		return true
 	return false
 
@@ -2430,3 +2455,172 @@ func get_map_entry_locations(map_id: int) -> Array[Dictionary]:
 	if res.is_empty():
 		res.append({"x": 1, "y": 1, "facing": 2, "label": "Default"})
 	return res
+
+
+func _ensure_map_switches_index() -> void:
+	if not _map_switches_cache.is_empty():
+		return
+	var maps_out: Array[Dictionary] = []
+	var fields_out: Array[Dictionary] = []
+	var max_sw := 0
+	var max_tr := 0
+
+	var rx_sw_call := RegEx.new()
+	rx_sw_call.compile("GameRegistry\\.(?:set_switch|get_switch)\\(\\s*(\\d+)")
+	var rx_rng_call := RegEx.new()
+	rx_rng_call.compile("GameRegistry\\.set_switch_range\\(\\s*(\\d+)\\s*,\\s*(\\d+)")
+	var rx_tr_call := RegEx.new()
+	rx_tr_call.compile("GameRegistry\\.(?:set_treasure_switch|get_treasure_switch)\\(\\s*(\\d+)")
+	var rx_cond_sw := RegEx.new()
+	rx_cond_sw.compile("\"switch_id\"\\s*:\\s*(\\d+)")
+
+	var dir_ids := map_directory.keys()
+	dir_ids.sort()
+	for raw_mid in dir_ids:
+		var mid := int(raw_mid)
+		var info: Dictionary = map_directory[raw_mid]
+		var mname := String(info.get("name", "Map#%02d" % mid))
+		var spath := String(info.get("script_path", ""))
+		var sw_set: Dictionary = {}
+		var tr_set: Dictionary = {}
+		if not spath.is_empty() and FileAccess.file_exists(spath):
+			var sf := FileAccess.open(spath, FileAccess.READ)
+			if sf != null:
+				var txt := sf.get_as_text()
+				sf.close()
+				var parsed_events := false
+				for raw_line in txt.split("\n"):
+					var sline := raw_line.strip_edges()
+					if sline.begins_with("const INTRO_DEFS"):
+						var eq_i := sline.find("=")
+						if eq_i >= 0:
+							var intro_v: Variant = JSON.parse_string(sline.substr(eq_i + 1).strip_edges())
+							if typeof(intro_v) == TYPE_ARRAY:
+								for raw_ipg in (intro_v as Array):
+									if typeof(raw_ipg) != TYPE_DICTIONARY:
+										continue
+									for raw_ic in (raw_ipg as Dictionary).get("conditions", []):
+										if typeof(raw_ic) != TYPE_DICTIONARY:
+											continue
+										var ic := raw_ic as Dictionary
+										var ict := String(ic.get("type", ""))
+										if ict in ["switch_on", "switch_off", "switch"]:
+											var icid := int(ic.get("switch_id", ic.get("id", 0)))
+											if icid > 0:
+												sw_set[icid] = true
+					elif sline.begins_with("const EVENT_DEFS"):
+						var eq_e := sline.find("=")
+						if eq_e >= 0:
+							var evs_v: Variant = JSON.parse_string(sline.substr(eq_e + 1).strip_edges())
+							if typeof(evs_v) == TYPE_ARRAY:
+								parsed_events = true
+								for raw_ev in (evs_v as Array):
+									if typeof(raw_ev) != TYPE_DICTIONARY:
+										continue
+									var ev_d := raw_ev as Dictionary
+									var is_tr := bool(ev_d.get("is_treasure", false))
+									for raw_pg in ev_d.get("pages", []):
+										if typeof(raw_pg) != TYPE_DICTIONARY:
+											continue
+										for raw_c in (raw_pg as Dictionary).get("conditions", []):
+											if typeof(raw_c) != TYPE_DICTIONARY:
+												continue
+											var c := raw_c as Dictionary
+											var ctype := String(c.get("type", ""))
+											if not (ctype in ["switch_on", "switch_off", "switch", "treasure_switch"]):
+												continue
+											var cid := int(c.get("switch_id", c.get("id", 0)))
+											if cid <= 0:
+												continue
+											if ctype == "treasure_switch" or is_tr:
+												tr_set[cid] = true
+											else:
+												sw_set[cid] = true
+				if not parsed_events:
+					for mc in rx_cond_sw.search_all(txt):
+						var cid2 := int(mc.get_string(1))
+						if cid2 > 0:
+							sw_set[cid2] = true
+				for ms in rx_sw_call.search_all(txt):
+					var sid := int(ms.get_string(1))
+					if sid > 0:
+						sw_set[sid] = true
+				for mr in rx_rng_call.search_all(txt):
+					var s_id := int(mr.get_string(1))
+					var e_id := int(mr.get_string(2))
+					if e_id >= s_id and (e_id - s_id) <= 256:
+						for rid in range(s_id, e_id + 1):
+							if rid > 0:
+								sw_set[rid] = true
+					else:
+						if s_id > 0:
+							sw_set[s_id] = true
+						if e_id > 0:
+							sw_set[e_id] = true
+				for mt in rx_tr_call.search_all(txt):
+					var tid := int(mt.get_string(1))
+					if tid > 0:
+						tr_set[tid] = true
+		var sw_arr: Array[int] = []
+		for k in sw_set.keys():
+			var ik := int(k)
+			sw_arr.append(ik)
+			max_sw = maxi(max_sw, ik)
+		sw_arr.sort()
+		var tr_arr: Array[int] = []
+		for k in tr_set.keys():
+			var itk := int(k)
+			tr_arr.append(itk)
+			max_tr = maxi(max_tr, itk)
+		tr_arr.sort()
+		maps_out.append({
+			"map_id": mid,
+			"map_name": mname,
+			"switches": sw_arr,
+			"treasure_switches": tr_arr,
+		})
+
+	var fids := field_maps_by_id.keys()
+	fids.sort()
+	for raw_fid in fids:
+		var fid := int(raw_fid)
+		var fm: Dictionary = field_maps_by_id[raw_fid]
+		var f_sw: Dictionary = {}
+		for raw_t in fm.get("towns", []):
+			if typeof(raw_t) == TYPE_DICTIONARY:
+				var asw := int((raw_t as Dictionary).get("appear_switch", 0))
+				if asw > 0:
+					f_sw[asw] = true
+		for raw_p in fm.get("paths", []):
+			if typeof(raw_p) == TYPE_DICTIONARY:
+				var pd := raw_p as Dictionary
+				var ap := int(pd.get("appear_switch", 0))
+				var mp := int(pd.get("move_switch", 0))
+				if ap > 0:
+					f_sw[ap] = true
+				if mp > 0:
+					f_sw[mp] = true
+		var f_arr: Array[int] = []
+		for k in f_sw.keys():
+			var ik2 := int(k)
+			f_arr.append(ik2)
+			max_sw = maxi(max_sw, ik2)
+		f_arr.sort()
+		if not f_arr.is_empty():
+			fields_out.append({
+				"field_id": fid,
+				"field_name": String(fm.get("name", "Field#%d" % fid)),
+				"switches": f_arr,
+			})
+
+	_map_switches_cache = {
+		"maps": maps_out,
+		"fields": fields_out,
+		"max_switch_id": max_sw,
+		"max_treasure_switch_id": max_tr,
+	}
+
+
+func get_all_map_switches_index() -> Dictionary:
+	_ensure_map_switches_index()
+	return _map_switches_cache

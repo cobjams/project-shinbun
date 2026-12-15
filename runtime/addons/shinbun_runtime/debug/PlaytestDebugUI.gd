@@ -5,7 +5,7 @@ extends Node
 
 const FACING_LETTERS: Array[String] = ["U", "R", "D", "L"]
 const ITEM_FILTER_NAMES: Array[String] = ["All", "Weapon", "Armor", "Med", "Key"]
-const SWITCH_TAB_NAMES: Array[String] = ["Map SW", "Switches", "Treasures", "Vars", "Disabled"]
+const SWITCH_TAB_NAMES: Array[String] = ["Near SW", "By Map", "All SW", "Treasures", "Vars", "Disabled"]
 const WALK_SPEED_STEPS: Array[float] = [1.0, 2.0, 4.0]
 
 var _menu: CanvasLayer = null
@@ -232,7 +232,7 @@ func _get_root_rows() -> Array[Dictionary]:
 		{"id": "switches", "label": "Switches & Variables", "value": ">"},
 		{"id": "battle_test", "label": "Battle Test", "value": ">"},
 		{"id": "inspect_event", "label": "Inspect Event (Editor)", "value": ">" if _on_map() else "--"},
-		{"id": "noclip", "label": "Noclip (or Ctrl/L1)", "value": "ON" if GameRegistry.debug_noclip_toggle else "OFF"},
+		{"id": "noclip", "label": "Noclip (or Ctrl/R1)", "value": "ON" if GameRegistry.debug_noclip_toggle else "OFF"},
 		{"id": "walk_speed", "label": "Walk Speed", "value": spd_str},
 		{"id": "god_mode", "label": "Battle God Mode", "value": "ON" if GameRegistry.debug_battle_god_mode else "OFF"},
 		{"id": "instant_win", "label": "Battle One-Hit KO", "value": "ON" if GameRegistry.debug_battle_instant_win else "OFF"},
@@ -324,16 +324,62 @@ func _get_monster_ids_sorted() -> Array[int]:
 func _get_switch_tab_rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	match _switch_tab_idx:
-		0: # Map SW
-			var refs := EventDirector.get_current_map_referenced_switches()
-			for sid in refs.get("switches", []):
-				var isid := int(sid)
-				rows.append({"kind": "switch", "id": isid, "label": "SW #%03d" % isid, "val": GameRegistry.get_switch(isid)})
-			for tid in refs.get("treasure_switches", []):
-				var itid := int(tid)
-				rows.append({"kind": "treasure", "id": itid, "label": "TR #%03d" % itid, "val": GameRegistry.get_treasure_switch(itid)})
-		1: # All Switches
-			var max_sw := 128
+		0: # Near SW (current map sorted by proximity to player)
+			var refs := EventDirector.get_current_map_referenced_switches(PartyCaterpillar.leader_tile)
+			for raw_e in refs.get("entries", []):
+				var e := raw_e as Dictionary
+				var kind := String(e.get("kind", "switch"))
+				var sid := int(e.get("id", 0))
+				var is_intro := bool(e.get("is_intro", false))
+				var loc_tag := " [Intro]" if is_intro else " (%dt @%d,%d)" % [
+					int(e.get("min_dist", 0)), int(e.get("nearest_x", 0)), int(e.get("nearest_y", 0))
+				]
+				if kind == "treasure":
+					rows.append({"kind": "treasure", "id": sid, "label": "TR #%03d%s" % [sid, loc_tag], "val": GameRegistry.get_treasure_switch(sid)})
+				else:
+					rows.append({"kind": "switch", "id": sid, "label": "SW #%03d%s" % [sid, loc_tag], "val": GameRegistry.get_switch(sid)})
+		1: # By Map (current map first sorted by proximity, then all other maps, then fields)
+			var idx_data := GameRegistry.get_all_map_switches_index()
+			var maps_list: Array = idx_data.get("maps", [])
+			var cur_mid := GameRegistry.current_map_id if _on_map() else -1
+			if cur_mid > 0:
+				var cur_refs := EventDirector.get_current_map_referenced_switches(PartyCaterpillar.leader_tile)
+				for raw_e in cur_refs.get("entries", []):
+					var e := raw_e as Dictionary
+					var kind := String(e.get("kind", "switch"))
+					var sid := int(e.get("id", 0))
+					var is_intro := bool(e.get("is_intro", false))
+					var tag := "[Intro]" if is_intro else "(%dt)" % int(e.get("min_dist", 0))
+					if kind == "treasure":
+						rows.append({"kind": "treasure", "id": sid, "label": "M%02d TR#%03d %s" % [cur_mid, sid, tag], "val": GameRegistry.get_treasure_switch(sid)})
+					else:
+						rows.append({"kind": "switch", "id": sid, "label": "M%02d SW#%03d %s" % [cur_mid, sid, tag], "val": GameRegistry.get_switch(sid)})
+			for raw_m in maps_list:
+				var m := raw_m as Dictionary
+				var mid := int(m.get("map_id", 0))
+				if mid == cur_mid:
+					continue
+				var mname := String(m.get("map_name", "Map"))
+				if mname.length() > 11:
+					mname = mname.substr(0, 11)
+				for raw_sid in m.get("switches", []):
+					var sid := int(raw_sid)
+					rows.append({"kind": "switch", "id": sid, "label": "M%02d SW#%03d %s" % [mid, sid, mname], "val": GameRegistry.get_switch(sid)})
+				for raw_tid in m.get("treasure_switches", []):
+					var tid := int(raw_tid)
+					rows.append({"kind": "treasure", "id": tid, "label": "M%02d TR#%03d %s" % [mid, tid, mname], "val": GameRegistry.get_treasure_switch(tid)})
+			for raw_f in idx_data.get("fields", []):
+				var fm := raw_f as Dictionary
+				var fid := int(fm.get("field_id", 0))
+				var fname := String(fm.get("field_name", "Field"))
+				if fname.length() > 11:
+					fname = fname.substr(0, 11)
+				for raw_fsid in fm.get("switches", []):
+					var fsid := int(raw_fsid)
+					rows.append({"kind": "switch", "id": fsid, "label": "F%02d SW#%03d %s" % [fid, fsid, fname], "val": GameRegistry.get_switch(fsid)})
+		2: # All Switches
+			var idx_data2 := GameRegistry.get_all_map_switches_index()
+			var max_sw := maxi(128, int(idx_data2.get("max_switch_id", 0)))
 			for k in GameRegistry.switches.keys():
 				max_sw = maxi(max_sw, int(k))
 			var refs2 := EventDirector.get_current_map_referenced_switches()
@@ -341,8 +387,9 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 				max_sw = maxi(max_sw, int(sid))
 			for sid in range(1, max_sw + 1):
 				rows.append({"kind": "switch", "id": sid, "label": "SW #%03d" % sid, "val": GameRegistry.get_switch(sid)})
-		2: # Treasure Switches
-			var max_tr := 64
+		3: # Treasure Switches
+			var idx_data3 := GameRegistry.get_all_map_switches_index()
+			var max_tr := maxi(64, int(idx_data3.get("max_treasure_switch_id", 0)))
 			for k in GameRegistry.treasure_switches.keys():
 				max_tr = maxi(max_tr, int(k))
 			var refs3 := EventDirector.get_current_map_referenced_switches()
@@ -350,12 +397,12 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 				max_tr = maxi(max_tr, int(tid))
 			for tid in range(1, max_tr + 1):
 				rows.append({"kind": "treasure", "id": tid, "label": "TR #%03d" % tid, "val": GameRegistry.get_treasure_switch(tid)})
-		3: # Variables
+		4: # Variables
 			var vkeys := GameRegistry.variables.keys()
 			vkeys.sort()
 			for vk in vkeys:
 				rows.append({"kind": "var", "key": vk, "label": "VAR %s" % str(vk), "val": GameRegistry.variables[vk]})
-		4: # Disabled Events
+		5: # Disabled Events
 			var evs := EventDirector.get_map_events_debug_summary()
 			for ev in evs:
 				var eidx := int(ev["event_index"])
@@ -444,7 +491,7 @@ func render() -> void:
 			hint_txt = "[L/R:±1  OK:+1  X:+10  Q/E:Filter]"
 		"switches":
 			title_txt = "DEBUG [%s]" % SWITCH_TAB_NAMES[_switch_tab_idx]
-			hint_txt = "[OK/L/R:Toggle  Q/E:Tab  Back]"
+			hint_txt = "[OK/L/R:Toggle  L1/R1:Tab  Back]"
 		"battle_test":
 			title_txt = "BATTLE TEST (%d/6)" % _battle_selected_monsters.size()
 			hint_txt = "[OK/R:+Mon  L/X:-Mon  Row1:Start]"

@@ -9,6 +9,20 @@ const FRAME_LAYER: int = 0
 const MOUSE_FINGER_ID: int = -100
 const BASE_VIEWPORT_SIZE := Vector2(312.0, 204.0)
 const BASE_VIEWPORT_SIZE_I := Vector2i(312, 204)
+const TOUCH_SETTINGS_PATH: String = "user://touch_controls_settings.json"
+
+signal display_mode_changed(mode: int)
+enum DisplayMode { AUTO = 0, ON = 1, OFF = 2 }
+const DISPLAY_MODE_LABELS: Array[String] = ["Auto", "On", "Off"]
+const IGNORED_JOYPAD_NAME_SUBSTRINGS: Array[String] = [
+	"fingerprint", "gpio", "touchscreen", "touchpad", "accelerometer",
+	"gyroscope", "sensor", "headset", "earphone", "audio", "pen", "stylus",
+	"uinput-fpc", "pwrkey", "virtual",
+]
+const IGNORED_SYSTEM_KEYS: Array[Key] = [
+	KEY_UNKNOWN, KEY_BACK, KEY_HOME, KEY_MENU, KEY_VOLUMEUP,
+	KEY_VOLUMEDOWN, KEY_VOLUMEMUTE, KEY_STANDBY,
+]
 const DEFAULT_FRAMED_AUTOLOAD_NAMES: Array[String] = [
 	"ScreenFX",
 	"BattleSystem",
@@ -78,6 +92,7 @@ const BUTTON_SPECS: Array[Dictionary] = [
 ]
 
 @export var extra_framed_autoloads: Array[String] = []
+@export var auto_hide_on_external_input: bool = true
 
 var _base_viewport_size: Vector2 = BASE_VIEWPORT_SIZE
 var _base_viewport_size_i: Vector2i = BASE_VIEWPORT_SIZE_I
@@ -90,6 +105,11 @@ var _game_display: TextureRect = null
 
 var _default_scale_aspect: Window.ContentScaleAspect = Window.CONTENT_SCALE_ASPECT_KEEP
 var _force_mode: int = 0
+var _display_mode: int = DisplayMode.AUTO
+var _joypad_input_detected: bool = false
+var _keyboard_input_detected: bool = false
+var _test_joypads_override: Variant = null
+var _test_mobile_override: Variant = null
 var _overlay_enabled: bool = false
 var _game_frame_active: bool = false
 var _frame_sync_queued: bool = false
@@ -157,6 +177,10 @@ func _ready() -> void:
 	if vp != null and not vp.size_changed.is_connected(_recompute_layout):
 		vp.size_changed.connect(_recompute_layout)
 
+	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+		Input.joy_connection_changed.connect(_on_joy_connection_changed)
+
+	load_touch_settings()
 	_recompute_layout()
 	_refresh_enabled_state()
 
@@ -179,6 +203,8 @@ func _notification(what: int) -> void:
 		_release_all_inputs()
 	elif what == NOTIFICATION_EXIT_TREE:
 		_release_all_inputs()
+		if Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+			Input.joy_connection_changed.disconnect(_on_joy_connection_changed)
 		if DisplayServer.get_name() != "headless" and get_tree() != null:
 			var root := get_tree().root
 			if root != null:
@@ -186,6 +212,7 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	_track_external_input(event)
 	if not _overlay_enabled or _canvas == null:
 		return
 	if event is InputEventScreenTouch:
@@ -196,6 +223,39 @@ func _input(event: InputEvent) -> void:
 		_handle_mouse_button(event as InputEventMouseButton)
 	elif event is InputEventMouseMotion:
 		_handle_mouse_motion(event as InputEventMouseMotion)
+
+
+func _track_external_input(event: InputEvent) -> void:
+	if event == null:
+		return
+	if event is InputEventJoypadButton:
+		if (event as InputEventJoypadButton).pressed and not _joypad_input_detected:
+			_joypad_input_detected = true
+			_refresh_enabled_state()
+	elif event is InputEventJoypadMotion:
+		if absf((event as InputEventJoypadMotion).axis_value) >= 0.45 and not _joypad_input_detected:
+			_joypad_input_detected = true
+			_refresh_enabled_state()
+	elif event is InputEventKey:
+		var ek := event as InputEventKey
+		if (
+			ek.pressed
+			and not ek.echo
+			and ek.device != InputEvent.DEVICE_ID_EMULATION
+			and not (ek.keycode in IGNORED_SYSTEM_KEYS)
+		):
+			if not _keyboard_input_detected:
+				_keyboard_input_detected = true
+				_refresh_enabled_state()
+	elif event is InputEventScreenTouch:
+		if (
+			(event as InputEventScreenTouch).pressed
+			and _keyboard_input_detected
+			and not has_connected_joypad()
+			and not _joypad_input_detected
+		):
+			_keyboard_input_detected = false
+			_refresh_enabled_state()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -241,12 +301,117 @@ func should_enable_overlay() -> bool:
 		return true
 	if _force_mode == -1:
 		return false
-	if DisplayServer.get_name() == "headless":
+	if DisplayServer.get_name() == "headless" and _test_mobile_override == null:
 		return false
+	if _display_mode == DisplayMode.OFF:
+		return false
+	if _display_mode == DisplayMode.ON:
+		return true
 	var emu_touch := bool(
 		ProjectSettings.get_setting("input_devices/pointing/emulate_touch_from_mouse", false)
 	)
-	return is_mobile_device() or emu_touch
+	var mobile_or_emu := bool(_test_mobile_override) if _test_mobile_override != null else (is_mobile_device() or emu_touch)
+	if not mobile_or_emu:
+		return false
+	if is_auto_hidden_by_external_input():
+		return false
+	return true
+
+
+func load_touch_settings() -> void:
+	if not FileAccess.file_exists(TOUCH_SETTINGS_PATH):
+		return
+	var sf := FileAccess.open(TOUCH_SETTINGS_PATH, FileAccess.READ)
+	if sf == null:
+		return
+	var parsed: Variant = JSON.parse_string(sf.get_as_text())
+	sf.close()
+	if typeof(parsed) == TYPE_DICTIONARY:
+		var d := parsed as Dictionary
+		if d.has("display_mode"):
+			_display_mode = clampi(int(d["display_mode"]), DisplayMode.AUTO, DisplayMode.OFF)
+
+
+func save_touch_settings() -> void:
+	var sf := FileAccess.open(TOUCH_SETTINGS_PATH, FileAccess.WRITE)
+	if sf == null:
+		return
+	sf.store_string(JSON.stringify({"display_mode": _display_mode}))
+	sf.close()
+
+
+func get_display_mode() -> int:
+	return _display_mode
+
+
+func get_display_mode_label() -> String:
+	return DISPLAY_MODE_LABELS[clampi(_display_mode, 0, DISPLAY_MODE_LABELS.size() - 1)]
+
+
+func set_display_mode(mode: int, persist: bool = true) -> void:
+	var clamped := clampi(mode, DisplayMode.AUTO, DisplayMode.OFF)
+	if clamped in [DisplayMode.AUTO, DisplayMode.ON]:
+		_keyboard_input_detected = false
+	_display_mode = clamped
+	if persist:
+		save_touch_settings()
+	display_mode_changed.emit(_display_mode)
+	_refresh_enabled_state()
+
+
+func cycle_display_mode(step: int = 1, persist: bool = true) -> int:
+	var next_mode := posmod(_display_mode + step, DISPLAY_MODE_LABELS.size())
+	set_display_mode(next_mode, persist)
+	return _display_mode
+
+
+func _is_real_joypad(device_id: int) -> bool:
+	if Input.is_joy_known(device_id):
+		return true
+	var jname := Input.get_joy_name(device_id).strip_edges().to_lower()
+	if jname.is_empty():
+		return false
+	for sub in IGNORED_JOYPAD_NAME_SUBSTRINGS:
+		if jname.contains(sub):
+			return false
+	return true
+
+
+func has_connected_joypad() -> bool:
+	if _test_joypads_override != null:
+		return not (_test_joypads_override as Array).is_empty()
+	for jid in Input.get_connected_joypads():
+		if _is_real_joypad(int(jid)):
+			return true
+	return false
+
+
+func is_auto_hidden_by_external_input() -> bool:
+	return auto_hide_on_external_input and (has_connected_joypad() or _joypad_input_detected or _keyboard_input_detected)
+
+
+func set_test_connected_joypads(joypads: Variant) -> void:
+	_test_joypads_override = joypads
+	if joypads == null or (joypads as Array).is_empty():
+		_joypad_input_detected = false
+	_refresh_enabled_state()
+
+
+func set_test_mobile_override(val: Variant) -> void:
+	_test_mobile_override = val
+	_refresh_enabled_state()
+
+
+func reset_external_input_detection() -> void:
+	_joypad_input_detected = false
+	_keyboard_input_detected = false
+	_refresh_enabled_state()
+
+
+func _on_joy_connection_changed(_device: int, connected: bool) -> void:
+	if not connected and not has_connected_joypad():
+		_joypad_input_detected = false
+	_refresh_enabled_state()
 
 
 ## Forces the overlay on or off regardless of platform detection.
@@ -919,6 +1084,7 @@ func _emit_action_event(action_name: String, pressed: bool) -> void:
 
 func _emit_key_event(keycode: Key, pressed: bool) -> void:
 	var ev := InputEventKey.new()
+	ev.device = InputEvent.DEVICE_ID_EMULATION
 	ev.keycode = keycode
 	ev.physical_keycode = keycode
 	ev.pressed = pressed

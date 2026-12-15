@@ -1536,6 +1536,8 @@ func get_debug_ui() -> Node:
 func open_debug_menu(source: String = "map") -> void:
 	if not GameRegistry.is_playtest_debug_available() or has_active_menu() or _debug_ui == null:
 		return
+	if source == "title" and GameRegistry.party.is_empty() and not GameRegistry.heroes_by_id.is_empty():
+		GameRegistry.reset_for_new_game()
 	_debug_from_pause = false
 	_deferred_debug_action.clear()
 	push_menu("debug")
@@ -1573,6 +1575,8 @@ func _execute_debug_action(act: Dictionary) -> void:
 			GameRegistry.mark_debug_tainted("warp_field")
 		await MapDirector.enter_field_map(int(act.get("field_id", 1)), 0, 0)
 	elif atype == "battle_test":
+		if MapDirector.is_on_title() and GameRegistry.party.is_empty():
+			GameRegistry.reset_for_new_game()
 		var mids: Array = act.get("monster_ids", [])
 		var bgm_id := int(act.get("bgm_id", 0))
 		if not mids.is_empty():
@@ -2038,6 +2042,7 @@ func _get_system_menu_options() -> Array[Dictionary]:
 		{"id": "music_volume", "label": "Music Vol: %d%%" % int(round(AudioDirector.music_volume * 100.0))},
 		{"id": "sfx_volume", "label": "SFX Vol: %d%%" % int(round(AudioDirector.sfx_volume * 100.0))},
 		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
+		{"id": "touch_controls", "label": "Touch Pad: %s" % TouchControls.get_display_mode_label()},
 	]
 	if GameRegistry.is_playtest_debug_available():
 		opts.append({"id": "playtest_debug", "label": "Playtest Debug..."})
@@ -2052,6 +2057,7 @@ func _get_title_settings_options() -> Array[Dictionary]:
 		{"id": "sfx_volume", "label": "SFX Vol: %d%%" % int(round(AudioDirector.sfx_volume * 100.0))},
 		{"id": "audio", "label": "Audio: %s" % ("ON" if AudioDirector.audio_enabled else "OFF")},
 		{"id": "battle_msg_speed", "label": "Battle Msg: %s" % spd_lbl},
+		{"id": "touch_controls", "label": "Touch Pad: %s" % TouchControls.get_display_mode_label()},
 		{"id": "back", "label": "Back"},
 	]
 
@@ -2762,9 +2768,32 @@ func _render_slot_picker() -> void:
 		var body_col := default_col if exists else muted_col
 		if exists:
 			var is_dbg_save := bool(summary.get("debug_tainted", false))
-			var slot_hdr := ("SLOT %d [DEBUG]  %s" if is_dbg_save else "SLOT %d   %s") % [slot + 1, String(summary.get("map_name", ""))]
-			var hdr_col := Color(1.0, 0.72, 0.30, 1.0) if (is_dbg_save and not selected) else title_col
-			vb.add_child(_make_menu_label(slot_hdr, 9, hdr_col))
+			var row1 := HBoxContainer.new()
+			row1.add_theme_constant_override("separation", 4)
+			row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			vb.add_child(row1)
+			var slot_lbl := _make_menu_label("SLOT %d   %s" % [slot + 1, String(summary.get("map_name", ""))], 9, title_col)
+			slot_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			slot_lbl.clip_text = true
+			row1.add_child(slot_lbl)
+			if is_dbg_save:
+				var dbg_badge := PanelContainer.new()
+				dbg_badge.name = "DebugBadge"
+				dbg_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				dbg_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				var dbg_style := StyleBoxFlat.new()
+				dbg_style.bg_color = Color(0.32, 0.12, 0.04, 0.90)
+				dbg_style.border_color = Color(1.0, 0.62, 0.20, 0.95)
+				dbg_style.set_border_width_all(1)
+				dbg_style.set_corner_radius_all(2)
+				dbg_style.content_margin_left = 4.0
+				dbg_style.content_margin_right = 4.0
+				dbg_style.content_margin_top = 0.0
+				dbg_style.content_margin_bottom = 0.0
+				dbg_badge.add_theme_stylebox_override("panel", dbg_style)
+				var dbg_lbl := _make_menu_label("DEBUG", 8, Color(1.0, 0.78, 0.28, 1.0), HORIZONTAL_ALIGNMENT_CENTER)
+				dbg_badge.add_child(dbg_lbl)
+				row1.add_child(dbg_badge)
 			vb.add_child(_make_menu_label("%s  Lv.%d   Party: %d" % [
 				String(summary.get("leader_name", "Hero")), int(summary.get("leader_level", 1)), int(summary.get("party_size", 0))
 			], 8, body_col))
@@ -3233,6 +3262,10 @@ func _adjust_pause_system_option(opt_id: String, dx: int, is_repeat: bool) -> bo
 		AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
 		AudioDirector.play_sfx(choice_confirm_sfx, 10)
 		return true
+	if opt_id == "touch_controls":
+		TouchControls.cycle_display_mode(dx)
+		AudioDirector.play_sfx(choice_confirm_sfx, 10)
+		return true
 	return false
 
 
@@ -3486,6 +3519,9 @@ func _handle_title_settings_input(event: InputEvent) -> void:
 			"battle_msg_speed":
 				var cnt := BattleSystem.BATTLE_MSG_SPEED_LABELS.size()
 				BattleSystem.battle_message_speed = (BattleSystem.battle_message_speed + 1) % cnt
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			"touch_controls":
+				TouchControls.cycle_display_mode(1)
 				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			"back":
 				AudioDirector.play_sfx(cancel_sfx, 10)
@@ -3838,6 +3874,9 @@ func _confirm_pause_action() -> void:
 				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			"audio":
 				AudioDirector.set_audio_enabled(not AudioDirector.audio_enabled)
+				AudioDirector.play_sfx(choice_confirm_sfx, 10)
+			"touch_controls":
+				TouchControls.cycle_display_mode(1)
 				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			"playtest_debug":
 				if _debug_ui != null:

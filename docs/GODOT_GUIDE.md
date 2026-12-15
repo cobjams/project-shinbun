@@ -43,23 +43,23 @@ Project Shinbun enables its editor plugin (`res://addons/shinbun_runtime/plugin.
 
 ## 3. Playtest Debug Mode
 
-When you launch a project from the Godot Editor (`OS.has_feature("editor")` or `EngineDebugger.is_active()`), `shinbun_runtime` automatically enables **Playtest Debug Mode**. In exported release builds it stays disabled unless you explicitly enable `GameRegistry.force_playtest_debug_mode` or `MenuStack.show_debug_settings` in the Inspector.
+When you launch a project from the Godot Editor (`OS.has_feature("editor")` or `EngineDebugger.is_active()`), `shinbun_runtime` automatically enables **Playtest Debug Mode**. In exported game builds (`template` / `standalone` without `editor`), all Playtest Debug options, hotkeys, and menus are strictly disabled.
 
 ### Opening & Hotkeys
 - **Debug Menu:** Open via **Title Screen → Debug**, **Pause Menu → System → Playtest Debug...**, or press **`F9`** (`shinbun_debug_menu`) at any time outside cutscenes and battles.
 - **Compact HUD Overlay:** Press **`F10`** (`shinbun_debug_hud`) or toggle **Debug HUD** in the Debug Menu to show live Map ID/name, `(X, Y)` tile, facing, active BGM ID, encounter step count / zone probability, and active debug flags.
-- **Live Event Inspection:** Press **`F8`** (`shinbun_debug_inspect`) on any map—or use **Inspect Event (Editor)** inside the Debug Menu—to inspect the event in front of or under the player (or pick any event on the map). Through `EditorDebugBridge.gd` (`EngineDebugger`), Godot automatically opens the map scene, selects the `Ev_*` node, opens the **Shinbun Events** bottom dock, and jumps to the active page tab.
-- **Noclip Traversal:** Hold **`Ctrl`** (or gamepad **`L1`** / `shinbun_debug_noclip`), or toggle **Noclip** in the Debug Menu, to walk through walls and bypass **all** map events (blocking touch, step-on touch, overlap, and autonomous NPC touch) while staying clamped within map bounds. The party renders translucent above objects (`z_index = 11`) while Noclip is active.
+- **Live Event Inspection:** Press **`F8`** (`shinbun_debug_inspect`) on any map—or use **Inspect Event (Editor)** inside the Debug Menu—to inspect the event in front of or under the player (or pick any event on the map). Through `EditorDebugBridge.gd` (`EngineDebugger` + local IPC fallback), Godot automatically opens the map scene, selects the `Ev_*` node, opens the **Shinbun Events** bottom dock on the active page tab, and opens the map script at the target function line.
+- **Noclip Traversal:** Hold **`Ctrl`** or **`R1`** (`shinbun_debug_noclip` / `shinbun_r1` on gamepad or mobile onscreen `R1`), or toggle **Noclip** in the Debug Menu, to walk through walls and bypass **all** map events (blocking touch, step-on touch, overlap, and autonomous NPC touch) while staying clamped within map bounds. The party renders translucent above objects (`z_index = 11`) while Noclip is active.
 
 ### Debug Menu Tools
 - **Map Selection / Warp:** Warp to any dungeon/town map using automatically discovered in-game entry locations (game start, field map towns, incoming `change_map` warps, escape points) or custom `(X, Y)` coordinates, or jump directly to any Field/World Map.
 - **Encounters (Session Override):** Toggle random encounters ON/OFF for the current session without modifying the underlying saved `encounters_enabled` flag.
 - **Party, Level & Skills:** Add/remove roster heroes, change party leader, full heal/revive, set any hero's level (`1..99`, recalculating stats/EXP/spells up or down), adjust Skill Levels, and learn Skills—checking hero eligibility, level, previous skill, and stat requirements while automatically adding any required weapon/item and activating any required switch.
 - **Items & Currency:** Add/remove any database item (with `All / Weapon / Armor / Med / Key` category filters and `±1` / `+10` steps) and adjust currency using the game's configured currency term.
-- **Switches & Variables:** Inspect and toggle **Map SW** (switches & treasure switches referenced by the current map), all Event Switches, Treasure Switches, Variables, and per-map Disabled Events.
+- **Switches & Variables:** Inspect and toggle **Near SW** (current map switches & treasure switches sorted by proximity to the player), **By Map** (switches grouped by map with the current map first), **All SW** (all Event Switches), **Treasures** (all Treasure Switches), **Vars** (Variables), and **Disabled** (per-map Disabled Events).
 - **Battle Test & Battle Debug:** Build a 1–6 monster formation (respecting extra-large monsters) and BGM to run a non-destructive battle test (`BattleSystem.run_battle_test()`). Party HP/MP/status, inventory, and currency are restored afterward, and defeat never triggers Game Over. **Battle God Mode** and **Battle One-Hit KO** can be toggled from either the Debug Menu or mid-battle via **Battle → Config**.
 - **Walk Speed:** Cycle `1x`, `2x`, and `4x` overworld walking speed.
-- **`[DEBUG]` Save Slot Tagging:** Save files track `"debug_tainted": true` **only** once a gameplay-altering debug action/cheat is used during the run (read-only tools like the Debug HUD, Inspect Event, and non-destructive Battle Tests do not taint saves). Tainted slots display a `[DEBUG]` badge in the Save/Load slot picker, and loading a tainted save preserves the flag until a clean New Game is started.
+- **`[DEBUG]` Save Slot Tagging:** Save files track `"debug_tainted": true` **only** once a gameplay-altering debug action/cheat is used during the run (read-only tools like the Debug HUD, Inspect Event, and non-destructive Battle Tests do not taint saves). Tainted slots display a clear `DEBUG` badge on the right side of the slot card in the Save/Load slot picker, and loading a tainted save preserves the flag until a clean New Game is started.
 
 ---
 
@@ -101,7 +101,7 @@ Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can 
 - `enforce_ps1_snapshot_cap` (`bool`, default `false`) / `max_snapshots` (`int`, default `20`)
 - `save_slot_count` (`int`, default `3`) & `active_save_slot` (`int`) — Multi-slot save helpers (`get_slot_summary()`, `has_any_save()`, `find_most_recent_slot()`, `delete_save_slot()`) and thumbnail helpers (`save_slot_thumbnail()`, `load_slot_thumbnail()`, `capture_viewport_thumbnail()`), plus `debug_tainted` tracking.
 - `force_playtest_debug_mode` (`bool`, default `false`) — Forces Playtest Debug Mode on even in exported builds (`is_playtest_debug_available()`).
-- InputMap actions `shinbun_menu` (default `M` / Start / Joypad Y), `shinbun_drop` (default `X` / `Delete` / Joypad X), `shinbun_l1`/`shinbun_r1`, and Playtest Debug actions `shinbun_debug_menu` (`F9`), `shinbun_debug_noclip` (`Ctrl` / Joypad `L1`), `shinbun_debug_hud` (`F10`), and `shinbun_debug_inspect` (`F8`).
+- InputMap actions `shinbun_menu` (default `M` / Start / Joypad Y), `shinbun_drop` (default `X` / `Delete` / Joypad X), `shinbun_l1`/`shinbun_r1`, and Playtest Debug actions `shinbun_debug_menu` (`F9`), `shinbun_debug_noclip` (`Ctrl` / Joypad `R1`), `shinbun_debug_hud` (`F10`), and `shinbun_debug_inspect` (`F8`).
 
 ### `MenuStack` (`addons/shinbun_runtime/autoloads/MenuStack.gd`)
 - `use_psx_window_skin` (`bool`, default `true`) — Toggle between authentic PS1 9-slice window skins and modern flat Godot panels.
@@ -138,8 +138,9 @@ Because `shinbun_runtime` registers its 9 autoloads in `project.godot`, you can 
 
 ### `TouchControls` (`addons/shinbun_runtime/autoloads/TouchControls.gd`)
 - Automatically activates on mobile platforms (`mobile`, `android`, `ios`, `web_android`, `web_ios`) or when `input_devices/pointing/emulate_touch_from_mouse` is `true`, staying disabled on desktop and headless builds by default.
-- Renders a safe-area-aware multi-touch D-pad and 4-button diamond (`OK` -> `ui_accept`, `BACK` -> `ui_cancel`, `MENU` -> `shinbun_menu`, `DROP` -> `shinbun_drop`) and frames runtime layers inside a centered widescreen `SubViewport`.
-- Testing & custom overlay API: `set_force_enabled(enabled)`, `clear_force_enabled()`, `extra_framed_autoloads`, `register_framed_overlay(target)`, and `unregister_framed_overlay(target)`.
+- Supports user-selectable `Auto`, `On`, and `Off` display modes (`Touch Pad` / `Touch Controls` in Title Options and Pause → System Settings, persisted to `user://touch_controls_settings.json`). In `Auto` mode, the on-screen controller automatically hides when a Bluetooth/connected gamepad or physical keyboard input is detected.
+- Renders a safe-area-aware multi-touch D-pad, 4-button diamond (`OK` -> `ui_accept`, `BACK` -> `ui_cancel`, `MENU` -> `shinbun_menu`, `DROP` -> `shinbun_drop`), and shoulder buttons (`L1` -> `shinbun_l1`, `R1` -> `shinbun_r1`) and frames runtime layers inside a centered widescreen `SubViewport`.
+- Testing & custom overlay API: `set_force_enabled(enabled)`, `clear_force_enabled()`, `set_display_mode(mode, persist)`, `cycle_display_mode(step, persist)`, `extra_framed_autoloads`, `register_framed_overlay(target)`, and `unregister_framed_overlay(target)`.
 
 ### `PartyCaterpillar`, `EventDirector`, & `AudioDirector`
 - **`PartyCaterpillar.gd`:** `tile_size` (`24`), `hero_step_duration_sec` (`0.2`), `fast_step_duration_sec` (`0.125`), `hero_repeat_interval_ms` (`125`).

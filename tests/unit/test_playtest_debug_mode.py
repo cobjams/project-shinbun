@@ -115,23 +115,52 @@ func _run_all_tests() -> void:
 	_assert(bool(saved_dict.get("encounters_enabled", false)), "Session encounters override did not mutate saved encounters_enabled")
 	_assert(bool(saved_dict.get("debug_tainted", false)), "Saved JSON persisted debug_tainted=true")
 
-	# Verify Slot Picker renders [DEBUG] label on tainted slot 1 and not on clean slot 0
+	# Verify Slot Picker renders DEBUG badge on tainted slot 1 and not on clean slot 0
 	MenuStack.open_load_menu("pause")
 	await get_tree().process_frame
-	var slot_texts: PackedStringArray = PackedStringArray()
-	var win_root := MenuStack.get("_menu_windows_root") as Node
-	var stack_nodes: Array[Node] = [win_root]
-	while not stack_nodes.is_empty():
-		var cur: Node = stack_nodes.pop_back()
-		if cur is Label:
-			slot_texts.append((cur as Label).text)
-		for ch in cur.get_children():
-			stack_nodes.append(ch)
-	var joined_slots := "\n".join(slot_texts)
-	_assert(joined_slots.contains("SLOT 2 [DEBUG]"), "Save slot picker shows [DEBUG] on tainted slot: " + joined_slots)
-	_assert(not joined_slots.contains("SLOT 1 [DEBUG]"), "Save slot picker omits [DEBUG] on clean slot")
+	var card_nodes: Array = MenuStack.get("_slot_picker_card_nodes")
+	var slot0_has_dbg := false
+	var slot1_has_dbg := false
+	var slot1_has_title := false
+	for card in card_nodes:
+		var cslot := int(card["slot"])
+		var cwin := card["win"] as Node
+		var labels_here: PackedStringArray = PackedStringArray()
+		var stack_nodes: Array[Node] = [cwin]
+		while not stack_nodes.is_empty():
+			var cur: Node = stack_nodes.pop_back()
+			if cur is Label and (cur as Label).visible:
+				labels_here.append((cur as Label).text)
+			for ch in cur.get_children():
+				stack_nodes.append(ch)
+		var joined_card := "\n".join(labels_here)
+		if cslot == 0 and joined_card.contains("DEBUG"):
+			slot0_has_dbg = true
+		elif cslot == 1:
+			if joined_card.contains("DEBUG"):
+				slot1_has_dbg = true
+			if joined_card.contains("SLOT 2"):
+				slot1_has_title = true
+	_assert(slot1_has_title and slot1_has_dbg, "Save slot picker shows DEBUG badge on tainted slot 2")
+	_assert(not slot0_has_dbg, "Save slot picker omits DEBUG badge on clean slot 1")
 	MenuStack.modal_closed.emit()
 	await get_tree().process_frame
+
+	# Exported build lock disables ALL debug options even when inspector overrides are true
+	GameRegistry.force_playtest_debug_mode = true
+	MenuStack.show_debug_settings = true
+	GameRegistry.set_debug_mode_test_override(null)
+	GameRegistry.set_exported_build_test_override(true)
+	_assert(not GameRegistry.is_playtest_debug_available(), "Exported build disables Playtest Debug Mode despite inspector overrides")
+	_assert(not GameRegistry.is_debug_noclip_active(), "Exported build disables Noclip")
+	GameRegistry.force_playtest_debug_mode = false
+	MenuStack.show_debug_settings = false
+	GameRegistry.set_exported_build_test_override(null)
+	GameRegistry.set_debug_mode_test_override(true)
+
+	# Clean up IPC file if written by inspect check above
+	if FileAccess.file_exists(EventDirector.INSPECT_IPC_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(EventDirector.INSPECT_IPC_PATH))
 
 	# Loading tainted save preserves debug_tainted; New Game resets it
 	GameRegistry.reset_for_new_game()
@@ -203,6 +232,43 @@ func _run_all_tests() -> void:
 	await get_tree().process_frame
 	_assert(not PartyCaterpillar.is_debug_noclip_visual(), "PartyCaterpillar restores normal visual when noclip released")
 
+	# 6b. Noclip R1 hold works on overworld and ignores R1 while inside a menu
+	Input.action_press("shinbun_r1")
+	await get_tree().process_frame
+	_assert(GameRegistry.is_debug_noclip_active(), "Holding R1 activates noclip on overworld")
+	_assert(PartyCaterpillar.is_debug_noclip_visual(), "R1 hold activates translucent party visual")
+	MenuStack.open_debug_menu("map")
+	await get_tree().process_frame
+	_assert(not GameRegistry.is_debug_noclip_active(), "R1 hold does not trigger noclip while menu is open")
+	_tap("ui_cancel")
+	await get_tree().process_frame
+	Input.action_release("shinbun_r1")
+	await get_tree().process_frame
+	_assert(not GameRegistry.is_debug_noclip_active(), "Releasing R1 deactivates noclip")
+
+	# 6c. Switches proximity & by-map sorting
+	var orig_ev_defs: Array = (EventDirector.get("_event_defs") as Array).duplicate(true)
+	var saved_tile := PartyCaterpillar.leader_tile
+	PartyCaterpillar.leader_tile = Vector2i(1, 2)
+	var test_defs: Array = orig_ev_defs.duplicate(true)
+	test_defs.append({
+		"event_index": test_defs.size(), "event_id": 91, "x": 7, "y": 5, "is_treasure": false,
+		"pages": [{"page_index": 0, "conditions": [{"type": "switch_on", "switch_id": 99}], "func_name": ""}],
+	})
+	test_defs.append({
+		"event_index": test_defs.size(), "event_id": 92, "x": 1, "y": 1, "is_treasure": false,
+		"pages": [{"page_index": 0, "conditions": [{"type": "switch_off", "switch_id": 77}], "func_name": ""}],
+	})
+	EventDirector.set("_event_defs", test_defs)
+	var sw_refs := EventDirector.get_current_map_referenced_switches(Vector2i(1, 2))
+	var sw_entries: Array = sw_refs.get("entries", [])
+	_assert(sw_entries.size() >= 2, "get_current_map_referenced_switches parses switch_on/switch_off switch_id")
+	_assert(int(sw_entries[0]["id"]) == 77 and int(sw_entries[1]["id"]) == 99, "Switches sorted by proximity to player (dist 1 before dist 9)")
+	var map_sw_idx := GameRegistry.get_all_map_switches_index()
+	_assert(map_sw_idx.has("maps") and map_sw_idx.has("fields"), "get_all_map_switches_index returns maps and fields")
+	EventDirector.set("_event_defs", orig_ev_defs)
+	PartyCaterpillar.leader_tile = saved_tile
+
 	# 7. Battle Test snapshot/restore + God Mode + One-Hit KO
 	GameRegistry.monsters_by_id[881] = {
 		"id": 881, "name": "TestDummy", "width": 48, "height": 48,
@@ -266,9 +332,15 @@ class TestPlaytestDebugMode(unittest.TestCase):
         self.assertIn("extends EditorDebuggerPlugin", bridge)
         self.assertIn('capture == "shinbun"', bridge)
         self.assertIn('shinbun:inspect_event', bridge)
+        self.assertIn("nonce", bridge)
         self.assertIn("add_debugger_plugin(_debug_bridge)", plugin)
         self.assertIn("remove_debugger_plugin(_debug_bridge)", plugin)
+        self.assertIn("_process_pending_inspect", plugin)
+        self.assertIn("INSPECT_IPC_PATH", plugin)
+        self.assertIn("make_bottom_panel_item_visible(_dock)", plugin)
         self.assertIn("func select_page_by_index(", dock)
+        self.assertIn("func clear_filter(", dock)
+        self.assertIn("func get_current_func_line(", dock)
 
     def test_headless_playtest_debug_mode(self) -> None:
         godot_bin = shutil.which("godot") or shutil.which("godot4")

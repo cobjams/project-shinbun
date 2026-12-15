@@ -241,6 +241,16 @@ func inspect_context(map_root: Node, selected_event_index: int = -1, select_intr
 	_refresh_page_detail()
 
 
+func clear_filter() -> void:
+	if _filter_edit != null and not _filter_edit.text.is_empty():
+		_filter_edit.text = ""
+	_last_list_query = ""
+
+
+func get_current_func_line() -> int:
+	return _current_func_line
+
+
 func select_page_by_index(page_index: int) -> void:
 	if _selected_is_intro or _selected_event_idx < 0 or _selected_event_idx >= _event_defs.size():
 		return
@@ -249,11 +259,11 @@ func select_page_by_index(page_index: int) -> void:
 	for tab_i in range(pages.size()):
 		if int((pages[tab_i] as Dictionary).get("page_index", tab_i)) == page_index:
 			_selected_page_tab = tab_i
+			_refresh_page_detail(true)
 			if _page_tabs != null and tab_i < _page_tabs.tab_count:
 				_updating_ui = true
 				_page_tabs.current_tab = tab_i
 				_updating_ui = false
-			_refresh_page_detail()
 			return
 
 
