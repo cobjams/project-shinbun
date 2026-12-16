@@ -1523,6 +1523,103 @@ func _run_all_tests() -> void:
 	MenuStack.set("_shop_mode", "item")
 	AudioDirector.sfx_played.disconnect(on_brk_sfx)
 
+	# Post-menu-close save screenshot & auto-dismissing save confirmation toast flow
+	GameRegistry.delete_save_slot(0)
+	GameRegistry.delete_save_slot(1)
+	GameRegistry.delete_save_slot(2)
+	MenuStack.hide_status_toast()
+	MenuStack.clear_cached_save_thumbnail()
+
+	# 1) Opening pause menu does not pre-capture thumbnail; canceling Save keeps pause menu open without toast
+	tsm.set_enabled(true)
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	_assert(MenuStack.get_cached_save_thumbnail() == null, "open_pause_menu does not speculatively pre-capture thumbnail")
+	MenuStack.set("_pause_tab", "system")
+	MenuStack.set("_pause_sub_cur", 0)
+	MenuStack.call("_confirm_pause_action")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(int(tsm.get("_ingame_mode")) == tsm.IngameMode.PAUSE_SAVE, "TitleSaveMenu opens ingame PAUSE_SAVE picker")
+	_send_action("ui_cancel", true)
+	_send_action("ui_cancel", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(MenuStack.get_active_mode() == "pause", "Canceling save picker returns to pause menu")
+	_assert(not MenuStack.is_status_toast_visible(), "Canceling save picker does not show save toast")
+
+	# 2) Confirming Save from pause menu (TitleSaveMenu enabled) closes pause menu, saves, and shows toast
+	MenuStack.set("_pause_tab", "system")
+	MenuStack.set("_pause_sub_cur", 0)
+	MenuStack.call("_confirm_pause_action")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(not MenuStack.has_active_menu(), "Pause menu closes immediately after confirming Save (TitleSaveMenu)")
+	_assert(GameRegistry.has_save_game(GameRegistry.active_save_slot), "Pause save wrote slot to disk (TitleSaveMenu)")
+	_assert(MenuStack.is_status_toast_visible(), "Status toast shown after pause save (TitleSaveMenu)")
+	var toast_lbl := MenuStack.get("_status_toast_label") as Label
+	_assert(toast_lbl != null and toast_lbl.text.begins_with("Saved to Slot "), "Toast displays Saved to Slot message (TitleSaveMenu)")
+
+	# 3) Status toast auto-dismisses after duration and clears on title_entered
+	MenuStack._process(MenuStack.status_toast_duration_sec + 0.1)
+	_assert(not MenuStack.is_status_toast_visible(), "Status toast auto-dismisses after duration")
+	MenuStack.show_status_toast("Saved to Slot 1!")
+	_assert(MenuStack.is_status_toast_visible(), "Status toast visible when triggered")
+	MapDirector.notify_title_entered()
+	_assert(not MenuStack.is_status_toast_visible(), "title_entered hides status toast")
+
+	# 4) Confirming Save from pause menu with TitleSaveMenu disabled (fallback slot picker)
+	GameRegistry.delete_save_slot(0)
+	GameRegistry.active_save_slot = 0
+	tsm.set_enabled(false)
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "system")
+	MenuStack.set("_pause_sub_cur", 0)
+	MenuStack.call("_confirm_pause_action")
+	await get_tree().process_frame
+	_assert(bool(MenuStack.get("_slot_picker_active")), "Fallback slot picker opens from pause menu")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(not MenuStack.has_active_menu(), "Pause menu closes immediately after confirming Save (fallback)")
+	_assert(GameRegistry.has_save_game(0), "Fallback pause save wrote slot 0")
+	_assert(MenuStack.is_status_toast_visible() and toast_lbl != null and toast_lbl.text == "Saved to Slot 1!", "Fallback pause save shows Saved to Slot 1! toast")
+	MenuStack.hide_status_toast()
+
+	# 5) Save-point open_save_menu with TitleSaveMenu enabled closes, saves, and shows toast
+	GameRegistry.delete_save_slot(0)
+	tsm.set_enabled(true)
+	MenuStack.open_save_menu()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(MenuStack.get_cached_save_thumbnail() == null, "open_save_menu does not pre-capture thumbnail")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(not MenuStack.has_active_menu(), "Save-point menu closes after saving (TitleSaveMenu)")
+	_assert(GameRegistry.has_save_game(0), "Save-point save wrote slot 0 (TitleSaveMenu)")
+	_assert(MenuStack.is_status_toast_visible() and toast_lbl != null and toast_lbl.text == "Saved to Slot 1!", "Save-point save shows Saved to Slot 1! toast")
+	MenuStack.hide_status_toast()
+
+	# 6) TitleSaveMenu._on_game_saved preserves explicit thumbnail passed to GameRegistry.save_game
+	var explicit_thumb := Image.create(32, 24, false, Image.FORMAT_RGBA8)
+	explicit_thumb.fill(Color(0.15, 0.75, 0.35, 1.0))
+	_assert(GameRegistry.save_game(0, Vector2i(1, 1), 2, true, explicit_thumb), "save_game with explicit_thumb succeeds with TitleSaveMenu enabled")
+	var loaded_explicit_tex := GameRegistry.load_slot_thumbnail(0)
+	_assert(loaded_explicit_tex != null, "Explicit thumbnail loaded from disk")
+	var loaded_explicit_img := loaded_explicit_tex.get_image()
+	var px0 := loaded_explicit_img.get_pixel(0, 0)
+	_assert(absf(px0.r - 0.15) < 0.05 and absf(px0.g - 0.75) < 0.05 and absf(px0.b - 0.35) < 0.05, "TitleSaveMenu._on_game_saved does not overwrite explicit thumbnail")
+	GameRegistry.delete_save_slot(0)
+	tsm.set_enabled(false)
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -1558,6 +1655,8 @@ class TestRuntimeUpgrades(unittest.TestCase):
 
         tsm_text = (ADDON_DIR / "autoloads" / "TitleSaveMenu.gd").read_text(encoding="utf-8")
         self.assertNotIn("scripts/custom/", tsm_text)
+        self.assertNotIn("_cached_world_screenshot", tsm_text)
+        self.assertNotIn("_on_event_started", tsm_text)
         self.assertIn("res://addons/shinbun_runtime/ui/SaveSlotHelper.gd", tsm_text)
         self.assertIn("func set_enabled(", tsm_text)
         helper_path = ADDON_DIR / "ui" / "SaveSlotHelper.gd"
@@ -1605,6 +1704,8 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "func close_pause_menu(",
             "func set_pause_status_message(",
             "func open_load_menu(",
+            "func commit_save_and_close(",
+            "func show_status_toast(",
         ):
             self.assertIn(sym, menu_text)
 

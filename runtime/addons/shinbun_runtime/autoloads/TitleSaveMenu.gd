@@ -110,7 +110,7 @@ var _ingame_slot_cursor: int = 0
 var _ingame_confirm_cursor: int = 1
 var _ingame_prev_mode: int = IngameMode.NONE
 var _pending_pause_load_slot: int = -1
-var _cached_world_screenshot: Image = null
+var _pending_save_slot: int = -1
 
 var _bg_tex: TextureRect = null
 var _loop_title_lbl: Label = null
@@ -141,7 +141,6 @@ func _ready() -> void:
 	AudioDirector.volume_settings_changed.connect(_on_volume_settings_changed)
 	TouchControls.display_mode_changed.connect(_on_touch_display_mode_changed)
 	MenuStack.ui_theme_changed.connect(_apply_ui_theme)
-	EventDirector.event_started.connect(_on_event_started)
 	_apply_ui_theme()
 	if _enabled:
 		_activate_runtime_hooks()
@@ -361,7 +360,7 @@ func _enter_title_screen() -> void:
 		return
 	_on_title_active = true
 	_transitioning_from_title = false
-	_cached_world_screenshot = null
+	_pending_save_slot = -1
 	_pending_pause_load_slot = -1
 	_ingame_mode = IngameMode.NONE
 	_ingame_layer.visible = false
@@ -887,25 +886,19 @@ func _launch_title_game(is_load: bool, slot: int) -> void:
 		await MapDirector.start_new_game()
 
 
-func _on_event_started(_event_id: int, _page_index: int) -> void:
-	if not _on_title_active and not MenuStack.has_active_menu():
-		var shot := capture_world_screenshot()
-		if shot != null:
-			_cached_world_screenshot = shot
-
-
 func handle_save_load_menu(action: String, source: String) -> bool:
 	if not _enabled or _on_title_active:
 		return false
 	if action == "save":
-		if _cached_world_screenshot == null:
-			_cached_world_screenshot = MenuStack.get_cached_save_thumbnail()
-		if _cached_world_screenshot == null:
-			_cached_world_screenshot = capture_world_screenshot()
+		_pending_save_slot = -1
 		_open_ingame_slot_picker(
 			IngameMode.SAVE_POINT if source == "save_point" else IngameMode.PAUSE_SAVE
 		)
 		await ingame_picker_finished
+		if _pending_save_slot >= 0:
+			var save_slot := _pending_save_slot
+			_pending_save_slot = -1
+			await MenuStack.commit_save_and_close(save_slot, source == "pause")
 		return true
 	if action == "load":
 		_pending_pause_load_slot = -1
@@ -926,13 +919,6 @@ func _on_game_saved(slot: int) -> void:
 	if not _enabled:
 		return
 	active_save_slot = clampi(slot, 0, SAVE_SLOT_COUNT - 1)
-	var shot := _cached_world_screenshot
-	if shot == null:
-		shot = MenuStack.get_cached_save_thumbnail()
-	if shot == null:
-		shot = capture_world_screenshot()
-	if shot != null:
-		save_thumbnail_image(slot, shot)
 
 
 func _open_ingame_slot_picker(mode: int) -> void:
@@ -1011,18 +997,8 @@ func _confirm_ingame_slot(slot: int) -> void:
 
 
 func _commit_ingame_save(slot: int) -> void:
-	var was_save_point := (_ingame_mode == IngameMode.SAVE_POINT)
-	var ok := GameRegistry.save_game(
-		slot, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible
-	)
-	if ok:
-		active_save_slot = slot
-		AudioDirector.play_sfx(MenuStack.choice_confirm_sfx, 12)
-	else:
-		AudioDirector.play_sfx(3, 10)
+	_pending_save_slot = slot
 	_close_ingame_slot_picker()
-	if not was_save_point and MenuStack.get_active_mode() == "pause":
-		MenuStack.set_pause_status_message("Saved to Slot %d!" % [slot + 1] if ok else "Save failed.")
 
 
 func _show_confirm(cdict: Dictionary, prompt_text: String, cursor: int) -> void:

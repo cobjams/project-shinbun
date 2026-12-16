@@ -90,6 +90,8 @@ signal ui_theme_changed()
 @export var shop_transaction_sfx: int = 4
 @export var item_break_sfx: int = 30
 @export var show_field_item_break_message: bool = true
+@export var status_toast_duration_sec: float = 1.6
+@export var status_toast_fade_sec: float = 0.25
 
 @export_group("Game Over")
 @export var game_over_enter_sec: float = 1.2
@@ -211,6 +213,10 @@ var _panel_box: PanelContainer
 var _panel_vbox: VBoxContainer
 var _modal_rect: ColorRect
 var _modal_label: Label
+var _status_toast_panel: PanelContainer = null
+var _status_toast_label: Label = null
+var _status_toast_timer: float = 0.0
+var _status_toast_is_error: bool = false
 
 var custom_save_load_handler: Variant = null
 var _custom_save_load_active: bool = false
@@ -245,16 +251,25 @@ func _ready() -> void:
 			MapDirector.map_changed.connect(_on_map_changed_clear_thumb)
 		if not MapDirector.title_entered.is_connected(clear_cached_save_thumbnail):
 			MapDirector.title_entered.connect(clear_cached_save_thumbnail)
+		if not MapDirector.title_entered.is_connected(hide_status_toast):
+			MapDirector.title_entered.connect(hide_status_toast)
 	_refresh_ui_theme()
 
 
 func _process(delta: float) -> void:
 	if _debug_ui != null:
 		_debug_ui.call("tick", delta)
+	if _status_toast_timer > 0.0:
+		_status_toast_timer -= delta
+		if _status_toast_timer <= 0.0:
+			hide_status_toast()
+		elif _status_toast_panel != null:
+			var fade_sec := maxf(0.05, status_toast_fade_sec)
+			_status_toast_panel.modulate.a = clampf(_status_toast_timer / fade_sec, 0.0, 1.0) if _status_toast_timer < fade_sec else 1.0
 	if _mode == "message1" and _dialogue_open and _scroll_tween != null and _scroll_tween.is_valid() and _scroll_tween.is_running():
 		var mult := maxf(1.0, quick_scroll_speed_multiplier) if (allow_dpad_quick_scroll and _is_any_dpad_pressed()) else 1.0
 		_scroll_tween.set_speed_scale(mult)
-	if menu_continuous_scroll and _mode in ["pause", "shop", "save", "slot_picker", "title_settings", "debug"] and _pause_confirm_kind.is_empty():
+	if menu_continuous_scroll and not _capturing_save_thumb and _mode in ["pause", "shop", "save", "slot_picker", "title_settings", "debug"] and _pause_confirm_kind.is_empty():
 		var held := _get_active_scroll_hold_action()
 		if held.is_empty():
 			_scroll_hold_action = ""
@@ -501,9 +516,55 @@ func _refresh_ui_theme() -> void:
 	apply_ui_font_to_label(_balloon_label, 9, false, false, false)
 	apply_ui_font_to_label(_scroll_label, 10, false, false)
 	apply_ui_font_to_label(_modal_label, 10, false, true)
+	_apply_status_toast_theme()
 	if _debug_ui != null:
 		_debug_ui.call("apply_theme")
 	ui_theme_changed.emit()
+
+
+func _apply_status_toast_theme() -> void:
+	if _status_toast_panel == null or _status_toast_label == null:
+		return
+	if use_psx_window_skin and psx_window_skin_style == 0:
+		_status_toast_panel.add_theme_stylebox_override("panel", make_tinted_window_style(menu_window_bg_color, true, 10.0, 3.0))
+		_status_toast_panel.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+	else:
+		_apply_panel_style(_status_toast_panel, true)
+	apply_ui_font_to_label(_status_toast_label, 9, false, true)
+	_status_toast_label.add_theme_color_override(
+		"font_color",
+		Color(1.0, 0.45, 0.45, 1.0) if _status_toast_is_error else highlight_color,
+	)
+
+
+func show_status_toast(text: String, duration_sec: float = -1.0, is_error: bool = false) -> void:
+	if _status_toast_panel == null or _status_toast_label == null:
+		return
+	_status_toast_is_error = is_error
+	_status_toast_label.text = text
+	_apply_status_toast_theme()
+	_status_toast_panel.custom_minimum_size = Vector2(96.0, 18.0)
+	_status_toast_panel.reset_size()
+	var sz := _status_toast_panel.get_combined_minimum_size()
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(312.0, 204.0)
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(312.0, 204.0)
+	_status_toast_panel.position = Vector2(roundf((vp.x - sz.x) * 0.5), 8.0)
+	_status_toast_panel.size = sz
+	_status_toast_panel.modulate.a = 1.0
+	_status_toast_panel.visible = true
+	_status_toast_timer = maxf(0.25, duration_sec if duration_sec > 0.0 else status_toast_duration_sec)
+
+
+func hide_status_toast() -> void:
+	_status_toast_timer = 0.0
+	if _status_toast_panel != null:
+		_status_toast_panel.visible = false
+		_status_toast_panel.modulate.a = 1.0
+
+
+func is_status_toast_visible() -> bool:
+	return _status_toast_panel != null and _status_toast_panel.visible and _status_toast_timer > 0.0
 
 
 func _build_dialogue_and_choice_ui() -> void:
@@ -701,6 +762,19 @@ void fragment() {
 	_modal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_modal_label.add_theme_font_size_override("font_size", 10)
 	_modal_rect.add_child(_modal_label)
+
+	_status_toast_panel = PanelContainer.new()
+	_status_toast_panel.name = "SaveStatusToast"
+	_status_toast_panel.visible = false
+	_status_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay_root.add_child(_status_toast_panel)
+
+	_status_toast_label = Label.new()
+	_status_toast_label.name = "SaveStatusToastLabel"
+	_status_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_status_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_toast_panel.add_child(_status_toast_label)
 
 
 func push_menu(menu_name: String) -> void:
@@ -1433,6 +1507,7 @@ func _on_map_changed_clear_thumb(_map_id: int, _map_node: Node2D) -> void:
 
 func _capture_clean_save_thumbnail() -> Image:
 	_cached_save_thumb = null
+	hide_status_toast()
 	if _dialogue_box != null:
 		_dialogue_box.visible = false
 	if _choice_box != null:
@@ -1450,15 +1525,43 @@ func _capture_clean_save_thumbnail() -> Image:
 		var gvp := TouchControls.get_game_viewport()
 		if gvp != null:
 			target_vp = gvp
+	var prev_capturing := _capturing_save_thumb
 	if DisplayServer.get_name() != "headless" and is_inside_tree():
 		_capturing_save_thumb = true
 		await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(target_vp)
-		_capturing_save_thumb = false
+		_capturing_save_thumb = prev_capturing
 	else:
 		_cached_save_thumb = GameRegistry.capture_viewport_thumbnail(target_vp)
 	return _cached_save_thumb
+
+
+func commit_save_and_close(slot: int, close_pause: bool = false) -> bool:
+	_capturing_save_thumb = true
+	hide_status_toast()
+	_hide_menu_overlay()
+	if _dialogue_box != null:
+		_dialogue_box.visible = false
+	if _choice_box != null:
+		_choice_box.visible = false
+	if _balloon_root != null:
+		_balloon_root.visible = false
+	var thumb := await _capture_clean_save_thumbnail()
+	var ok := GameRegistry.save_game(
+		slot, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible, thumb
+	)
+	if ok:
+		AudioDirector.play_sfx(choice_confirm_sfx, 12)
+	else:
+		AudioDirector.play_sfx(error_sfx, 10)
+	clear_cached_save_thumbnail()
+	_capturing_save_thumb = false
+	if close_pause and (_mode == "pause" or "pause_menu" in _stack):
+		close_pause_menu(false)
+	var msg := ("Saved to Slot %d!" % [slot + 1]) if ok else "Save failed."
+	show_status_toast(msg, -1.0, not ok)
+	return ok
 
 
 func _try_delegate_save_load(action: String, source: String) -> Dictionary:
@@ -1492,7 +1595,6 @@ func _try_delegate_save_load(action: String, source: String) -> Dictionary:
 func open_pause_menu() -> void:
 	if has_active_menu():
 		return
-	await _capture_clean_save_thumbnail()
 	push_menu("pause_menu")
 	_mode = "pause"
 	AudioDirector.pause_bgm_for_menu()
@@ -2613,7 +2715,6 @@ func _format_skill_description(sk: Dictionary) -> String:
 
 
 func open_save_menu() -> void:
-	await _capture_clean_save_thumbnail()
 	push_menu("save")
 	_mode = "save"
 	AudioDirector.pause_bgm_for_menu()
@@ -2918,7 +3019,7 @@ func _resolve_slot_picker_confirm(confirmed: bool) -> void:
 			_slot_picker_msg = "Erase failed."
 		_render_slot_picker()
 	elif kind == "overwrite":
-		_commit_slot_save(_slot_picker_cursor)
+		await _commit_slot_save(_slot_picker_cursor)
 
 
 func _activate_slot_picker_selection() -> void:
@@ -2939,24 +3040,21 @@ func _activate_slot_picker_selection() -> void:
 		_slot_picker_msg = ""
 		_render_slot_picker()
 	else:
-		_commit_slot_save(slot)
+		await _commit_slot_save(slot)
 
 
 func _commit_slot_save(slot: int) -> void:
-	var thumb := _cached_save_thumb
-	if thumb == null:
-		thumb = GameRegistry.capture_viewport_thumbnail(get_viewport())
-	var ok := GameRegistry.save_game(
-		slot, PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, PartyCaterpillar.hero_visible, thumb
-	)
-	if ok:
-		AudioDirector.play_sfx(choice_confirm_sfx, 10)
-	else:
-		AudioDirector.play_sfx(error_sfx, 10)
-	var msg := ("Saved to Slot %d!" % [slot + 1]) if ok else "Save failed."
-	if _slot_picker_source == "pause_save":
-		_pause_msg = msg
-	_close_slot_picker(ok)
+	var was_pause := (_slot_picker_source == "pause_save")
+	_slot_picker_active = false
+	_slot_picker_confirm = ""
+	_slot_picker_msg = ""
+	_slot_picker_card_nodes.clear()
+	_slot_picker_yes_lbl = null
+	_slot_picker_no_lbl = null
+	await commit_save_and_close(slot, was_pause)
+	if not was_pause:
+		_hide_menu_overlay()
+		modal_closed.emit()
 
 
 func _commit_slot_load(slot: int) -> void:
@@ -3074,6 +3172,9 @@ func show_game_over() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _capturing_save_thumb:
+		get_viewport().set_input_as_handled()
+		return
 	if _mode == "" or _custom_save_load_active:
 		return
 
@@ -3689,7 +3790,7 @@ func _handle_pause_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed("ui_accept"):
 		await _confirm_pause_action()
-		if _mode == "pause":
+		if _mode == "pause" and not _slot_picker_active:
 			_render_pause_menu()
 
 
