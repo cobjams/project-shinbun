@@ -16,6 +16,8 @@ const PS1_CAM_DIRS: Array[Vector2] = [
 	Vector2(0.0, 1.0),
 	Vector2(-1.0, 0.0),
 ]
+const BANNER_PAD_X := 12.0
+const BANNER_PAD_Y := 6.0
 
 @export_group("PS1 Timing & Curves")
 @export var frame_duration_sec: float = 0.1
@@ -29,6 +31,13 @@ const PS1_CAM_DIRS: Array[Vector2] = [
 @export var camera_shift_sec: float = 0.200
 @export var banner_height_ratio: float = 0.33
 @export var banner_close_sec: float = 0.24
+@export var banner_edge_fade_px: float = 14.0
+@export var banner_bg_alpha: float = 0.88
+@export var banner_font_size: int = 11
+@export var banner_max_lines_per_page: int = 3
+@export var banner_open_sec: float = 0.20
+@export var banner_text_fade_in_sec: float = 0.25
+@export var banner_text_fade_out_sec: float = 0.18
 @export var use_ps1_stepped_fade: bool = true
 @export var ps1_fade_steps: int = 8
 @export var use_psx_title_bitmap_font: bool = true
@@ -37,8 +46,15 @@ var _transition_rect: TextureRect
 var _tint_rect: ColorRect
 var _flash_rect: ColorRect
 var _fx_container: Control
-var _banner_panel: ColorRect
+var _banner_panel: Control
+var _banner_bg: TextureRect
 var _banner_label: Label
+var _banner_hint: Label
+var _banner_gradient_tex: GradientTexture2D = null
+var _banner_grad_key: String = ""
+var _banner_tween: Tween = null
+var _banner_fading_in: bool = false
+var _banner_show_hint: bool = false
 var _title_ov_layer: CanvasLayer
 var _title_ov_root: Control
 var _title_ov_bg_rect: TextureRect
@@ -496,23 +512,42 @@ func _ready() -> void:
 	_fx_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_fx_container)
 
-	_banner_panel = ColorRect.new()
+	_banner_panel = Control.new()
 	_banner_panel.name = "Message2Banner"
 	_banner_panel.visible = false
 	_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_banner_panel.color = Color(0.0, 0.0, 0.0, 0.92)
 	add_child(_banner_panel)
+
+	_banner_bg = TextureRect.new()
+	_banner_bg.name = "Message2Background"
+	_banner_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_banner_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_banner_bg.stretch_mode = TextureRect.STRETCH_SCALE
+	_banner_bg.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_banner_panel.add_child(_banner_bg)
 
 	_banner_label = Label.new()
 	_banner_label.name = "Message2Label"
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_banner_label.add_theme_font_size_override("font_size", 11)
+	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_label.add_theme_font_size_override("font_size", banner_font_size)
+	_banner_label.add_theme_constant_override("line_spacing", 2)
 	_banner_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
 	_banner_label.add_theme_constant_override("outline_size", 2)
-	_banner_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_banner_panel.add_child(_banner_label)
+
+	_banner_hint = Label.new()
+	_banner_hint.name = "Message2ContinueHint"
+	_banner_hint.text = "▼"
+	_banner_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_banner_hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_banner_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_hint.add_theme_font_size_override("font_size", 8)
+	_banner_hint.visible = false
+	_banner_panel.add_child(_banner_hint)
 
 	_title_ov_layer = CanvasLayer.new()
 	_title_ov_layer.name = "DisplayTitleOverlay"
@@ -1763,26 +1798,287 @@ func _format_banner_text(raw_text: String) -> String:
 	return "\n".join(cleaned)
 
 
-func show_message_banner(text: String) -> void:
+func _update_banner_gradient(total_h: float, fade_px: float) -> void:
+	var fade_r := clampf(fade_px / maxf(1.0, total_h), 0.0, 0.48)
+	var bg_a := clampf(banner_bg_alpha, 0.0, 1.0)
+	var key := "%.4f:%.4f" % [fade_r, bg_a]
+	if key == _banner_grad_key and _banner_gradient_tex != null:
+		return
+	_banner_grad_key = key
+
+	var grad := Gradient.new()
+	grad.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_LINEAR
+	if fade_r <= 0.001:
+		grad.offsets = PackedFloat32Array([0.0, 1.0])
+		grad.colors = PackedColorArray([
+			Color(0.0, 0.0, 0.0, bg_a),
+			Color(0.0, 0.0, 0.0, bg_a),
+		])
+	else:
+		grad.offsets = PackedFloat32Array([
+			0.0,
+			fade_r * 0.25,
+			fade_r * 0.50,
+			fade_r * 0.75,
+			fade_r,
+			1.0 - fade_r,
+			1.0 - fade_r * 0.75,
+			1.0 - fade_r * 0.50,
+			1.0 - fade_r * 0.25,
+			1.0,
+		])
+		grad.colors = PackedColorArray([
+			Color(0.0, 0.0, 0.0, 0.0),
+			Color(0.0, 0.0, 0.0, bg_a * 0.15625),
+			Color(0.0, 0.0, 0.0, bg_a * 0.5),
+			Color(0.0, 0.0, 0.0, bg_a * 0.84375),
+			Color(0.0, 0.0, 0.0, bg_a),
+			Color(0.0, 0.0, 0.0, bg_a),
+			Color(0.0, 0.0, 0.0, bg_a * 0.84375),
+			Color(0.0, 0.0, 0.0, bg_a * 0.5),
+			Color(0.0, 0.0, 0.0, bg_a * 0.15625),
+			Color(0.0, 0.0, 0.0, 0.0),
+		])
+
+	if _banner_gradient_tex == null:
+		_banner_gradient_tex = GradientTexture2D.new()
+		_banner_gradient_tex.width = 1
+		_banner_gradient_tex.height = 128
+		_banner_gradient_tex.fill = GradientTexture2D.FILL_LINEAR
+		_banner_gradient_tex.fill_from = Vector2(0.0, 0.0)
+		_banner_gradient_tex.fill_to = Vector2(0.0, 1.0)
+	_banner_gradient_tex.gradient = grad
+	if _banner_bg != null:
+		_banner_bg.texture = _banner_gradient_tex
+
+
+func paginate_message_banner(raw_text: String) -> Array[String]:
+	MenuStack.apply_ui_font_to_label(_banner_label, banner_font_size, false, true)
 	var vp_size := get_viewport().get_visible_rect().size
-	var h := roundf(vp_size.y * banner_height_ratio)
-	_banner_panel.position = Vector2(0.0, roundf((vp_size.y - h) * 0.5))
-	_banner_panel.size = Vector2(vp_size.x, h)
-	_banner_label.position = Vector2(8.0, 0.0)
-	_banner_label.size = Vector2(maxf(32.0, vp_size.x - 16.0), h)
-	MenuStack.apply_ui_font_to_label(_banner_label, 11, false, true)
-	_banner_label.text = _format_banner_text(text)
-	_banner_panel.modulate.a = 1.0
+	var max_width := maxf(32.0, vp_size.x - BANNER_PAD_X * 2.0)
+	var font := _banner_label.get_theme_font("font") if _banner_label != null else null
+	var formatted := _format_banner_text(raw_text)
+	var visual_lines: Array[String] = []
+	for line in formatted.split("\n"):
+		if line.is_empty():
+			visual_lines.append("")
+			continue
+		var full_w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1.0, banner_font_size).x if font != null else float(line.length()) * (float(banner_font_size) * 0.62)
+		if full_w <= max_width:
+			visual_lines.append(line)
+			continue
+		var words := line.split(" ", false)
+		if words.is_empty():
+			visual_lines.append("")
+			continue
+		var cur := words[0]
+		for wi in range(1, words.size()):
+			var cand := cur + " " + words[wi]
+			var w_px := font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1.0, banner_font_size).x if font != null else float(cand.length()) * (float(banner_font_size) * 0.62)
+			if w_px <= max_width:
+				cur = cand
+			else:
+				visual_lines.append(cur)
+				cur = words[wi]
+		visual_lines.append(cur)
+
+	if visual_lines.is_empty():
+		return [""]
+	var max_lines := maxi(1, banner_max_lines_per_page)
+	var pages: Array[String] = []
+	var page_buf: PackedStringArray = PackedStringArray()
+	for vline in visual_lines:
+		if page_buf.is_empty() and vline.is_empty():
+			continue
+		page_buf.append(vline)
+		if page_buf.size() >= max_lines:
+			while not page_buf.is_empty() and page_buf[page_buf.size() - 1].is_empty():
+				page_buf.remove_at(page_buf.size() - 1)
+			if not page_buf.is_empty():
+				pages.append("\n".join(page_buf))
+			page_buf.clear()
+	while not page_buf.is_empty() and page_buf[page_buf.size() - 1].is_empty():
+		page_buf.remove_at(page_buf.size() - 1)
+	if not page_buf.is_empty():
+		pages.append("\n".join(page_buf))
+	return pages if not pages.is_empty() else [""]
+
+
+func _layout_message_banner(sizing_pages: Array[String]) -> void:
+	MenuStack.apply_ui_font_to_label(_banner_label, banner_font_size, false, true)
+	if _banner_hint != null:
+		_banner_hint.add_theme_color_override("font_color", MenuStack.dialogue_hint_color)
+	var vp_size := get_viewport().get_visible_rect().size
+	var inner_w := maxf(32.0, vp_size.x - BANNER_PAD_X * 2.0)
+	var font := _banner_label.get_theme_font("font") if _banner_label != null else null
+	var line_sp := _banner_label.get_theme_constant("line_spacing") if _banner_label != null else 2
+	var line_h := ceilf(font.get_height(banner_font_size)) if font != null else float(banner_font_size + 4)
+	var max_needed_h := 0.0
+	for pg in sizing_pages:
+		var raw_lines := maxi(1, pg.split("\n").size())
+		var measured := MenuStack._measure_text_size(_banner_label, pg, HORIZONTAL_ALIGNMENT_CENTER, inner_w, banner_font_size)
+		var est_lines := maxi(raw_lines, int(ceil(measured.y / maxf(1.0, line_h))))
+		var needed_h := maxf(measured.y, float(est_lines) * line_h) + float(maxi(0, est_lines - 1)) * float(line_sp) + 2.0
+		max_needed_h = maxf(max_needed_h, needed_h)
+
+	var fade_px := clampf(banner_edge_fade_px, 0.0, floorf(vp_size.y * 0.25))
+	var core_h := clampf(maxf(roundf(vp_size.y * banner_height_ratio), ceilf(max_needed_h + BANNER_PAD_Y * 2.0)), 24.0, maxf(24.0, vp_size.y - fade_px * 2.0))
+	var total_h := minf(vp_size.y, core_h + fade_px * 2.0)
+
+	_banner_panel.position = Vector2(0.0, roundf((vp_size.y - total_h) * 0.5))
+	_banner_panel.size = Vector2(vp_size.x, total_h)
+	_update_banner_gradient(total_h, fade_px)
+	if _banner_bg != null:
+		_banner_bg.position = Vector2.ZERO
+		_banner_bg.size = Vector2(vp_size.x, total_h)
+
+	_banner_label.position = Vector2(BANNER_PAD_X, fade_px + BANNER_PAD_Y)
+	_banner_label.size = Vector2(inner_w, maxf(16.0, core_h - BANNER_PAD_Y * 2.0))
+	if _banner_hint != null:
+		_banner_hint.position = Vector2(vp_size.x - BANNER_PAD_X - 10.0, fade_px + core_h - 12.0)
+		_banner_hint.size = Vector2(10.0, 10.0)
+
+
+func show_message_banner(text: String, show_continue_hint: bool = false, sizing_pages: Array[String] = []) -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	var formatted := _format_banner_text(text)
+	var pages_for_layout: Array[String] = []
+	if not sizing_pages.is_empty():
+		pages_for_layout = sizing_pages
+	else:
+		pages_for_layout.append(formatted)
+	_layout_message_banner(pages_for_layout)
+	_banner_label.text = formatted
+	_banner_show_hint = show_continue_hint and MenuStack.show_dialogue_continue_arrow
 	_banner_panel.visible = true
+	_banner_panel.modulate.a = 1.0
+
+	if DisplayServer.get_name() == "headless" or not is_inside_tree() or (banner_open_sec <= 0.001 and banner_text_fade_in_sec <= 0.001):
+		_banner_fading_in = false
+		if _banner_bg != null:
+			_banner_bg.modulate.a = 1.0
+		_banner_label.modulate.a = 1.0
+		if _banner_hint != null:
+			_banner_hint.visible = _banner_show_hint
+			_banner_hint.modulate.a = 1.0
+		return
+
+	if _banner_bg != null:
+		_banner_bg.modulate.a = 0.0
+	_banner_label.modulate.a = 0.0
+	if _banner_hint != null:
+		_banner_hint.visible = false
+		_banner_hint.modulate.a = 0.0
+	_banner_fading_in = true
+	_banner_tween = create_tween().set_parallel(true)
+	if _banner_bg != null:
+		_banner_tween.tween_property(_banner_bg, "modulate:a", 1.0, maxf(0.01, banner_open_sec))
+	_banner_tween.tween_property(_banner_label, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
+	_banner_tween.finished.connect(_on_banner_fade_in_finished, CONNECT_ONE_SHOT)
+
+
+func set_message_banner_page(text: String, show_continue_hint: bool = false) -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	if _banner_bg != null:
+		_banner_bg.modulate.a = 1.0
+	_banner_label.text = _format_banner_text(text)
+	_banner_show_hint = show_continue_hint and MenuStack.show_dialogue_continue_arrow
+	_banner_panel.visible = true
+	_banner_panel.modulate.a = 1.0
+
+	if DisplayServer.get_name() == "headless" or not is_inside_tree() or banner_text_fade_in_sec <= 0.001:
+		_banner_fading_in = false
+		_banner_label.modulate.a = 1.0
+		if _banner_hint != null:
+			_banner_hint.visible = _banner_show_hint
+			_banner_hint.modulate.a = 1.0
+		return
+
+	_banner_label.modulate.a = 0.0
+	if _banner_hint != null:
+		_banner_hint.visible = false
+		_banner_hint.modulate.a = 0.0
+	_banner_fading_in = true
+	_banner_tween = create_tween()
+	_banner_tween.tween_property(_banner_label, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
+	_banner_tween.finished.connect(_on_banner_fade_in_finished, CONNECT_ONE_SHOT)
+
+
+func fade_out_message_banner_text() -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_fading_in = false
+	if DisplayServer.get_name() == "headless" or not is_inside_tree() or banner_text_fade_out_sec <= 0.001:
+		_banner_label.modulate.a = 0.0
+		if _banner_hint != null:
+			_banner_hint.modulate.a = 0.0
+			_banner_hint.visible = false
+		return
+	_banner_tween = create_tween().set_parallel(true)
+	_banner_tween.tween_property(_banner_label, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
+	if _banner_hint != null and _banner_hint.visible:
+		_banner_tween.tween_property(_banner_hint, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
+	await _banner_tween.finished
+	if _banner_hint != null:
+		_banner_hint.visible = false
+
+
+func _on_banner_fade_in_finished() -> void:
+	_banner_fading_in = false
+	if _banner_hint != null and _banner_show_hint:
+		_banner_hint.visible = true
+		_banner_hint.modulate.a = 1.0
+
+
+func is_banner_fading_in() -> bool:
+	return _banner_fading_in
+
+
+func finish_banner_fade_in() -> bool:
+	if not _banner_fading_in:
+		return false
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_fading_in = false
+	_banner_panel.modulate.a = 1.0
+	if _banner_bg != null:
+		_banner_bg.modulate.a = 1.0
+	_banner_label.modulate.a = 1.0
+	if _banner_hint != null:
+		_banner_hint.visible = _banner_show_hint
+		_banner_hint.modulate.a = 1.0
+	return true
 
 
 func hide_message_banner() -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_fading_in = false
 	if not _banner_panel.visible:
 		return
-	var tw := create_tween()
-	tw.tween_property(_banner_panel, "modulate:a", 0.0, banner_close_sec)
+	if DisplayServer.get_name() == "headless" or not is_inside_tree() or (banner_close_sec <= 0.001 and banner_text_fade_out_sec <= 0.001):
+		_banner_panel.visible = false
+		if _banner_bg != null:
+			_banner_bg.modulate.a = 0.0
+		_banner_label.modulate.a = 0.0
+		if _banner_hint != null:
+			_banner_hint.visible = false
+			_banner_hint.modulate.a = 0.0
+		banner_closed.emit()
+		return
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(_banner_label, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
+	if _banner_hint != null and _banner_hint.visible:
+		tw.tween_property(_banner_hint, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
+	if _banner_bg != null:
+		tw.tween_property(_banner_bg, "modulate:a", 0.0, maxf(0.01, banner_close_sec))
+	_banner_tween = tw
 	await tw.finished
 	_banner_panel.visible = false
+	if _banner_hint != null:
+		_banner_hint.visible = false
 	banner_closed.emit()
 
 

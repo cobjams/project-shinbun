@@ -1620,6 +1620,329 @@ func _run_all_tests() -> void:
 	GameRegistry.delete_save_slot(0)
 	tsm.set_enabled(false)
 
+	# 23. Treasure event graphic deferral across call_map_event (Take Over) & explicit gfx command
+	var tr_map := Node2D.new()
+	var tr_ev_root := Node2D.new()
+	tr_ev_root.name = "Events"
+	tr_map.add_child(tr_ev_root)
+	var tr_defs: Array = [
+		{
+			"event_index": 0,
+			"event_id": 1,
+			"x": 1,
+			"y": 1,
+			"is_treasure": true,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [
+				{
+					"page_index": 0,
+					"sprite_type": "none",
+					"sprite_id": 0,
+					"sprite_file": "",
+					"initial_facing": 2,
+					"move_type": 0,
+					"fixed_facing": false,
+					"trigger_kind": "none",
+					"trigger_byte": 120,
+					"trigger_dir_mask": 120,
+					"is_ghost": false,
+					"required_item_id": 0,
+					"conditions": [{"type": "switch_on", "switch_id": 91}],
+					"func_name": "run_tr0_after",
+				},
+				{
+					"page_index": 1,
+					"sprite_type": "map_object",
+					"sprite_id": 1,
+					"sprite_file": "obj_01.png",
+					"initial_facing": 2,
+					"move_type": 0,
+					"fixed_facing": false,
+					"trigger_kind": "check",
+					"trigger_byte": 10,
+					"trigger_dir_mask": 8,
+					"is_ghost": false,
+					"required_item_id": 0,
+					"conditions": [],
+					"func_name": "run_tr0_before",
+				},
+			],
+		},
+		{
+			"event_index": 1,
+			"event_id": 10,
+			"x": 5,
+			"y": 5,
+			"is_treasure": false,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [
+				{
+					"page_index": 0,
+					"sprite_type": "none",
+					"sprite_id": 0,
+					"sprite_file": "",
+					"initial_facing": 2,
+					"move_type": 0,
+					"fixed_facing": false,
+					"trigger_kind": "none",
+					"trigger_byte": 120,
+					"trigger_dir_mask": 120,
+					"is_ghost": false,
+					"required_item_id": 0,
+					"conditions": [],
+					"func_name": "run_called_takeover",
+				},
+			],
+		},
+		{
+			"event_index": 2,
+			"event_id": 2,
+			"x": 2,
+			"y": 1,
+			"is_treasure": true,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [
+				{
+					"page_index": 0,
+					"sprite_type": "none",
+					"sprite_id": 0,
+					"sprite_file": "",
+					"initial_facing": 2,
+					"move_type": 0,
+					"fixed_facing": false,
+					"trigger_kind": "none",
+					"trigger_byte": 120,
+					"trigger_dir_mask": 120,
+					"is_ghost": false,
+					"required_item_id": 0,
+					"conditions": [{"type": "switch_on", "switch_id": 92}],
+					"func_name": "run_tr2_after",
+				},
+				{
+					"page_index": 1,
+					"sprite_type": "map_object",
+					"sprite_id": 1,
+					"sprite_file": "obj_01.png",
+					"initial_facing": 2,
+					"move_type": 0,
+					"fixed_facing": false,
+					"trigger_kind": "check",
+					"trigger_byte": 10,
+					"trigger_dir_mask": 8,
+					"is_ghost": false,
+					"required_item_id": 0,
+					"conditions": [],
+					"func_name": "run_tr2_before",
+				},
+			],
+		},
+		{
+			"event_index": 3,
+			"event_id": 3,
+			"x": 3,
+			"y": 1,
+			"is_treasure": true,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [
+				{
+					"page_index": 0,
+					"sprite_type": "none",
+					"sprite_id": 0,
+					"sprite_file": "",
+					"initial_facing": 2,
+					"move_type": 0,
+					"fixed_facing": false,
+					"trigger_kind": "none",
+					"trigger_byte": 120,
+					"trigger_dir_mask": 120,
+					"is_ghost": false,
+					"required_item_id": 0,
+					"conditions": [{"type": "switch_on", "switch_id": 93}],
+					"func_name": "",
+				},
+				{
+					"page_index": 1,
+					"sprite_type": "map_object",
+					"sprite_id": 1,
+					"sprite_file": "obj_01.png",
+					"initial_facing": 2,
+					"move_type": 0,
+					"fixed_facing": false,
+					"trigger_kind": "check",
+					"trigger_byte": 10,
+					"trigger_dir_mask": 8,
+					"is_ghost": false,
+					"required_item_id": 0,
+					"conditions": [],
+					"func_name": "",
+				},
+			],
+		},
+	]
+	for tdef in tr_defs:
+		var tarea := Area2D.new()
+		tarea.name = "Ev_%03d_ID%03d" % [int(tdef["event_index"]), int(tdef["event_id"])]
+		tarea.position = Vector2(int(tdef["x"]) * 24, int(tdef["y"]) * 24)
+		var tcol := CollisionShape2D.new()
+		var tshp := RectangleShape2D.new()
+		tshp.size = Vector2(20, 20)
+		tcol.shape = tshp
+		tcol.position = Vector2(12, 12)
+		tarea.add_child(tcol)
+		var tspr := Sprite2D.new()
+		tspr.name = "EventSprite"
+		tspr.centered = false
+		tarea.add_child(tspr)
+		tr_ev_root.add_child(tarea)
+	var tr_script := GDScript.new()
+	tr_script.source_code = """extends Node2D
+signal takeover_resume()
+var map_width := 10
+var map_height := 10
+var EVENT_DEFS := []
+var takeover_entered := 0
+func get_event_defs() -> Array:
+	return EVENT_DEFS
+func run_tr0_after() -> void:
+	pass
+func run_tr0_before() -> void:
+	await EventDirector.call_map_event(10, 1)
+func run_called_takeover() -> void:
+	takeover_entered += 1
+	await takeover_resume
+func run_tr2_after() -> void:
+	pass
+func run_tr2_before() -> void:
+	await EventDirector.set_active_event_gfx("map_object", 2, "obj_02.png", 0)
+	await EventDirector.call_map_event(10, 1)
+"""
+	tr_script.reload()
+	tr_map.set_script(tr_script)
+	tr_map.set("EVENT_DEFS", tr_defs)
+	host.add_child(tr_map)
+	EventDirector.bind_map(tr_map, false)
+	await get_tree().process_frame
+
+	var tr_states: Dictionary = EventDirector.get("_event_states")
+	_assert(int(tr_states[0]["active_page"]["page_index"]) == 1, "Treasure 0 starts on Before page 1")
+	_assert(String(tr_states[0]["active_page"]["sprite_file"]) == "obj_01.png", "Treasure 0 starts with Before sprite")
+
+	# Case A: Treasure 0 calls event 10 (Take Over) - keeps Before graphic until called event completes,
+	# even if defer_event_page_refresh_during_events is false and refresh_all_event_sprites() is called.
+	EventDirector.execute_event_index(0)
+	await get_tree().process_frame
+	_assert(int(tr_map.get("takeover_entered")) == 1, "Treasure 0 entered called event 10")
+	_assert(int(tr_states[0]["active_page"]["page_index"]) == 1, "Treasure 0 stays on Before page during called event")
+	_assert(String(tr_states[0]["active_page"]["sprite_file"]) == "obj_01.png", "Treasure 0 keeps Before graphic during called event")
+	var prev_defer := EventDirector.defer_event_page_refresh_during_events
+	EventDirector.defer_event_page_refresh_during_events = false
+	EventDirector.refresh_all_event_sprites()
+	_assert(int(tr_states[0]["active_page"]["page_index"]) == 1 and String(tr_states[0]["active_page"]["sprite_file"]) == "obj_01.png", "Treasure 0 active_page stays locked even on explicit refresh while on stack")
+	EventDirector.defer_event_page_refresh_during_events = prev_defer
+	tr_map.emit_signal("takeover_resume")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(GameRegistry.get_treasure_switch(91), "Treasure 0 set treasure switch 91")
+	_assert(int(tr_states[0]["active_page"]["page_index"]) == 0, "Treasure 0 flips to After page 0 after called event completes")
+	_assert(String(tr_states[0]["active_page"]["sprite_file"]) == "", "Treasure 0 refreshes to After graphic after completion")
+
+	# Case B: Treasure 2 calls explicit set_active_event_gfx then call_map_event(10, 1)
+	EventDirector.execute_event_index(2)
+	await get_tree().process_frame
+	_assert(int(tr_map.get("takeover_entered")) == 2, "Treasure 2 entered called event 10")
+	_assert(int(tr_states[2]["active_page"]["page_index"]) == 1, "Treasure 2 stays on page 1 during called event")
+	_assert(String(tr_states[2]["sprite_file"]) == "obj_02.png", "Treasure 2 applies explicit set_active_event_gfx override immediately")
+	tr_map.emit_signal("takeover_resume")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(GameRegistry.get_treasure_switch(92), "Treasure 2 set treasure switch 92")
+	_assert(int(tr_states[2]["active_page"]["page_index"]) == 0 and String(tr_states[2]["sprite_file"]) == "", "Treasure 2 refreshes to After page 0 after completion")
+
+	# Case C: Treasure 3 with empty func_name sets switch and refreshes immediately
+	EventDirector.execute_event_index(3)
+	await get_tree().process_frame
+	_assert(GameRegistry.get_treasure_switch(93), "Treasure 3 (empty func_name) sets treasure switch 93")
+	_assert(int(tr_states[3]["active_page"]["page_index"]) == 0, "Treasure 3 (empty func_name) refreshes immediately to After page 0")
+
+	EventDirector.bind_map(null, false)
+	tr_map.queue_free()
+	await get_tree().process_frame
+
+	# 24. Display Message 2 (style 4): blended borders, multi-page pagination, and text fade-in/out
+	var b_panel := ScreenFX.get("_banner_panel") as Control
+	var b_bg := ScreenFX.get("_banner_bg") as TextureRect
+	var b_lbl := ScreenFX.get("_banner_label") as Label
+	var b_hint := ScreenFX.get("_banner_hint") as Label
+	_assert(b_panel != null and b_bg != null and b_lbl != null and b_hint != null, "ScreenFX Message 2 banner nodes exist")
+	_assert(b_bg.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR, "Message 2 background uses linear filtering for smooth edge fade")
+
+	var p_single: Array[String] = ScreenFX.paginate_message_banner("\n        CAFETERIA")
+	_assert(p_single.size() == 1 and p_single[0] == "CAFETERIA", "Short Message 2 banner stays 1 page trimmed")
+
+	var p_diagram: Array[String] = ScreenFX.paginate_message_banner("        3           2\n6       5\n               4         1")
+	_assert(p_diagram.size() == 1 and p_diagram[0].contains("3           2"), "Message 2 preserves internal diagram spacing on <= 3 line messages")
+
+	var p_four: Array[String] = ScreenFX.paginate_message_banner("Line 1\nLine 2\nLine 3\nLine 4")
+	_assert(p_four.size() == 2 and p_four[0] == "Line 1\nLine 2\nLine 3" and p_four[1] == "Line 4", "4-line Message 2 paginates into 3 + 1 lines")
+
+	var long_10_lines := "Line 01\nLine 02\nLine 03\nLine 04\nLine 05\nLine 06\nLine 07\nLine 08\nLine 09\nLine 10"
+	var p_ten: Array[String] = ScreenFX.paginate_message_banner(long_10_lines)
+	_assert(p_ten.size() == 4, "10-line Message 2 paginates into 4 pages")
+	_assert(p_ten[0] == "Line 01\nLine 02\nLine 03" and p_ten[3] == "Line 10", "10-line Message 2 preserves all lines without cutoff")
+
+	var wide_single := "This is a very long single line message that definitely exceeds three hundred and twelve pixels wide and needs to wrap cleanly across multiple lines and pages without overflowing"
+	var p_wide: Array[String] = ScreenFX.paginate_message_banner(wide_single)
+	_assert(p_wide.size() >= 2, "Wide single-line Message 2 wraps and paginates into multiple pages")
+	for wp in p_wide:
+		_assert(wp.split("\n").size() <= ScreenFX.banner_max_lines_per_page, "Wrapped Message 2 page stays within banner_max_lines_per_page")
+
+	# Interactive multi-page MenuStack.show_message(..., 4) flow
+	var msg2_state := {"done": false}
+	var run_msg2 := func() -> void:
+		await MenuStack.show_message(long_10_lines, 4)
+		msg2_state["done"] = true
+	run_msg2.call()
+	await get_tree().process_frame
+	_assert(b_panel.visible, "Message 2 banner is visible on page 1")
+	_assert(MenuStack.get_active_mode() == "message2", "MenuStack mode is message2")
+	_assert(b_bg.texture is GradientTexture2D, "Message 2 background uses GradientTexture2D")
+	var gtex := b_bg.texture as GradientTexture2D
+	_assert(gtex.gradient != null and gtex.gradient.colors.size() >= 4, "Message 2 gradient has blended stops")
+	_assert(is_zero_approx(gtex.gradient.colors[0].a) and is_zero_approx(gtex.gradient.colors[gtex.gradient.colors.size() - 1].a), "Message 2 top and bottom border alpha fade to 0.0")
+	var center_alpha := gtex.gradient.colors[int(gtex.gradient.colors.size() / 2)].a
+	_assert(absf(center_alpha - ScreenFX.banner_bg_alpha) < 0.02, "Message 2 center alpha matches banner_bg_alpha")
+	_assert(b_lbl.position.y >= 0.0 and (b_lbl.position.y + b_lbl.size.y) <= b_panel.size.y + 0.5, "Message 2 label fits inside banner panel bounds")
+
+	for expected_idx in range(p_ten.size()):
+		_assert(b_lbl.text == p_ten[expected_idx], "Message 2 page %d text matches expected chunk" % expected_idx)
+		var expect_hint := expected_idx < (p_ten.size() - 1)
+		_assert(b_hint.visible == expect_hint, "Message 2 continue hint visibility on page %d" % expected_idx)
+		_send_action("ui_accept", true)
+		_send_action("ui_accept", false)
+		await get_tree().process_frame
+		await get_tree().process_frame
+	_assert(bool(msg2_state["done"]), "Message 2 completes after dismissing final page")
+	_assert(not b_panel.visible and not MenuStack.has_active_menu(), "Message 2 closes cleanly after final page")
+
+	# Fade helper sanity checks
+	ScreenFX.show_message_banner("Fade check", true)
+	ScreenFX.set("_banner_fading_in", true)
+	b_lbl.modulate.a = 0.2
+	_assert(ScreenFX.finish_banner_fade_in(), "finish_banner_fade_in returns true while fading in")
+	_assert(is_equal_approx(b_lbl.modulate.a, 1.0) and not ScreenFX.is_banner_fading_in(), "finish_banner_fade_in snaps alpha to 1.0")
+	await ScreenFX.fade_out_message_banner_text()
+	_assert(is_zero_approx(b_lbl.modulate.a) and is_equal_approx(b_bg.modulate.a, 1.0), "fade_out_message_banner_text fades text to 0 while keeping background steady")
+	await ScreenFX.hide_message_banner()
+	_assert(not b_panel.visible, "hide_message_banner hides banner panel")
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -1722,7 +2045,18 @@ class TestRuntimeUpgrades(unittest.TestCase):
             self.assertIn(sym, md_text)
 
         sfx_text = (ADDON_DIR / "autoloads" / "ScreenFX.gd").read_text(encoding="utf-8")
-        self.assertIn("func is_title_overlay_active(", sfx_text)
+        for sym in (
+            "func is_title_overlay_active(",
+            "func paginate_message_banner(",
+            "func set_message_banner_page(",
+            "func fade_out_message_banner_text(",
+            "func finish_banner_fade_in(",
+            "@export var banner_edge_fade_px:",
+            "@export var banner_max_lines_per_page:",
+            "@export var banner_text_fade_in_sec:",
+            "@export var banner_text_fade_out_sec:",
+        ):
+            self.assertIn(sym, sfx_text)
 
     def test_headless_godot_runtime_upgrades(self) -> None:
         godot_bin = shutil.which("godot")

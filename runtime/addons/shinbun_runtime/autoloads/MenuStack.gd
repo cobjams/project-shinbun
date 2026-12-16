@@ -132,6 +132,7 @@ var _stack: Array[String] = []
 var _mode: String = ""
 
 var _dialogue_open: bool = false
+var _message2_waiting_input: bool = false
 var _typewriter_tween: Tween = null
 var _scroll_tween: Tween = null
 var _balloon_expand_tween: Tween = null
@@ -1059,13 +1060,23 @@ func show_message(text: String, style: int = 0) -> void:
 		await ScreenFX.finish_pre_fade_intro()
 
 	if style == 4:
-		ScreenFX.show_message_banner(text)
+		var banner_pages := ScreenFX.paginate_message_banner(text)
 		_dialogue_open = true
-		_mode = "dialogue"
-		await message_dismissed
+		_mode = "message2"
+		_message2_waiting_input = false
+		for page_idx in range(banner_pages.size()):
+			var has_more := page_idx < banner_pages.size() - 1
+			if page_idx == 0:
+				ScreenFX.show_message_banner(banner_pages[0], has_more, banner_pages)
+			else:
+				await ScreenFX.fade_out_message_banner_text()
+				ScreenFX.set_message_banner_page(banner_pages[page_idx], has_more)
+			_message2_waiting_input = true
+			await message_dismissed
+			_message2_waiting_input = false
+		await ScreenFX.hide_message_banner()
 		_dialogue_open = false
 		_mode = ""
-		await ScreenFX.hide_message_banner()
 		return
 
 	var vp := get_viewport().get_visible_rect().size
@@ -3215,6 +3226,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("ui_accept") or _is_left_click(event):
 			if not _finish_dialogue_typewriter():
 				_play_message_sfx()
+				message_dismissed.emit()
+			get_viewport().set_input_as_handled()
+		return
+
+	if _mode == "message2" and _dialogue_open:
+		if allow_dpad_quick_scroll and _is_dpad_event_pressed(event):
+			if _message2_waiting_input:
+				ScreenFX.finish_banner_fade_in()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_accept") or _is_left_click(event):
+			if _message2_waiting_input and not ScreenFX.finish_banner_fade_in():
+				_play_message_sfx()
+				_message2_waiting_input = false
 				message_dismissed.emit()
 			get_viewport().set_input_as_handled()
 		return

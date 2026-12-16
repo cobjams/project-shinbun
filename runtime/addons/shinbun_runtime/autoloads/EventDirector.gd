@@ -456,6 +456,10 @@ func _sync_event_state_page(ev_idx: int) -> Dictionary:
 	if not _event_states.has(ev_idx):
 		return {}
 	var st: Dictionary = _event_states[ev_idx]
+	if _is_event_group_active(ev_idx):
+		var cur_pg: Variant = st.get("active_page", {})
+		if typeof(cur_pg) == TYPE_DICTIONARY and not (cur_pg as Dictionary).is_empty():
+			return cur_pg as Dictionary
 	var ev_def: Dictionary = st["def"]
 	var pg := get_active_page(ev_def)
 	st["active_page"] = pg
@@ -1078,6 +1082,19 @@ func trigger_use_item_at(player_tile: Vector2i, player_facing: int, item_id: int
 	return true
 
 
+func _mark_treasure_event_opened(ev_idx: int, ev_def: Dictionary) -> void:
+	var found_treasure_sw := false
+	var pages_t: Array = ev_def.get("pages", [])
+	if not pages_t.is_empty():
+		for cond in pages_t[0].get("conditions", []):
+			if typeof(cond) == TYPE_DICTIONARY and String(cond.get("type", "")) == "switch_on":
+				GameRegistry.set_treasure_switch(int(cond.get("switch_id", 0)), true)
+				found_treasure_sw = true
+	if not found_treasure_sw:
+		GameRegistry.disabled_events[ev_idx] = true
+		_mark_pages_dirty()
+
+
 func execute_event_index(ev_idx: int, broken_item_name: String = "") -> void:
 	_ensure_pages_synced()
 	if _active_map == null or not _event_states.has(ev_idx):
@@ -1089,29 +1106,24 @@ func execute_event_index(ev_idx: int, broken_item_name: String = "") -> void:
 	var pg := get_active_page(ev_def)
 	if pg.is_empty():
 		return
-	if bool(ev_def.get("is_treasure", false)):
-		var found_treasure_sw := false
-		var pages_t: Array = ev_def.get("pages", [])
-		if not pages_t.is_empty():
-			for cond in pages_t[0].get("conditions", []):
-				if typeof(cond) == TYPE_DICTIONARY and String(cond.get("type", "")) == "switch_on":
-					GameRegistry.set_treasure_switch(int(cond.get("switch_id", 0)), true)
-					found_treasure_sw = true
-		if not found_treasure_sw:
-			GameRegistry.disabled_events[ev_idx] = true
-		refresh_event_sprite(ev_idx, true)
-		_rebuild_moving_list()
+	var is_treasure := bool(ev_def.get("is_treasure", false))
 	var fname := String(pg.get("func_name", ""))
 	if fname == "" or not _active_map.has_method(fname):
+		if is_treasure:
+			_mark_treasure_event_opened(ev_idx, ev_def)
+			refresh_event_sprite(ev_idx, true)
+			_rebuild_moving_list()
 		return
-	_run_event_coroutine(ev_idx, int(ev_def.get("event_id", ev_idx)), int(pg.get("page_index", 0)), fname, broken_item_name)
+	_run_event_coroutine(ev_idx, int(ev_def.get("event_id", ev_idx)), int(pg.get("page_index", 0)), fname, broken_item_name, is_treasure)
 
 
-func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: String, broken_item_name: String = "") -> void:
+func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: String, broken_item_name: String = "", is_treasure: bool = false) -> void:
 	var gen := _map_generation
 	_cutscene_depth += 1
 	_active_event_stack.append(ev_idx)
 	_speaking_event_id = event_id
+	if is_treasure and _event_states.has(ev_idx):
+		_mark_treasure_event_opened(ev_idx, _event_states[ev_idx]["def"])
 	event_started.emit(event_id, page_index)
 	var iter_count := 0
 	while _active_map != null and _active_map.has_method(fname) and gen == _map_generation:
@@ -1123,6 +1135,10 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 		if is_inside_tree():
 			await get_tree().process_frame
 	_page_loop_requested = false
+	if gen == _map_generation:
+		if not _active_event_stack.is_empty():
+			_active_event_stack.pop_back()
+		_speaking_event_id = -1
 	var should_show_break := (not broken_item_name.is_empty()) and MenuStack.show_field_item_break_message and is_inside_tree() and not MapDirector.is_on_title()
 	if should_show_break:
 		if gen == _map_generation and _pages_dirty and _active_map != null:
@@ -1136,9 +1152,6 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 			_cutscene_depth = maxi(0, _cutscene_depth - 1)
 	_cutscene_depth = maxi(0, _cutscene_depth - 1)
 	if gen == _map_generation:
-		if not _active_event_stack.is_empty():
-			_active_event_stack.pop_back()
-		_speaking_event_id = -1
 		_on_event_chain_finished()
 		event_finished.emit(event_id)
 	else:
