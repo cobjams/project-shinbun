@@ -205,6 +205,8 @@ var _enemy_rect_by_idx: Dictionary = {}
 var _enemy_slot_nodes: Dictionary = {}
 var _enemy_slot_rects: Dictionary = {}
 var _defeating_enemy_indices: Dictionary = {}
+var _pending_defeat_enemy_indices: Dictionary = {}
+var _shown_banners: Array[String] = []
 var _enemy_hit_tweens: Dictionary = {}
 var _party_hit_tweens: Dictionary = {}
 var _built_enemy_count: int = -1
@@ -542,6 +544,9 @@ func run_battle(
 	_input_busy = false
 	_battle_finished_won = false
 	_battle_ended_cleanly = false
+	_defeating_enemy_indices.clear()
+	_pending_defeat_enemy_indices.clear()
+	_shown_banners.clear()
 	battle_started.emit(monster_ids)
 	AudioDirector.push_battle_bgm_state()
 	var intro_jingle := event_battle_intro_jingle_id if is_event_battle else battle_intro_jingle_id
@@ -631,6 +636,7 @@ func run_battle(
 		_enemy_slot_rects.clear()
 		_enemy_rect_by_idx.clear()
 		_defeating_enemy_indices.clear()
+		_pending_defeat_enemy_indices.clear()
 		_built_enemy_count = -1
 		_battle_root.position = Vector2.ZERO
 		_battle_root.visible = false
@@ -1279,6 +1285,7 @@ func _sync_enemy_slots_visuals() -> void:
 		var alive := _is_enemy_alive(en)
 		var hidden := bool(en.get("hidden", false))
 		var defeating := _defeating_enemy_indices.has(i)
+		var pending_defeat := _pending_defeat_enemy_indices.has(i)
 		var recoiling := _enemy_hit_tweens.has(i) and (_enemy_hit_tweens[i] is Tween) and (_enemy_hit_tweens[i] as Tween).is_valid() and (_enemy_hit_tweens[i] as Tween).is_running()
 		var is_tgt := alive and not hidden and _is_enemy_index_targeted(i)
 		if _enemy_slot_nodes.has(i):
@@ -1287,11 +1294,11 @@ func _sync_enemy_slots_visuals() -> void:
 			var tr := entry.get("tex") as TextureRect
 			var name_lbl := entry.get("name_lbl") as Label
 			if sroot != null and is_instance_valid(sroot):
-				sroot.visible = (alive and not hidden) or defeating
+				sroot.visible = (alive and not hidden) or defeating or pending_defeat
 			if name_lbl != null and is_instance_valid(name_lbl):
 				var base_name := String(en["mon"].get("name", "Monster"))
 				name_lbl.text = "%s (%d/%d)" % [base_name, int(en["hp"]), int(en["maxHp"])] if show_enemy_hp_on_target else base_name
-				name_lbl.visible = is_tgt and not defeating and not hidden
+				name_lbl.visible = is_tgt and not defeating and not pending_defeat and not hidden
 			if tr != null and is_instance_valid(tr) and phase != "intro" and not defeating and not recoiling:
 				var base_y := float(entry.get("base_y", 12.0))
 				var step_off := 0.0
@@ -2811,6 +2818,7 @@ func _show_action_banner(text: String, hold_sec: float = 0.44, close_after: bool
 		_battle_state["log"] = text if raw_log.is_empty() else (raw_log + "\n" + text)
 	if battle_message_speed == BATTLE_MSG_SPEED_NONE and not essential:
 		return
+	_shown_banners.append(text)
 	_battle_state["banner_text"] = (text + " ▼") if (battle_message_speed == BATTLE_MSG_SPEED_CONFIRM and not auto_dismiss) else text
 	_render_battle()
 	if DisplayServer.get_name() == "headless" or not is_inside_tree() or _action_strip_panel == null:
@@ -2862,9 +2870,18 @@ func _show_action_banner(text: String, hold_sec: float = 0.44, close_after: bool
 		_render_battle()
 
 
-func _push_battle_log(msg: String, log_lines: Array[String], beat_sec: float = -1.0) -> void:
+func _append_battle_log(msg: String, log_lines: Array[String]) -> void:
 	log_lines.append(msg)
 	_battle_state["log"] = "\n".join(log_lines)
+
+
+func _battle_visual_beat(sec: float = 0.26) -> void:
+	if DisplayServer.get_name() != "headless" and is_inside_tree() and sec > 0.0:
+		await get_tree().create_timer(_speed_dt(sec)).timeout
+
+
+func _push_battle_log(msg: String, log_lines: Array[String], beat_sec: float = -1.0) -> void:
+	_append_battle_log(msg, log_lines)
 	if battle_message_speed == BATTLE_MSG_SPEED_NONE:
 		_render_battle()
 		return
@@ -2988,6 +3005,9 @@ func _play_enemy_defeat_anim(entries: Array, play_sfx: bool = true) -> void:
 	if play_sfx:
 		AudioDirector.play_sfx(battle_enemy_defeat_sfx, 10)
 	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		for raw_item in entries:
+			var h_idx := int((raw_item as Dictionary).get("idx", -1)) if raw_item is Dictionary else int(raw_item)
+			_pending_defeat_enemy_indices.erase(h_idx)
 		_sync_enemy_slots_visuals()
 		return
 
@@ -3002,6 +3022,7 @@ func _play_enemy_defeat_anim(entries: Array, play_sfx: bool = true) -> void:
 			is_crit = bool((raw_item as Dictionary).get("crit", false))
 		else:
 			en_idx = int(raw_item)
+		_pending_defeat_enemy_indices.erase(en_idx)
 		if en_idx < 0 or not _enemy_slot_nodes.has(en_idx):
 			continue
 		var slot_entry: Dictionary = _enemy_slot_nodes[en_idx]
@@ -3193,6 +3214,7 @@ func _resolve_battle_round() -> void:
 	if _resolving_round or not _active or _count_alive_heroes() == 0 or _count_alive_enemies() == 0 or bool(_battle_state.get("fled", false)):
 		return
 	_resolving_round = true
+	_shown_banners.clear()
 	_battle_state["phase"] = "resolving"
 	_battle_state["banner_text"] = ""
 	_battle_state["feedback"] = ""
@@ -3245,8 +3267,11 @@ func _resolve_battle_round() -> void:
 				var pdmg := 0 if _is_debug_god_mode() else 4
 				h["hp"] = maxi(0, int(h["hp"]) - pdmg)
 				_ensure_hero_card_visible(hi)
+				AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
+				_render_battle()
 				_spawn_damage_popup(_get_hero_popup_pos(hi), str(pdmg), Color(0.75, 0.45, 1.0))
-				await _show_action_banner("%s takes %d poison damage!" % [String(h.get("name", "")), pdmg], 0.32, true)
+				_append_battle_log("%s takes %d poison damage!" % [String(h.get("name", "")), pdmg], log_lines)
+				await _shake_party_card(hi, false)
 				if not _is_hero_alive(h):
 					AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 					_render_battle()
@@ -3256,8 +3281,13 @@ func _resolve_battle_round() -> void:
 				var en: Dictionary = enemies[ei]
 				if _is_enemy_alive(en) and (int(en.get("status_flags", 0)) & 0x01) != 0:
 					en["hp"] = maxi(0, int(en["hp"]) - 4)
+					if not _is_enemy_alive(en):
+						_pending_defeat_enemy_indices[ei] = true
+					AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
+					_flash_enemy(ei)
 					_spawn_damage_popup(_get_enemy_popup_pos(ei), "4", Color(0.75, 0.45, 1.0))
-					await _push_battle_log("%s takes 4 poison damage!" % String(en["mon"].get("name", "")), log_lines, 0.20)
+					_append_battle_log("%s takes 4 poison damage!" % String(en["mon"].get("name", "")), log_lines)
+					await _battle_visual_beat(0.24)
 					if not _is_enemy_alive(en):
 						await _play_single_enemy_defeat_anim(ei, false, true)
 
@@ -3336,7 +3366,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			_render_battle()
 			await _show_action_banner("%s can now Move!" % hname, 0.36, true)
 		else:
-			await _show_action_banner("%s is paralyzed!" % hname, 0.36, true)
+			_append_battle_log("%s is paralyzed!" % hname, log_lines)
 			return
 	if (st & 0x10) != 0:
 		if (randi() % 100) < status_recover_chance_pct:
@@ -3346,7 +3376,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			_render_battle()
 			await _show_action_banner("%s woke up!" % hname, 0.36, true)
 		else:
-			await _show_action_banner("%s is asleep!" % hname, 0.36, true)
+			_append_battle_log("%s is asleep!" % hname, log_lines)
 			return
 	if _hero_has_battle_ability(h, GameRegistry.ABILITY_BATTLE_HEAL):
 		var heal_turn := maxi(1, int(h.get("maxHp", 20)) / 16)
@@ -3375,7 +3405,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				var h_stats := GameRegistry.get_hero_combat_stats(h)
 				var ahs: Dictionary = hstates[ally_idx]
 				await _step_hero_card(hi, true)
-				await _show_action_banner("%s is Confused and attacks %s!" % [hname, aname], 0.40, true)
+				await _show_action_banner("%s's Attack!" % hname, 0.38, true)
 				_ensure_hero_card_visible(ally_idx)
 				var res_c := _calc_physical_damage(
 					int(h_stats["atk_r"]) + int(hs.get("atk_mod", 0)),
@@ -3402,17 +3432,20 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				if cdmg < 0:
 					AudioDirector.play_sfx(battle_miss_sfx, 10)
 					_spawn_damage_popup(_get_hero_popup_pos(ally_idx), "MISS", Color(0.85, 0.85, 0.90))
-					await _push_battle_log("%s misses %s!" % [hname, aname], log_lines, 0.24)
+					_append_battle_log("%s misses %s!" % [hname, aname], log_lines)
+					await _battle_visual_beat(0.24)
 				else:
-					AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
+					var c_crit := bool(res_c.get("crit", false))
+					if c_crit:
+						AudioDirector.play_sfx(battle_crit_sfx, 10)
+						if show_critical_hit_banner:
+							await _show_action_banner("Critical Hit!", 0.34, true, false, false)
+					else:
+						AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
 					ally["hp"] = maxi(0, int(ally["hp"]) - cdmg)
 					_render_battle()
-					var c_crit := bool(res_c.get("crit", false))
 					await _play_hero_hit_fx(ally_idx, cdmg, false, -1, c_crit)
-					if c_crit and show_critical_hit_banner:
-						await _show_action_banner("Critical Hit!", 0.34, true, false, false)
-					log_lines.append("%s hits %s for %d!" % [hname, aname, cdmg])
-					_battle_state["log"] = "\n".join(log_lines)
+					_append_battle_log("%s hits %s for %d!" % [hname, aname, cdmg], log_lines)
 					if not _is_hero_alive(ally):
 						AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 						_render_battle()
@@ -3420,7 +3453,6 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				await _step_hero_card(hi, false)
 				return
 			else:
-				await _show_action_banner("%s is Confused!" % hname, 0.34, true)
 				var alive_ens := _resolve_enemy_targets(0, 2)
 				var rand_en := alive_ens[randi() % alive_ens.size()] if not alive_ens.is_empty() else _first_alive_enemy_idx()
 				kind = "attack"
@@ -3519,20 +3551,15 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			if alive_targets.is_empty():
 				break
 			var slash_positions: Array[Vector2] = []
-			for en_i in alive_targets:
-				slash_positions.append(_get_enemy_fx_pos(en_i))
-			await _play_battle_slash_anim(slash_positions, w_sub, true, hand_flip_h)
-			var defeated_on_hit: Array[Dictionary] = []
+			var hit_rolls: Array[Dictionary] = []
 			var any_crit := false
 			for en_i in alive_targets:
 				var en: Dictionary = _battle_state["enemies"][en_i]
 				if not _is_enemy_alive(en):
 					continue
-				var pop_pos := _get_enemy_popup_pos(en_i)
+				slash_positions.append(_get_enemy_fx_pos(en_i))
 				if bool(en.get("hidden", false)):
-					AudioDirector.play_sfx(battle_miss_sfx, 10)
-					_spawn_damage_popup(pop_pos, "MISS", Color(0.85, 0.85, 0.90))
-					log_lines.append("%s misses %s!" % [hname, String(en["mon"].get("name", ""))])
+					hit_rolls.append({"en_i": en_i, "dmg": -1, "crit": false})
 					continue
 				var res := _calc_physical_damage(
 					int(hand["atk"]) + int(hs.get("atk_mod", 0)),
@@ -3558,35 +3585,48 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 				if _is_debug_instant_win():
 					dmg = maxi(9999, int(en.get("hp", 1)))
 					is_crit = true
+				if dmg >= 0 and is_crit:
+					any_crit = true
+				hit_rolls.append({"en_i": en_i, "dmg": dmg, "crit": is_crit})
+			if any_crit:
+				AudioDirector.play_sfx(battle_crit_sfx, 10)
+				if show_critical_hit_banner:
+					await _show_action_banner("Critical Hit!", 0.34, true, false, false)
+			await _play_battle_slash_anim(slash_positions, w_sub, true, hand_flip_h)
+			var defeated_on_hit: Array[Dictionary] = []
+			for hr in hit_rolls:
+				var en_i := int(hr["en_i"])
+				var dmg := int(hr["dmg"])
+				var is_crit := bool(hr["crit"])
+				var en: Dictionary = _battle_state["enemies"][en_i]
+				if not _is_enemy_alive(en):
+					continue
+				var pop_pos := _get_enemy_popup_pos(en_i)
 				if dmg < 0:
 					AudioDirector.play_sfx(battle_miss_sfx, 10)
 					_spawn_damage_popup(pop_pos, "MISS", Color(0.85, 0.85, 0.90))
 					log_lines.append("%s misses %s!" % [hname, String(en["mon"].get("name", ""))])
 				else:
-					if is_crit:
-						any_crit = true
-						AudioDirector.play_sfx(battle_crit_sfx, 10)
-					else:
+					if not is_crit:
 						AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
 					_flash_enemy(en_i, is_crit)
 					_spawn_damage_popup(pop_pos, str(dmg), MenuStack.highlight_color if is_crit else Color.WHITE)
 					en["hp"] = maxi(0, int(en["hp"]) - dmg)
+					if not _is_enemy_alive(en):
+						_pending_defeat_enemy_indices[en_i] = true
+						defeated_on_hit.append({"idx": en_i, "crit": is_crit})
+						log_lines.append("%s has been defeated!" % String(en["mon"].get("name", "")))
 					if _hero_has_battle_ability(h, GameRegistry.ABILITY_HP_DRAIN) and dmg > 0:
 						var drain := maxi(1, dmg / 4)
 						h["hp"] = mini(int(h.get("maxHp", 20)), int(h["hp"]) + drain)
+						_spawn_damage_popup(_get_hero_popup_pos(hi), str(drain), Color(0.45, 1.0, 0.55))
 						_render_battle()
 					if is_crit:
 						log_lines.append("Critical Hit! %s takes %d!" % [String(en["mon"].get("name", "")), dmg])
 					else:
 						log_lines.append("%s strikes %s for %d!" % [hname, String(en["mon"].get("name", "")), dmg])
-					if not _is_enemy_alive(en):
-						defeated_on_hit.append({"idx": en_i, "crit": is_crit})
-						log_lines.append("%s has been defeated!" % String(en["mon"].get("name", "")))
 			_battle_state["log"] = "\n".join(log_lines)
-			if any_crit and show_critical_hit_banner:
-				await _show_action_banner("Critical Hit!", 0.34, true, false, false)
-			elif DisplayServer.get_name() != "headless" and is_inside_tree():
-				await get_tree().create_timer(_speed_dt(0.26)).timeout
+			await _battle_visual_beat(0.26)
 			if not defeated_on_hit.is_empty():
 				await _play_enemy_defeat_anim(defeated_on_hit, true)
 		if hand_idx + 1 < atk_hands.size() and _count_alive_enemies() > 0 and dual_wield_hand_pause_sec > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
@@ -3618,7 +3658,7 @@ func _run_enemy_turn(ei: int, log_lines: Array[String]) -> void:
 			AudioDirector.play_sfx(battle_status_cure_sfx, 10)
 			await _show_action_banner("%s can now Move!" % mname, 0.34, true)
 		else:
-			await _show_action_banner("%s is paralyzed!" % mname, 0.34, true)
+			_append_battle_log("%s is paralyzed!" % mname, log_lines)
 			return
 	if (st & 0x10) != 0:
 		if (randi() % 100) < status_recover_chance_pct:
@@ -3627,7 +3667,7 @@ func _run_enemy_turn(ei: int, log_lines: Array[String]) -> void:
 			AudioDirector.play_sfx(battle_status_cure_sfx, 10)
 			await _show_action_banner("%s is no longer drowsy!" % mname, 0.34, true)
 		else:
-			await _show_action_banner("%s sleeps." % mname, 0.34, true)
+			_append_battle_log("%s sleeps." % mname, log_lines)
 			return
 	if bool(en.get("hidden", false)):
 		if (randi() % 100) < 25:
@@ -3652,7 +3692,7 @@ func _run_enemy_turn(ei: int, log_lines: Array[String]) -> void:
 				var tname := String(tmon.get("name", "Monster"))
 				var mon_c: Dictionary = en["mon"]
 				await _step_enemy_sprite(ei, true)
-				await _show_action_banner("%s is Confused and attacks %s!" % [mname, tname], 0.38, true)
+				await _show_action_banner("%s's Attack!" % mname, 0.38, true)
 				var res_ec := _calc_physical_damage(
 					int(mon_c.get("atk", 5)) + int(en.get("atk_mod", 0)),
 					int(mon_c.get("agi", 5)),
@@ -3676,21 +3716,23 @@ func _run_enemy_turn(ei: int, log_lines: Array[String]) -> void:
 				if edmg < 0:
 					AudioDirector.play_sfx(battle_miss_sfx, 10)
 					_spawn_damage_popup(_get_enemy_popup_pos(target_ei), "MISS", Color(0.85, 0.85, 0.90))
-					await _push_battle_log("%s misses %s!" % [mname, tname], log_lines, 0.24)
+					_append_battle_log("%s misses %s!" % [mname, tname], log_lines)
+					await _battle_visual_beat(0.24)
 				else:
 					AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
 					_flash_enemy(target_ei)
 					_spawn_damage_popup(_get_enemy_popup_pos(target_ei), str(edmg), Color.WHITE)
 					ten["hp"] = maxi(0, int(ten["hp"]) - edmg)
-					log_lines.append("%s strikes %s for %d!" % [mname, tname, edmg])
-					_battle_state["log"] = "\n".join(log_lines)
+					if not _is_enemy_alive(ten):
+						_pending_defeat_enemy_indices[target_ei] = true
+						_append_battle_log("%s has been defeated!" % tname, log_lines)
+					_append_battle_log("%s strikes %s for %d!" % [mname, tname, edmg], log_lines)
+					await _battle_visual_beat(0.24)
 					if not _is_enemy_alive(ten):
 						await _play_single_enemy_defeat_anim(target_ei, false, true)
-						await _push_battle_log("%s has been defeated!" % tname, log_lines, 0.20)
 				await _step_enemy_sprite(ei, false)
 				return
 			else:
-				await _show_action_banner("%s is Confused!" % mname, 0.34, true)
 				force_confused_attack = true
 
 	var mon: Dictionary = en["mon"]
@@ -3713,7 +3755,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 	var act_id := forced_act_id if forced_act_id > 0 else _pick_enemy_action(en)
 
 	if act_id == 238:
-		await _show_action_banner("%s is watching..." % mname, 0.34, true)
+		_append_battle_log("%s is watching..." % mname, log_lines)
 		return
 	if act_id == 239:
 		en["guarding"] = true
@@ -3726,6 +3768,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 		await _show_action_banner("%s Has Begun to Flee.." % mname, 0.38, true)
 		if not bool(_battle_state.get("is_event_battle", false)) and (randi() % 100) < 50:
 			en["fled"] = true
+			_pending_defeat_enemy_indices[ei] = true
 			AudioDirector.play_sfx(battle_flee_sfx, 10)
 			await _play_single_enemy_defeat_anim(ei, false, false)
 		else:
@@ -3773,6 +3816,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 			if not _is_hero_alive(h):
 				fallen_heroes.append(th)
 		en["hp"] = 0
+		_pending_defeat_enemy_indices[ei] = true
 		_battle_state["stepping_enemy_idx"] = -1
 		_render_battle()
 		await _play_single_enemy_defeat_anim(ei, false, false)
@@ -3851,10 +3895,6 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 
 	await _step_enemy_sprite(ei, true)
 	await _show_action_banner("Charge Attack by %s!" % mname if is_crit_blow else "%s's Attack!" % mname, 0.38, true)
-	_ensure_hero_card_visible(th)
-	var hpos := _get_hero_fx_pos(th)
-	var spos_arr: Array[Vector2] = [hpos]
-	await _play_battle_slash_anim(spos_arr, m_sub, false, false)
 	if not _active or _count_alive_heroes() == 0 or not _is_hero_alive(h):
 		await _step_enemy_sprite(ei, false)
 		return
@@ -3883,32 +3923,41 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 	if _is_debug_god_mode() and dmg >= 0:
 		dmg = 0
 		is_crit = false
+	# OVL[15] 0x801273b8 / 0x8012674c: suppress Critical Hit! banner on Charge Attack (232) and show before slash/recoil
+	if dmg >= 0 and is_crit and not is_crit_blow:
+		AudioDirector.play_sfx(battle_crit_sfx, 10)
+		if show_critical_hit_banner:
+			await _show_action_banner("Critical Hit!", 0.34, true, false, false)
+
+	_ensure_hero_card_visible(th)
+	var hpos := _get_hero_fx_pos(th)
+	var spos_arr: Array[Vector2] = [hpos]
+	await _play_battle_slash_anim(spos_arr, m_sub, false, false)
+	if not _active or _count_alive_heroes() == 0 or not _is_hero_alive(h):
+		await _step_enemy_sprite(ei, false)
+		return
+
 	if dmg < 0:
 		AudioDirector.play_sfx(battle_miss_sfx, 10)
 		_spawn_damage_popup(_get_hero_popup_pos(th), "MISS", Color(0.85, 0.85, 0.90))
-		log_lines.append("%s misses %s!" % [mname, hname])
-		_battle_state["log"] = "\n".join(log_lines)
-		if DisplayServer.get_name() != "headless" and is_inside_tree():
-			await get_tree().create_timer(_speed_dt(0.32)).timeout
+		_append_battle_log("%s misses %s!" % [mname, hname], log_lines)
+		await _battle_visual_beat(0.32)
 	else:
-		if is_crit:
+		if is_crit_blow:
 			AudioDirector.play_sfx(battle_crit_sfx, 10)
-		else:
+		elif not is_crit:
 			AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
 		h["hp"] = maxi(0, int(h["hp"]) - dmg)
 		_render_battle()
 		await _play_hero_hit_fx(th, dmg, false, -1, is_crit)
 		if is_crit:
-			log_lines.append("Critical Hit! %s takes %d!" % [hname, dmg])
+			_append_battle_log("Critical Hit! %s takes %d!" % [hname, dmg], log_lines)
 		else:
-			log_lines.append("%s hits %s for %d!" % [mname, hname, dmg])
-		_battle_state["log"] = "\n".join(log_lines)
-		if is_crit and show_critical_hit_banner:
-			await _show_action_banner("Critical Hit!", 0.34, true, false, false)
-		elif DisplayServer.get_name() != "headless" and is_inside_tree():
-			await get_tree().create_timer(_speed_dt(0.34)).timeout
+			_append_battle_log("%s hits %s for %d!" % [mname, hname, dmg], log_lines)
+		await _battle_visual_beat(0.34)
 
 		# OVL[15] 0x801279b0: monster actions 233..237 inflict Poison/Paralyze/Sleep/Petrify/Deadly Blow
+		var deadly_blow_announced := false
 		if act_id >= 233 and act_id <= 237 and _is_hero_alive(h) and dmg > 0 and not _is_debug_god_mode() and (randi() % 100) < 35:
 			AudioDirector.play_sfx(battle_status_inflict_sfx, 10)
 			match act_id:
@@ -3931,23 +3980,35 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 				237:
 					h["hp"] = 0
 					_render_battle()
+					deadly_blow_announced = true
 					await _show_action_banner("%s Is hit by a Deadly Blow!" % hname, 0.40, true)
 
 		if not _is_hero_alive(h):
 			AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 			_render_battle()
-			await _show_action_banner("%s Has Been Defeated!" % hname, 0.58, true)
+			if not deadly_blow_announced:
+				await _show_action_banner("%s Has Been Defeated!" % hname, 0.58, true)
 		elif _hero_has_battle_ability(h, GameRegistry.ABILITY_COUNTER_ATTACK) and not is_crit_blow:
+			await _show_action_banner("Counter Attack by %s!" % hname, 0.34, true)
 			var c_dmg := maxi(1, (int(stats["atk_r"]) - int(mon.get("def", 0))) / 2)
 			en["hp"] = maxi(0, int(en["hp"]) - c_dmg)
+			if not _is_enemy_alive(en):
+				_pending_defeat_enemy_indices[ei] = true
 			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
 			_flash_enemy(ei)
 			_spawn_damage_popup(_get_enemy_popup_pos(ei), str(c_dmg), Color.WHITE)
-			await _show_action_banner("Counter Attack by %s!" % hname, 0.34, true)
+			await _battle_visual_beat(0.26)
 			if not _is_enemy_alive(en):
 				await _play_single_enemy_defeat_anim(ei, false, true)
-		if _hero_has_battle_ability(h, GameRegistry.ABILITY_REFLECT_ATTACK) and dmg > 0 and not is_crit_blow:
-			en["hp"] = maxi(0, int(en["hp"]) - maxi(1, dmg / 2))
+		if _hero_has_battle_ability(h, GameRegistry.ABILITY_REFLECT_ATTACK) and dmg > 0 and not is_crit_blow and _is_enemy_alive(en):
+			var r_dmg := maxi(1, dmg / 2)
+			en["hp"] = maxi(0, int(en["hp"]) - r_dmg)
+			if not _is_enemy_alive(en):
+				_pending_defeat_enemy_indices[ei] = true
+			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
+			_flash_enemy(ei)
+			_spawn_damage_popup(_get_enemy_popup_pos(ei), str(r_dmg), Color.WHITE)
+			await _battle_visual_beat(0.26)
 			if not _is_enemy_alive(en):
 				await _play_single_enemy_defeat_anim(ei, false, true)
 	await _step_enemy_sprite(ei, false)
@@ -4125,6 +4186,7 @@ func _clear_battle_fx() -> void:
 			(ptw as Tween).kill()
 	_party_hit_tweens.clear()
 	_defeating_enemy_indices.clear()
+	_pending_defeat_enemy_indices.clear()
 	if _hit_flash_rect != null and is_instance_valid(_hit_flash_rect):
 		_hit_flash_rect.color = Color(0.88, 0.12, 0.10, 0.0)
 		_hit_flash_rect.visible = false
@@ -4533,6 +4595,8 @@ func _execute_magic_action(
 			else:
 				var te: Dictionary = enemies[ai]
 				await _apply_support_magic_to_actor(eff, pwr, te, te, cname, mname, summon_msg, false, ai, log_lines)
+		if eff in [2, 36]:
+			await _battle_visual_beat(0.28)
 		return
 
 	var hostiles: Array[int] = []
@@ -4550,19 +4614,25 @@ func _execute_magic_action(
 			_ensure_hero_card_visible(ti)
 		hostile_pos.append(_get_enemy_fx_pos(ti) if caster_is_hero else _get_hero_fx_pos(ti))
 	await _play_magic_anim(mg, hostile_pos)
+	var magic_batch: Dictionary = {"active": true, "did_miss_sfx": false, "did_hit_sfx": false, "any_visual": false, "defeated_enemies": []}
 	for ti in hostiles:
 		if caster_is_hero:
 			var en: Dictionary = enemies[ti]
 			if not _is_enemy_alive(en):
 				continue
-			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, en, en, false, ti, caster_idx, true, cname, mname, summon_msg, log_lines, caster_magic_2x, is_satk, false)
+			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, en, en, false, ti, caster_idx, true, cname, mname, summon_msg, log_lines, caster_magic_2x, is_satk, false, magic_batch)
 		else:
 			if _count_alive_heroes() == 0:
 				break
 			var h: Dictionary = GameRegistry.party[ti]
 			if not _is_hero_alive(h):
 				continue
-			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, h, hstates[ti], true, ti, caster_idx, false, cname, mname, summon_msg, log_lines, caster_magic_2x, is_satk, false)
+			await _apply_offensive_magic_to_actor(eff, pwr, mclass, caster, h, hstates[ti], true, ti, caster_idx, false, cname, mname, summon_msg, log_lines, caster_magic_2x, is_satk, false, magic_batch)
+	if bool(magic_batch.get("any_visual", false)):
+		await _battle_visual_beat(0.26)
+	var defeated_list: Array = magic_batch.get("defeated_enemies", [])
+	if not defeated_list.is_empty():
+		await _play_enemy_defeat_anim(defeated_list, true)
 
 
 func _apply_support_magic_to_actor(
@@ -4585,12 +4655,12 @@ func _apply_support_magic_to_actor(
 				target["hp"] = mini(int(target.get("maxHp", 20)), int(target.get("hp", 0)) + maxi(1, pwr))
 				_render_battle()
 				_spawn_damage_popup(fx_pos, str(maxi(1, pwr)), Color(0.45, 1.0, 0.55))
-				await _push_battle_log("%s recovers %d %s!" % [tname, maxi(1, pwr), hp_term], log_lines, 0.24)
+				_append_battle_log("%s recovers %d %s!" % [tname, maxi(1, pwr), hp_term], log_lines)
 		36:
 			target["mp"] = mini(int(target.get("maxMp", 0)), int(target.get("mp", 0)) + maxi(1, pwr))
 			_render_battle()
 			_spawn_damage_popup(fx_pos, str(maxi(1, pwr)), Color(0.55, 0.85, 1.0))
-			await _push_battle_log("%s recovers %d %s!" % [tname, maxi(1, pwr), mp_term], log_lines, 0.24)
+			_append_battle_log("%s recovers %d %s!" % [tname, maxi(1, pwr), mp_term], log_lines)
 		3, 4, 5, 6, 7, 8:
 			var bit: int = _status_bit_at(eff - 3)
 			target["status_flags"] = int(target.get("status_flags", 0)) & ~bit
@@ -4638,16 +4708,24 @@ func _apply_support_magic_to_actor(
 
 
 func _apply_offensive_magic_to_actor(
-	eff: int, pwr: int, mclass: int, caster: Dictionary, target: Dictionary, tstate: Dictionary, tgt_is_hero: bool, actor_idx: int, caster_idx: int, caster_is_hero: bool, cname: String, mname: String, summon_msg: String, log_lines: Array[String], magic_2x: bool = false, is_satk: bool = false, reflected: bool = false
+	eff: int, pwr: int, mclass: int, caster: Dictionary, target: Dictionary, tstate: Dictionary, tgt_is_hero: bool, actor_idx: int, caster_idx: int, caster_is_hero: bool, cname: String, mname: String, summon_msg: String, log_lines: Array[String], magic_2x: bool = false, is_satk: bool = false, reflected: bool = false, batch_out: Dictionary = {}
 ) -> void:
 	var tname := String(target.get("name", "")) if tgt_is_hero else String(target["mon"].get("name", ""))
 	if tgt_is_hero:
 		_ensure_hero_card_visible(actor_idx)
 	var fx_pos := _get_hero_popup_pos(actor_idx) if tgt_is_hero else _get_enemy_popup_pos(actor_idx)
+	var is_batched := bool(batch_out.get("active", false))
 	if not tgt_is_hero and bool(target.get("hidden", false)):
-		AudioDirector.play_sfx(battle_miss_sfx, 10)
+		if not is_batched or not bool(batch_out.get("did_miss_sfx", false)):
+			AudioDirector.play_sfx(battle_miss_sfx, 10)
+			if is_batched:
+				batch_out["did_miss_sfx"] = true
 		_spawn_damage_popup(fx_pos, "MISS", Color(0.85, 0.85, 0.90))
-		await _push_battle_log("%s evaded %s!" % [tname, mname], log_lines, 0.24)
+		_append_battle_log("%s evaded %s!" % [tname, mname], log_lines)
+		if is_batched:
+			batch_out["any_visual"] = true
+		else:
+			await _battle_visual_beat(0.24)
 		return
 	if eff == 30 and not tgt_is_hero:
 		var mon: Dictionary = target["mon"]
@@ -4675,9 +4753,16 @@ func _apply_offensive_magic_to_actor(
 	var mdef := int(GameRegistry.get_hero_combat_stats(target).get("mdef", 0)) if tgt_is_hero else int(target["mon"].get("mdef", 0))
 	var evade_pct := (mdef * 100) / 9999
 	if (randi() % 100) < evade_pct:
-		AudioDirector.play_sfx(battle_miss_sfx, 10)
+		if not is_batched or not bool(batch_out.get("did_miss_sfx", false)):
+			AudioDirector.play_sfx(battle_miss_sfx, 10)
+			if is_batched:
+				batch_out["did_miss_sfx"] = true
 		_spawn_damage_popup(fx_pos, "MISS", Color(0.85, 0.85, 0.90))
-		await _push_battle_log("%s evaded %s!" % [tname, mname], log_lines, 0.24)
+		_append_battle_log("%s evaded %s!" % [tname, mname], log_lines)
+		if is_batched:
+			batch_out["any_visual"] = true
+		else:
+			await _battle_visual_beat(0.24)
 		return
 
 	var res_arr: Array = GameRegistry.get_hero_combat_stats(target).get("magic_resist", [0, 0, 0, 0]) if tgt_is_hero else target["mon"].get("magic_resist", [0, 0, 0, 0])
@@ -4693,26 +4778,46 @@ func _apply_offensive_magic_to_actor(
 		elif not tgt_is_hero and caster_is_hero and _is_debug_instant_win():
 			dmg = maxi(9999, int(target.get("hp", 1)))
 		target["hp"] = maxi(0, int(target.get("hp", 0)) - dmg)
+		if not tgt_is_hero and not _is_enemy_alive(target):
+			_pending_defeat_enemy_indices[actor_idx] = true
 		if eff == 25 and dmg > 0:
 			caster["hp"] = mini(int(caster.get("maxHp", 20)), int(caster.get("hp", 0)) + dmg)
+			if caster_is_hero and caster_idx >= 0 and caster_idx < GameRegistry.party.size():
+				_ensure_hero_card_visible(caster_idx)
+				_spawn_damage_popup(_get_hero_popup_pos(caster_idx), str(dmg), Color(0.45, 1.0, 0.55))
+			elif not caster_is_hero and caster_idx >= 0:
+				_spawn_damage_popup(_get_enemy_popup_pos(caster_idx), str(dmg), Color(0.45, 1.0, 0.55))
 		var dmg_msg := ("%s drains %d %s from %s!" % [cname, dmg, GameRegistry.get_term("hp", "HP"), tname]) if eff == 25 else ("%s takes %d damage!" % [tname, dmg])
+		_append_battle_log(dmg_msg, log_lines)
 		if tgt_is_hero:
 			AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
 			_render_battle()
 			await _play_hero_hit_fx(actor_idx, dmg, true, -1)
-			await _push_battle_log(dmg_msg, log_lines, 0.26)
 			if not _is_hero_alive(target):
 				AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
 				_render_battle()
 				await _show_action_banner("%s Has Been Defeated!" % tname, 0.55, true)
 		else:
-			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
+			if not is_batched or not bool(batch_out.get("did_hit_sfx", false)):
+				AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
+				if is_batched:
+					batch_out["did_hit_sfx"] = true
+			if eff == 25 and dmg > 0 and caster_is_hero:
+				_render_battle()
 			_flash_enemy(actor_idx)
 			_spawn_damage_popup(fx_pos, str(dmg), Color.WHITE)
-			await _push_battle_log(dmg_msg, log_lines, 0.26)
 			if not _is_enemy_alive(target):
-				await _play_single_enemy_defeat_anim(actor_idx, false, true)
-				await _push_battle_log("%s has been defeated!" % tname, log_lines, 0.20)
+				_append_battle_log("%s has been defeated!" % tname, log_lines)
+			if is_batched:
+				batch_out["any_visual"] = true
+				if not _is_enemy_alive(target):
+					var def_arr: Array = batch_out.get("defeated_enemies", [])
+					def_arr.append({"idx": actor_idx, "crit": false})
+					batch_out["defeated_enemies"] = def_arr
+			else:
+				await _battle_visual_beat(0.26)
+				if not _is_enemy_alive(target):
+					await _play_single_enemy_defeat_anim(actor_idx, false, true)
 	elif eff >= 12 and eff <= 14:
 		var stat_lbl := GameRegistry.get_term("str", "STR")
 		if eff == 12:
@@ -4731,16 +4836,19 @@ func _apply_offensive_magic_to_actor(
 			AudioDirector.play_sfx(battle_status_inflict_sfx, 10)
 			if eff == 21:
 				target["hp"] = 0
-				_render_battle()
 				if not tgt_is_hero:
-					await _play_single_enemy_defeat_anim(actor_idx, false, true)
-				await _push_battle_log("%s fell to %s!" % [tname, mname], log_lines, 0.24)
+					_pending_defeat_enemy_indices[actor_idx] = true
+				_render_battle()
+				await _push_battle_log("%s Is hit by a Deadly Blow!" % tname, log_lines, 0.36)
 				if tgt_is_hero:
 					AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
-					await _show_action_banner("%s Has Been Defeated!" % tname, 0.55, true)
+				else:
+					await _play_single_enemy_defeat_anim(actor_idx, false, true)
 			else:
 				var mask: int = _status_bit_at(eff - 15)
 				target["status_flags"] = int(target.get("status_flags", 0)) | mask
+				if not tgt_is_hero and not _is_enemy_alive(target):
+					_pending_defeat_enemy_indices[actor_idx] = true
 				_render_battle()
 				var inf_msg := "%s is afflicted with %s!" % [tname, mname]
 				match eff:
@@ -4751,6 +4859,8 @@ func _apply_offensive_magic_to_actor(
 					19: inf_msg = "%s is Paralyzed!" % tname
 					20: inf_msg = "%s turned to Stone!" % tname
 				await _push_battle_log(inf_msg, log_lines, 0.24)
+				if not tgt_is_hero and not _is_enemy_alive(target):
+					await _play_single_enemy_defeat_anim(actor_idx, false, true)
 		else:
 			await _push_battle_log("%s resisted %s!" % [tname, mname], log_lines, 0.24)
 
@@ -4762,7 +4872,6 @@ func _apply_cure_item_to_hero(it: Dictionary, target_idx: int, log_lines: Array[
 	var tname := String(GameRegistry.party[tidx].get("name", "Hero"))
 	var iname := String(it.get("name", "Item"))
 	var pwr := int(it.get("power", 0))
-	var pwr_str := "+%d" % pwr if pwr >= 0 else "%d" % pwr
 	var sub := int(it.get("sub_type", 0))
 	_ensure_hero_card_visible(tidx)
 	var pop_pos := _get_hero_popup_pos(tidx)
@@ -4772,7 +4881,7 @@ func _apply_cure_item_to_hero(it: Dictionary, target_idx: int, log_lines: Array[
 			GameRegistry.change_hero_mp(tidx, pwr)
 			_render_battle()
 			_spawn_damage_popup(pop_pos, str(abs(pwr)), Color(0.55, 0.85, 1.0))
-			await _show_action_banner("%s: %s %s %s!" % [tname, iname, pwr_str, GameRegistry.get_term("mp", "MP")], 0.34, true)
+			await _show_action_banner("Used %s!" % iname, 0.34, true)
 		2, 3, 4, 5, 6, 7, 9:
 			var mask := GameRegistry.get_medicine_cure_mask(sub)
 			GameRegistry.cure_hero_status(tidx, mask)
@@ -4789,8 +4898,8 @@ func _apply_cure_item_to_hero(it: Dictionary, target_idx: int, log_lines: Array[
 				_spawn_damage_popup(pop_pos, str(pwr), Color(0.45, 0.96, 0.45))
 			else:
 				_spawn_damage_popup(pop_pos, str(abs(pwr)), Color.WHITE)
-			await _show_action_banner("%s: %s %s %s!" % [tname, iname, pwr_str, GameRegistry.get_term("hp", "HP")], 0.34, true)
-	log_lines.append("Used %s on %s!" % [iname, tname])
+			await _show_action_banner("Used %s!" % iname, 0.34, true)
+	_append_battle_log("Used %s on %s!" % [iname, tname], log_lines)
 
 
 func _resolve_enemy_targets(pref_idx: int, rng: int) -> Array[int]:

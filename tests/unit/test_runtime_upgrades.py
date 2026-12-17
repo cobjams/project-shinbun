@@ -2281,6 +2281,95 @@ func run_tr2_before() -> void:
 	MenuStack.call("_hide_menu_overlay")
 	await get_tree().process_frame
 
+	# 25. PS1 battle message audit + enemy pending-defeat visibility guard
+	var prev_msg_spd_25: int = BattleSystem.battle_message_speed
+	BattleSystem.battle_message_speed = BattleSystem.BATTLE_MSG_SPEED_NORMAL
+	if not GameRegistry.party.is_empty():
+		GameRegistry.party[0]["maxHp"] = 200
+		GameRegistry.party[0]["hp"] = 120
+		GameRegistry.party[0]["maxMp"] = 50
+		GameRegistry.party[0]["mp"] = 20
+	BattleSystem.run_battle([902], 0, false, 0)
+	await get_tree().process_frame
+
+	var b_state_25: Dictionary = BattleSystem.get("_battle_state")
+	var en0_25: Dictionary = (b_state_25.get("enemies", []) as Array)[0]
+	var slot0_25: Dictionary = BattleSystem.get("_enemy_slot_nodes").get(0, {})
+	var root0_25 := slot0_25.get("root") as Control
+	var lbl0_25 := slot0_25.get("name_lbl") as Label
+	_assert(root0_25 != null and root0_25.visible, "Test 25 enemy slot initially visible")
+
+	# 25a. Pending-defeat keeps enemy visible during intermediate _render_battle(), then defeat anim hides & clears it
+	en0_25["hp"] = 0
+	(BattleSystem.get("_pending_defeat_enemy_indices") as Dictionary)[0] = true
+	BattleSystem.call("_render_battle")
+	_assert(root0_25.visible, "Pending-defeat enemy stays visible before defeat dissolve starts")
+	_assert(lbl0_25 == null or not lbl0_25.visible, "Pending-defeat enemy hides target name label")
+	await BattleSystem.call("_play_enemy_defeat_anim", [{"idx": 0, "crit": true}], false)
+	_assert((BattleSystem.get("_pending_defeat_enemy_indices") as Dictionary).is_empty(), "Defeat anim clears _pending_defeat_enemy_indices")
+	_assert((BattleSystem.get("_defeating_enemy_indices") as Dictionary).is_empty(), "Defeat anim clears _defeating_enemy_indices")
+	_assert(not root0_25.visible, "Defeat anim hides defeated enemy afterward")
+
+	# 25b. Lethal magic attack (eff=1) emits 0 redundant damage/defeat banners and cleans up defeat state
+	en0_25["hp"] = 10
+	en0_25["maxHp"] = 50
+	BattleSystem.call("_sync_enemy_slots_visuals")
+	_assert(root0_25.visible, "Revived test enemy visible before lethal magic")
+	var banners_25: Array = BattleSystem.get("_shown_banners")
+	banners_25.clear()
+	var logs_25: Array[String] = []
+	await BattleSystem.call("_execute_magic_action", true, 0, {"id": 980, "name": "FireTest", "effect_id": 1, "power": 50, "range": 0, "magic_class": 3}, 0, logs_25, false, false)
+	_assert(int(en0_25.get("hp", 1)) == 0, "Lethal eff=1 magic reduces enemy HP to 0")
+	_assert(banners_25.is_empty(), "Offensive magic emits 0 redundant damage/defeat banners (got %s)" % str(banners_25))
+	_assert((BattleSystem.get("_pending_defeat_enemy_indices") as Dictionary).is_empty() and (BattleSystem.get("_defeating_enemy_indices") as Dictionary).is_empty(), "Lethal magic leaves no stale defeat indices")
+	_assert(not root0_25.visible, "Lethal magic hides defeated enemy after dissolve")
+	_assert(logs_25.size() >= 2 and logs_25[0].contains("takes") and logs_25[1].contains("has been defeated"), "Lethal magic still records silent battle log entries")
+
+	# 25c. Drain magic (eff=25) & Support heal/MP magic (eff=2, 36) & Evade emit 0 redundant banners
+	en0_25["hp"] = 40
+	BattleSystem.call("_sync_enemy_slots_visuals")
+	banners_25.clear()
+	logs_25.clear()
+	await BattleSystem.call("_execute_magic_action", true, 0, {"id": 981, "name": "DrainTest", "effect_id": 25, "power": 15, "range": 0, "magic_class": 3}, 0, logs_25, false, false)
+	_assert(banners_25.is_empty(), "Drain magic emits 0 redundant drain/damage banners (got %s)" % str(banners_25))
+	if not GameRegistry.party.is_empty():
+		GameRegistry.party[0]["hp"] = 80
+		GameRegistry.party[0]["mp"] = 10
+	await BattleSystem.call("_execute_magic_action", true, 0, {"id": 982, "name": "HealTest", "effect_id": 2, "power": 25, "range": 0, "magic_class": 3}, 0, logs_25, false, false)
+	await BattleSystem.call("_execute_magic_action", true, 0, {"id": 983, "name": "EtherTest", "effect_id": 36, "power": 10, "range": 0, "magic_class": 3}, 0, logs_25, false, false)
+	_assert(banners_25.is_empty(), "Support HP/MP recovery magic emits 0 redundant recovery banners (got %s)" % str(banners_25))
+
+	en0_25["hidden"] = true
+	await BattleSystem.call("_execute_magic_action", true, 0, {"id": 984, "name": "BoltTest", "effect_id": 1, "power": 20, "range": 0, "magic_class": 3}, 0, logs_25, false, false)
+	_assert(banners_25.is_empty(), "Magic evade (hidden) emits 0 redundant evade banners (got %s)" % str(banners_25))
+	en0_25["hidden"] = false
+
+	# 25d. Watch (238) emits 0 banners; Charge Attack (232) suppresses duplicate Critical Hit! banner
+	await BattleSystem.call("_run_single_enemy_action", 0, logs_25, 238)
+	_assert(banners_25.is_empty(), "Enemy Watch (238) emits 0 banners (got %s)" % str(banners_25))
+
+	await BattleSystem.call("_run_single_enemy_action", 0, logs_25, 232)
+	var saw_charge_banner := false
+	var saw_dup_crit_banner := false
+	for btxt in banners_25:
+		if String(btxt).begins_with("Charge Attack by "):
+			saw_charge_banner = true
+		if String(btxt).begins_with("Critical Hit!"):
+			saw_dup_crit_banner = true
+	_assert(saw_charge_banner and not saw_dup_crit_banner, "Charge Attack (232) shows Charge Attack banner without duplicate Critical Hit! banner (got %s)" % str(banners_25))
+
+	# 25e. HP/MP medicine uses concise Used <Item>! banner without +HP/+MP clutter
+	banners_25.clear()
+	await BattleSystem.call("_apply_cure_item_to_hero", {"id": 985, "name": "Potion", "item_type": 7, "sub_type": 0, "power": 30}, 0, logs_25)
+	await BattleSystem.call("_apply_cure_item_to_hero", {"id": 986, "name": "Ether", "item_type": 7, "sub_type": 1, "power": 15}, 0, logs_25)
+	_assert(banners_25.size() == 2 and String(banners_25[0]).begins_with("Used Potion!") and String(banners_25[1]).begins_with("Used Ether!"), "HP/MP medicine shows concise Used <Item>! banners (got %s)" % str(banners_25))
+
+	BattleSystem.battle_message_speed = prev_msg_spd_25
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
