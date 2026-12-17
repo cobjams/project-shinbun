@@ -1643,7 +1643,7 @@ func open_pause_menu() -> void:
 		var f_kind := String(f_act.get("kind", ""))
 		var broken_name := String(f_act.get("broken_item_name", ""))
 		if f_kind == "event":
-			EventDirector.execute_event_index(int(f_act.get("ev_idx", -1)), broken_name)
+			EventDirector.trigger_use_item_event_index(int(f_act.get("ev_idx", -1)), int(f_act.get("player_facing", PartyCaterpillar.leader_facing)), broken_name)
 		elif f_kind == "escape":
 			await MapDirector.change_map(int(f_act.get("map_id", GameRegistry.current_map_id)), f_act.get("tile", Vector2i.ZERO), 0)
 			if not broken_name.is_empty() and show_field_item_break_message and is_inside_tree() and not MapDirector.is_on_title():
@@ -3909,6 +3909,7 @@ func _confirm_pause_action() -> void:
 			_deferred_field_item_use = {
 				"kind": "event",
 				"ev_idx": ev_idx,
+				"player_facing": PartyCaterpillar.leader_facing,
 				"broken_item_name": String(it.get("name", "Item")) if did_break else "",
 			}
 			_hide_menu_overlay()

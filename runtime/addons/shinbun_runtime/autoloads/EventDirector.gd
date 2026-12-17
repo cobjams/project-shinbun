@@ -786,7 +786,7 @@ func get_event_occupied_cells(ev_idx: int, page: Dictionary) -> Array[Dictionary
 	var stype := ov_type if ov_type != "" else (String(page.get("sprite_type", "none")) if not page.is_empty() else "none")
 	var sprite_id := int(st.get("sprite_id", 0)) if (ov_type != "" and int(st.get("sprite_id", -1)) >= 0) else (int(page.get("sprite_id", 0)) if not page.is_empty() else 0)
 	var tr := (int(page.get("trigger_byte", 0)) & 7) if not page.is_empty() else 0
-	var is_interactive := (tr == 1 or tr == 2)
+	var is_interactive := (tr >= 1 and tr <= 4)
 	if stype == "map_object":
 		var om := _get_map_object_meta(sprite_id)
 		if om.is_empty():
@@ -827,8 +827,7 @@ func get_event_occupied_cells(ev_idx: int, page: Dictionary) -> Array[Dictionary
 			return [{"dx": 0, "dy": 0, "passable": fb_pass, "pass_override": fb_pass}]
 		return res
 	var is_char := (stype == "builtin_char" or stype == "custom_char")
-	var solid_char := is_char and (tr != 3 and tr != 4)
-	return [{"dx": 0, "dy": 0, "passable": not solid_char, "pass_override": false}]
+	return [{"dx": 0, "dy": 0, "passable": not is_char, "pass_override": false}]
 
 
 func get_event_footprint_tiles(ev_idx: int, page: Dictionary) -> int:
@@ -899,9 +898,6 @@ func _is_event_blocking(ev_idx: int, check_tile: Vector2i = Vector2i(-999, -999)
 		if om.is_empty():
 			return true
 		return not bool(om.get("passable", false))
-	var tr := int(pg.get("trigger_byte", 0)) & 7
-	if tr == 3 or tr == 4:
-		return false
 	return stype == "builtin_char" or stype == "custom_char"
 
 
@@ -1023,6 +1019,21 @@ func trigger_touch_at(tile_pos: Vector2i, move_dir: int) -> bool:
 	return false
 
 
+func _face_event_toward_player(ev_idx: int, player_facing: int) -> void:
+	if not allow_npc_turn_to_face or not _event_states.has(ev_idx):
+		return
+	var st: Dictionary = _event_states[ev_idx]
+	var pg: Dictionary = st.get("active_page", {})
+	if pg.is_empty() or bool(pg.get("fixed_facing", false)):
+		return
+	var stype := String(st.get("sprite_type", ""))
+	if stype == "":
+		stype = String(pg.get("sprite_type", "none"))
+	if stype == "builtin_char" or stype == "custom_char":
+		st["facing"] = (player_facing + 2) & 3
+		refresh_event_sprite(ev_idx, false)
+
+
 func trigger_check_at(player_tile: Vector2i, player_facing: int) -> bool:
 	if is_busy() or _active_map == null:
 		return false
@@ -1043,14 +1054,7 @@ func trigger_check_at(player_tile: Vector2i, player_facing: int) -> bool:
 		return false
 
 	var eidx := int(picked["idx"])
-	var pgp: Dictionary = picked["pg"]
-	var st: Dictionary = picked["state"]
-	var stype := String(st.get("sprite_type", ""))
-	if stype == "":
-		stype = String(pgp.get("sprite_type", "none"))
-	if allow_npc_turn_to_face and not bool(pgp.get("fixed_facing", false)) and (stype == "builtin_char" or stype == "custom_char"):
-		st["facing"] = (player_facing + 2) & 3
-		refresh_event_sprite(eidx, false)
+	_face_event_toward_player(eidx, player_facing)
 	execute_event_index(eidx)
 	return true
 
@@ -1062,23 +1066,34 @@ func find_use_item_event_index(player_tile: Vector2i, player_facing: int, item_i
 	var check_coords := [player_tile, player_tile + PS1_DIRS[player_facing & 3]]
 	for cp in check_coords:
 		for h in _find_events_at(cp):
+			var eidx := int(h["idx"])
+			var st: Dictionary = h["state"]
+			if bool(GameRegistry.disabled_events.get(eidx, false)) or bool(st.get("hidden", false)):
+				continue
 			var pg: Dictionary = h["pg"]
-			if pg.is_empty():
+			if pg.is_empty() or not _trigger_dir_allows(pg, player_facing):
 				continue
 			var tr := int(pg.get("trigger_byte", 0)) & 7
 			var req := int(pg.get("required_item_id", -1))
 			if tr == 4 and req == item_id:
-				return int(h["idx"])
+				return eidx
 			if tr == 3 and (req == item_id or (int(it.get("item_type", 0)) == 9 and int(it.get("sub_type", -1)) == req)):
-				return int(h["idx"])
+				return eidx
 	return -1
+
+
+func trigger_use_item_event_index(ev_idx: int, player_facing: int, broken_item_name: String = "") -> void:
+	if ev_idx < 0:
+		return
+	_face_event_toward_player(ev_idx, player_facing)
+	execute_event_index(ev_idx, broken_item_name)
 
 
 func trigger_use_item_at(player_tile: Vector2i, player_facing: int, item_id: int, broken_item_name: String = "") -> bool:
 	var ev_idx := find_use_item_event_index(player_tile, player_facing, item_id)
 	if ev_idx < 0:
 		return false
-	execute_event_index(ev_idx, broken_item_name)
+	trigger_use_item_event_index(ev_idx, player_facing, broken_item_name)
 	return true
 
 

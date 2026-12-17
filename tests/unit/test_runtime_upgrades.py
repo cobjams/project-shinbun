@@ -1409,6 +1409,110 @@ func _run_all_tests() -> void:
 				"func_name": "run_once_use",
 			}],
 		},
+		{
+			"event_index": 2,
+			"event_id": 3,
+			"x": 7,
+			"y": 3,
+			"is_treasure": false,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [{
+				"page_index": 0,
+				"sprite_type": "builtin_char",
+				"sprite_id": 41,
+				"sprite_file": "",
+				"initial_facing": 1,
+				"move_type": 0,
+				"fixed_facing": false,
+				"trigger_kind": "use_item",
+				"trigger_byte": 124,
+				"trigger_dir_mask": 120,
+				"is_ghost": false,
+				"required_item_id": 940,
+				"conditions": [],
+				"func_name": "run_char_use",
+			}],
+		},
+		{
+			"event_index": 3,
+			"event_id": 4,
+			"x": 8,
+			"y": 3,
+			"is_treasure": false,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [{
+				"page_index": 0,
+				"sprite_type": "custom_char",
+				"sprite_id": 70,
+				"sprite_file": "",
+				"initial_facing": 2,
+				"move_type": 0,
+				"fixed_facing": false,
+				"trigger_kind": "use_item",
+				"trigger_byte": 123,
+				"trigger_dir_mask": 120,
+				"is_ghost": false,
+				"required_item_id": 940,
+				"conditions": [],
+				"func_name": "run_char_use",
+			}],
+		},
+		{
+			"event_index": 4,
+			"event_id": 5,
+			"x": 7,
+			"y": 5,
+			"is_treasure": false,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [{
+				"page_index": 0,
+				"sprite_type": "builtin_char",
+				"sprite_id": 41,
+				"sprite_file": "",
+				"initial_facing": 2,
+				"move_type": 0,
+				"fixed_facing": false,
+				"trigger_kind": "use_item",
+				"trigger_byte": 252,
+				"trigger_dir_mask": 120,
+				"is_ghost": true,
+				"required_item_id": 940,
+				"conditions": [],
+				"func_name": "run_char_use",
+			}],
+		},
+		{
+			"event_index": 5,
+			"event_id": 6,
+			"x": 8,
+			"y": 5,
+			"is_treasure": false,
+			"is_overlay": false,
+			"is_clone": false,
+			"master_index": -1,
+			"pages": [{
+				"page_index": 0,
+				"sprite_type": "builtin_char",
+				"sprite_id": 41,
+				"sprite_file": "",
+				"initial_facing": 2,
+				"move_type": 0,
+				"fixed_facing": false,
+				"trigger_kind": "use_item",
+				"trigger_byte": 20,
+				"trigger_dir_mask": 16,
+				"is_ghost": false,
+				"required_item_id": 940,
+				"conditions": [],
+				"func_name": "run_char_use",
+			}],
+		},
 	]
 	for udef in use_defs:
 		var uarea := Area2D.new()
@@ -1425,7 +1529,7 @@ func _run_all_tests() -> void:
 		uarea.add_child(uspr)
 		use_ev_root.add_child(uarea)
 	var use_script := GDScript.new()
-	use_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 10\nvar EVENT_DEFS := []\nvar hook_ran := 0\nvar once_ran := 0\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\nfunc run_hook_use() -> void:\n\thook_ran += 1\nfunc run_once_use() -> void:\n\tonce_ran += 1\n"
+	use_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 10\nvar EVENT_DEFS := []\nvar hook_ran := 0\nvar once_ran := 0\nvar char_use_ran := 0\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\nfunc run_hook_use() -> void:\n\thook_ran += 1\nfunc run_once_use() -> void:\n\tonce_ran += 1\nfunc run_char_use() -> void:\n\tchar_use_ran += 1\n"
 	use_script.reload()
 	use_map.set_script(use_script)
 	use_map.set("EVENT_DEFS", use_defs)
@@ -1488,6 +1592,44 @@ func _run_all_tests() -> void:
 	await get_tree().process_frame
 	_assert(int(use_map.get("once_ran")) == 1 and GameRegistry.get_item_count(942) == 0, "100% bag item consumed on use_item event")
 	_assert(not bool(MenuStack.get("_dialogue_open")), "100% one-use bag item does not show Was Broken! dialogue")
+
+	# Character-sprite use_item blocking, ghost exemption, directional mask, disabled/hidden skip, & NPC facing
+	var cells_tr4: Array = EventDirector.get_event_occupied_cells(2, use_defs[2]["pages"][0])
+	var cells_tr3: Array = EventDirector.get_event_occupied_cells(3, use_defs[3]["pages"][0])
+	_assert(cells_tr4.size() == 1 and not bool(cells_tr4[0].get("passable", true)), "Non-ghost builtin_char use_item (tr=4) occupied cell is non-passable")
+	_assert(cells_tr3.size() == 1 and not bool(cells_tr3[0].get("passable", true)), "Non-ghost custom_char use_item (tr=3) occupied cell is non-passable")
+	_assert(bool(EventDirector.call("_is_event_blocking", 2, Vector2i(7, 3))), "Non-ghost builtin_char use_item (tr=4) blocks movement")
+	_assert(bool(EventDirector.call("_is_event_blocking", 3, Vector2i(8, 3))), "Non-ghost custom_char use_item (tr=3) blocks movement")
+	_assert(not EventDirector.is_tile_passable(Vector2i(7, 3)), "Tile occupied by non-ghost builtin_char use_item NPC is impassable")
+	_assert(not EventDirector.is_tile_passable(Vector2i(8, 3)), "Tile occupied by non-ghost custom_char use_item NPC is impassable")
+	_assert(not bool(EventDirector.call("_is_event_blocking", 4, Vector2i(7, 5))), "Ghost builtin_char use_item NPC does not block movement")
+	_assert(EventDirector.is_tile_passable(Vector2i(7, 5)), "Tile occupied by ghost builtin_char use_item NPC remains passable")
+	_assert(not EventDirector.is_tile_passable(Vector2i(8, 5)), "Directional non-ghost builtin_char use_item NPC still blocks tile")
+
+	_assert(EventDirector.find_use_item_event_index(Vector2i(8, 6), 0, 940) == -1, "Directional use_item rejects player facing disallowed direction (Up vs Left-only)")
+	_assert(EventDirector.find_use_item_event_index(Vector2i(9, 5), 3, 940) == 5, "Directional use_item matches when player faces allowed direction (Left)")
+
+	GameRegistry.disabled_events[5] = true
+	_assert(EventDirector.find_use_item_event_index(Vector2i(9, 5), 3, 940) == -1, "Disabled use_item event is skipped")
+	GameRegistry.disabled_events.erase(5)
+	var use_states: Dictionary = EventDirector.get("_event_states")
+	(use_states[5] as Dictionary)["hidden"] = true
+	_assert(EventDirector.find_use_item_event_index(Vector2i(9, 5), 3, 940) == -1, "Hidden use_item event is skipped")
+	(use_states[5] as Dictionary)["hidden"] = false
+
+	GameRegistry.inventory.clear()
+	GameRegistry.add_item(940, 1)
+	PartyCaterpillar.leader_tile = Vector2i(7, 4)
+	PartyCaterpillar.leader_facing = 0
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "item")
+	MenuStack.set("_pause_sub_cur", 0)
+	await MenuStack.call("_confirm_pause_action")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(int(use_map.get("char_use_ran")) == 1, "Adjacent use_item executes on solid builtin_char NPC")
+	_assert(int((use_states[2] as Dictionary).get("facing", -1)) == 2, "Character-sprite use_item NPC turns to face player (Down when player faces Up)")
 
 	# Skill Shop req_item_id break roll
 	GameRegistry.classes_by_id[99] = {
