@@ -108,6 +108,8 @@ signal ui_theme_changed()
 @export var show_debug_settings: bool = false
 
 const PlaytestDebugUIScript := preload("res://addons/shinbun_runtime/debug/PlaytestDebugUI.gd")
+const ITEM_MENU_VISIBLE_ROWS := 7
+const ITEM_MENU_PAGE_SIZE := 14
 
 const SKILL_ABILITY_NAMES: Array[String] = [
 	"",
@@ -3411,6 +3413,22 @@ func _adjust_pause_system_option(opt_id: String, dx: int, is_repeat: bool) -> bo
 	return false
 
 
+func _step_two_col_page_or_col(cur: int, dx: int, list_len: int, page_size: int, force_page: bool) -> int:
+	if list_len <= 1:
+		return 0
+	if force_page:
+		return clampi(cur + dx * page_size, 0, list_len - 1)
+	if dx < 0:
+		if (cur % 2) == 1:
+			return cur - 1
+		return maxi(0, cur - page_size)
+	if dx > 0:
+		if (cur % 2) == 0:
+			return cur + 1 if (cur + 1) < list_len else cur
+		return mini(list_len - 1, cur + page_size)
+	return cur
+
+
 func _step_menu_scroll_action(action: String, is_repeat: bool) -> bool:
 	var dy := 1 if action == "ui_down" else (-1 if action == "ui_up" else 0)
 	var dx := 1 if action == "ui_right" else (-1 if action == "ui_left" else 0)
@@ -3484,8 +3502,8 @@ func _step_menu_scroll_action(action: String, is_repeat: bool) -> bool:
 				return true
 			if _pause_tab == "item":
 				var ilen := _pause_list_len()
-				var next_i := _step_index(_pause_sub_cur, dx, ilen, is_repeat)
-				if is_repeat and next_i == _pause_sub_cur:
+				var next_i := _step_two_col_page_or_col(_pause_sub_cur, dx, ilen, ITEM_MENU_PAGE_SIZE, false)
+				if next_i == _pause_sub_cur:
 					return false
 				_pause_sub_cur = next_i
 				_pause_msg = ""
@@ -3577,10 +3595,21 @@ func _step_menu_scroll_action(action: String, is_repeat: bool) -> bool:
 				var sids := _get_sellable_inventory_ids()
 				if sids.is_empty():
 					return false
-				var next_sc := _step_index(_shop_cursor, dx, sids.size(), is_repeat)
-				if is_repeat and next_sc == _shop_cursor:
+				var next_sc := _step_two_col_page_or_col(_shop_cursor, dx, sids.size(), ITEM_MENU_PAGE_SIZE, false)
+				if next_sc == _shop_cursor:
 					return false
 				_shop_cursor = next_sc
+				_shop_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_shop()
+				return true
+			if _shop_mode == "item" and _shop_stage == "buy":
+				if _shop_items.is_empty():
+					return false
+				var next_bc := clampi(_shop_cursor + dx * ITEM_MENU_VISIBLE_ROWS, 0, _shop_items.size() - 1)
+				if next_bc == _shop_cursor:
+					return false
+				_shop_cursor = next_bc
 				_shop_msg = ""
 				AudioDirector.play_sfx(cursor_move_sfx)
 				_render_shop()
@@ -3797,6 +3826,24 @@ func _handle_pause_input(event: InputEvent) -> void:
 			_pause_sub_cur = 0
 			_pause_msg = "Inventory sorted."
 			_render_pause_menu()
+			return
+		elif GameRegistry.is_l1_action_pressed(event):
+			var ilen_l := _pause_list_len()
+			var next_l := _step_two_col_page_or_col(_pause_sub_cur, -1, ilen_l, ITEM_MENU_PAGE_SIZE, true)
+			if next_l != _pause_sub_cur:
+				_pause_sub_cur = next_l
+				_pause_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_pause_menu()
+			return
+		elif GameRegistry.is_r1_action_pressed(event):
+			var ilen_r := _pause_list_len()
+			var next_r := _step_two_col_page_or_col(_pause_sub_cur, 1, ilen_r, ITEM_MENU_PAGE_SIZE, true)
+			if next_r != _pause_sub_cur:
+				_pause_sub_cur = next_r
+				_pause_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_pause_menu()
 			return
 
 	if _pause_tab in ["magic", "satk", "equip", "status"] and GameRegistry.party.size() > 1:
@@ -4328,6 +4375,24 @@ func _handle_shop_input(event: InputEvent) -> void:
 			return
 		elif GameRegistry.is_r1_action_pressed(event):
 			_step_menu_scroll_action("ui_right", false)
+			return
+	elif _shop_mode == "item" and _shop_stage in ["buy", "sell"]:
+		var shop_len := _get_sellable_inventory_ids().size() if _shop_stage == "sell" else _shop_items.size()
+		if GameRegistry.is_l1_action_pressed(event):
+			var next_sl := _step_two_col_page_or_col(_shop_cursor, -1, shop_len, ITEM_MENU_PAGE_SIZE, true) if _shop_stage == "sell" else clampi(_shop_cursor - ITEM_MENU_VISIBLE_ROWS, 0, maxi(0, shop_len - 1))
+			if next_sl != _shop_cursor:
+				_shop_cursor = next_sl
+				_shop_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_shop()
+			return
+		elif GameRegistry.is_r1_action_pressed(event):
+			var next_sr := _step_two_col_page_or_col(_shop_cursor, 1, shop_len, ITEM_MENU_PAGE_SIZE, true) if _shop_stage == "sell" else clampi(_shop_cursor + ITEM_MENU_VISIBLE_ROWS, 0, maxi(0, shop_len - 1))
+			if next_sr != _shop_cursor:
+				_shop_cursor = next_sr
+				_shop_msg = ""
+				AudioDirector.play_sfx(cursor_move_sfx)
+				_render_shop()
 			return
 
 	for act in ["ui_left", "ui_right", "ui_up", "ui_down"]:

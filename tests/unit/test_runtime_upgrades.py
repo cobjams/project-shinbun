@@ -1943,6 +1943,202 @@ func run_tr2_before() -> void:
 	await ScreenFX.hide_message_banner()
 	_assert(not b_panel.visible, "hide_message_banner hides banner panel")
 
+	# 24. Battle actions 240..243 (no clones), target nudge + name below image, centered compact battle messages, one-time Auto notice, and full-page item tabbing
+	await MapDirector.start_new_game()
+	await get_tree().process_frame
+	GameRegistry.monsters_by_id[901] = {"id": 901, "name": "GiantBoss", "width": 240, "height": 120, "hp": 100, "mp": 50, "atk": 10, "def": 5, "agi": 5, "mdef": 5, "exp": 10, "gold": 10, "actions": [], "action_probs": []}
+	GameRegistry.monsters_by_id[902] = {"id": 902, "name": "SmallImp", "width": 48, "height": 48, "hp": 50, "mp": 10, "atk": 3, "def": 2, "agi": 5, "mdef": 1, "exp": 2, "gold": 2, "actions": [], "action_probs": []}
+
+	# 24a. Actions 240..243 in event battle: 242 Steal MP (no clone), 243 Hide (no clone, stays alive), 240 Flee (blocked in event battle)
+	BattleSystem.run_battle([901], 0, true, 0)
+	await get_tree().process_frame
+	if not GameRegistry.party.is_empty():
+		GameRegistry.party[0]["maxMp"] = 60
+		GameRegistry.party[0]["mp"] = 40
+	var b_logs: Array[String] = []
+	await BattleSystem.call("_run_single_enemy_action", 0, b_logs, 242)
+	var b_state: Dictionary = BattleSystem.get("_battle_state")
+	var b_enemies: Array = b_state.get("enemies", [])
+	_assert(b_enemies.size() == 1, "Action 242 (Steal MP) does not spawn boss clones (enemies=%d)" % b_enemies.size())
+	if not GameRegistry.party.is_empty():
+		_assert(int(GameRegistry.party[0].get("mp", 40)) < 40, "Action 242 steals MP from party")
+
+	await BattleSystem.call("_run_single_enemy_action", 0, b_logs, 243)
+	b_enemies = BattleSystem.get("_battle_state").get("enemies", [])
+	_assert(b_enemies.size() == 1, "Action 243 (Hide) does not spawn boss clones")
+	_assert(bool((b_enemies[0] as Dictionary).get("hidden", false)), "Action 243 sets hidden=true on monster")
+	_assert(int(BattleSystem.call("_count_alive_enemies")) == 1, "Hidden monster remains alive (no premature victory)")
+	var boss_slot_entry: Dictionary = BattleSystem.get("_enemy_slot_nodes").get(0, {})
+	var boss_slot_root := boss_slot_entry.get("root") as Control
+	_assert(boss_slot_root != null and not boss_slot_root.visible, "Hidden monster slot becomes invisible")
+	(b_enemies[0] as Dictionary)["hidden"] = false
+	BattleSystem.call("_sync_enemy_slots_visuals")
+
+	await BattleSystem.call("_run_single_enemy_action", 0, b_logs, 240)
+	b_enemies = BattleSystem.get("_battle_state").get("enemies", [])
+	_assert(not bool((b_enemies[0] as Dictionary).get("fled", false)), "Action 240 (Flee) cannot flee in event battle")
+
+	# 24b. Target monster nudge down + name strictly below sprite and above party cards (GiantBoss 240x120 & SmallImp 48x48)
+	var tgt_layout: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
+	var tgt_arena_top := float(tgt_layout["arena_top"])
+	var tgt_cards_y := float(tgt_layout["cards_y"])
+	var cur_bstate: Dictionary = BattleSystem.get("_battle_state")
+	cur_bstate["phase"] = "target"
+	cur_bstate["target_scope"] = "enemy"
+	cur_bstate["target_idx"] = 0
+	cur_bstate["target_range"] = 0
+	BattleSystem.call("_render_battle")
+	var boss_tr := boss_slot_entry.get("tex") as TextureRect
+	var boss_lbl := boss_slot_entry.get("name_lbl") as Label
+	var boss_base_y := float(boss_slot_entry.get("base_y", 0.0))
+	_assert(boss_tr.position.y > boss_base_y, "Targeted GiantBoss nudges down (y=%.1f > base=%.1f)" % [boss_tr.position.y, boss_base_y])
+	_assert(boss_lbl.visible, "Targeted GiantBoss name label is visible")
+	_assert(boss_lbl.position.y >= boss_tr.position.y + boss_tr.size.y, "GiantBoss name label below nudged image (lbl_y=%.1f >= img_bot=%.1f)" % [boss_lbl.position.y, boss_tr.position.y + boss_tr.size.y])
+	_assert(tgt_arena_top + boss_lbl.position.y + boss_lbl.size.y <= 204.0, "GiantBoss name label stays within 204px viewport")
+	if tgt_cards_y >= 140.0:
+		_assert(tgt_arena_top + boss_lbl.position.y + boss_lbl.size.y <= tgt_cards_y, "GiantBoss name label stays above party cards when room allows")
+
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	BattleSystem.run_battle([902], 0, false, 0)
+	await get_tree().process_frame
+	# Verify non-event battle Action 242 also never spawns clones
+	await BattleSystem.call("_run_single_enemy_action", 0, b_logs, 242)
+	_assert((BattleSystem.get("_battle_state").get("enemies", []) as Array).size() == 1, "Action 242 never spawns clones in random battle")
+	var imp_state: Dictionary = BattleSystem.get("_battle_state")
+	imp_state["phase"] = "target"
+	imp_state["target_scope"] = "enemy"
+	imp_state["target_idx"] = 0
+	imp_state["target_range"] = 0
+	BattleSystem.call("_render_battle")
+	var imp_entry: Dictionary = BattleSystem.get("_enemy_slot_nodes").get(0, {})
+	var imp_tr := imp_entry.get("tex") as TextureRect
+	var imp_lbl := imp_entry.get("name_lbl") as Label
+	var imp_base_y := float(imp_entry.get("base_y", 0.0))
+	_assert(imp_tr.position.y > imp_base_y, "Targeted SmallImp nudges down (y=%.1f > base=%.1f)" % [imp_tr.position.y, imp_base_y])
+	_assert(imp_lbl.visible and imp_lbl.position.y >= imp_tr.position.y + imp_tr.size.y, "SmallImp name label sits cleanly below nudged image")
+	_assert(tgt_arena_top + imp_lbl.position.y + imp_lbl.size.y <= tgt_cards_y, "SmallImp name label stays above party cards")
+
+	# 24c. Centered & compact battle message banner across all 4 window skins
+	var msg_lbl := BattleSystem.get("_action_banner_label") as Label
+	var msg_panel := BattleSystem.get("_action_strip_panel") as PanelContainer
+	_assert(msg_lbl != null and msg_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER, "Battle message label is horizontally centered")
+	_assert(msg_lbl.get_theme_font_size("font_size") == BattleSystem.battle_message_font_size and BattleSystem.battle_message_font_size == 9, "Battle message uses compact 9px font size")
+	for skin_id in [0, 1, 2, 3]:
+		MenuStack.psx_window_skin_style = skin_id
+		BattleSystem.call("_apply_battle_ui_theme")
+		imp_state["phase"] = "party_cmd"
+		imp_state["banner_text"] = ""
+		imp_state["feedback"] = ""
+		BattleSystem.call("_render_battle")
+		var cmd_w := msg_panel.size.x
+		imp_state["phase"] = "resolving"
+		imp_state["banner_text"] = "Slime's Attack!"
+		BattleSystem.call("_render_battle")
+		var b_lay: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
+		var stepped_top := float(b_lay["cards_y"]) - BattleSystem.attacker_step_px
+		_assert(msg_panel.visible and msg_panel.size.x < cmd_w, "Skin %d short battle message box narrower than full command bar (%.1f < %.1f)" % [skin_id, msg_panel.size.x, cmd_w])
+		_assert(absf((msg_panel.position.x + msg_panel.size.x * 0.5) - 156.0) <= 1.5, "Skin %d battle message box centered on 312px screen" % skin_id)
+		_assert(msg_panel.position.y + msg_panel.size.y <= stepped_top, "Skin %d compact battle message clears stepped hero card" % skin_id)
+	MenuStack.psx_window_skin_style = 0
+	BattleSystem.call("_apply_battle_ui_theme")
+
+	# 24d. Auto battle notice appears once upon initiation, not between each attack
+	imp_state["phase"] = "resolving"
+	imp_state["auto_battle"] = true
+	imp_state["banner_text"] = ""
+	imp_state["feedback"] = ""
+	BattleSystem.call("_render_battle")
+	_assert(not msg_panel.visible, "During Auto resolving between attacks, Esc cancel banner does not reappear")
+	imp_state["auto_hint_shown"] = false
+	await BattleSystem.call("_show_auto_battle_notice_once")
+	_assert(bool(imp_state.get("auto_hint_shown", false)), "_show_auto_battle_notice_once marks auto_hint_shown=true")
+	_send_action("ui_cancel", true)
+	_send_action("ui_cancel", false)
+	await get_tree().process_frame
+	_assert(not bool(imp_state.get("auto_battle", true)) and not bool(imp_state.get("auto_hint_shown", true)), "Cancelling Auto resets auto_battle and auto_hint_shown")
+
+	# 24e. D-pad left/right full-page tabbing in Battle item submenu (4 items/page)
+	GameRegistry.inventory.clear()
+	var shop_test_ids: Array[int] = []
+	for k in range(32):
+		var tid := 950 + k
+		GameRegistry.items_by_id[tid] = {"id": tid, "name": "PageItem%02d" % k, "item_type": 7, "sub_type": 0, "power": 5, "price": 10, "can_drop": true, "can_sell": true}
+		GameRegistry.add_item(tid, 1)
+		if k < 16:
+			shop_test_ids.append(tid)
+	imp_state["phase"] = "item"
+	imp_state["sub_menu"] = "item"
+	imp_state["sub_cursor"] = 0
+	BattleSystem.call("_render_battle")
+	_send_action("ui_right", true)
+	_send_action("ui_right", false)
+	await get_tree().process_frame
+	_assert(int(imp_state.get("sub_cursor", -1)) == 4, "Battle item menu ui_right jumps 1 full page (+4, got %d)" % int(imp_state.get("sub_cursor", -1)))
+	_send_action("ui_right", true)
+	_send_action("ui_right", false)
+	await get_tree().process_frame
+	_assert(int(imp_state.get("sub_cursor", -1)) == 8, "Battle item menu second ui_right jumps to 8")
+	_send_action("ui_left", true)
+	_send_action("ui_left", false)
+	await get_tree().process_frame
+	_assert(int(imp_state.get("sub_cursor", -1)) == 4, "Battle item menu ui_left jumps back 1 full page (-4)")
+
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 24f. Pause item menu (2 cols x 7 rows = 14/page) & Item Shop buy (7/page) D-pad left/right tabbing
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "item")
+	MenuStack.set("_pause_sub_cur", 0)
+	MenuStack.call("_render_pause_menu")
+	_send_action("ui_right", true)
+	_send_action("ui_right", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_pause_sub_cur")) == 1, "Pause item ui_right moves from left col (0) to right col (1)")
+	_send_action("ui_right", true)
+	_send_action("ui_right", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_pause_sub_cur")) == 15, "Pause item ui_right from right col tabs 1 full page (+14 -> 15)")
+	_send_action("ui_left", true)
+	_send_action("ui_left", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_pause_sub_cur")) == 14, "Pause item ui_left moves from right col (15) to left col (14)")
+	_send_action("ui_left", true)
+	_send_action("ui_left", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_pause_sub_cur")) == 0, "Pause item ui_left from left col tabs back 1 full page (-14 -> 0)")
+	_send_action("shinbun_r1", true)
+	_send_action("shinbun_r1", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_pause_sub_cur")) == 14, "Pause item R1 jumps 1 full page (+14 -> 14)")
+	MenuStack.close_pause_menu(true)
+	await get_tree().process_frame
+
+	MenuStack.set("_shop_items", shop_test_ids)
+	MenuStack.set("_shop_mode", "item")
+	MenuStack.set("_shop_stage", "buy")
+	MenuStack.set("_shop_cursor", 0)
+	MenuStack.set("_mode", "shop")
+	MenuStack.call("_render_shop")
+	_send_action("ui_right", true)
+	_send_action("ui_right", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_shop_cursor")) == 7, "Item Shop buy ui_right jumps 1 full page (+7 -> 7)")
+	_send_action("ui_left", true)
+	_send_action("ui_left", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_shop_cursor")) == 0, "Item Shop buy ui_left jumps back 1 full page (-7 -> 0)")
+	MenuStack.set("_mode", "")
+	MenuStack.call("_hide_menu_overlay")
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
