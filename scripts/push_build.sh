@@ -17,7 +17,7 @@ Usage:
   ./scripts/push_build.sh --init <remote-url> [options] [<build_dir>]
   ./scripts/push_build.sh [options] <build_dir>
 
-Push a generated Godot project directory (e.g., build/W_A_R_R_I_O_R) to a
+Push a generated Godot project directory (e.g., build/MyGame) to a
 separate remote repository using an external --git-dir, without creating any
 nested .git folders inside the workspace or touching the public repo.
 

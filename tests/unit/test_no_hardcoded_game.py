@@ -8,10 +8,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
-SCAN_DIRS = ("converter", "runtime")
+SCAN_DIRS = ("converter", "runtime", "scripts")
 SCAN_FILES = ("AGENTS.md", "README.md", "input/README.md", "pyproject.toml")
 SKIP_DIR_NAMES = {"__pycache__", ".godot", ".git"}
-TEXT_SUFFIXES = {".py", ".gd", ".tscn", ".tres", ".cfg", ".md", ".toml", ".txt"}
+TEXT_SUFFIXES = {".py", ".gd", ".tscn", ".tres", ".cfg", ".md", ".toml", ".txt", ".sh"}
 
 DENYLIST_PATTERNS = [
     (re.compile(r"\bNSK\b"), "Hardcoded studio/factory name"),

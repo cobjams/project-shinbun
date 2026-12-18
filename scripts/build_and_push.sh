@@ -38,7 +38,7 @@ Examples:
   ./scripts/build_and_push.sh
 
   # Rebuild a specific game/slot with map PNGs rendered
-  ./scripts/build_and_push.sh --game "WARRIOR" --render-maps
+  ./scripts/build_and_push.sh --game "MyGame" --render-maps
 
   # On your Godot test device, merge updated main into your custom dev branch:
   #   git fetch origin && git checkout dev && git merge origin/main
