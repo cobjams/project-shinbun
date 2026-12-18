@@ -2370,6 +2370,47 @@ func run_tr2_before() -> void:
 	BattleSystem.emit_signal("_modal_closed")
 	await get_tree().process_frame
 
+	# 26. Out-of-bounds void spawning, scripted movement, and camera clamping bypass (PS1 65x65 logical grid)
+	_assert(MapDirector.get_camera_clamp_enabled(), "Test 26: camera clamp setting defaults to true")
+	await MapDirector.change_map(1, Vector2i(3, 51), -1, 2, false)
+	await get_tree().process_frame
+	_assert(PartyCaterpillar.leader_tile == Vector2i(3, 51), "OOB void spawn preserves (3, 51), got %s" % [PartyCaterpillar.leader_tile])
+	var oob_cam := host.get("camera") as Camera2D
+	_assert(oob_cam != null and oob_cam.limit_bottom >= host.CAMERA_UNCLAMPED_LIMIT and oob_cam.limit_right >= host.CAMERA_UNCLAMPED_LIMIT, "OOB void spawn unclamps camera limits")
+	_assert(MapDirector.get_clamped_camera_rest_offset(oob_cam.global_position) == Vector2.ZERO, "OOB void spawn returns zero camera rest offset")
+	_assert(not MapDirector.is_camera_axis_clamped(1), "OOB void spawn reports Y axis unclamped")
+	_assert(MapDirector.get_camera_clamp_enabled(), "OOB void spawn does not mutate clamp_camera_to_map setting")
+
+	# Replicate falling-void intro sequence
+	ScreenFX.begin_pre_fade_intro(0.0)
+	await ScreenFX.shift_camera(2, 6)
+	_assert(oob_cam.offset == Vector2(0.0, 144.0), "Pre-fade shift_camera(2, 6) offsets Y to +144px, got %s" % [oob_cam.offset])
+	await PartyCaterpillar.step_sequence(2, 3)
+	_assert(PartyCaterpillar.leader_tile == Vector2i(3, 54), "Scripted step_sequence(2, 3) moves leader to (3, 54), got %s" % [PartyCaterpillar.leader_tile])
+	_assert(PartyCaterpillar.get_follower_tile(1) == Vector2i(3, 53) and PartyCaterpillar.get_follower_tile(2) == Vector2i(3, 52) and PartyCaterpillar.get_follower_tile(3) == Vector2i(3, 51), "Followers trail vertically at y=53, 52, 51")
+	await ScreenFX.finish_pre_fade_intro()
+	await ScreenFX.shift_camera(0, 12)
+	_assert(oob_cam.offset == Vector2(0.0, -144.0), "shift_camera(0, 12) pans offset Y to -144px, got %s" % [oob_cam.offset])
+	await ScreenFX.shift_camera(2, 6)
+	_assert(oob_cam.offset == Vector2.ZERO, "shift_camera(2, 6) returns offset to ZERO, got %s" % [oob_cam.offset])
+	_assert(oob_cam.limit_bottom >= host.CAMERA_UNCLAMPED_LIMIT, "shift_camera return keeps camera unclamped in OOB void")
+
+	# move_party_to works in the void without clamping to trimmed map height
+	await PartyCaterpillar.move_party_to(Vector2i(5, 56), true)
+	_assert(PartyCaterpillar.leader_tile == Vector2i(5, 56), "move_party_to reaches OOB void tile (5, 56), got %s" % [PartyCaterpillar.leader_tile])
+
+	# Empty void tiles remain impassable for normal player walking
+	_assert(not EventDirector.is_tile_passable(Vector2i(3, 51)), "Unpainted void tile remains impassable")
+
+	# Loading an in-bounds tile automatically restores camera clamping & non-scripted step clamping
+	await MapDirector.change_map(1, Vector2i(3, 3), -1, 2, false)
+	await get_tree().process_frame
+	_assert(oob_cam.limit_bottom == 6 * 24, "In-bounds map load restores camera limit_bottom to 144, got %d" % oob_cam.limit_bottom)
+	_assert(MapDirector.is_camera_axis_clamped(1), "In-bounds map load restores Y axis clamping")
+	PartyCaterpillar.reset_trail(Vector2i(3, 5), 2)
+	await PartyCaterpillar.step_direction(2, true)
+	_assert(PartyCaterpillar.leader_tile == Vector2i(3, 5), "Non-scripted step_direction at bottom edge clamps to (3, 5), got %s" % [PartyCaterpillar.leader_tile])
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''

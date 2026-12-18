@@ -72,6 +72,7 @@ var _field_tex_loaded: bool = false
 var _map_pixel_size: Vector2 = Vector2.ZERO
 var _cam_clamp_x: bool = true
 var _cam_clamp_y: bool = true
+var _camera_clamp_bypassed_for_oob: bool = false
 
 
 func _ready() -> void:
@@ -127,18 +128,23 @@ func set_camera_clamp_enabled(enabled: bool, snap_camera: bool = false) -> bool:
 	return prev
 
 
+func _is_camera_clamp_active() -> bool:
+	return clamp_camera_to_map and not _camera_clamp_bypassed_for_oob
+
+
 func apply_camera_limits(clamp_x: bool = true, clamp_y: bool = true) -> void:
 	_cam_clamp_x = clamp_x
 	_cam_clamp_y = clamp_y
 	if camera == null:
 		return
-	if clamp_camera_to_map and (clamp_x or not allow_camera_shift_beyond_bounds) and _map_pixel_size.x > 0.0:
+	var clamp_active := _is_camera_clamp_active()
+	if clamp_active and (clamp_x or not allow_camera_shift_beyond_bounds) and _map_pixel_size.x > 0.0:
 		camera.limit_left = 0
 		camera.limit_right = int(_map_pixel_size.x)
 	else:
 		camera.limit_left = -CAMERA_UNCLAMPED_LIMIT
 		camera.limit_right = CAMERA_UNCLAMPED_LIMIT
-	if clamp_camera_to_map and (clamp_y or not allow_camera_shift_beyond_bounds) and _map_pixel_size.y > 0.0:
+	if clamp_active and (clamp_y or not allow_camera_shift_beyond_bounds) and _map_pixel_size.y > 0.0:
 		camera.limit_top = 0
 		camera.limit_bottom = int(_map_pixel_size.y)
 	else:
@@ -147,7 +153,7 @@ func apply_camera_limits(clamp_x: bool = true, clamp_y: bool = true) -> void:
 
 
 func get_clamped_camera_rest_offset(cam_global_pos: Vector2) -> Vector2:
-	if not clamp_camera_to_map or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
+	if not _is_camera_clamp_active() or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
 		return Vector2.ZERO
 	var vp := get_viewport()
 	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(312.0, 204.0)
@@ -163,13 +169,13 @@ func get_clamped_camera_rest_offset(cam_global_pos: Vector2) -> Vector2:
 
 
 func is_camera_axis_clamped(axis: int) -> bool:
-	if not clamp_camera_to_map or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
+	if not _is_camera_clamp_active() or _map_pixel_size.x <= 0.0 or _map_pixel_size.y <= 0.0:
 		return false
 	return _cam_clamp_x if axis == 0 else _cam_clamp_y
 
 
 func should_allow_camera_shift_beyond_bounds() -> bool:
-	return (not clamp_camera_to_map) or allow_camera_shift_beyond_bounds
+	return (not _is_camera_clamp_active()) or allow_camera_shift_beyond_bounds
 
 
 func _setup_title_ui() -> void:
@@ -265,6 +271,7 @@ func return_to_title() -> void:
 	ScreenFX.cleanup_title_animation(_title_lbl)
 	ScreenFX.clear_camera_shift_state()
 	_map_pixel_size = Vector2.ZERO
+	_camera_clamp_bypassed_for_oob = false
 	clamp_camera_to_map = _default_clamp_camera_to_map
 	if camera != null:
 		camera.offset = Vector2.ZERO
@@ -580,13 +587,14 @@ func load_map_scene(
 
 	var mw := maxi(1, int(current_map_node.get("map_width")))
 	var mh := maxi(1, int(current_map_node.get("map_height")))
+	var target_tile := Vector2i(maxi(0, spawn_tile.x), maxi(0, spawn_tile.y))
+	_camera_clamp_bypassed_for_oob = (target_tile.x >= mw or target_tile.y >= mh)
 	ScreenFX.clear_camera_shift_state()
 	_map_pixel_size = Vector2(float(mw * PartyCaterpillar.tile_size), float(mh * PartyCaterpillar.tile_size))
 	apply_camera_limits(true, true)
 	camera.offset = Vector2.ZERO
 
-	var clamped := Vector2i(clampi(spawn_tile.x, 0, mw - 1), clampi(spawn_tile.y, 0, mh - 1))
-	PartyCaterpillar.reset_trail(clamped, facing if (facing >= 0 and facing <= 3) else PartyCaterpillar.leader_facing)
+	PartyCaterpillar.reset_trail(target_tile, facing if (facing >= 0 and facing <= 3) else PartyCaterpillar.leader_facing)
 	camera.reset_smoothing()
 	EventDirector.bind_map(current_map_node, preserve_loaded_state)
 	ScreenFX.apply_persisted_colors_to_current_map()

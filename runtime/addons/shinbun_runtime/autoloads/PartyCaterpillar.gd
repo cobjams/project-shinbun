@@ -419,18 +419,22 @@ func sync_party_sprites() -> void:
 		apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)
 
 
-func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D = null, custom_duration_sec: float = -1.0) -> void:
+func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D = null, custom_duration_sec: float = -1.0, allow_out_of_bounds: bool = false) -> void:
 	var dir_idx := move_dir & 3
 	leader_facing = dir_idx
 	if is_stepping:
 		return
 	var next_tile := leader_tile + PS1_DIRS[dir_idx]
-	var map_bounds := EventDirector.get_map_size()
-	if map_bounds.x > 0 and map_bounds.y > 0:
-		next_tile = Vector2i(
-			clampi(next_tile.x, 0, map_bounds.x - 1),
-			clampi(next_tile.y, 0, map_bounds.y - 1)
-		)
+	var scripted := allow_out_of_bounds or EventDirector.is_busy() or ScreenFX.is_pre_fade_intro()
+	if scripted:
+		next_tile = Vector2i(maxi(0, next_tile.x), maxi(0, next_tile.y))
+	else:
+		var map_bounds := EventDirector.get_map_size()
+		if map_bounds.x > 0 and map_bounds.y > 0:
+			next_tile = Vector2i(
+				clampi(next_tile.x, 0, map_bounds.x - 1),
+				clampi(next_tile.y, 0, map_bounds.y - 1)
+			)
 	if next_tile == leader_tile:
 		_step_carry_sec = 0.0
 		sync_party_sprites()
@@ -511,16 +515,12 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 
 func step_sequence(move_dir: int, steps: int, fast_mode: bool = false, target_node: Node2D = null) -> void:
 	for _i in range(maxi(0, steps)):
-		await step_direction(move_dir, fast_mode, target_node)
+		await step_direction(move_dir, fast_mode, target_node, -1.0, true)
 
 
 func move_party_to(target_tile: Vector2i, fast_mode: bool = false, step_duration_sec: float = -1.0) -> void:
-	var map_bounds := EventDirector.get_map_size()
-	var tx := target_tile.x
-	var ty := target_tile.y
-	if map_bounds.x > 0 and map_bounds.y > 0:
-		tx = clampi(tx, 0, map_bounds.x - 1)
-		ty = clampi(ty, 0, map_bounds.y - 1)
+	var tx := maxi(0, target_tile.x)
+	var ty := maxi(0, target_tile.y)
 	if ScreenFX.is_pre_fade_intro():
 		reset_trail(Vector2i(tx, ty), leader_facing)
 		return
@@ -531,18 +531,30 @@ func move_party_to(target_tile: Vector2i, fast_mode: bool = false, step_duration
 	var x_first := (dx_abs > 0 and (dy_abs == 0 or dx_abs <= dy_abs))
 	if x_first:
 		while leader_tile.x != tx:
+			var prev_x := leader_tile.x
 			var dx_dir := 1 if tx > leader_tile.x else 3
-			await step_direction(dx_dir, fast_mode, null, step_dur)
+			await step_direction(dx_dir, fast_mode, null, step_dur, true)
+			if leader_tile.x == prev_x:
+				break
 		while leader_tile.y != ty:
+			var prev_y := leader_tile.y
 			var dy_dir := 2 if ty > leader_tile.y else 0
-			await step_direction(dy_dir, fast_mode, null, step_dur)
+			await step_direction(dy_dir, fast_mode, null, step_dur, true)
+			if leader_tile.y == prev_y:
+				break
 	else:
 		while leader_tile.y != ty:
+			var prev_y := leader_tile.y
 			var dy_dir := 2 if ty > leader_tile.y else 0
-			await step_direction(dy_dir, fast_mode, null, step_dur)
+			await step_direction(dy_dir, fast_mode, null, step_dur, true)
+			if leader_tile.y == prev_y:
+				break
 		while leader_tile.x != tx:
+			var prev_x := leader_tile.x
 			var dx_dir := 1 if tx > leader_tile.x else 3
-			await step_direction(dx_dir, fast_mode, null, step_dur)
+			await step_direction(dx_dir, fast_mode, null, step_dur, true)
+			if leader_tile.x == prev_x:
+				break
 
 
 func apply_char_sprite_frame(spr: Sprite2D, tex: Texture2D, frame_col: int, facing: int) -> void:
