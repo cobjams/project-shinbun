@@ -2109,7 +2109,8 @@ func run_tr2_before() -> void:
 	b_enemies = BattleSystem.get("_battle_state").get("enemies", [])
 	_assert(b_enemies.size() == 1, "Action 243 (Hide) does not spawn boss clones")
 	_assert(bool((b_enemies[0] as Dictionary).get("hidden", false)), "Action 243 sets hidden=true on monster")
-	_assert(int(BattleSystem.call("_count_alive_enemies")) == 1, "Hidden monster remains alive (no premature victory)")
+	_assert(bool(BattleSystem.call("_is_enemy_alive", b_enemies[0])), "Hidden monster retains alive/HP state for reappear rolls while allies remain")
+	_assert(int(BattleSystem.call("_count_alive_enemies")) == 0, "OVL[15] 0x80125f18: sole hidden monster leaves 0 active/visible enemies (triggers victory)")
 	var boss_slot_entry: Dictionary = BattleSystem.get("_enemy_slot_nodes").get(0, {})
 	var boss_slot_root := boss_slot_entry.get("root") as Control
 	_assert(boss_slot_root != null and not boss_slot_root.visible, "Hidden monster slot becomes invisible")
@@ -2410,6 +2411,70 @@ func run_tr2_before() -> void:
 	PartyCaterpillar.reset_trail(Vector2i(3, 5), 2)
 	await PartyCaterpillar.step_direction(2, true)
 	_assert(PartyCaterpillar.leader_tile == Vector2i(3, 5), "Non-scripted step_direction at bottom edge clamps to (3, 5), got %s" % [PartyCaterpillar.leader_tile])
+
+	# 27. PS1 OVL[15] 0x80125f18 hidden enemy battle-end + auto targeting + fled enemy victory rewards
+	# 27a. 4-monster battle: 2 hidden + 2 defeated -> 0 active enemies, no targeting empty slots, immediate victory
+	BattleSystem.run_battle([902, 902, 902, 902], 0, false, 0)
+	await get_tree().process_frame
+	var bs_27: Dictionary = BattleSystem.get("_battle_state")
+	var ens_27: Array = bs_27.get("enemies", [])
+	_assert(ens_27.size() == 4, "Test 27a spawns 4 monsters")
+	(ens_27[0] as Dictionary)["hidden"] = true
+	(ens_27[1] as Dictionary)["hidden"] = true
+	(ens_27[2] as Dictionary)["hp"] = 0
+	(ens_27[3] as Dictionary)["hp"] = 0
+	_assert(int(BattleSystem.call("_count_alive_enemies")) == 0, "2 hidden + 2 defeated leaves 0 active enemies")
+	_assert(int(BattleSystem.call("_first_alive_enemy_idx")) == -1, "_first_alive_enemy_idx returns -1 when only hidden enemies remain")
+	_assert((BattleSystem.call("_resolve_enemy_targets", 0, 0) as Array).is_empty(), "Single-target resolution returns [] when only hidden enemies remain")
+	_assert((BattleSystem.call("_resolve_enemy_targets", 0, 2) as Array).is_empty(), "All-target resolution returns [] when only hidden enemies remain")
+	if not GameRegistry.party.is_empty():
+		var auto_act_27: Dictionary = BattleSystem.call("_choose_auto_hero_action", 0)
+		_assert(String(auto_act_27.get("kind", "")) != "attack", "Auto AI does not attack empty hidden slots")
+	bs_27["auto_battle"] = true
+	var hstates_27: Array = bs_27.get("hero_states", [])
+	if not hstates_27.is_empty():
+		(hstates_27[0] as Dictionary)["queued"] = {"kind": "auto"}
+	await BattleSystem.call("_resolve_battle_round")
+	_assert(bool(bs_27.get("victory", false)), "Round resolves immediately to victory when only hidden/defeated enemies remain")
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 27b. 2-monster battle: 1 hidden + 1 visible -> 1 active, targeting only selects visible enemy, hidden stays alive
+	BattleSystem.run_battle([902, 902], 0, false, 0)
+	await get_tree().process_frame
+	var bs_27b: Dictionary = BattleSystem.get("_battle_state")
+	var ens_27b: Array = bs_27b.get("enemies", [])
+	(ens_27b[0] as Dictionary)["hidden"] = true
+	_assert(bool(BattleSystem.call("_is_enemy_alive", ens_27b[0])), "Hidden monster stays _is_enemy_alive while visible ally remains")
+	_assert(int(BattleSystem.call("_count_alive_enemies")) == 1, "1 hidden + 1 visible counts as 1 active enemy")
+	_assert(int(BattleSystem.call("_first_alive_enemy_idx")) == 1, "Targeting skips hidden slot 0 and picks visible slot 1")
+	_assert((BattleSystem.call("_resolve_enemy_targets", 0, 2) as Array) == [1], "All-target only includes visible slot 1")
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 27c. Victory rewards exclude fled monsters (OVL[15] 0x8012a04c / 0x8012ee64)
+	GameRegistry.monsters_by_id[905] = {"id": 905, "name": "Runner", "width": 48, "height": 48, "hp": 20, "mp": 0, "atk": 1, "def": 1, "agi": 5, "mdef": 0, "exp": 11, "gold": 7, "actions": [], "action_probs": []}
+	BattleSystem.run_battle([905, 905, 905, 905], 0, false, 0)
+	await get_tree().process_frame
+	var bs_27c: Dictionary = BattleSystem.get("_battle_state")
+	var ens_27c: Array = bs_27c.get("enemies", [])
+	(ens_27c[0] as Dictionary)["fled"] = true
+	(ens_27c[1] as Dictionary)["fled"] = true
+	(ens_27c[2] as Dictionary)["hp"] = 0
+	(ens_27c[3] as Dictionary)["hp"] = 0
+	var vlogs_27c: Array[String] = []
+	BattleSystem.call("_handle_victory", vlogs_27c)
+	var vsum_27c: Dictionary = bs_27c.get("victory_summary", {})
+	_assert(int(vsum_27c.get("exp", -1)) == 22, "Victory EXP excludes 2 fled monsters (expected 22, got %d)" % int(vsum_27c.get("exp", -1)))
+	_assert(int(vsum_27c.get("gold", -1)) == 14, "Victory Gold excludes 2 fled monsters (expected 14, got %d)" % int(vsum_27c.get("gold", -1)))
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
 
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)

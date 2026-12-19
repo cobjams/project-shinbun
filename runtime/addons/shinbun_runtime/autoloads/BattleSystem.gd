@@ -727,10 +727,7 @@ func _first_alive_enemy_idx() -> int:
 	for i in range(enemies.size()):
 		if _is_enemy_targetable(enemies[i]):
 			return i
-	for i in range(enemies.size()):
-		if _is_enemy_alive(enemies[i]):
-			return i
-	return 0
+	return -1
 
 
 func _find_next_alive_enemy_idx(pref_idx: int) -> int:
@@ -743,12 +740,6 @@ func _find_next_alive_enemy_idx(pref_idx: int) -> int:
 	for step in range(1, enemies.size() + 1):
 		var cand := (start + step) % enemies.size()
 		if _is_enemy_targetable(enemies[cand]):
-			return cand
-	if pref_idx >= 0 and pref_idx < enemies.size() and _is_enemy_alive(enemies[pref_idx]):
-		return pref_idx
-	for step in range(1, enemies.size() + 1):
-		var cand := (start + step) % enemies.size()
-		if _is_enemy_alive(enemies[cand]):
 			return cand
 	return -1
 
@@ -1836,14 +1827,9 @@ func _estimate_hero_attack_action(hi: int, hero: Dictionary) -> Dictionary:
 	var best_tgt := -1
 	var best_dmg := -1.0
 	var best_kills := -1
-	var has_targetable := false
-	for en_check in enemies:
-		if _is_enemy_targetable(en_check):
-			has_targetable = true
-			break
 	for en_idx in range(enemies.size()):
 		var cand_en: Dictionary = enemies[en_idx]
-		if not (_is_enemy_targetable(cand_en) if has_targetable else _is_enemy_alive(cand_en)):
+		if not _is_enemy_targetable(cand_en):
 			continue
 		var total_dmg := 0.0
 		var kills := 0
@@ -1896,13 +1882,8 @@ func _estimate_magic_offense_action(mg: Dictionary, action_kind: String, param_i
 	var best_dmg := 0.0
 	var best_score := 0.0
 	var max_cand := 1 if rng >= 2 else enemies.size()
-	var has_targetable := false
-	for en_check in enemies:
-		if _is_enemy_targetable(en_check):
-			has_targetable = true
-			break
 	for en_idx in range(max_cand):
-		if rng < 2 and not (_is_enemy_targetable(enemies[en_idx]) if has_targetable else _is_enemy_alive(enemies[en_idx])):
+		if rng < 2 and not _is_enemy_targetable(enemies[en_idx]):
 			continue
 		var tgts := _resolve_enemy_targets(en_idx, rng)
 		if tgts.is_empty():
@@ -1911,7 +1892,7 @@ func _estimate_magic_offense_action(mg: Dictionary, action_kind: String, param_i
 		var sum_score := 0.0
 		for tidx in tgts:
 			var en: Dictionary = enemies[tidx]
-			if not _is_enemy_alive(en):
+			if not _is_enemy_targetable(en):
 				continue
 			var res_arr: Array = en["mon"].get("magic_resist", [0, 0, 0, 0])
 			var res_pct := clampi(int(res_arr[clampi(mclass, 0, 3)]), 0, 100)
@@ -2307,24 +2288,18 @@ func _cycle_enemy_target(step: int) -> void:
 		return
 	var cur := int(_battle_state.get("target_idx", 0))
 	var tgt_range := int(_battle_state.get("target_range", 0))
-	var has_targetable := false
-	for en_check in enemies:
-		if _is_enemy_targetable(en_check):
-			has_targetable = true
-			break
 	if tgt_range == 1 and cur >= 0 and cur < enemies.size():
 		var cur_mid := int(enemies[cur]["mon"].get("id", -1))
 		for k in range(1, enemies.size() + 1):
 			var cand := posmod(cur + step * k, enemies.size())
-			var ok_cand := _is_enemy_targetable(enemies[cand]) if has_targetable else _is_enemy_alive(enemies[cand])
-			if ok_cand and int(enemies[cand]["mon"].get("id", -1)) != cur_mid:
+			if _is_enemy_targetable(enemies[cand]) and int(enemies[cand]["mon"].get("id", -1)) != cur_mid:
 				_battle_state["target_idx"] = cand
 				AudioDirector.play_sfx(cursor_move_sfx)
 				_render_battle()
 				return
 	for k in range(1, enemies.size() + 1):
 		var cand := posmod(cur + step * k, enemies.size())
-		if _is_enemy_targetable(enemies[cand]) if has_targetable else _is_enemy_alive(enemies[cand]):
+		if _is_enemy_targetable(enemies[cand]):
 			_battle_state["target_idx"] = cand
 			AudioDirector.play_sfx(cursor_move_sfx)
 			_render_battle()
@@ -2720,7 +2695,7 @@ func _handle_battle_input(event: InputEvent) -> void:
 				var w_range := _get_weapon_attack_range(hero)
 				var enemies_arr: Array = _battle_state.get("enemies", [])
 				var cur_t := int(_battle_state.get("target_idx", 0))
-				if enemies_arr.is_empty() or cur_t < 0 or cur_t >= enemies_arr.size() or not _is_enemy_alive(enemies_arr[cur_t]):
+				if enemies_arr.is_empty() or cur_t < 0 or cur_t >= enemies_arr.size() or not _is_enemy_targetable(enemies_arr[cur_t]):
 					cur_t = _first_alive_enemy_idx()
 					_battle_state["target_idx"] = cur_t
 				if w_range >= 2:
@@ -2790,7 +2765,7 @@ func _attempt_flee() -> void:
 			p_agi += int(GameRegistry.get_hero_combat_stats(p).get("agi", 5))
 	var e_agi := 0
 	for en in _battle_state.get("enemies", []):
-		if _is_enemy_alive(en):
+		if _is_enemy_targetable(en):
 			e_agi += int(en["mon"].get("agi", 5))
 	var chance := 100
 	if e_agi > 0:
@@ -3211,7 +3186,11 @@ func _play_hero_hit_fx(hero_idx: int, dmg: int, is_magic: bool = false, slash_su
 
 
 func _resolve_battle_round() -> void:
-	if _resolving_round or not _active or _count_alive_heroes() == 0 or _count_alive_enemies() == 0 or bool(_battle_state.get("fled", false)):
+	if _resolving_round or not _active or bool(_battle_state.get("fled", false)) or bool(_battle_state.get("victory", false)) or bool(_battle_state.get("defeat", false)) or _count_alive_heroes() == 0:
+		return
+	if _count_alive_enemies() == 0:
+		var empty_logs: Array[String] = []
+		_handle_victory(empty_logs)
 		return
 	_resolving_round = true
 	_shown_banners.clear()
@@ -3555,12 +3534,9 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			var any_crit := false
 			for en_i in alive_targets:
 				var en: Dictionary = _battle_state["enemies"][en_i]
-				if not _is_enemy_alive(en):
+				if not _is_enemy_targetable(en):
 					continue
 				slash_positions.append(_get_enemy_fx_pos(en_i))
-				if bool(en.get("hidden", false)):
-					hit_rolls.append({"en_i": en_i, "dmg": -1, "crit": false})
-					continue
 				var res := _calc_physical_damage(
 					int(hand["atk"]) + int(hs.get("atk_mod", 0)),
 					int(stats["agi"]),
@@ -3769,6 +3745,7 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 		if not bool(_battle_state.get("is_event_battle", false)) and (randi() % 100) < 50:
 			en["fled"] = true
 			_pending_defeat_enemy_indices[ei] = true
+			_battle_state["stepping_enemy_idx"] = -1
 			AudioDirector.play_sfx(battle_flee_sfx, 10)
 			await _play_single_enemy_defeat_anim(ei, false, false)
 		else:
@@ -4905,14 +4882,9 @@ func _apply_cure_item_to_hero(it: Dictionary, target_idx: int, log_lines: Array[
 func _resolve_enemy_targets(pref_idx: int, rng: int) -> Array[int]:
 	var enemies: Array = _battle_state.get("enemies", [])
 	var res: Array[int] = []
-	var has_targetable := false
-	for en_check in enemies:
-		if _is_enemy_targetable(en_check):
-			has_targetable = true
-			break
 	if rng >= 2:
 		for i in range(enemies.size()):
-			if _is_enemy_targetable(enemies[i]) if has_targetable else _is_enemy_alive(enemies[i]):
+			if _is_enemy_targetable(enemies[i]):
 				res.append(i)
 		return res
 	var ref_idx := _find_next_alive_enemy_idx(pref_idx)
@@ -4921,8 +4893,7 @@ func _resolve_enemy_targets(pref_idx: int, rng: int) -> Array[int]:
 	if rng == 1:
 		var grp_mon_id := int(enemies[ref_idx]["mon"].get("id", -1))
 		for i in range(enemies.size()):
-			var ok_i := _is_enemy_targetable(enemies[i]) if has_targetable else _is_enemy_alive(enemies[i])
-			if ok_i and int(enemies[i]["mon"].get("id", -1)) == grp_mon_id:
+			if _is_enemy_targetable(enemies[i]) and int(enemies[i]["mon"].get("id", -1)) == grp_mon_id:
 				res.append(i)
 		return res
 	res.append(ref_idx)
@@ -4957,9 +4928,10 @@ func _get_alive_hero_indices() -> Array[int]:
 
 
 func _count_alive_enemies() -> int:
+	# OVL[15] 0x80125f18: active enemy count excludes dead (0x08), petrified (0x04), fled, and hidden (0x80)
 	var c := 0
 	for en in _battle_state.get("enemies", []):
-		if _is_enemy_alive(en):
+		if _is_enemy_targetable(en):
 			c += 1
 	return c
 
@@ -4980,6 +4952,9 @@ func _handle_victory(log_lines: Array[String]) -> void:
 		if _is_hero_alive(h) and _hero_has_battle_ability(h, GameRegistry.ABILITY_TREASURE_FIND_UP):
 			find_bonus += 20
 	for en in _battle_state.get("enemies", []):
+		# OVL[15] 0x8012a04c / 0x8012ee64: fled monsters clear slot presence and grant no EXP/Gold/Drops
+		if bool(en.get("fled", false)):
+			continue
 		var mon: Dictionary = en["mon"]
 		tot_exp += int(mon.get("exp", 0))
 		tot_gold += int(mon.get("gold", 0))
