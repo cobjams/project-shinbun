@@ -1257,7 +1257,7 @@ func can_shift_hand_item_to_other(hero: Dictionary, slot: String) -> bool:
 	return other in get_valid_equip_slots(old_item)
 
 
-func equip_item_on_hero(hero_idx: int, item_id: int, target_slot: String = "") -> bool:
+func equip_item_on_hero(hero_idx: int, item_id: int, target_slot: String = "", allow_hand_shift: bool = true) -> bool:
 	if hero_idx < 0 or hero_idx >= party.size():
 		return false
 	if get_item_count(item_id) <= 0:
@@ -1286,7 +1286,7 @@ func equip_item_on_hero(hero_idx: int, item_id: int, target_slot: String = "") -
 	if is_slot_cursed(hero, slot):
 		return false
 	var old_id := int(eq.get(slot, 0))
-	var shift_to_other := (old_id > 0 and can_shift_hand_item_to_other(hero, slot))
+	var shift_to_other := allow_hand_shift and (old_id > 0 and can_shift_hand_item_to_other(hero, slot))
 	if old_id == item_id and not shift_to_other:
 		return false
 	add_item(item_id, -1)
@@ -1400,6 +1400,19 @@ func get_hero_combat_stats(hero: Dictionary) -> Dictionary:
 		"rhand_item": rhand_item,
 		"lhand_item": lhand_item,
 	}
+
+
+func preview_hero_equip_stats(hero: Dictionary, slot: String, item_id: int) -> Dictionary:
+	if hero.is_empty() or not (slot in EQUIP_SLOT_NAMES):
+		return get_hero_combat_stats(hero)
+	var sim_hero := hero.duplicate(false)
+	var sim_eq: Dictionary = {}
+	var orig_eq: Variant = hero.get("equip", {})
+	if typeof(orig_eq) == TYPE_DICTIONARY:
+		sim_eq = (orig_eq as Dictionary).duplicate()
+	sim_eq[slot] = item_id
+	sim_hero["equip"] = sim_eq
+	return get_hero_combat_stats(sim_hero)
 
 
 func get_hero_atk(hero: Dictionary) -> int:

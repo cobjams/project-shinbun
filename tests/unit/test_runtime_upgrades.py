@@ -542,14 +542,16 @@ func _run_all_tests() -> void:
 	MenuStack.close_pause_menu(true)
 	await get_tree().process_frame
 
-	# #8 & #8b: Equip menu displays 5 rows + continuous scroll steps clamped
-	for gi in range(6):
+	# #8 & #8b: Equip menu displays 8 filtered rows + continuous scroll steps clamped
+	for gi in range(9):
 		var gid := 910 + gi
 		GameRegistry.items_by_id[gid] = {"id": gid, "name": "Gear%d" % gi, "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 5 + gi, "equip_mask": 0, "can_drop": true, "can_sell": true}
 		GameRegistry.add_item(gid, 1)
 	MenuStack.open_pause_menu()
 	await get_tree().process_frame
 	MenuStack.set("_pause_tab", "equip")
+	MenuStack.set("_equip_stage", "item")
+	MenuStack.set("_equip_slot_cur", 2) # rhand
 	MenuStack.set("_pause_sub_cur", 0)
 	MenuStack.call("_render_pause_menu")
 	var gear_rows := 0
@@ -557,7 +559,7 @@ func _run_all_tests() -> void:
 		for sub in ch.find_children("*", "Label", true, false):
 			if (sub as Label).text.begins_with("Gear"):
 				gear_rows += 1
-	_assert(gear_rows == 5, "Equip menu renders 5 gear rows (got %d)" % gear_rows)
+	_assert(gear_rows == 8, "Equip menu renders 8 gear rows (got %d)" % gear_rows)
 	var stepped: bool = bool(MenuStack.call("_step_menu_scroll_action", "ui_down", true))
 	_assert(stepped and int(MenuStack.get("_pause_sub_cur")) == 1, "Continuous scroll advances equip cursor")
 	MenuStack.close_pause_menu(true)
@@ -2474,6 +2476,212 @@ func run_tr2_before() -> void:
 	BattleSystem.set("_battle_finished_won", true)
 	BattleSystem.set("_battle_ended_cleanly", true)
 	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 28. Redesigned 3-stage Equip menu flow, slot filtering/sorting & live stat delta preview
+	GameRegistry.inventory.clear()
+	GameRegistry.game_system_flags = [true, true, true, true, true, true, true, true, true, true, true]
+	var eq_h1 := GameRegistry.create_hero(1)
+	eq_h1["id"] = 1
+	eq_h1["name"] = "Alpha"
+	eq_h1["str"] = 10
+	eq_h1["def"] = 10
+	eq_h1["agi"] = 6
+	eq_h1["luck"] = 4
+	eq_h1["mdef"] = 5
+	eq_h1["equip"] = {"head": 0, "body": 0, "rhand": 961, "lhand": 0, "acc1": 0, "acc2": 0}
+	var eq_h2 := GameRegistry.create_hero(1)
+	eq_h2["id"] = 2
+	eq_h2["name"] = "Beta"
+	eq_h2["str"] = 14
+	eq_h2["def"] = 8
+	eq_h2["equip"] = {"head": 0, "body": 0, "rhand": 0, "lhand": 0, "acc1": 0, "acc2": 0}
+	GameRegistry.items_by_id[961] = {"id": 961, "name": "OldBlade", "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 8, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[962] = {"id": 962, "name": "StrongBlade", "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 15, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[963] = {"id": 963, "name": "WeakBlade", "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 3, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[964] = {"id": 964, "name": "Buckler", "item_type": 3, "type": 3, "slot_kind": "lhand", "power": 6, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[965] = {"id": 965, "name": "BetaOnlyAxe", "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 25, "equip_mask": (1 << 2), "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[966] = {"id": 966, "name": "IronHelm", "item_type": 4, "type": 4, "slot_kind": "head", "power": 5, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[967] = {"id": 967, "name": "ClothVest", "item_type": 2, "type": 2, "slot_kind": "body", "power": 4, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[968] = {"id": 968, "name": "ElemCharm", "item_type": 5, "type": 5, "slot_kind": "acc", "sub_type": 6, "power": 25, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[969] = {"id": 969, "name": "Herb", "item_type": 7, "type": 7, "slot_kind": "consumable", "power": 20, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[970] = {"id": 970, "name": "CursedDirk", "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 9, "equip_mask": 0, "cursed": true, "can_drop": true, "can_sell": true}
+	GameRegistry.items_by_id[971] = {"id": 971, "name": "EqOnlySword", "item_type": 1, "type": 1, "slot_kind": "rhand", "power": 11, "equip_mask": 0, "can_drop": true, "can_sell": true}
+	eq_h2["equip"]["rhand"] = 971
+	GameRegistry.add_item(962, 1)
+	GameRegistry.add_item(963, 1)
+	GameRegistry.add_item(964, 1)
+	GameRegistry.add_item(965, 1)
+	GameRegistry.add_item(966, 1)
+	GameRegistry.add_item(967, 1)
+	GameRegistry.add_item(968, 1)
+	GameRegistry.add_item(969, 1)
+	GameRegistry.party = [eq_h1, eq_h2]
+
+	# Helper closure to collect all label texts in MenuWindowsRoot
+	var collect_menu_labels := func() -> Array[String]:
+		var out: Array[String] = []
+		var mr := MenuStack.get("_menu_windows_root") as Control
+		if mr != null:
+			for sub in mr.find_children("*", "Label", true, false):
+				out.append((sub as Label).text)
+		return out
+
+	# 28a. Multi-hero enters "hero" stage; Up/Down switches hero; Accept -> "slot"; Cancel -> "hero" -> "main"
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	var eq_tabs: Array = MenuStack.call("_get_pause_tabs")
+	var eq_tab_idx := -1
+	for ti in range(eq_tabs.size()):
+		if String(eq_tabs[ti][0]) == "equip":
+			eq_tab_idx = ti
+			break
+	_assert(eq_tab_idx >= 0, "Equip tab present in pause menu")
+	MenuStack.set("_pause_main_cur", eq_tab_idx)
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_pause_tab")) == "equip" and String(MenuStack.get("_equip_stage")) == "hero", "Multi-hero equip enters hero stage")
+	_assert(int(MenuStack.get("_pause_hero_idx")) == 0, "Starts on hero 0")
+	_send_action("ui_down", true)
+	_send_action("ui_down", false)
+	await get_tree().process_frame
+	_assert(int(MenuStack.get("_pause_hero_idx")) == 1, "ui_down switches hero preview to hero 1")
+	_send_action("ui_up", true)
+	_send_action("ui_up", false)
+	await get_tree().process_frame
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_equip_stage")) == "slot", "Accept advances from hero stage to slot stage")
+	_send_action("ui_cancel", true)
+	_send_action("ui_cancel", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_equip_stage")) == "hero", "Cancel in slot stage returns to hero stage (multi-hero)")
+	_send_action("ui_cancel", true)
+	_send_action("ui_cancel", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_pause_tab")) == "main", "Cancel in hero stage returns to main pause tab")
+
+	# 28b. Slot filtering & sorting in Head and R Hand
+	MenuStack.set("_pause_tab", "equip")
+	MenuStack.set("_equip_stage", "slot")
+	MenuStack.set("_pause_hero_idx", 0)
+	MenuStack.set("_equip_slot_cur", 0) # head
+	MenuStack.call("_render_pause_menu")
+	var head_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "head")
+	_assert(head_entries.size() == 1 and int(head_entries[0]["item_id"]) == 966, "Head slot filters strictly to helmets")
+	var rhand_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "rhand")
+	_assert(rhand_entries.size() == 7, "R Hand lists 3 equippable + Unequip + 1 restricted + 2 equipped-only (got %d)" % rhand_entries.size())
+	_assert(int(rhand_entries[0]["item_id"]) == 962 and int(rhand_entries[1]["item_id"]) == 963 and int(rhand_entries[2]["item_id"]) == 964, "Equippable items sorted by (item_type, item_id) with weapons before shields")
+	_assert(String(rhand_entries[3]["kind"]) == "unequip", "(Unequip) follows equippable bag items when slot occupied")
+	_assert(int(rhand_entries[4]["item_id"]) == 965, "Non-equippable bag item follows (Unequip)")
+	_assert(int(rhand_entries[5]["item_id"]) == 961 and int(rhand_entries[6]["item_id"]) == 971, "Equipped-only items appear last sorted by item_id")
+
+	# 28c. Live stat delta previews on left panel
+	MenuStack.set("_equip_slot_cur", 2) # rhand
+	MenuStack.set("_equip_stage", "item")
+	# StrongBlade (+7 AttackR -> 25)
+	MenuStack.set("_pause_sub_cur", 0)
+	MenuStack.call("_render_pause_menu")
+	var lbls_strong: Array[String] = collect_menu_labels.call()
+	_assert("+7" in lbls_strong and "25" in lbls_strong and "=" in lbls_strong, "StrongBlade previews +7 AttackR (25) and = unchanged: " + str(lbls_strong))
+	# WeakBlade (-5 AttackR -> 13)
+	MenuStack.set("_pause_sub_cur", 1)
+	MenuStack.call("_render_pause_menu")
+	var lbls_weak: Array[String] = collect_menu_labels.call()
+	_assert("-5" in lbls_weak and "13" in lbls_weak, "WeakBlade previews -5 AttackR (13): " + str(lbls_weak))
+	# Buckler shield replacing weapon (-8 AttackR -> 10, +6 Guard -> 16)
+	MenuStack.set("_pause_sub_cur", 2)
+	MenuStack.call("_render_pause_menu")
+	var lbls_shield: Array[String] = collect_menu_labels.call()
+	_assert("-8" in lbls_shield and "+6" in lbls_shield and "16" in lbls_shield, "Shield replacing weapon previews -8 AttackR and +6 Guard (16): " + str(lbls_shield))
+	# (Unequip) (-8 AttackR -> 10)
+	MenuStack.set("_pause_sub_cur", 3)
+	MenuStack.call("_render_pause_menu")
+	var lbls_uneq: Array[String] = collect_menu_labels.call()
+	_assert("-8" in lbls_uneq and "(Unequip)" in lbls_uneq, "(Unequip) previews -8 AttackR: " + str(lbls_uneq))
+	# Restricted BetaOnlyAxe shows no +/-/= stat delta labels
+	MenuStack.set("_pause_sub_cur", 4)
+	MenuStack.call("_render_pause_menu")
+	var lbls_restr: Array[String] = collect_menu_labels.call()
+	_assert(not ("=" in lbls_restr) and not ("+17" in lbls_restr) and not ("+25" in lbls_restr), "Restricted item suppresses stat delta preview: " + str(lbls_restr))
+	# Accessory elemental resist preview (+25 under elem_1)
+	MenuStack.set("_equip_slot_cur", 4) # acc1
+	MenuStack.set("_pause_sub_cur", 0)
+	MenuStack.call("_render_pause_menu")
+	var lbls_acc: Array[String] = collect_menu_labels.call()
+	_assert("+25" in lbls_acc and "25" in lbls_acc, "Elemental-resist accessory previews +25 resist: " + str(lbls_acc))
+
+	# 28d. Direct replace in R Hand (no auto-shift to empty L Hand) & returns to slot stage
+	MenuStack.set("_equip_slot_cur", 2) # rhand
+	MenuStack.set("_pause_sub_cur", 0) # StrongBlade
+	MenuStack.call("_render_pause_menu")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 962, "StrongBlade equipped in rhand")
+	_assert(int(GameRegistry.party[0]["equip"]["lhand"]) == 0, "Displaced OldBlade did NOT auto-shift into empty lhand")
+	_assert(GameRegistry.get_item_count(961) == 1, "Displaced OldBlade returned to bag")
+	_assert(String(MenuStack.get("_equip_stage")) == "slot", "Equipping returns to slot stage")
+
+	# 28e. Confirm (Unequip) & X quick-unequip, plus cursed block
+	MenuStack.set("_equip_stage", "slot")
+	_send_action("shinbun_drop", true)
+	_send_action("shinbun_drop", false)
+	await get_tree().process_frame
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 0 and GameRegistry.get_item_count(962) == 1, "X quick-unequips rhand to bag")
+	GameRegistry.party[0]["equip"]["rhand"] = 970 # cursed
+	MenuStack.set("_equip_stage", "slot")
+	_send_action("shinbun_drop", true)
+	_send_action("shinbun_drop", false)
+	await get_tree().process_frame
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 970, "Cursed item blocks X quick-unequip")
+	MenuStack.set("_equip_stage", "item")
+	var c_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "rhand")
+	var uneq_idx := -1
+	for ci in range(c_entries.size()):
+		if String(c_entries[ci]["kind"]) == "unequip":
+			uneq_idx = ci
+			break
+	_assert(uneq_idx >= 0, "Cursed slot still lists (Unequip) row")
+	MenuStack.set("_pause_sub_cur", uneq_idx)
+	MenuStack.call("_render_pause_menu")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 970, "Confirming (Unequip) on cursed item is blocked")
+	GameRegistry.party[0]["equip"]["rhand"] = 961
+	MenuStack.set("_equip_stage", "item")
+	var u_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "rhand")
+	var u_idx := -1
+	for ui in range(u_entries.size()):
+		if String(u_entries[ui]["kind"]) == "unequip":
+			u_idx = ui
+			break
+	MenuStack.set("_pause_sub_cur", u_idx)
+	MenuStack.call("_render_pause_menu")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 0 and String(MenuStack.get("_equip_stage")) == "slot", "Confirming (Unequip) removes non-cursed item and returns to slot stage")
+	MenuStack.close_pause_menu(true)
+	await get_tree().process_frame
+
+	# 28f. Single-hero party skips hero stage and cancels straight to main
+	GameRegistry.party = [eq_h1]
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_main_cur", eq_tab_idx)
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_equip_stage")) == "slot", "Single-hero equip skips hero stage directly to slot stage")
+	_send_action("ui_cancel", true)
+	_send_action("ui_cancel", false)
+	await get_tree().process_frame
+	_assert(String(MenuStack.get("_pause_tab")) == "main", "Single-hero cancel in slot stage returns straight to main")
+	MenuStack.close_pause_menu(true)
 	await get_tree().process_frame
 
 	print("VERIFY_ALL_PASSED")
