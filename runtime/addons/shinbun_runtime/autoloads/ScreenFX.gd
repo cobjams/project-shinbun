@@ -34,6 +34,8 @@ const BANNER_PAD_Y := 6.0
 @export var banner_edge_fade_px: float = 14.0
 @export var banner_bg_alpha: float = 0.88
 @export var banner_font_size: int = 11
+@export var banner_text_align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT
+@export var banner_center_headings: bool = true
 @export var banner_max_lines_per_page: int = 3
 @export var banner_open_sec: float = 0.20
 @export var banner_text_fade_in_sec: float = 0.25
@@ -49,7 +51,9 @@ var _fx_container: Control
 var _banner_panel: Control
 var _banner_bg: TextureRect
 var _banner_label: Label
+var _banner_vbox: VBoxContainer
 var _banner_hint: Label
+var _banner_cached_pages: Array[Dictionary] = []
 var _banner_gradient_tex: GradientTexture2D = null
 var _banner_grad_key: String = ""
 var _banner_tween: Tween = null
@@ -529,6 +533,7 @@ func _ready() -> void:
 
 	_banner_label = Label.new()
 	_banner_label.name = "Message2Label"
+	_banner_label.visible = false
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -538,6 +543,13 @@ func _ready() -> void:
 	_banner_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
 	_banner_label.add_theme_constant_override("outline_size", 2)
 	_banner_panel.add_child(_banner_label)
+
+	_banner_vbox = VBoxContainer.new()
+	_banner_vbox.name = "Message2LinesBox"
+	_banner_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	_banner_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_vbox.add_theme_constant_override("separation", 2)
+	_banner_panel.add_child(_banner_vbox)
 
 	_banner_hint = Label.new()
 	_banner_hint.name = "Message2ContinueHint"
@@ -1794,8 +1806,119 @@ func _format_banner_text(raw_text: String) -> String:
 		end_idx -= 1
 	var cleaned := PackedStringArray()
 	for i in range(start_idx, end_idx + 1):
-		cleaned.append(raw_lines[i].strip_edges())
+		var line := String(raw_lines[i])
+		var stripped := line.strip_edges()
+		if stripped.is_empty():
+			cleaned.append("")
+		elif line.begins_with("  ") and not line.begins_with("   "):
+			cleaned.append("  " + stripped)
+		else:
+			cleaned.append(stripped)
 	return "\n".join(cleaned)
+
+
+func _is_banner_diagram(lines: PackedStringArray) -> bool:
+	for line in lines:
+		if String(line).strip_edges().find("   ") >= 0:
+			return true
+	return false
+
+
+func is_banner_heading_line(raw_line: String, idx: int, lines: PackedStringArray, is_diagram: bool = false) -> bool:
+	if raw_line.strip_edges().is_empty():
+		return false
+	if is_diagram:
+		return true
+	return MenuStack.is_scrolling_heading_line(raw_line, idx, lines)
+
+
+func _build_banner_visual_lines(formatted: String, max_width: float, font: Font) -> Array[Dictionary]:
+	var logical_lines := formatted.split("\n")
+	var is_diagram := _is_banner_diagram(logical_lines)
+	var visual_lines: Array[Dictionary] = []
+	for i in range(logical_lines.size()):
+		var line := String(logical_lines[i])
+		if line.strip_edges().is_empty():
+			visual_lines.append({"text": "", "is_heading": false})
+			continue
+		var is_heading := is_banner_heading_line(line, i, logical_lines, is_diagram)
+		var full_w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1.0, banner_font_size).x if font != null else float(line.length()) * (float(banner_font_size) * 0.62)
+		if full_w <= max_width:
+			visual_lines.append({"text": line, "is_heading": is_heading})
+			continue
+		var lead_indent := "  " if (not is_heading and line.begins_with("  ")) else ""
+		var words := line.split(" ", false)
+		if words.is_empty():
+			visual_lines.append({"text": "", "is_heading": false})
+			continue
+		var cur := lead_indent + words[0]
+		for wi in range(1, words.size()):
+			var cand := cur + " " + words[wi]
+			var w_px := font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1.0, banner_font_size).x if font != null else float(cand.length()) * (float(banner_font_size) * 0.62)
+			if w_px <= max_width:
+				cur = cand
+			else:
+				visual_lines.append({"text": cur, "is_heading": is_heading})
+				cur = words[wi]
+		visual_lines.append({"text": cur, "is_heading": is_heading})
+	return visual_lines
+
+
+func _get_banner_metrics() -> Dictionary:
+	var font := _banner_label.get_theme_font("font") if _banner_label != null else null
+	var line_sp := _banner_label.get_theme_constant("line_spacing") if _banner_label != null else 2
+	var line_h := ceilf(font.get_height(banner_font_size)) if font != null else float(banner_font_size + 4)
+	return {"font": font, "line_sp": line_sp, "line_h": line_h}
+
+
+func _populate_banner_lines(line_entries: Array) -> void:
+	if _banner_vbox == null:
+		return
+	var metrics := _get_banner_metrics()
+	var line_sp := int(metrics["line_sp"])
+	var line_h := float(metrics["line_h"])
+	var inner_w := maxf(32.0, _banner_vbox.size.x)
+	_banner_vbox.add_theme_constant_override("separation", line_sp)
+	for ch in _banner_vbox.get_children():
+		_banner_vbox.remove_child(ch)
+		ch.queue_free()
+	for entry in line_entries:
+		var entry_dict := entry as Dictionary
+		var entry_text := String(entry_dict.get("text", ""))
+		if entry_text.strip_edges().is_empty():
+			var spacer := Control.new()
+			spacer.custom_minimum_size = Vector2(inner_w, line_h)
+			spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_banner_vbox.add_child(spacer)
+			continue
+		var align := HORIZONTAL_ALIGNMENT_CENTER if (banner_center_headings and bool(entry_dict.get("is_heading", false))) else banner_text_align
+		var lbl := Label.new()
+		lbl.horizontal_alignment = align
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		MenuStack.apply_ui_font_to_label(lbl, banner_font_size, false, true)
+		lbl.add_theme_constant_override("line_spacing", line_sp)
+		lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
+		lbl.add_theme_constant_override("outline_size", 2)
+		lbl.text = entry_text.strip_edges() if align == HORIZONTAL_ALIGNMENT_CENTER else entry_text
+		lbl.custom_minimum_size = Vector2(inner_w, line_h)
+		_banner_vbox.add_child(lbl)
+
+
+func _resolve_banner_page_data(text: String, page_idx: int) -> Dictionary:
+	if page_idx >= 0 and page_idx < _banner_cached_pages.size():
+		var cached := _banner_cached_pages[page_idx]
+		if String(cached.get("text", "")) == text:
+			return cached
+	MenuStack.apply_ui_font_to_label(_banner_label, banner_font_size, false, true)
+	var vp_size := get_viewport().get_visible_rect().size
+	var max_width := maxf(32.0, vp_size.x - BANNER_PAD_X * 2.0)
+	var font := _banner_label.get_theme_font("font") if _banner_label != null else null
+	var formatted := _format_banner_text(text)
+	var visual_lines := _build_banner_visual_lines(formatted, max_width, font)
+	return {"text": formatted, "lines": visual_lines}
 
 
 func _update_banner_gradient(total_h: float, fade_px: float) -> void:
@@ -1858,50 +1981,44 @@ func paginate_message_banner(raw_text: String) -> Array[String]:
 	var max_width := maxf(32.0, vp_size.x - BANNER_PAD_X * 2.0)
 	var font := _banner_label.get_theme_font("font") if _banner_label != null else null
 	var formatted := _format_banner_text(raw_text)
-	var visual_lines: Array[String] = []
-	for line in formatted.split("\n"):
-		if line.is_empty():
-			visual_lines.append("")
-			continue
-		var full_w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1.0, banner_font_size).x if font != null else float(line.length()) * (float(banner_font_size) * 0.62)
-		if full_w <= max_width:
-			visual_lines.append(line)
-			continue
-		var words := line.split(" ", false)
-		if words.is_empty():
-			visual_lines.append("")
-			continue
-		var cur := words[0]
-		for wi in range(1, words.size()):
-			var cand := cur + " " + words[wi]
-			var w_px := font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1.0, banner_font_size).x if font != null else float(cand.length()) * (float(banner_font_size) * 0.62)
-			if w_px <= max_width:
-				cur = cand
-			else:
-				visual_lines.append(cur)
-				cur = words[wi]
-		visual_lines.append(cur)
+	var visual_lines := _build_banner_visual_lines(formatted, max_width, font)
 
+	_banner_cached_pages.clear()
 	if visual_lines.is_empty():
+		_banner_cached_pages.append({"text": "", "lines": []})
 		return [""]
 	var max_lines := maxi(1, banner_max_lines_per_page)
 	var pages: Array[String] = []
-	var page_buf: PackedStringArray = PackedStringArray()
+	var page_buf: Array[Dictionary] = []
 	for vline in visual_lines:
-		if page_buf.is_empty() and vline.is_empty():
+		var vtext := String(vline.get("text", ""))
+		if page_buf.is_empty() and vtext.strip_edges().is_empty():
 			continue
 		page_buf.append(vline)
 		if page_buf.size() >= max_lines:
-			while not page_buf.is_empty() and page_buf[page_buf.size() - 1].is_empty():
+			while not page_buf.is_empty() and String((page_buf[page_buf.size() - 1] as Dictionary).get("text", "")).strip_edges().is_empty():
 				page_buf.remove_at(page_buf.size() - 1)
 			if not page_buf.is_empty():
-				pages.append("\n".join(page_buf))
+				var p_lines := PackedStringArray()
+				for pe in page_buf:
+					p_lines.append(String((pe as Dictionary).get("text", "")))
+				var p_text := "\n".join(p_lines)
+				pages.append(p_text)
+				_banner_cached_pages.append({"text": p_text, "lines": page_buf.duplicate()})
 			page_buf.clear()
-	while not page_buf.is_empty() and page_buf[page_buf.size() - 1].is_empty():
+	while not page_buf.is_empty() and String((page_buf[page_buf.size() - 1] as Dictionary).get("text", "")).strip_edges().is_empty():
 		page_buf.remove_at(page_buf.size() - 1)
 	if not page_buf.is_empty():
-		pages.append("\n".join(page_buf))
-	return pages if not pages.is_empty() else [""]
+		var p_lines := PackedStringArray()
+		for pe in page_buf:
+			p_lines.append(String((pe as Dictionary).get("text", "")))
+		var p_text := "\n".join(p_lines)
+		pages.append(p_text)
+		_banner_cached_pages.append({"text": p_text, "lines": page_buf.duplicate()})
+	if pages.is_empty():
+		_banner_cached_pages.append({"text": "", "lines": []})
+		return [""]
+	return pages
 
 
 func _layout_message_banner(sizing_pages: Array[String]) -> void:
@@ -1910,13 +2027,13 @@ func _layout_message_banner(sizing_pages: Array[String]) -> void:
 		_banner_hint.add_theme_color_override("font_color", MenuStack.dialogue_hint_color)
 	var vp_size := get_viewport().get_visible_rect().size
 	var inner_w := maxf(32.0, vp_size.x - BANNER_PAD_X * 2.0)
-	var font := _banner_label.get_theme_font("font") if _banner_label != null else null
-	var line_sp := _banner_label.get_theme_constant("line_spacing") if _banner_label != null else 2
-	var line_h := ceilf(font.get_height(banner_font_size)) if font != null else float(banner_font_size + 4)
+	var metrics := _get_banner_metrics()
+	var line_sp := int(metrics["line_sp"])
+	var line_h := float(metrics["line_h"])
 	var max_needed_h := 0.0
 	for pg in sizing_pages:
 		var raw_lines := maxi(1, pg.split("\n").size())
-		var measured := MenuStack._measure_text_size(_banner_label, pg, HORIZONTAL_ALIGNMENT_CENTER, inner_w, banner_font_size)
+		var measured := MenuStack._measure_text_size(_banner_label, pg, banner_text_align, inner_w, banner_font_size)
 		var est_lines := maxi(raw_lines, int(ceil(measured.y / maxf(1.0, line_h))))
 		var needed_h := maxf(measured.y, float(est_lines) * line_h) + float(maxi(0, est_lines - 1)) * float(line_sp) + 2.0
 		max_needed_h = maxf(max_needed_h, needed_h)
@@ -1934,22 +2051,28 @@ func _layout_message_banner(sizing_pages: Array[String]) -> void:
 
 	_banner_label.position = Vector2(BANNER_PAD_X, fade_px + BANNER_PAD_Y)
 	_banner_label.size = Vector2(inner_w, maxf(16.0, core_h - BANNER_PAD_Y * 2.0))
+	if _banner_vbox != null:
+		_banner_vbox.position = _banner_label.position
+		_banner_vbox.size = _banner_label.size
 	if _banner_hint != null:
 		_banner_hint.position = Vector2(vp_size.x - BANNER_PAD_X - 10.0, fade_px + core_h - 12.0)
 		_banner_hint.size = Vector2(10.0, 10.0)
 
 
-func show_message_banner(text: String, show_continue_hint: bool = false, sizing_pages: Array[String] = []) -> void:
+func show_message_banner(text: String, show_continue_hint: bool = false, sizing_pages: Array[String] = [], page_idx: int = -1) -> void:
 	if _banner_tween != null and _banner_tween.is_valid():
 		_banner_tween.kill()
-	var formatted := _format_banner_text(text)
+	var page_data := _resolve_banner_page_data(text, page_idx)
+	var page_text := String(page_data.get("text", ""))
+	var page_lines: Array = page_data.get("lines", [])
 	var pages_for_layout: Array[String] = []
 	if not sizing_pages.is_empty():
 		pages_for_layout = sizing_pages
 	else:
-		pages_for_layout.append(formatted)
+		pages_for_layout.append(page_text)
 	_layout_message_banner(pages_for_layout)
-	_banner_label.text = formatted
+	_banner_label.text = page_text
+	_populate_banner_lines(page_lines)
 	_banner_show_hint = show_continue_hint and MenuStack.show_dialogue_continue_arrow
 	_banner_panel.visible = true
 	_banner_panel.modulate.a = 1.0
@@ -1959,6 +2082,8 @@ func show_message_banner(text: String, show_continue_hint: bool = false, sizing_
 		if _banner_bg != null:
 			_banner_bg.modulate.a = 1.0
 		_banner_label.modulate.a = 1.0
+		if _banner_vbox != null:
+			_banner_vbox.modulate.a = 1.0
 		if _banner_hint != null:
 			_banner_hint.visible = _banner_show_hint
 			_banner_hint.modulate.a = 1.0
@@ -1967,6 +2092,8 @@ func show_message_banner(text: String, show_continue_hint: bool = false, sizing_
 	if _banner_bg != null:
 		_banner_bg.modulate.a = 0.0
 	_banner_label.modulate.a = 0.0
+	if _banner_vbox != null:
+		_banner_vbox.modulate.a = 0.0
 	if _banner_hint != null:
 		_banner_hint.visible = false
 		_banner_hint.modulate.a = 0.0
@@ -1975,15 +2102,21 @@ func show_message_banner(text: String, show_continue_hint: bool = false, sizing_
 	if _banner_bg != null:
 		_banner_tween.tween_property(_banner_bg, "modulate:a", 1.0, maxf(0.01, banner_open_sec))
 	_banner_tween.tween_property(_banner_label, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
+	if _banner_vbox != null:
+		_banner_tween.tween_property(_banner_vbox, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
 	_banner_tween.finished.connect(_on_banner_fade_in_finished, CONNECT_ONE_SHOT)
 
 
-func set_message_banner_page(text: String, show_continue_hint: bool = false) -> void:
+func set_message_banner_page(text: String, show_continue_hint: bool = false, page_idx: int = -1) -> void:
 	if _banner_tween != null and _banner_tween.is_valid():
 		_banner_tween.kill()
 	if _banner_bg != null:
 		_banner_bg.modulate.a = 1.0
-	_banner_label.text = _format_banner_text(text)
+	var page_data := _resolve_banner_page_data(text, page_idx)
+	var page_text := String(page_data.get("text", ""))
+	var page_lines: Array = page_data.get("lines", [])
+	_banner_label.text = page_text
+	_populate_banner_lines(page_lines)
 	_banner_show_hint = show_continue_hint and MenuStack.show_dialogue_continue_arrow
 	_banner_panel.visible = true
 	_banner_panel.modulate.a = 1.0
@@ -1991,18 +2124,24 @@ func set_message_banner_page(text: String, show_continue_hint: bool = false) -> 
 	if DisplayServer.get_name() == "headless" or not is_inside_tree() or banner_text_fade_in_sec <= 0.001:
 		_banner_fading_in = false
 		_banner_label.modulate.a = 1.0
+		if _banner_vbox != null:
+			_banner_vbox.modulate.a = 1.0
 		if _banner_hint != null:
 			_banner_hint.visible = _banner_show_hint
 			_banner_hint.modulate.a = 1.0
 		return
 
 	_banner_label.modulate.a = 0.0
+	if _banner_vbox != null:
+		_banner_vbox.modulate.a = 0.0
 	if _banner_hint != null:
 		_banner_hint.visible = false
 		_banner_hint.modulate.a = 0.0
 	_banner_fading_in = true
-	_banner_tween = create_tween()
+	_banner_tween = create_tween().set_parallel(true)
 	_banner_tween.tween_property(_banner_label, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
+	if _banner_vbox != null:
+		_banner_tween.tween_property(_banner_vbox, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
 	_banner_tween.finished.connect(_on_banner_fade_in_finished, CONNECT_ONE_SHOT)
 
 
@@ -2012,12 +2151,16 @@ func fade_out_message_banner_text() -> void:
 	_banner_fading_in = false
 	if DisplayServer.get_name() == "headless" or not is_inside_tree() or banner_text_fade_out_sec <= 0.001:
 		_banner_label.modulate.a = 0.0
+		if _banner_vbox != null:
+			_banner_vbox.modulate.a = 0.0
 		if _banner_hint != null:
 			_banner_hint.modulate.a = 0.0
 			_banner_hint.visible = false
 		return
 	_banner_tween = create_tween().set_parallel(true)
 	_banner_tween.tween_property(_banner_label, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
+	if _banner_vbox != null:
+		_banner_tween.tween_property(_banner_vbox, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
 	if _banner_hint != null and _banner_hint.visible:
 		_banner_tween.tween_property(_banner_hint, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
 	await _banner_tween.finished
@@ -2046,6 +2189,8 @@ func finish_banner_fade_in() -> bool:
 	if _banner_bg != null:
 		_banner_bg.modulate.a = 1.0
 	_banner_label.modulate.a = 1.0
+	if _banner_vbox != null:
+		_banner_vbox.modulate.a = 1.0
 	if _banner_hint != null:
 		_banner_hint.visible = _banner_show_hint
 		_banner_hint.modulate.a = 1.0
@@ -2063,6 +2208,8 @@ func hide_message_banner() -> void:
 		if _banner_bg != null:
 			_banner_bg.modulate.a = 0.0
 		_banner_label.modulate.a = 0.0
+		if _banner_vbox != null:
+			_banner_vbox.modulate.a = 0.0
 		if _banner_hint != null:
 			_banner_hint.visible = false
 			_banner_hint.modulate.a = 0.0
@@ -2070,6 +2217,8 @@ func hide_message_banner() -> void:
 		return
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(_banner_label, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
+	if _banner_vbox != null:
+		tw.tween_property(_banner_vbox, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
 	if _banner_hint != null and _banner_hint.visible:
 		tw.tween_property(_banner_hint, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
 	if _banner_bg != null:

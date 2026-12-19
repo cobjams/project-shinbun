@@ -2024,15 +2024,56 @@ func run_tr2_before() -> void:
 	var b_panel := ScreenFX.get("_banner_panel") as Control
 	var b_bg := ScreenFX.get("_banner_bg") as TextureRect
 	var b_lbl := ScreenFX.get("_banner_label") as Label
+	var b_vbox := ScreenFX.get("_banner_vbox") as VBoxContainer
 	var b_hint := ScreenFX.get("_banner_hint") as Label
-	_assert(b_panel != null and b_bg != null and b_lbl != null and b_hint != null, "ScreenFX Message 2 banner nodes exist")
+	_assert(b_panel != null and b_bg != null and b_lbl != null and b_vbox != null and b_hint != null, "ScreenFX Message 2 banner nodes exist")
 	_assert(b_bg.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR, "Message 2 background uses linear filtering for smooth edge fade")
 
-	var p_single: Array[String] = ScreenFX.paginate_message_banner("\n        CAFETERIA")
-	_assert(p_single.size() == 1 and p_single[0] == "CAFETERIA", "Short Message 2 banner stays 1 page trimmed")
+	var p_single: Array[String] = ScreenFX.paginate_message_banner("\n        GALLERY")
+	_assert(p_single.size() == 1 and p_single[0] == "GALLERY", "Short Message 2 banner stays 1 page trimmed")
+	ScreenFX.show_message_banner(p_single[0], false, p_single, 0)
+	_assert(b_vbox.get_child_count() == 1 and b_vbox.get_child(0) is Label, "Single-line Message 2 creates 1 label in _banner_vbox")
+	var single_lbl := b_vbox.get_child(0) as Label
+	_assert(single_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and single_lbl.text == "GALLERY", "Single-line Message 2 heading is centered and trimmed")
+
+	var p_ellipsis: Array[String] = ScreenFX.paginate_message_banner("\n   Upgrading Tool...")
+	ScreenFX.show_message_banner(p_ellipsis[0], false, p_ellipsis, 0)
+	var ell_lbl := b_vbox.get_child(0) as Label
+	_assert(ell_lbl != null and ell_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and ell_lbl.text == "Upgrading Tool...", "Unindented ellipsis Message 2 caption is centered and trimmed")
 
 	var p_diagram: Array[String] = ScreenFX.paginate_message_banner("        3           2\n6       5\n               4         1")
 	_assert(p_diagram.size() == 1 and p_diagram[0].contains("3           2"), "Message 2 preserves internal diagram spacing on <= 3 line messages")
+	ScreenFX.show_message_banner(p_diagram[0], false, p_diagram, 0)
+	_assert(b_vbox.get_child_count() == 3, "Diagram Message 2 creates 3 line labels")
+	for di in range(b_vbox.get_child_count()):
+		var d_lbl := b_vbox.get_child(di) as Label
+		_assert(d_lbl != null and d_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER, "Diagram line %d stays centered" % di)
+	_assert((b_vbox.get_child(0) as Label).text.contains("3           2"), "Diagram line 0 preserves internal spacing when centered")
+
+	# Mixed heading + wrapping paragraph: heading centered, paragraph first line indented + all lines left-aligned even on page 2 tail
+	var mixed_wrap := "DAILY BULLETIN\n\n  Here is a long paragraph that wraps cleanly across several lines inside the Message 2 banner and ends with a short tail."
+	var p_mixed: Array[String] = ScreenFX.paginate_message_banner(mixed_wrap)
+	_assert(p_mixed.size() >= 2, "Mixed heading + long paragraph paginates across multiple pages")
+	ScreenFX.show_message_banner(p_mixed[0], true, p_mixed, 0)
+	_assert(b_vbox.get_child_count() >= 3, "Mixed Message 2 page 0 renders heading, spacer, and paragraph line")
+	var m_head := b_vbox.get_child(0) as Label
+	_assert(m_head != null and m_head.text == "DAILY BULLETIN" and m_head.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER, "Mixed Message 2 heading is centered")
+	var m_p0 := b_vbox.get_child(2) as Label
+	_assert(m_p0 != null and m_p0.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT and m_p0.text.begins_with("  "), "Mixed Message 2 paragraph line 0 is left-aligned and indented")
+	ScreenFX.set_message_banner_page(p_mixed[1], p_mixed.size() > 2, 1)
+	for ci in range(b_vbox.get_child_count()):
+		var ch_lbl := b_vbox.get_child(ci) as Label
+		if ch_lbl != null:
+			_assert(ch_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT and not ch_lbl.text.begins_with("  "), "Wrapped continuation line %d on page 1 is left-aligned without extra indent" % ci)
+
+	# Multi-paragraph text indents the first line of each paragraph and left-justifies all lines
+	var multi_para := "  First paragraph.\n  Second paragraph."
+	var p_mp: Array[String] = ScreenFX.paginate_message_banner(multi_para)
+	ScreenFX.show_message_banner(p_mp[0], false, p_mp, 0)
+	_assert(b_vbox.get_child_count() == 2, "Multi-paragraph Message 2 creates 2 labels")
+	for mi in range(2):
+		var mp_lbl := b_vbox.get_child(mi) as Label
+		_assert(mp_lbl != null and mp_lbl.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT and mp_lbl.text.begins_with("  "), "Paragraph %d is left-aligned with 2-space indent" % mi)
 
 	var p_four: Array[String] = ScreenFX.paginate_message_banner("Line 1\nLine 2\nLine 3\nLine 4")
 	_assert(p_four.size() == 2 and p_four[0] == "Line 1\nLine 2\nLine 3" and p_four[1] == "Line 4", "4-line Message 2 paginates into 3 + 1 lines")
@@ -2080,10 +2121,11 @@ func run_tr2_before() -> void:
 	ScreenFX.show_message_banner("Fade check", true)
 	ScreenFX.set("_banner_fading_in", true)
 	b_lbl.modulate.a = 0.2
+	b_vbox.modulate.a = 0.2
 	_assert(ScreenFX.finish_banner_fade_in(), "finish_banner_fade_in returns true while fading in")
-	_assert(is_equal_approx(b_lbl.modulate.a, 1.0) and not ScreenFX.is_banner_fading_in(), "finish_banner_fade_in snaps alpha to 1.0")
+	_assert(is_equal_approx(b_lbl.modulate.a, 1.0) and is_equal_approx(b_vbox.modulate.a, 1.0) and not ScreenFX.is_banner_fading_in(), "finish_banner_fade_in snaps label and vbox alpha to 1.0")
 	await ScreenFX.fade_out_message_banner_text()
-	_assert(is_zero_approx(b_lbl.modulate.a) and is_equal_approx(b_bg.modulate.a, 1.0), "fade_out_message_banner_text fades text to 0 while keeping background steady")
+	_assert(is_zero_approx(b_lbl.modulate.a) and is_zero_approx(b_vbox.modulate.a) and is_equal_approx(b_bg.modulate.a, 1.0), "fade_out_message_banner_text fades label and vbox to 0 while keeping background steady")
 	await ScreenFX.hide_message_banner()
 	_assert(not b_panel.visible, "hide_message_banner hides banner panel")
 
@@ -2793,9 +2835,12 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "func fade_out_message_banner_text(",
             "func finish_banner_fade_in(",
             "@export var banner_edge_fade_px:",
+            "@export var banner_text_align:",
+            "@export var banner_center_headings:",
             "@export var banner_max_lines_per_page:",
             "@export var banner_text_fade_in_sec:",
             "@export var banner_text_fade_out_sec:",
+            "func is_banner_heading_line(",
         ):
             self.assertIn(sym, sfx_text)
 

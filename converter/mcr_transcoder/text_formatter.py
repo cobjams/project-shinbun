@@ -15,6 +15,7 @@ _TRAIL_HYPHEN_RE = re.compile(r"[A-Za-z]-$")
 _LOWER_START_RE = re.compile(r"^[a-z]")
 _MULTI_SPACE_RE = re.compile(r" {2,}")
 _DIVIDER_RE = re.compile(r"^[\-\=\*\.\!\?\s]+$")
+_DIAGRAM_GAP_RE = re.compile(r"\S {3,}\S")
 _TERMINAL_PUNCT = (".", "!", "?", '"', "\u201d", "'", "-", ":")
 
 
@@ -169,11 +170,30 @@ def format_scrolling_text(lines: List[str]) -> str:
                 cur = ""
                 out.append(combined)
                 continue
-        if _is_standalone_scroll_line(stripped):
+        lead = _leading_spaces(raw)
+        is_indented_colon_para_start = (
+            stripped.endswith(":")
+            and lead >= 2
+            and idx + 1 < len(lines)
+            and bool(lines[idx + 1].strip())
+            and _leading_spaces(lines[idx + 1]) < 2
+        )
+        is_wrapped_dash_cont = (
+            stripped.startswith("- ")
+            and not stripped.endswith(" -")
+            and (
+                (bool(cur) and not cur.rstrip().endswith(_TERMINAL_PUNCT))
+                or (
+                    idx + 1 < len(lines)
+                    and bool(lines[idx + 1].strip())
+                    and _leading_spaces(lines[idx + 1]) < 2
+                )
+            )
+        )
+        if _is_standalone_scroll_line(stripped) and not is_indented_colon_para_start and not is_wrapped_dash_cont:
             flush_para()
             out.append(_normalize_prose(stripped))
             continue
-        lead = _leading_spaces(raw)
         if cur and lead >= 2 and cur.rstrip().endswith(_TERMINAL_PUNCT[:-2]):
             flush_para()
             cur = stripped
@@ -184,3 +204,31 @@ def format_scrolling_text(lines: List[str]) -> str:
     while out and out[-1] == "":
         out.pop()
     return "\n".join(out)
+
+
+def format_banner_text(lines: List[str]) -> str:
+    """Reflow Style 4 (Message 2) lines using the same heading/paragraph rules as Style 3."""
+    if not lines:
+        return ""
+
+    start = 0
+    while start < len(lines) and not lines[start].strip():
+        start += 1
+    end = len(lines)
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    trimmed = lines[start:end]
+    if not trimmed:
+        return ""
+
+    if any(_DIAGRAM_GAP_RE.search(ln.strip()) for ln in trimmed):
+        return "\n".join(ln.strip() for ln in trimmed)
+
+    if len(trimmed) == 1:
+        s = _normalize_prose(trimmed[0])
+        is_single_sentence = s.endswith(".") and not s.endswith("...")
+        if len(s) <= 44 and not s.startswith(("'", '"', "\u201c")) and not is_single_sentence:
+            return s
+        return "  " + s
+
+    return format_scrolling_text(trimmed)

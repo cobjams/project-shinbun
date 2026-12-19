@@ -26,6 +26,7 @@ from converter.mcr_transcoder.data_exporter import (
     is_treasure_event_flags,
 )
 from converter.mcr_transcoder.godot_emitter import (
+    _emit_cmd_gdscript,
     _emit_cmd_range,
     _emit_map_scene,
     _emit_map_script,
@@ -34,6 +35,7 @@ from converter.mcr_transcoder.godot_emitter import (
     emit_godot_project,
 )
 from converter.mcr_transcoder.text_formatter import (
+    format_banner_text,
     format_dialogue_windows,
     format_scrolling_text,
     is_speaker_header,
@@ -865,6 +867,77 @@ class TestBinaryParsers(unittest.TestCase):
             banner_out,
             "DAILY BULLETIN\n\nA Notice From the Head Office:\n\n  'Please keep all hallways clear.",
         )
+
+    def test_text_formatter_banner_rules_and_emission(self) -> None:
+        # Single-line headings and ellipsis captions stay unindented
+        self.assertEqual(format_banner_text(["", "        GALLERY"]), "GALLERY")
+        self.assertEqual(format_banner_text(["", "    Studio Presents"]), "Studio Presents")
+        self.assertEqual(format_banner_text(["", "   Upgrading Tool..."]), "Upgrading Tool...")
+        self.assertEqual(format_banner_text(["", "        The end?..."]), "The end?...")
+
+        # Single-line period-terminated sentence or long prose gets 2-space indent
+        self.assertEqual(
+            format_banner_text(["", "A quiet wind blows through the empty hall."]),
+            "  A quiet wind blows through the empty hall.",
+        )
+        self.assertEqual(
+            format_banner_text(["This is a single line message that definitely exceeds forty-four characters"]),
+            "  This is a single line message that definitely exceeds forty-four characters",
+        )
+
+        # Spatial diagrams preserve internal spacing
+        diagram_lines = [
+            "        3           2",
+            "6       5",
+            "               4         1",
+        ]
+        self.assertEqual(
+            format_banner_text(diagram_lines),
+            "3           2\n6       5\n4         1",
+        )
+
+        # Multi-line paragraphs with line-wrap hyphens, 3-space indent, and indented colon starter
+        journal_lines = [
+            "   The hall was quiet to-",
+            "day after the storm.",
+            "   One thing is for sure:",
+            "If that tool still exists",
+            "anywhere, its bearer will",
+            "prevail...",
+        ]
+        self.assertEqual(
+            format_banner_text(journal_lines),
+            "  The hall was quiet today after the storm.\n"
+            "  One thing is for sure: If that tool still exists anywhere, its bearer will prevail...",
+        )
+
+        # Multi-line heading + blank line + date + paragraph matches Message 1 rules
+        mixed_lines = [
+            "          DAILY BULLETIN",
+            "",
+            "4/12 -",
+            "   We have finished the",
+            "inspection at dawn.",
+        ]
+        self.assertEqual(
+            format_banner_text(mixed_lines),
+            format_scrolling_text(mixed_lines),
+        )
+
+        # Multi-line wrapped title with a mid-sentence "- " continuation stays a single indented paragraph
+        self.assertEqual(
+            format_banner_text([
+                "Avoiding Awkward Encounters",
+                "- Keys to Navigating",
+                "Conflict in the Workplace",
+            ]),
+            "  Avoiding Awkward Encounters - Keys to Navigating Conflict in the Workplace",
+        )
+
+        # _emit_cmd_gdscript applies format_banner_text for style 4
+        emitted = _emit_cmd_gdscript({"op": "MESSAGE", "style": 4, "lines": mixed_lines})
+        expected = format_banner_text(mixed_lines).replace("\n", "\\n")
+        self.assertEqual(emitted, [f'\tawait MenuStack.show_message("{expected}", 4)'])
 
     def test_speech_balloon_asset_stitching(self) -> None:
         from PIL import Image

@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from converter.binary_structs import copy_if_changed as _copy_if_changed, write_text_if_changed as _write_text_if_changed
-from converter.mcr_transcoder.text_formatter import format_dialogue_windows, format_scrolling_text
+from converter.mcr_transcoder.text_formatter import (
+    format_banner_text,
+    format_dialogue_windows,
+    format_scrolling_text,
+)
 
 RENDERER_PRESETS: Dict[str, Tuple[str, str, str]] = {
     "compatibility": ("GL Compatibility", "gl_compatibility", "gl_compatibility"),
@@ -533,6 +537,9 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         if style == 3:
             formatted = format_scrolling_text(str_lines)
             return [f"{indent}await MenuStack.show_message({_gd_str(formatted)}, 3)"]
+        if style == 4:
+            formatted = format_banner_text(str_lines)
+            return [f"{indent}await MenuStack.show_message({_gd_str(formatted)}, 4)"]
         if style in (1, 2):
             clean_lines = [ln.strip() for ln in str_lines if ln.strip()]
             balloon_txt = "\n".join(clean_lines) if clean_lines else str(cmd.get("text", "")).strip()

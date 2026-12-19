@@ -1031,7 +1031,7 @@ func is_scrolling_heading_line(raw_line: String, idx: int, lines: PackedStringAr
 	var prev_blank := (idx <= 0) or lines[idx - 1].strip_edges().is_empty()
 	var next_blank := (idx >= lines.size() - 1) or lines[idx + 1].strip_edges().is_empty()
 	if prev_blank and next_blank and s.length() <= 44 and letter_count >= 2:
-		if not s.begins_with("'") and not s.begins_with("\"") and not s.begins_with("- ") and not s.ends_with(".") and not s.ends_with(" -"):
+		if not s.begins_with("'") and not s.begins_with("\"") and not s.begins_with("\u201c") and not s.begins_with("- ") and not (s.ends_with(".") and not s.ends_with("...")) and not s.ends_with(" -"):
 			return true
 	return false
 
@@ -1068,10 +1068,10 @@ func show_message(text: String, style: int = 0) -> void:
 		for page_idx in range(banner_pages.size()):
 			var has_more := page_idx < banner_pages.size() - 1
 			if page_idx == 0:
-				ScreenFX.show_message_banner(banner_pages[0], has_more, banner_pages)
+				ScreenFX.show_message_banner(banner_pages[0], has_more, banner_pages, 0)
 			else:
 				await ScreenFX.fade_out_message_banner_text()
-				ScreenFX.set_message_banner_page(banner_pages[page_idx], has_more)
+				ScreenFX.set_message_banner_page(banner_pages[page_idx], has_more, page_idx)
 			_message2_waiting_input = true
 			await message_dismissed
 			_message2_waiting_input = false
