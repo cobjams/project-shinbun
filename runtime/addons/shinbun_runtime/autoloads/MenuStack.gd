@@ -2235,9 +2235,6 @@ func _get_equip_entries_for_slot(hero: Dictionary, slot: String) -> Array[Dictio
 	var entries: Array[Dictionary] = []
 	for e in can_eq_bag:
 		entries.append(e)
-	var eq_var: Variant = hero.get("equip", {})
-	if typeof(eq_var) == TYPE_DICTIONARY and int((eq_var as Dictionary).get(slot, 0)) > 0:
-		entries.append({"kind": "unequip", "item_id": 0})
 	for e in cant_eq_bag:
 		entries.append(e)
 	for e in eq_only:
@@ -2422,15 +2419,11 @@ func _render_pause_equip_menu(vp: Vector2) -> void:
 		_pause_sub_cur = clampi(_pause_sub_cur, 0, entries.size() - 1)
 		var sel_entry: Dictionary = entries[_pause_sub_cur]
 		if not slot_cursed:
-			if String(sel_entry.get("kind", "")) == "unequip":
+			var sel_iid := int(sel_entry["item_id"])
+			var sel_it: Dictionary = GameRegistry.items_by_id.get(sel_iid, {})
+			if GameRegistry.can_hero_equip(hero, sel_it) and GameRegistry.get_item_count(sel_iid) > 0:
 				show_preview = true
-				preview_stats = GameRegistry.preview_hero_equip_stats(hero, sel_slot, 0)
-			else:
-				var sel_iid := int(sel_entry["item_id"])
-				var sel_it: Dictionary = GameRegistry.items_by_id.get(sel_iid, {})
-				if GameRegistry.can_hero_equip(hero, sel_it) and GameRegistry.get_item_count(sel_iid) > 0:
-					show_preview = true
-					preview_stats = GameRegistry.preview_hero_equip_stats(hero, sel_slot, sel_iid)
+				preview_stats = GameRegistry.preview_hero_equip_stats(hero, sel_slot, sel_iid)
 	else:
 		_pause_sub_cur = 0
 
@@ -2476,44 +2469,32 @@ func _render_pause_equip_menu(vp: Vector2) -> void:
 			var rhb := HBoxContainer.new()
 			rhb.add_theme_constant_override("separation", 4)
 			row.add_child(rhb)
-			if String(entry.get("kind", "")) == "unequip":
-				var ucol := Color(0.55, 0.56, 0.60, 0.85) if slot_cursed else Color(0.76, 0.90, 1.0, 1.0)
-				var ulbl := _make_menu_label("(Unequip)", 9, ucol)
-				ulbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				ulbl.clip_text = true
-				rhb.add_child(ulbl)
-				if slot_cursed:
-					rhb.add_child(_make_menu_label("Cursed", 8, ucol, HORIZONTAL_ALIGNMENT_RIGHT))
-			else:
-				var giid := int(entry["item_id"])
-				var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
-				var avail := GameRegistry.get_item_count(giid)
-				var can_eq := GameRegistry.can_hero_equip(hero, git) and avail > 0
-				var tcol := get_default_text_color() if can_eq else Color(0.55, 0.56, 0.60, 0.85)
-				var nm := _make_menu_label(String(git.get("name", "Gear#%d" % giid)), 9, tcol)
-				nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				nm.clip_text = true
-				rhb.add_child(nm)
-				var cnt_txt := str(avail) if avail > 0 else "[E]"
-				rhb.add_child(_make_menu_label(cnt_txt, 9, tcol, HORIZONTAL_ALIGNMENT_RIGHT))
+			var giid := int(entry["item_id"])
+			var git: Dictionary = GameRegistry.items_by_id.get(giid, {})
+			var avail := GameRegistry.get_item_count(giid)
+			var can_eq := GameRegistry.can_hero_equip(hero, git) and avail > 0
+			var tcol := get_default_text_color() if can_eq else Color(0.55, 0.56, 0.60, 0.85)
+			var nm := _make_menu_label(String(git.get("name", "Gear#%d" % giid)), 9, tcol)
+			nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nm.clip_text = true
+			rhb.add_child(nm)
+			var cnt_txt := str(avail) if avail > 0 else "[E]"
+			rhb.add_child(_make_menu_label(cnt_txt, 9, tcol, HORIZONTAL_ALIGNMENT_RIGHT))
 			ivb.add_child(row)
 		_add_scrollbar_to_hbox(ihb, entries.size(), EQUIP_ITEM_VISIBLE_ROWS, ewin.x)
 
 		if footer_text.is_empty():
 			var sel_entry: Dictionary = entries[_pause_sub_cur]
-			if String(sel_entry.get("kind", "")) == "unequip":
-				footer_text = "Cannot remove cursed item!" if slot_cursed else ("Unequip %s from %s" % [cur_eq_name, _format_equip_slot_label(sel_slot)])
+			var sel_giid := int(sel_entry["item_id"])
+			var sel_git: Dictionary = GameRegistry.items_by_id.get(sel_giid, {})
+			var eff := _format_item_effect(sel_git)
+			var sel_avail := GameRegistry.get_item_count(sel_giid)
+			if sel_avail <= 0:
+				footer_text = ("Equipped - " + eff) if not eff.is_empty() else "Equipped (No spare copy)"
+			elif not GameRegistry.can_hero_equip(hero, sel_git):
+				footer_text = ("Cannot equip - " + eff) if not eff.is_empty() else "Cannot equip that item!"
 			else:
-				var sel_giid := int(sel_entry["item_id"])
-				var sel_git: Dictionary = GameRegistry.items_by_id.get(sel_giid, {})
-				var eff := _format_item_effect(sel_git)
-				var sel_avail := GameRegistry.get_item_count(sel_giid)
-				if sel_avail <= 0:
-					footer_text = ("Equipped - " + eff) if not eff.is_empty() else "Equipped (No spare copy)"
-				elif not GameRegistry.can_hero_equip(hero, sel_git):
-					footer_text = ("Cannot equip - " + eff) if not eff.is_empty() else "Cannot equip that item!"
-				else:
-					footer_text = eff if not eff.is_empty() else "[Enter:Equip  Esc:Back]"
+				footer_text = eff if not eff.is_empty() else "[Enter:Equip  X:Unequip  Esc:Back]"
 
 	var footer_win := _create_menu_window(Vector2(mx, footer_y), Vector2(vp.x - mx * 2.0, footer_h), false, 6.0, 2.0)
 	var fcol := get_default_text_color() if _pause_msg.is_empty() else highlight_color
@@ -4326,22 +4307,6 @@ func _confirm_pause_action() -> void:
 		if entries.is_empty():
 			return
 		var entry: Dictionary = entries[clampi(_pause_sub_cur, 0, entries.size() - 1)]
-		if String(entry.get("kind", "")) == "unequip":
-			if GameRegistry.is_slot_cursed(hero, sel_slot):
-				_pause_msg = "Item is cursed!"
-				AudioDirector.play_sfx(error_sfx, 10)
-				return
-			var eq: Dictionary = hero.get("equip", {})
-			var old_id := int(eq.get(sel_slot, 0))
-			var old_name := String(GameRegistry.items_by_id.get(old_id, {}).get("name", ""))
-			if GameRegistry.unequip_slot_on_hero(_pause_hero_idx, sel_slot):
-				_pause_msg = "Unequipped %s." % old_name
-				_equip_stage = "slot"
-				AudioDirector.play_sfx(choice_confirm_sfx, 10)
-			else:
-				_pause_msg = "Cannot unequip!"
-				AudioDirector.play_sfx(error_sfx, 10)
-			return
 		_apply_equip_to_slot(int(entry["item_id"]), sel_slot)
 	elif _pause_tab == "system":
 		var opts := _get_system_menu_options()

@@ -1592,7 +1592,7 @@ class TestBinaryParsers(unittest.TestCase):
         # 2. Equip hand-shifting & clear R/L hand popup
         self.assertIn("func get_other_hand_slot(slot: String) -> String:", reg_text)
         self.assertIn("func can_shift_hand_item_to_other(hero: Dictionary, slot: String) -> bool:", reg_text)
-        self.assertIn('"(Unequip)"', menu_text)
+        self.assertIn('"[E]"', menu_text)
         self.assertIn('"(Empty)"', menu_text)
 
         # 3. Inventory "K" artifact removed

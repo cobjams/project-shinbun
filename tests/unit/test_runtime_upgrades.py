@@ -2614,11 +2614,12 @@ func run_tr2_before() -> void:
 	var head_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "head")
 	_assert(head_entries.size() == 1 and int(head_entries[0]["item_id"]) == 966, "Head slot filters strictly to helmets")
 	var rhand_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "rhand")
-	_assert(rhand_entries.size() == 7, "R Hand lists 3 equippable + Unequip + 1 restricted + 2 equipped-only (got %d)" % rhand_entries.size())
+	_assert(rhand_entries.size() == 6, "R Hand lists 3 equippable + 1 restricted + 2 equipped-only (got %d)" % rhand_entries.size())
 	_assert(int(rhand_entries[0]["item_id"]) == 962 and int(rhand_entries[1]["item_id"]) == 963 and int(rhand_entries[2]["item_id"]) == 964, "Equippable items sorted by (item_type, item_id) with weapons before shields")
-	_assert(String(rhand_entries[3]["kind"]) == "unequip", "(Unequip) follows equippable bag items when slot occupied")
-	_assert(int(rhand_entries[4]["item_id"]) == 965, "Non-equippable bag item follows (Unequip)")
-	_assert(int(rhand_entries[5]["item_id"]) == 961 and int(rhand_entries[6]["item_id"]) == 971, "Equipped-only items appear last sorted by item_id")
+	_assert(int(rhand_entries[3]["item_id"]) == 965, "Non-equippable bag item follows equippable items")
+	_assert(int(rhand_entries[4]["item_id"]) == 961 and int(rhand_entries[5]["item_id"]) == 971, "Equipped-only items appear last sorted by item_id")
+	for re_entry in rhand_entries:
+		_assert(String(re_entry.get("kind", "")) != "unequip", "No (Unequip) entry in equip item list")
 
 	# 28c. Live stat delta previews on left panel
 	MenuStack.set("_equip_slot_cur", 2) # rhand
@@ -2638,13 +2639,8 @@ func run_tr2_before() -> void:
 	MenuStack.call("_render_pause_menu")
 	var lbls_shield: Array[String] = collect_menu_labels.call()
 	_assert("-8" in lbls_shield and "+6" in lbls_shield and "16" in lbls_shield, "Shield replacing weapon previews -8 AttackR and +6 Guard (16): " + str(lbls_shield))
-	# (Unequip) (-8 AttackR -> 10)
-	MenuStack.set("_pause_sub_cur", 3)
-	MenuStack.call("_render_pause_menu")
-	var lbls_uneq: Array[String] = collect_menu_labels.call()
-	_assert("-8" in lbls_uneq and "(Unequip)" in lbls_uneq, "(Unequip) previews -8 AttackR: " + str(lbls_uneq))
 	# Restricted BetaOnlyAxe shows no +/-/= stat delta labels
-	MenuStack.set("_pause_sub_cur", 4)
+	MenuStack.set("_pause_sub_cur", 3)
 	MenuStack.call("_render_pause_menu")
 	var lbls_restr: Array[String] = collect_menu_labels.call()
 	_assert(not ("=" in lbls_restr) and not ("+17" in lbls_restr) and not ("+25" in lbls_restr), "Restricted item suppresses stat delta preview: " + str(lbls_restr))
@@ -2667,46 +2663,31 @@ func run_tr2_before() -> void:
 	_assert(GameRegistry.get_item_count(961) == 1, "Displaced OldBlade returned to bag")
 	_assert(String(MenuStack.get("_equip_stage")) == "slot", "Equipping returns to slot stage")
 
-	# 28e. Confirm (Unequip) & X quick-unequip, plus cursed block
+	# 28e. X quick-unequip in slot and item stages, plus cursed block
 	MenuStack.set("_equip_stage", "slot")
 	_send_action("shinbun_drop", true)
 	_send_action("shinbun_drop", false)
 	await get_tree().process_frame
-	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 0 and GameRegistry.get_item_count(962) == 1, "X quick-unequips rhand to bag")
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 0 and GameRegistry.get_item_count(962) == 1, "X quick-unequips rhand to bag from slot stage")
 	GameRegistry.party[0]["equip"]["rhand"] = 970 # cursed
 	MenuStack.set("_equip_stage", "slot")
 	_send_action("shinbun_drop", true)
 	_send_action("shinbun_drop", false)
 	await get_tree().process_frame
-	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 970, "Cursed item blocks X quick-unequip")
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 970, "Cursed item blocks X quick-unequip in slot stage")
 	MenuStack.set("_equip_stage", "item")
-	var c_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "rhand")
-	var uneq_idx := -1
-	for ci in range(c_entries.size()):
-		if String(c_entries[ci]["kind"]) == "unequip":
-			uneq_idx = ci
-			break
-	_assert(uneq_idx >= 0, "Cursed slot still lists (Unequip) row")
-	MenuStack.set("_pause_sub_cur", uneq_idx)
 	MenuStack.call("_render_pause_menu")
-	_send_action("ui_accept", true)
-	_send_action("ui_accept", false)
+	_send_action("shinbun_drop", true)
+	_send_action("shinbun_drop", false)
 	await get_tree().process_frame
-	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 970, "Confirming (Unequip) on cursed item is blocked")
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 970, "Cursed item blocks X quick-unequip in item stage")
 	GameRegistry.party[0]["equip"]["rhand"] = 961
 	MenuStack.set("_equip_stage", "item")
-	var u_entries: Array = MenuStack.call("_get_equip_entries_for_slot", GameRegistry.party[0], "rhand")
-	var u_idx := -1
-	for ui in range(u_entries.size()):
-		if String(u_entries[ui]["kind"]) == "unequip":
-			u_idx = ui
-			break
-	MenuStack.set("_pause_sub_cur", u_idx)
 	MenuStack.call("_render_pause_menu")
-	_send_action("ui_accept", true)
-	_send_action("ui_accept", false)
+	_send_action("shinbun_drop", true)
+	_send_action("shinbun_drop", false)
 	await get_tree().process_frame
-	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 0 and String(MenuStack.get("_equip_stage")) == "slot", "Confirming (Unequip) removes non-cursed item and returns to slot stage")
+	_assert(int(GameRegistry.party[0]["equip"]["rhand"]) == 0 and String(MenuStack.get("_equip_stage")) == "slot", "X quick-unequip in item stage removes non-cursed item and returns to slot stage")
 	MenuStack.close_pause_menu(true)
 	await get_tree().process_frame
 
