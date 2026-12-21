@@ -1472,7 +1472,7 @@ func _get_pause_tabs() -> Array:
 		tabs.append(["magic", GameRegistry.get_term("magic", "Magic")])
 	tabs.append(["status", "Status"])
 	tabs.append(["equip", GameRegistry.get_term("equip", "Equip")])
-	if GameRegistry.is_game_system_enabled(10):
+	if GameRegistry.is_game_system_enabled(GameRegistry.SYS_FLAG_SKILL):
 		tabs.append(["satk", GameRegistry.get_term("s_atk", "S ATK")])
 	tabs.append(["system", "Settings"])
 	return tabs
@@ -2574,16 +2574,21 @@ func _render_inn() -> void:
 
 
 func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell: bool = false) -> void:
+	if typeof(shop_mode_or_flag) == TYPE_STRING:
+		_shop_mode = String(shop_mode_or_flag)
+	else:
+		_shop_mode = "trade" if legacy_sell else "item"
+	# RPG3.EXE 0x8003E480 (Skill Shop checks Flag #8) and 0x8003C288 (Item Shop checks Flag #9).
+	if _shop_mode == "skill" and not GameRegistry.is_game_system_enabled(GameRegistry.SYS_FLAG_SKILL):
+		return
+	if _shop_mode == "item" and not GameRegistry.is_game_system_enabled(GameRegistry.SYS_FLAG_GOLD):
+		return
 	push_menu("shop")
 	_mode = "shop"
 	AudioDirector.pause_bgm_for_menu()
 	_shop_items.clear()
 	for raw_id in entries:
 		_shop_items.append(int(raw_id))
-	if typeof(shop_mode_or_flag) == TYPE_STRING:
-		_shop_mode = String(shop_mode_or_flag)
-	else:
-		_shop_mode = "trade" if legacy_sell else "item"
 	_shop_stage = "root" if _shop_mode == "item" else "buy"
 	_shop_root_cur = 0
 	_shop_sell_tab = false

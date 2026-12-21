@@ -218,7 +218,7 @@ func _on_map() -> bool:
 func _get_root_rows() -> Array[Dictionary]:
 	var enc_lbl := ""
 	if GameRegistry.debug_encounters_override < 0:
-		enc_lbl = "%s (Game)" % ("ON" if GameRegistry.encounters_enabled else "OFF")
+		enc_lbl = "%s (Game)" % ("ON" if (GameRegistry.encounters_enabled and GameRegistry.is_game_system_enabled(GameRegistry.SYS_FLAG_MONSTER)) else "OFF")
 	else:
 		enc_lbl = "%s (Session)" % ("ON" if GameRegistry.debug_encounters_override == 1 else "OFF")
 	var cur_name := GameRegistry.get_term("currency", "Gold")

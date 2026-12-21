@@ -2256,6 +2256,92 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertIn('tween_property(tr, "position:y", rest_y - recoil_px', battle_text)
         self.assertIn("0x8012AD88", spec_text)
 
+    def test_custom_characters_exported_to_system_json_and_tres(self) -> None:
+        import json
+        from converter.mcr_transcoder.data_exporter import export_game_data
+        from converter.mcr_transcoder.godot_emitter import emit_godot_project
+
+        com = {681: None}
+        exe = bytearray(0x2000)
+
+        sys_buf = bytearray(0x2400)
+        sig = b"\x33" * 16
+        sys_buf[0x18:0x28] = sig
+
+        mag_off = 0x15B4
+        mag_slots = 1
+        itm_off = mag_off + mag_slots * 40
+        itm_slots = 1
+        her_off = itm_off + itm_slots * 24
+        her_slots = 2
+        cls_off = her_off + 0x7C + her_slots * 260
+        cls_slots = 2
+        mon_off = cls_off + cls_slots * 52
+        mon_slots = 1
+        sys_start = mon_off + mon_slots * 52
+
+        struct.pack_into("<IH", sys_buf, 0x0224, mag_slots * 40, mag_slots)
+        struct.pack_into("<IH", sys_buf, 0x0318, itm_slots * 24, itm_slots)
+        struct.pack_into("<IH", sys_buf, 0x0420, 0x7C + her_slots * 260, her_slots)
+        struct.pack_into("<IH", sys_buf, 0x043C, cls_slots * 52, cls_slots)
+        struct.pack_into("<IH", sys_buf, 0x0458, mon_slots * 52, mon_slots)
+        struct.pack_into("<IH", sys_buf, 0x0560, 0, 0)
+        struct.pack_into("<IH", sys_buf, 0x0580, 19, 1)
+        sys_buf[0x0426 + 1] = 1
+        sys_buf[0x0442 + 1] = 1
+        struct.pack_into("<H", sys_buf, 0x0588 + 2, 1)
+        sys_buf[cls_off + 52 : cls_off + 64] = b"Base".ljust(12, b"\x00")
+        ho = her_off + 0x7C + 260
+        sys_buf[ho : ho + 12] = b"Hero".ljust(12, b"\x00")
+        sys_buf[ho + 251] = 1
+        sys_buf[ho + 258] = 1 << 2
+        sys_buf[sys_start : sys_start + 12] = b"Map1".ljust(12, b"\x00")
+        sys_buf[sys_start + 12] = 2
+
+        sce_buf = bytearray(0x900)
+        sce_buf[0x04:0x14] = sig
+        struct.pack_into("<H", sce_buf, 0x34 + 2, 1)
+        struct.pack_into("<H", sce_buf, 0x07F8, 1)
+        sce_buf[0x0807] = 1
+        struct.pack_into("<H5sIBH", sce_buf, 0x082C, 14, b"\x00" * 5, 0, 0, 0)
+
+        custom_chars = {
+            "69": {"id": 69, "slot": 0, "name": "Alpha", "file": "char_custom_45_Alpha.png"},
+            "76": {"id": 76, "slot": 7, "name": "Vehicle", "file": "char_custom_4C_Vehicle.png"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            (out_dir / "assets" / "tilesets").mkdir(parents=True)
+            (out_dir / "assets" / "sprites").mkdir(parents=True)
+            (out_dir / "assets" / "monsters").mkdir(parents=True)
+            (out_dir / "assets" / "tilesets" / "manifest.json").write_text(json.dumps({
+                "primary_tilesets": {"0": {"default_width": 20, "default_height": 14, "c1": 1, "c2": 1, "l1_comdata": 0, "l2_comdata": None, "pass_meta": [0]}},
+                "global_l2": {"atlas_file": "tileset_global_l2.png", "pass_meta": [0] * 194, "tile_coords": []},
+            }), encoding="utf-8")
+            (out_dir / "assets" / "sprites" / "manifest.json").write_text(json.dumps({
+                "builtin_characters": {},
+                "custom_characters": custom_chars,
+            }), encoding="utf-8")
+            (out_dir / "assets" / "monsters" / "manifest.json").write_text(json.dumps([]), encoding="utf-8")
+
+            res = export_game_data(bytes(exe), com, bytes(sys_buf), bytes(sce_buf), out_dir)
+            self.assertEqual(res["system"]["custom_characters"], custom_chars)
+            sys_json = json.loads((out_dir / "data" / "system.json").read_text(encoding="utf-8"))
+            self.assertEqual(sys_json["custom_characters"], custom_chars)
+
+            runtime_dir = Path(__file__).resolve().parent.parent.parent / "runtime"
+            emit_godot_project(
+                out_dir=out_dir,
+                runtime_dir=runtime_dir,
+                system_json=res["system"],
+                maps_payloads=res["maps"],
+                engine_tables={"formulas_and_timings": {}, "audio_tables": {}},
+                audio_manifest={"bgm_tracks": []},
+            )
+            tres_text = (out_dir / "resources" / "system_database.tres").read_text(encoding="utf-8")
+            self.assertIn("custom_characters = {", tres_text)
+            self.assertIn("char_custom_4C_Vehicle.png", tres_text)
+
 
 if __name__ == "__main__":
     unittest.main()

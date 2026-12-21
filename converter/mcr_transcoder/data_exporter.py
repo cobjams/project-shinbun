@@ -1612,6 +1612,7 @@ def export_game_data(
         "global_l2_pass_meta": global_l2_pass,
         "global_l2_coords": global_l2_coords,
         "map_objects": spr_manifest.get("map_objects", {}),
+        "custom_characters": spr_manifest.get("custom_characters", {}),
         "terminology": terminology,
         "heroes": heroes, "classes": classes, "items": items, "magics": magics, "monsters": monsters,
         "field_maps": field_maps,

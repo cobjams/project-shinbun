@@ -1850,7 +1850,7 @@ func _can_hero_cast_magic(hero: Dictionary, mg: Dictionary) -> bool:
 	var is_sa := bool(mg.get("is_special_attack", false)) or bool(mg.get("is_satk", false))
 	var cost := _get_spell_cost(hero, mg)
 	if is_sa:
-		return GameRegistry.is_game_system_enabled(10) and int(hero.get("hp", 0)) > cost
+		return GameRegistry.is_game_system_enabled(GameRegistry.SYS_FLAG_SKILL) and int(hero.get("hp", 0)) > cost
 	if not GameRegistry.is_game_system_enabled(0):
 		return false
 	if (int(hero.get("status_flags", 0)) & 0x08) != 0:

@@ -322,22 +322,65 @@ func set_leader_facing(facing: int) -> void:
 	sync_party_sprites()
 
 
-func set_hero_gfx(hero_id: int, gfx_id: int, pal_var: int = 0) -> void:
+func _get_member_sprite_file(member: Dictionary, hero_id: int) -> String:
+	if hero_gfx_override.has(hero_id):
+		return String(hero_gfx_override[hero_id])
+	return String(member.get("sprite_file", ""))
+
+
+func resolve_hero_gfx_file(gfx_id: int, pal_var: int = 0) -> String:
+	# RPG3.EXE 0x8002227C: gfx_id == 0 (or empty/missing custom slot) hides the sprite.
+	if gfx_id <= 0:
+		return ""
+	if gfx_id <= 0x44:
+		var pvar := pal_var & 3
+		var candidates: Array[String] = []
+		if pvar > 0:
+			candidates.append("char_builtin_%02X_p%d.png" % [gfx_id, pvar])
+		candidates.append("char_builtin_%02X.png" % gfx_id)
+		if pvar > 0:
+			candidates.append("char_%02d_p%d.png" % [gfx_id, pvar])
+		candidates.append("char_%02d.png" % gfx_id)
+		for cand in candidates:
+			var path := "res://assets/sprites/" + cand
+			if ResourceLoader.exists(path) or FileAccess.file_exists(path):
+				return cand
+		for h in GameRegistry.heroes_by_id.values():
+			if int(h.get("sprite_id", -1)) == gfx_id:
+				return String(h.get("sprite_file", ""))
+		return ""
+
+	var custom_entry: Variant = GameRegistry.custom_characters.get(str(gfx_id), GameRegistry.custom_characters.get(gfx_id, null))
+	if typeof(custom_entry) == TYPE_DICTIONARY:
+		var cfile := String((custom_entry as Dictionary).get("file", ""))
+		if not cfile.is_empty():
+			return cfile
 	for h in GameRegistry.heroes_by_id.values():
 		if int(h.get("sprite_id", -1)) == gfx_id:
-			var chosen := String(h.get("sprite_file", ""))
-			if chosen.ends_with(".png") and gfx_id < 0x45:
-				var pvar := pal_var & 3
-				var cand := "res://assets/sprites/char_%02d_p%d.png" % [gfx_id, pvar]
-				if FileAccess.file_exists(cand) or ResourceLoader.exists(cand):
-					chosen = "char_%02d_p%d.png" % [gfx_id, pvar]
-			hero_gfx_override[hero_id] = chosen
-			break
+			return String(h.get("sprite_file", ""))
+	# Backwards compatibility for pre-existing generated projects missing custom_characters in database.
+	var prefix := ("char_custom_%02X_" % gfx_id).to_lower()
+	var dir := DirAccess.open("res://assets/sprites")
+	if dir != null:
+		dir.list_dir_begin()
+		var fname := dir.get_next()
+		while not fname.is_empty():
+			if not dir.current_is_dir() and fname.to_lower().begins_with(prefix) and fname.to_lower().ends_with(".png"):
+				dir.list_dir_end()
+				return fname
+			fname = dir.get_next()
+		dir.list_dir_end()
+	return ""
+
+
+func set_hero_gfx(hero_id: int, gfx_id: int, pal_var: int = 0) -> void:
+	var chosen := resolve_hero_gfx_file(gfx_id, pal_var)
+	hero_gfx_override[hero_id] = chosen
 	for member in GameRegistry.party:
-		if int(member.get("id", -1)) == hero_id and hero_gfx_override.has(hero_id):
-			member["sprite_file"] = hero_gfx_override[hero_id]
-	if GameRegistry.hero_roster.has(hero_id) and hero_gfx_override.has(hero_id):
-		(GameRegistry.hero_roster[hero_id] as Dictionary)["sprite_file"] = hero_gfx_override[hero_id]
+		if int(member.get("id", -1)) == hero_id:
+			member["sprite_file"] = chosen
+	if GameRegistry.hero_roster.has(hero_id):
+		(GameRegistry.hero_roster[hero_id] as Dictionary)["sprite_file"] = chosen
 	sync_party_sprites()
 
 
@@ -353,9 +396,7 @@ func restore_persisted_state(vis: bool, ghost: bool, gfx_overrides: Dictionary) 
 	hero_ghost = ghost
 	hero_gfx_override.clear()
 	for k in gfx_overrides.keys():
-		var s := String(gfx_overrides[k])
-		if not s.is_empty():
-			hero_gfx_override[int(k)] = s
+		hero_gfx_override[int(k)] = String(gfx_overrides[k])
 	sync_party_sprites()
 
 
@@ -378,14 +419,17 @@ func sync_party_sprites() -> void:
 		leader_node.z_index = z_val
 		var lspr := leader_node.get_node_or_null("LeaderSprite") as Sprite2D
 		if lspr != null:
-			lspr.visible = hero_visible and not GameRegistry.party.is_empty()
 			_apply_member_modulate(0, lspr)
 			if not GameRegistry.party.is_empty():
 				var lead := GameRegistry.party[0]
 				var lid := int(lead.get("id", 1))
-				var sfile := String(hero_gfx_override.get(lid, lead.get("sprite_file", "")))
+				var sfile := _get_member_sprite_file(lead, lid)
 				var tex := _load_sprite_tex(sfile)
+				lspr.visible = hero_visible and not sfile.is_empty()
 				apply_char_sprite_frame(lspr, tex, walk_frame, leader_facing)
+			else:
+				lspr.visible = false
+				apply_char_sprite_frame(lspr, null, walk_frame, leader_facing)
 
 	if followers_container == null:
 		return
@@ -407,12 +451,12 @@ func sync_party_sprites() -> void:
 		var fspr := follower_nodes[i]
 		var member := GameRegistry.party[i + 1]
 		var mid := int(member.get("id", i + 2))
-		var mfile := String(hero_gfx_override.get(mid, member.get("sprite_file", "")))
+		var mfile := _get_member_sprite_file(member, mid)
 		var tex := _load_sprite_tex(mfile)
 		var b_idx := i + 1
 		var ftile := get_follower_tile(b_idx)
 		var ffacing := get_follower_facing(b_idx)
-		fspr.visible = hero_visible
+		fspr.visible = hero_visible and not mfile.is_empty()
 		fspr.z_index = 0
 		_apply_member_modulate(i + 1, fspr)
 		fspr.position = Vector2(ftile * tile_size)
@@ -473,7 +517,9 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 			var ffacing := get_follower_facing(i + 1)
 			var member := GameRegistry.party[i + 1]
 			var mid := int(member.get("id", i + 2))
-			var tex := _load_sprite_tex(String(hero_gfx_override.get(mid, member.get("sprite_file", ""))))
+			var mfile := _get_member_sprite_file(member, mid)
+			var tex := _load_sprite_tex(mfile)
+			fspr.visible = hero_visible and not mfile.is_empty()
 			apply_char_sprite_frame(fspr, tex, walk_frame, ffacing)
 			_step_followers.append({
 				"node": fspr,
@@ -485,7 +531,9 @@ func step_direction(move_dir: int, fast_mode: bool = false, target_node: Node2D 
 			if lspr != null and not GameRegistry.party.is_empty():
 				var lead := GameRegistry.party[0]
 				var lid := int(lead.get("id", 1))
-				var tex := _load_sprite_tex(String(hero_gfx_override.get(lid, lead.get("sprite_file", ""))))
+				var sfile := _get_member_sprite_file(lead, lid)
+				var tex := _load_sprite_tex(sfile)
+				lspr.visible = hero_visible and not sfile.is_empty()
 				apply_char_sprite_frame(lspr, tex, walk_frame, leader_facing)
 		_step_from = actor.position
 		_step_to = Vector2(next_tile * tile_size)

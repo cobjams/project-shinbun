@@ -28,6 +28,21 @@ const EQUIP_SLOT_SYS_FLAGS: Dictionary = {
 	"acc1": 6,
 	"acc2": 7,
 }
+const SYS_FLAG_MAGIC := 0
+const SYS_FLAG_LEVEL := 1
+const SYS_FLAG_HEAD := 2
+const SYS_FLAG_BODY := 3
+const SYS_FLAG_RHAND := 4
+const SYS_FLAG_LHAND := 5
+const SYS_FLAG_ACC1 := 6
+const SYS_FLAG_ACC2 := 7
+const SYS_FLAG_SKILL := 8
+const SYS_FLAG_GOLD := 9
+const SYS_FLAG_MONSTER := 10
+const GAME_SYSTEM_FLAG_NAMES: Array[String] = [
+	"Magic", "Level", "Head", "Body", "R Hand", "L Hand",
+	"Access1", "Access2", "Skill", "Gold", "Monster",
+]
 const ITEM_BREAK_RATE_TABLE: Array[int] = [0, 1, 5, 10, 30, 50, 80, 100]
 const EXTRA_LARGE_MONSTER_WIDTH_PX: int = 240
 const STATUS_POISON := 0x01
@@ -187,6 +202,7 @@ func format_status_flags(flags: int) -> String:
 @export var credits: Dictionary = {}
 @export var config: Dictionary = {}
 @export var map_objects: Dictionary = {}
+@export var custom_characters: Dictionary = {}
 @export var global_l2_coords: Array = []
 @export var heroes_by_id: Dictionary = {}
 @export var classes_by_id: Dictionary = {}
@@ -347,6 +363,7 @@ func load_system_database(res_path: String = "res://resources/system_database.tr
 			credits = _dict_or_empty(loaded.get("credits"))
 			config = _dict_or_empty(loaded.get("config"))
 			map_objects = _dict_or_empty(loaded.get("map_objects"))
+			custom_characters = _dict_or_empty(loaded.get("custom_characters"))
 			global_l2_coords = _array_or_empty(loaded.get("global_l2_coords"))
 			_index_records(heroes_by_id, _array_or_empty(loaded.get("heroes")))
 			_index_records(classes_by_id, _array_or_empty(loaded.get("classes")))
@@ -383,6 +400,7 @@ func load_system_json(res_path: String = "res://data/system.json") -> bool:
 	credits = data.get("credits", {})
 	config = data.get("config", {})
 	map_objects = data.get("map_objects", {})
+	custom_characters = _dict_or_empty(data.get("custom_characters", {}))
 	global_l2_coords = data.get("global_l2_coords", [])
 	_index_records(heroes_by_id, data.get("heroes", []))
 	_index_records(classes_by_id, data.get("classes", []))
@@ -971,7 +989,7 @@ func change_hero_skill(hero_id: int, skill_id: int) -> void:
 			member["skill_levels"] = s_lvs
 		var sk_lv := maxi(1, int((s_lvs as Dictionary).get(str(skill_id), 0)))
 		(s_lvs as Dictionary)[str(skill_id)] = sk_lv
-		if is_game_system_enabled(10):
+		if is_game_system_enabled(SYS_FLAG_SKILL):
 			var learns: Array = cls_info.get("s_atk_learns_by_lv", cls_info.get("s_atk_learns", []))
 			var mgs: Array = member.get("magics", [])
 			for lv_idx in range(mini(sk_lv, learns.size())):
@@ -1025,7 +1043,7 @@ func hero_has_ability(hero: Dictionary, ability_id: int) -> bool:
 
 
 func hero_has_satk(hero: Dictionary) -> bool:
-	if not is_game_system_enabled(10):
+	if not is_game_system_enabled(SYS_FLAG_SKILL):
 		return false
 	for raw_id in hero.get("magics", []):
 		var mg: Dictionary = magics_by_id.get(int(raw_id), {})
@@ -1458,7 +1476,7 @@ func apply_hero_level_ups(hero: Dictionary) -> bool:
 			hero["skill_levels"] = s_lvs
 		var next_sk_lv := int((s_lvs as Dictionary).get(str(cid), 1)) + 1
 		(s_lvs as Dictionary)[str(cid)] = next_sk_lv
-		if is_game_system_enabled(10):
+		if is_game_system_enabled(SYS_FLAG_SKILL):
 			var satks: Array = cls_info.get("s_atk_learns_by_lv", cls_info.get("s_atk_learns", []))
 			var mgs_s: Array = hero.get("magics", [])
 			for lv_i in range(mini(next_sk_lv, satks.size())):
@@ -2056,7 +2074,7 @@ func clear_debug_encounters_override() -> void:
 func are_encounters_active() -> bool:
 	if is_playtest_debug_available() and debug_encounters_override >= 0:
 		return debug_encounters_override == 1
-	return encounters_enabled
+	return encounters_enabled and is_game_system_enabled(SYS_FLAG_MONSTER)
 
 
 func set_debug_walk_speed_mult(mult: float) -> void:
@@ -2148,7 +2166,7 @@ func set_hero_level_debug(hero_id: int, target_level: int) -> Dictionary:
 		s_lvs = (raw_slvs as Dictionary).duplicate()
 	if cur_cid > 0:
 		s_lvs[str(cur_cid)] = maxi(1, lv)
-	if is_game_system_enabled(10) and cur_cid > 0:
+	if is_game_system_enabled(SYS_FLAG_SKILL) and cur_cid > 0:
 		var sk_lv := maxi(1, int(s_lvs.get(str(cur_cid), 1)))
 		var satks: Array = cls_info.get("s_atk_learns_by_lv", cls_info.get("s_atk_learns", []))
 		for lv_i in range(mini(sk_lv, satks.size())):
@@ -2338,7 +2356,7 @@ func debug_set_hero_skill_level(hero_id: int, skill_id: int, skill_level: int) -
 			s_lvs = {}
 			target["skill_levels"] = s_lvs
 		(s_lvs as Dictionary)[str(skill_id)] = lv
-		if is_game_system_enabled(10):
+		if is_game_system_enabled(SYS_FLAG_SKILL):
 			var mgs: Array = target.get("magics", [])
 			for lv_idx in range(mini(lv, satks.size())):
 				var smid := int(satks[lv_idx])

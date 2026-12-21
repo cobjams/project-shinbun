@@ -1118,6 +1118,7 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
         f"credits = {_to_tres_variant(system_json.get('credits', {}))}",
         f"config = {_to_tres_variant(system_json.get('config', {}))}",
         f"map_objects = {_to_tres_variant(system_json.get('map_objects', {}))}",
+        f"custom_characters = {_to_tres_variant(system_json.get('custom_characters', {}))}",
         f"global_l2_coords = {_to_tres_variant(system_json.get('global_l2_coords', []))}",
         f"map_directory = {_to_tres_variant(enriched_map_dir)}",
         f"heroes = {_to_tres_variant(system_json.get('heroes', []))}",

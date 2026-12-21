@@ -2844,6 +2844,139 @@ func run_tr2_before() -> void:
 	BattleSystem.battle_card_font_size = prev_card_fs_26
 	await get_tree().process_frame
 
+	# 27. SET_HERO_GFX (0x43) invisible persistence & built-in/custom resolution + Game System Flags #8/#9/#10
+	var spr_dir_27 := DirAccess.open("res://")
+	if spr_dir_27 != null:
+		spr_dir_27.make_dir_recursive("assets/sprites")
+	var dummy_img_27 := Image.create(72, 96, false, Image.FORMAT_RGBA8)
+	dummy_img_27.fill(Color(1.0, 0.5, 0.2, 1.0))
+	for fn_27 in [
+		"char_builtin_05.png",
+		"char_builtin_05_p2.png",
+		"char_custom_45_Alpha.png",
+		"char_custom_46_Beta.png",
+		"char_custom_4C_Vehicle.png",
+	]:
+		dummy_img_27.save_png("res://assets/sprites/" + fn_27)
+
+	GameRegistry.custom_characters = {
+		"69": {"id": 69, "file": "char_custom_45_Alpha.png"},
+		"70": {"id": 70, "file": "char_custom_46_Beta.png"},
+		"76": {"id": 76, "file": "char_custom_4C_Vehicle.png"},
+	}
+	GameRegistry.heroes_by_id[801] = {"id": 801, "name": "A", "sprite_id": 69, "sprite_file": "char_custom_45_Alpha.png", "class_id": 1, "base_stats": {"hp": 50, "mp": 10, "str": 10, "def": 10, "agi": 10, "luck": 5, "mdef": 5}}
+	GameRegistry.heroes_by_id[802] = {"id": 802, "name": "B", "sprite_id": 70, "sprite_file": "char_custom_46_Beta.png", "class_id": 1, "base_stats": {"hp": 50, "mp": 10, "str": 10, "def": 10, "agi": 10, "luck": 5, "mdef": 5}}
+	GameRegistry.heroes_by_id[803] = {"id": 803, "name": "C", "sprite_id": 5, "sprite_file": "char_builtin_05.png", "class_id": 1, "base_stats": {"hp": 50, "mp": 10, "str": 10, "def": 10, "agi": 10, "luck": 5, "mdef": 5}}
+	GameRegistry.heroes_by_id[804] = {"id": 804, "name": "D", "sprite_id": 76, "sprite_file": "char_custom_4C_Vehicle.png", "class_id": 1, "base_stats": {"hp": 50, "mp": 10, "str": 10, "def": 10, "agi": 10, "luck": 5, "mdef": 5}}
+	GameRegistry.magics_by_id[801] = {"id": 801, "name": "Bash", "is_satk": true, "cost": 1}
+
+	GameRegistry.hero_roster.clear()
+	GameRegistry.set_party_by_ids([801, 802, 803])
+	PartyCaterpillar.restore_persisted_state(true, false, {})
+	PartyCaterpillar.reset_trail(Vector2i(2, 2), 2, 4)
+
+	var lspr_27 := PartyCaterpillar.leader_node.get_node_or_null("LeaderSprite") as Sprite2D
+	_assert(lspr_27 != null and lspr_27.visible and lspr_27.texture != null, "Leader sprite starts visible with texture")
+
+	# Built-in character resolution with palette variant
+	_assert(PartyCaterpillar.resolve_hero_gfx_file(5, 0) == "char_builtin_05.png", "Built-in gfx_id 5 pal 0 resolves char_builtin_05.png")
+	_assert(PartyCaterpillar.resolve_hero_gfx_file(5, 2) == "char_builtin_05_p2.png", "Built-in gfx_id 5 pal 2 resolves char_builtin_05_p2.png")
+	# Custom character resolution via GameRegistry.custom_characters
+	_assert(PartyCaterpillar.resolve_hero_gfx_file(76, 0) == "char_custom_4C_Vehicle.png", "Custom gfx_id 76 resolves via custom_characters")
+	# Invisible resolution
+	_assert(PartyCaterpillar.resolve_hero_gfx_file(0, 0) == "", "gfx_id 0 resolves to empty invisible string")
+
+	# Boarding sequence matching PS1 vehicle pattern: hide 801, remove 801, hide 802, hide 803, add 804, set_leader 804
+	PartyCaterpillar.set_hero_gfx(801, 0, 0)
+	_assert(not lspr_27.visible and lspr_27.texture == null, "set_hero_gfx(leader, 0, 0) hides leader sprite and clears texture")
+	GameRegistry.remove_party_member(801)
+	GameRegistry.set_leader(802)
+	PartyCaterpillar.set_hero_gfx(802, 0, 0)
+	GameRegistry.set_leader(803)
+	PartyCaterpillar.set_hero_gfx(803, 0, 0)
+	GameRegistry.add_hero_by_id(804)
+	GameRegistry.set_leader(804)
+	await PartyCaterpillar.step_direction(1, true)
+
+	_assert(lspr_27.visible and lspr_27.texture != null, "New vehicle leader 804 is visible after boarding and stepping")
+	_assert(PartyCaterpillar.follower_nodes.size() == 2, "Boarding leaves 2 followers in party")
+	for fi_27 in range(PartyCaterpillar.follower_nodes.size()):
+		var fspr_27 := PartyCaterpillar.follower_nodes[fi_27]
+		_assert(not fspr_27.visible and fspr_27.texture == null, "Follower %d stays invisible after boarding and stepping" % fi_27)
+
+	# Save/load preserves explicit empty (invisible) overrides
+	var saved_ok_27 := GameRegistry.save_game(7, Vector2i(3, 2), 1, true)
+	_assert(saved_ok_27, "Save slot 7 succeeded for invisible hero persistence check")
+	PartyCaterpillar.hero_gfx_override.clear()
+	var loaded_27 := GameRegistry.load_game(7)
+	PartyCaterpillar.restore_persisted_state(
+		bool(loaded_27.get("hero_visible", true)),
+		bool(loaded_27.get("hero_ghost", false)),
+		loaded_27.get("hero_gfx_override", {})
+	)
+	_assert(PartyCaterpillar.hero_gfx_override.has(802) and String(PartyCaterpillar.hero_gfx_override[802]) == "", "Empty override for hero 802 survives save/load")
+	_assert(PartyCaterpillar.hero_gfx_override.has(803) and String(PartyCaterpillar.hero_gfx_override[803]) == "", "Empty override for hero 803 survives save/load")
+	for fi_27b in range(PartyCaterpillar.follower_nodes.size()):
+		var fspr_27b := PartyCaterpillar.follower_nodes[fi_27b]
+		_assert(not fspr_27b.visible and fspr_27b.texture == null, "Follower %d stays invisible after save/load" % fi_27b)
+	GameRegistry.delete_save_slot(7)
+
+	# Restoring built-in and custom sprites makes followers visible again
+	PartyCaterpillar.set_hero_gfx(802, 5, 2)
+	PartyCaterpillar.set_hero_gfx(803, 70, 0)
+	_assert(String(PartyCaterpillar.hero_gfx_override[802]) == "char_builtin_05_p2.png", "Restoring built-in gfx updates override")
+	_assert(String(PartyCaterpillar.hero_gfx_override[803]) == "char_custom_46_Beta.png", "Restoring custom gfx updates override")
+	for fi_27c in range(PartyCaterpillar.follower_nodes.size()):
+		var fspr_27c := PartyCaterpillar.follower_nodes[fi_27c]
+		_assert(fspr_27c.visible and fspr_27c.texture != null, "Follower %d becomes visible again when restored" % fi_27c)
+
+	# Game System Flag #10 (Monster / Encounters) vs Flag #8 (Skill / S-ATK) vs Flag #9 (Gold / Item Shop)
+	GameRegistry.encounters_enabled = true
+	GameRegistry.clear_debug_encounters_override()
+	GameRegistry.game_system_flags = [true, true, true, true, true, true, true, true, true, true, true]
+	var satk_hero_27: Dictionary = GameRegistry.party[0]
+	satk_hero_27["magics"] = [801]
+	_assert(GameRegistry.are_encounters_active(), "Encounters active when Flag #10 is ON")
+	_assert(GameRegistry.hero_has_satk(satk_hero_27), "S-ATK enabled when Flag #8 is ON")
+
+	GameRegistry.set_game_system_flag(10, false)
+	_assert(not GameRegistry.are_encounters_active(), "Flag #10 OFF disables random encounters")
+	_assert(GameRegistry.is_game_system_enabled(8), "Flag #10 OFF leaves Flag #8 (Skill) ON")
+	_assert(GameRegistry.hero_has_satk(satk_hero_27), "Flag #10 OFF leaves S-ATK enabled")
+	var tabs_f10_off: Array = MenuStack.call("_get_pause_tabs")
+	var has_satk_f10_off := false
+	for tb in tabs_f10_off:
+		if String(tb[0]) == "satk":
+			has_satk_f10_off = true
+	_assert(has_satk_f10_off, "Flag #10 OFF keeps S-ATK pause tab visible")
+
+	GameRegistry.set_game_system_flag(10, true)
+	_assert(GameRegistry.are_encounters_active(), "Flag #10 ON re-enables random encounters")
+
+	GameRegistry.set_game_system_flag(8, false)
+	_assert(GameRegistry.are_encounters_active(), "Flag #8 OFF leaves random encounters ON")
+	_assert(not GameRegistry.hero_has_satk(satk_hero_27), "Flag #8 OFF disables S-ATK")
+	var tabs_f8_off: Array = MenuStack.call("_get_pause_tabs")
+	var has_satk_f8_off := false
+	for tb2 in tabs_f8_off:
+		if String(tb2[0]) == "satk":
+			has_satk_f8_off = true
+	_assert(not has_satk_f8_off, "Flag #8 OFF hides S-ATK pause tab")
+	await MenuStack.open_shop([1], "skill")
+	_assert((MenuStack.get("_stack") as Array).is_empty(), "Flag #8 OFF prevents Skill Shop from opening")
+
+	GameRegistry.set_game_system_flag(9, false)
+	await MenuStack.open_shop([1], "item")
+	_assert((MenuStack.get("_stack") as Array).is_empty(), "Flag #9 OFF prevents Item Shop from opening")
+
+	GameRegistry.set_game_system_flag(8, true)
+	GameRegistry.set_game_system_flag(9, true)
+	GameRegistry.heroes_by_id.erase(801)
+	GameRegistry.heroes_by_id.erase(802)
+	GameRegistry.heroes_by_id.erase(803)
+	GameRegistry.heroes_by_id.erase(804)
+	GameRegistry.magics_by_id.erase(801)
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''

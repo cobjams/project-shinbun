@@ -16,6 +16,10 @@ const SCREEN_EFFECT_NAMES: Array[String] = [
 	"Light Ball", "Spotlight", "Skeleton", "Bird",
 	"Warp", "Lightning", "Gas", "Dragon",
 ]
+const GAME_SYSTEM_FLAG_NAMES: Array[String] = [
+	"Magic", "Level", "Head", "Body", "R Hand", "L Hand",
+	"Access1", "Access2", "Skill", "Gold", "Monster",
+]
 
 var _map_root: Node = null
 var _map_script: Script = null
@@ -547,9 +551,15 @@ func _format_conditions_bbcode(conds_val: Variant, tab_idx: int, total_pages: in
 			"party_size_ne":
 				parts.append("Party Size != %d" % int(c.get("count", 1)))
 			"system_flag_on":
-				parts.append("System Flag #%d == ON" % int(c.get("flag", 0)))
+				var sf_on := int(c.get("flag", 0))
+				var sf_on_name := GAME_SYSTEM_FLAG_NAMES[sf_on] if (sf_on >= 0 and sf_on < GAME_SYSTEM_FLAG_NAMES.size()) else ""
+				var sf_on_suffix := (" (%s)" % sf_on_name) if not sf_on_name.is_empty() else ""
+				parts.append("System Flag #%d%s == ON" % [sf_on, sf_on_suffix])
 			"system_flag_off":
-				parts.append("System Flag #%d == OFF" % int(c.get("flag", 0)))
+				var sf_off := int(c.get("flag", 0))
+				var sf_off_name := GAME_SYSTEM_FLAG_NAMES[sf_off] if (sf_off >= 0 and sf_off < GAME_SYSTEM_FLAG_NAMES.size()) else ""
+				var sf_off_suffix := (" (%s)" % sf_off_name) if not sf_off_name.is_empty() else ""
+				parts.append("System Flag #%d%s == OFF" % [sf_off, sf_off_suffix])
 			_:
 				parts.append(ct)
 	return " AND ".join(parts)
@@ -745,7 +755,10 @@ func _humanize_line(line: String) -> String:
 			var hid := int(args[0]) if args.size() >= 1 else 1
 			return "Remove Equipment: %s (#%d)" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), hid]
 		"GameRegistry.set_game_system_flag":
-			return "Game System Flag #%s = %s" % [args[0] if args.size() >= 1 else "0", "ON" if (args.size() >= 2 and args[1] == "true") else "OFF"]
+			var sf_idx := int(args[0]) if args.size() >= 1 else 0
+			var sf_name := GAME_SYSTEM_FLAG_NAMES[sf_idx] if (sf_idx >= 0 and sf_idx < GAME_SYSTEM_FLAG_NAMES.size()) else ""
+			var sf_suffix := (" (%s)" % sf_name) if not sf_name.is_empty() else ""
+			return "Game System Flag #%d%s = %s" % [sf_idx, sf_suffix, "ON" if (args.size() >= 2 and args[1] == "true") else "OFF"]
 		"GameRegistry.set_prohibit_escape":
 			return "Prohibit Escape (%s)" % (args[0] if args.size() >= 1 else "true")
 		"GameRegistry.capture_snapshot":
@@ -788,7 +801,10 @@ func _humanize_line(line: String) -> String:
 			return "Party Display: %s" % plabel
 		"EventDirector.pace_hero_gfx":
 			var phid := int(args[0]) if args.size() >= 1 else 1
-			return "Set Hero Graphic: %s -> Sprite #%s (Pal %s)" % [String(_heroes_by_id.get(phid, "Hero#%d" % phid)), args[1] if args.size() >= 2 else "0", args[2] if args.size() >= 3 else "0"]
+			var pgfx := int(args[1]) if args.size() >= 2 else 0
+			if pgfx <= 0:
+				return "Set Hero Graphic: %s -> Invisible (Sprite #0)" % String(_heroes_by_id.get(phid, "Hero#%d" % phid))
+			return "Set Hero Graphic: %s -> Sprite #%d (Pal %s)" % [String(_heroes_by_id.get(phid, "Hero#%d" % phid)), pgfx, args[2] if args.size() >= 3 else "0"]
 		"EventDirector.turn_active_event":
 			var d := int(args[0]) if args.size() >= 1 else 1
 			return "Turn Event %s" % ("Right" if d >= 0 else "Left")

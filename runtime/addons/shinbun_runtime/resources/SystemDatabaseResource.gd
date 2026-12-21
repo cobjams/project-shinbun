@@ -14,6 +14,7 @@ extends Resource
 @export var credits: Dictionary = {}
 @export var config: Dictionary = {}
 @export var map_objects: Dictionary = {}
+@export var custom_characters: Dictionary = {}
 @export var global_l2_coords: Array = []
 @export var map_directory: Array = []
 @export var heroes: Array = []
