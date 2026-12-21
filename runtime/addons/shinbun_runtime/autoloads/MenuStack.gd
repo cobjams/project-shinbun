@@ -147,9 +147,11 @@ var _choice_options: Array[String] = []
 var _window_frame_tex_cache: Dictionary = {}
 var _psx_font_standard: FontFile = null
 var _psx_font_compact: FontFile = null
+var _psx_font_compact_nofb: FontFile = null
 var _psx_font_balloon: FontFile = null
 var _psx_font_standard_checked: bool = false
 var _psx_font_compact_checked: bool = false
+var _psx_font_compact_nofb_checked: bool = false
 var _psx_font_balloon_checked: bool = false
 
 var _dialogue_box: PanelContainer
@@ -364,14 +366,30 @@ func get_window_style(gold_border: bool = false) -> StyleBox:
 	return _make_window_style(gold_border)
 
 
+func text_needs_bitmap_fallback(txt: String) -> bool:
+	for ci in range(txt.length()):
+		var cp := txt.unicode_at(ci)
+		if cp >= 0x7F and cp != 0x201C and cp != 0x201D and cp != 0x2019:
+			return true
+	return false
+
+
 func get_ui_bitmap_font(compact: bool = false, with_fallback: bool = true) -> Font:
 	if compact:
+		if not with_fallback:
+			if _psx_font_compact_nofb_checked:
+				return _psx_font_compact_nofb
+			_psx_font_compact_nofb_checked = true
+			var ctex_nf := GameRegistry.load_texture("res://assets/ui/font_psx_ui_compact.png")
+			if ctex_nf != null:
+				_psx_font_compact_nofb = _build_com681_bitmap_font(ctex_nf, false)
+			return _psx_font_compact_nofb
 		if _psx_font_compact_checked:
 			return _psx_font_compact
 		_psx_font_compact_checked = true
 		var ctex := GameRegistry.load_texture("res://assets/ui/font_psx_ui_compact.png")
 		if ctex != null:
-			_psx_font_compact = _build_com681_bitmap_font(ctex, with_fallback)
+			_psx_font_compact = _build_com681_bitmap_font(ctex, true)
 		return _psx_font_compact
 	if not with_fallback:
 		if _psx_font_balloon_checked:

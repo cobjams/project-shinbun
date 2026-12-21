@@ -204,6 +204,7 @@ var _battle_shake_tween: Tween = null
 var _enemy_rect_by_idx: Dictionary = {}
 var _enemy_slot_nodes: Dictionary = {}
 var _enemy_slot_rects: Dictionary = {}
+var _monster_used_rect_cache: Dictionary = {}
 var _defeating_enemy_indices: Dictionary = {}
 var _pending_defeat_enemy_indices: Dictionary = {}
 var _shown_banners: Array[String] = []
@@ -429,7 +430,7 @@ func _apply_battle_panel_style(panel: PanelContainer, pad_x: float = 5.0, pad_y:
 func _apply_battle_ui_theme() -> void:
 	_apply_battle_panel_style(_action_strip_panel, 4.0, 1.0)
 	_apply_battle_panel_style(_sub_menu_panel, 5.0, 3.0)
-	MenuStack.apply_ui_font_to_label(_action_banner_label, battle_message_font_size, battle_message_use_compact_font, true)
+	MenuStack.apply_ui_font_to_label(_action_banner_label, battle_message_font_size, battle_message_use_compact_font, true, false)
 	if _action_banner_label != null:
 		_action_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_action_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -803,7 +804,7 @@ func _make_battle_label(
 	lbl.horizontal_alignment = align
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	MenuStack.apply_ui_font_to_label(lbl, fsize, compact, true)
+	MenuStack.apply_ui_font_to_label(lbl, fsize, compact, true, MenuStack.text_needs_bitmap_fallback(text))
 	if compact:
 		lbl.add_theme_constant_override("line_spacing", 0)
 	var col := color if color.a >= 0.0 else MenuStack.get_default_text_color()
@@ -991,7 +992,7 @@ func _get_party_card_row_count() -> int:
 
 
 func _get_effective_party_card_font_size() -> int:
-	var cf := MenuStack.get_ui_bitmap_font(true, true)
+	var cf := MenuStack.get_ui_bitmap_font(true, false)
 	if cf != null:
 		return battle_card_font_size
 	if ThemeDB.fallback_font != null:
@@ -1010,7 +1011,7 @@ func _get_battle_layout(vp: Vector2) -> Dictionary:
 	else:
 		card_pad_v = card_sb.get_margin(SIDE_TOP) + card_sb.get_margin(SIDE_BOTTOM)
 	var eff_card_fs := _get_effective_party_card_font_size()
-	var cf := MenuStack.get_ui_bitmap_font(true, true)
+	var cf := MenuStack.get_ui_bitmap_font(true, false)
 	var card_row_h := 0.0
 	if cf != null:
 		card_row_h = ceilf(cf.get_height(eff_card_fs))
@@ -1050,6 +1051,19 @@ func _get_battle_layout(vp: Vector2) -> Dictionary:
 	}
 
 
+func _get_texture_used_rect(tex: Texture2D) -> Rect2i:
+	if tex == null:
+		return Rect2i()
+	var key := tex.resource_path
+	if not key.is_empty() and _monster_used_rect_cache.has(key):
+		return _monster_used_rect_cache[key] as Rect2i
+	var img := tex.get_image()
+	var used := img.get_used_rect() if (img != null and not img.is_empty()) else Rect2i()
+	if not key.is_empty():
+		_monster_used_rect_cache[key] = used
+	return used
+
+
 func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing_visible: bool = false) -> void:
 	var enemies: Array = _battle_state.get("enemies", [])
 	var n := enemies.size()
@@ -1059,6 +1073,9 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 	var arena_h := float(layout["arena_h"])
 	var visible_arena_h := float(layout["visible_arena_h"])
 	var cards_y := float(layout["cards_y"])
+	var eff_cards_y := cards_y
+	if _party_cards_container != null and _party_cards_container.position.y > 0.0:
+		eff_cards_y = minf(cards_y, _party_cards_container.position.y)
 	if _battle_enemies_stage != null:
 		_battle_enemies_stage.position = Vector2(0.0, arena_top)
 		_battle_enemies_stage.size = Vector2(vp.x, arena_h)
@@ -1105,20 +1122,44 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 	var span_w := total_w + gap * float(maxi(0, n - 1))
 	var cur_x := roundf((vp.x - span_w) * 0.5)
 
-	var lbl_font := MenuStack.get_ui_bitmap_font(battle_message_use_compact_font, true)
+	var lbl_font := MenuStack.get_ui_bitmap_font(battle_message_use_compact_font, false)
 	if lbl_font == null:
 		lbl_font = ThemeDB.fallback_font
 	var lbl_h := maxf(12.0, ceilf(lbl_font.get_height(battle_message_font_size)) + 2.0) if lbl_font != null else 14.0
 
 	for i in range(n):
 		var sz := sizes[i]
+		var en_i: Dictionary = enemies[i]
+		var mon_i: Dictionary = en_i["mon"]
+		var tex_i: Texture2D = textures[i] as Texture2D
+		var vis_bottom := sz.y
+		var vis_center_x := sz.x * 0.5
+		if tex_i != null:
+			var tex_w := float(tex_i.get_width())
+			var tex_h := float(tex_i.get_height())
+			var used := _get_texture_used_rect(tex_i)
+			if tex_w > 0.0 and tex_h > 0.0 and used.has_area():
+				var draw_scale := minf(sz.x / tex_w, sz.y / tex_h)
+				var draw_off_x := (sz.x - tex_w * draw_scale) * 0.5
+				var draw_off_y := (sz.y - tex_h * draw_scale) * 0.5
+				vis_bottom = draw_off_y + float(used.end.y) * draw_scale
+				var used_cx := float(used.position.x) + float(used.size.x) * 0.5
+				if bool(mon_i.get("reverse_180", false)):
+					used_cx = tex_w - used_cx
+				vis_center_x = draw_off_x + used_cx * draw_scale
 		var sprite_y := maxf(0.0, roundf((visible_arena_h - sz.y) * 0.5))
-		var avail_below_cards := (cards_y - arena_top) - (sprite_y + sz.y + 2.0 + lbl_h)
+		var card_max_lbl_y := maxf(0.0, (eff_cards_y - arena_top) - lbl_h - 1.0)
+		var avail_below_cards := card_max_lbl_y - (sprite_y + vis_bottom + 2.0)
 		var eff_nudge := enemy_target_nudge_px if avail_below_cards >= enemy_target_nudge_px else maxf(minf(enemy_target_nudge_px, 4.0), avail_below_cards)
-		var max_stage_lbl_y := maxf(0.0, (vp.y - arena_top) - lbl_h - 2.0)
-		var lbl_y := minf(sprite_y + sz.y + eff_nudge + 2.0, max_stage_lbl_y)
-		var lbl_w := maxf(sz.x, 82.0)
-		var lbl_x := clampf(cur_x + roundf((sz.x - lbl_w) * 0.5), 2.0, maxf(2.0, vp.x - lbl_w - 2.0)) - cur_x
+		var min_lbl_y := sprite_y + vis_bottom + eff_nudge
+		var vp_max_lbl_y := maxf(0.0, (vp.y - arena_top) - lbl_h - 2.0)
+		var max_stage_lbl_y := card_max_lbl_y if card_max_lbl_y >= min_lbl_y else vp_max_lbl_y
+		var lbl_y := minf(min_lbl_y + 2.0, max_stage_lbl_y)
+		var base_name := String(mon_i.get("name", "Monster"))
+		var sample_txt := "%s (%d/%d)" % [base_name, int(en_i.get("maxHp", 999)), int(en_i.get("maxHp", 999))] if show_enemy_hp_on_target else base_name
+		var txt_w := ceilf(lbl_font.get_string_size(sample_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, battle_message_font_size).x) + 8.0 if lbl_font != null else 82.0
+		var lbl_w := clampf(maxf(sz.x, txt_w), 48.0, vp.x - 4.0)
+		var lbl_x := clampf(cur_x + roundf(vis_center_x - lbl_w * 0.5), 2.0, maxf(2.0, vp.x - lbl_w - 2.0)) - cur_x
 		_enemy_slot_rects[i] = Rect2(Vector2(cur_x, arena_top + sprite_y), sz)
 		if _battle_enemies_stage != null:
 			if preserve_existing_visible and _enemy_slot_nodes.has(i):
@@ -1133,13 +1174,14 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 					etr.position = Vector2(0.0, sprite_y)
 					etr.size = sz
 				if ename != null and is_instance_valid(ename):
-					MenuStack.apply_ui_font_to_label(ename, battle_message_font_size, battle_message_use_compact_font, true)
+					MenuStack.apply_ui_font_to_label(ename, battle_message_font_size, battle_message_use_compact_font, true, MenuStack.text_needs_bitmap_fallback(ename.text))
 					ename.position = Vector2(lbl_x, lbl_y)
 					ename.size = Vector2(lbl_w, lbl_h)
 					ename.z_index = 5
 				existing["base_y"] = sprite_y
 				existing["nudge_y"] = eff_nudge
 				existing["lbl_y"] = lbl_y
+				existing["vis_bottom"] = vis_bottom
 				_enemy_slot_nodes[i] = existing
 			else:
 				var en: Dictionary = enemies[i]
@@ -1175,14 +1217,14 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 				)
 				name_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
 				name_lbl.add_theme_constant_override("outline_size", 2)
-				name_lbl.position = Vector2(lbl_x, lbl_y)
-				name_lbl.size = Vector2(lbl_w, lbl_h)
 				name_lbl.z_index = 5
 				name_lbl.visible = false
 				slot_root.add_child(name_lbl)
+				name_lbl.position = Vector2(lbl_x, lbl_y)
+				name_lbl.size = Vector2(lbl_w, lbl_h)
 
 				_enemy_rect_by_idx[i] = tr
-				_enemy_slot_nodes[i] = {"root": slot_root, "tex": tr, "name_lbl": name_lbl, "base_y": sprite_y, "nudge_y": eff_nudge, "lbl_y": lbl_y}
+				_enemy_slot_nodes[i] = {"root": slot_root, "tex": tr, "name_lbl": name_lbl, "base_y": sprite_y, "nudge_y": eff_nudge, "lbl_y": lbl_y, "vis_bottom": vis_bottom}
 		cur_x += sz.x + gap
 
 
@@ -1289,6 +1331,14 @@ func _sync_enemy_slots_visuals() -> void:
 			if name_lbl != null and is_instance_valid(name_lbl):
 				var base_name := String(en["mon"].get("name", "Monster"))
 				name_lbl.text = "%s (%d/%d)" % [base_name, int(en["hp"]), int(en["maxHp"])] if show_enemy_hp_on_target else base_name
+				var target_lbl_y := float(entry.get("lbl_y", name_lbl.position.y))
+				if _party_cards_container != null and _battle_enemies_stage != null and _party_cards_container.position.y > 0.0:
+					var min_lbl_y := float(entry.get("base_y", 0.0)) + float(entry.get("vis_bottom", 0.0)) + float(entry.get("nudge_y", 0.0))
+					var card_top_in_stage := _party_cards_container.position.y - _battle_enemies_stage.position.y
+					var card_max_y := maxf(0.0, card_top_in_stage - name_lbl.size.y - 1.0)
+					if card_max_y >= min_lbl_y:
+						target_lbl_y = minf(target_lbl_y, card_max_y)
+				name_lbl.position.y = target_lbl_y
 				name_lbl.visible = is_tgt and not defeating and not pending_defeat and not hidden
 			if tr != null and is_instance_valid(tr) and phase != "intro" and not defeating and not recoiling:
 				var base_y := float(entry.get("base_y", 12.0))
@@ -1530,10 +1580,12 @@ func _render_battle() -> void:
 			_action_strip_panel.visible = true
 			if _action_strip_hbox != null:
 				_action_strip_hbox.visible = false
+			var msg_needs_fb := MenuStack.text_needs_bitmap_fallback(msg_txt)
 			if _action_banner_label != null:
 				_action_banner_label.visible = true
 				_action_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				_action_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				MenuStack.apply_ui_font_to_label(_action_banner_label, battle_message_font_size, battle_message_use_compact_font, true, msg_needs_fb)
 				_action_banner_label.text = msg_txt
 			var sbox := _action_strip_panel.get_theme_stylebox("panel")
 			var pad_v := 4.0
@@ -1543,7 +1595,7 @@ func _render_battle() -> void:
 				pad_h = sbox.get_margin(SIDE_LEFT) + sbox.get_margin(SIDE_RIGHT)
 			var msg_font: Font = _action_banner_label.get_theme_font("font") if _action_banner_label != null else null
 			if msg_font == null:
-				msg_font = MenuStack.get_ui_bitmap_font(battle_message_use_compact_font, true)
+				msg_font = MenuStack.get_ui_bitmap_font(battle_message_use_compact_font, msg_needs_fb)
 			var msg_font_h := ceilf(msg_font.get_height(battle_message_font_size)) if msg_font != null else float(battle_message_font_size) + 2.0
 			var min_sz := _action_strip_panel.get_combined_minimum_size()
 			var msg_h := maxf(min_sz.y, clampf(ceilf(pad_v + msg_font_h), 15.0, strip_h))

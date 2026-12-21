@@ -2707,6 +2707,141 @@ func run_tr2_before() -> void:
 	MenuStack.close_pause_menu(true)
 	await get_tree().process_frame
 
+	# 26. Custom padded monster target name alignment, compact bitmap font metrics, card-top clamping, and flip_h mirroring
+	var ui_dir_abs := ProjectSettings.globalize_path("res://assets/ui")
+	DirAccess.make_dir_recursive_absolute(ui_dir_abs)
+	var syn_font_img := Image.create(256, 240, false, Image.FORMAT_RGBA8)
+	syn_font_img.fill(Color(0, 0, 0, 0))
+	for cp in range(0x21, 0x7F):
+		var gx := (cp & 0xF) * 16
+		var gy := (cp >> 4) * 16
+		syn_font_img.fill_rect(Rect2i(gx, gy + 1, 5, 9), Color(1, 1, 1, 1))
+	_assert(syn_font_img.save_png(ui_dir_abs.path_join("font_psx_ui_compact.png")) == OK, "Saved synthetic font_psx_ui_compact.png")
+	(GameRegistry.get("_tex_cache") as Dictionary).erase("res://assets/ui/font_psx_ui_compact.png")
+	MenuStack.set("_psx_font_compact_nofb", null)
+	MenuStack.set("_psx_font_compact_nofb_checked", false)
+	MenuStack.set("_psx_font_compact", null)
+	MenuStack.set("_psx_font_compact_checked", false)
+	var prev_skin_26: int = MenuStack.psx_window_skin_style
+	MenuStack.psx_window_skin_style = 0
+	BattleSystem.call("_apply_battle_ui_theme")
+	var cf_nofb_26 := MenuStack.get_ui_bitmap_font(true, false) as Font
+	_assert(cf_nofb_26 != null, "Synthetic compact bitmap font loaded without fallback")
+	_assert(absf(cf_nofb_26.get_height(12) - 12.0) <= 0.01, "No-fallback compact bitmap font height(12)=%.1f == 12.0" % cf_nofb_26.get_height(12))
+	_assert(absf(cf_nofb_26.get_height(9) - 9.0) <= 0.01, "No-fallback compact bitmap font height(9)=%.1f == 9.0" % cf_nofb_26.get_height(9))
+	var lay_26: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
+	_assert(float(lay_26["cards_y"]) >= 145.0, "With compact bitmap font, cards_y=%.1f >= 145.0" % float(lay_26["cards_y"]))
+
+	var mon_dir_abs := ProjectSettings.globalize_path("res://assets/monsters")
+	DirAccess.make_dir_recursive_absolute(mon_dir_abs)
+	var pad_wide_img := Image.create(72, 120, false, Image.FORMAT_RGBA8)
+	pad_wide_img.fill(Color(0, 0, 0, 0))
+	pad_wide_img.fill_rect(Rect2i(3, 58, 64, 44), Color(0.8, 0.5, 0.2, 1.0))
+	_assert(pad_wide_img.save_png(mon_dir_abs.path_join("test_pad_wide.png")) == OK, "Saved test_pad_wide.png")
+	var pad_narrow_img := Image.create(48, 120, false, Image.FORMAT_RGBA8)
+	pad_narrow_img.fill(Color(0, 0, 0, 0))
+	pad_narrow_img.fill_rect(Rect2i(2, 63, 43, 24), Color(0.7, 0.4, 0.2, 1.0))
+	_assert(pad_narrow_img.save_png(mon_dir_abs.path_join("test_pad_narrow.png")) == OK, "Saved test_pad_narrow.png")
+	var tall_full_img := Image.create(144, 120, false, Image.FORMAT_RGBA8)
+	tall_full_img.fill(Color(0.3, 0.6, 0.4, 1.0))
+	_assert(tall_full_img.save_png(mon_dir_abs.path_join("test_tall_full.png")) == OK, "Saved test_tall_full.png")
+	var offcenter_img := Image.create(72, 120, false, Image.FORMAT_RGBA8)
+	offcenter_img.fill(Color(0, 0, 0, 0))
+	offcenter_img.fill_rect(Rect2i(4, 40, 20, 50), Color(0.4, 0.7, 0.9, 1.0))
+	_assert(offcenter_img.save_png(mon_dir_abs.path_join("test_offcenter.png")) == OK, "Saved test_offcenter.png")
+
+	GameRegistry.monsters_by_id[910] = {"id": 910, "name": "Crate A", "width": 72, "height": 120, "sprite_file": "test_pad_wide.png", "hp": 30, "mp": 0, "atk": 5, "def": 1, "agi": 1, "mdef": 1, "exp": 1, "gold": 1, "is_custom": true, "reverse_180": false, "actions": [], "action_probs": []}
+	GameRegistry.monsters_by_id[911] = {"id": 911, "name": "Crate B", "width": 48, "height": 120, "sprite_file": "test_pad_narrow.png", "hp": 30, "mp": 0, "atk": 5, "def": 1, "agi": 1, "mdef": 1, "exp": 1, "gold": 1, "is_custom": true, "reverse_180": false, "actions": [], "action_probs": []}
+	GameRegistry.monsters_by_id[912] = {"id": 912, "name": "TallFoe", "width": 144, "height": 120, "sprite_file": "test_tall_full.png", "hp": 30, "mp": 0, "atk": 5, "def": 1, "agi": 1, "mdef": 1, "exp": 1, "gold": 1, "is_custom": true, "reverse_180": false, "actions": [], "action_probs": []}
+	GameRegistry.monsters_by_id[913] = {"id": 913, "name": "OffCent", "width": 72, "height": 120, "sprite_file": "test_offcenter.png", "hp": 30, "mp": 0, "atk": 5, "def": 1, "agi": 1, "mdef": 1, "exp": 1, "gold": 1, "is_custom": true, "reverse_180": false, "actions": [], "action_probs": []}
+	GameRegistry.monsters_by_id[914] = {"id": 914, "name": "OffCent", "width": 72, "height": 120, "sprite_file": "test_offcenter.png", "hp": 30, "mp": 0, "atk": 5, "def": 1, "agi": 1, "mdef": 1, "exp": 1, "gold": 1, "is_custom": true, "reverse_180": true, "actions": [], "action_probs": []}
+
+	# 26a. Mixed 4-enemy battle: 2x 72x120 (bottom=102) + 2x 48x120 (bottom=87)
+	var prev_card_fs_26: int = BattleSystem.battle_card_font_size
+	BattleSystem.run_battle([910, 910, 911, 911], 0, false, 0)
+	await get_tree().process_frame
+	var bstate_26: Dictionary = BattleSystem.get("_battle_state")
+	bstate_26["phase"] = "target"
+	bstate_26["target_scope"] = "enemy"
+	bstate_26["target_range"] = 0
+	var stage_26 := BattleSystem.get("_battle_enemies_stage") as Control
+	var cards_26 := BattleSystem.get("_party_cards_container") as Control
+	var nodes_26: Dictionary = BattleSystem.get("_enemy_slot_nodes")
+	var expected_vis_bots: Array[float] = [102.0, 102.0, 87.0, 87.0]
+	for si in range(4):
+		bstate_26["target_idx"] = si
+		BattleSystem.call("_sync_enemy_slots_visuals")
+		var se: Dictionary = nodes_26[si]
+		var sroot := se.get("root") as Control
+		var str_tex := se.get("tex") as TextureRect
+		var slbl := se.get("name_lbl") as Label
+		var vis_bot := float(se.get("vis_bottom", -1.0))
+		var eff_n := float(se.get("nudge_y", 0.0))
+		_assert(absf(vis_bot - expected_vis_bots[si]) <= 0.5, "Slot %d vis_bottom=%.1f matches opaque rect bottom %.1f" % [si, vis_bot, expected_vis_bots[si]])
+		_assert(slbl.visible, "Slot %d target label visible" % si)
+		var expected_lbl_y := float(se.get("base_y", 0.0)) + vis_bot + eff_n + 2.0
+		_assert(absf(slbl.position.y - expected_lbl_y) <= 1.0, "Slot %d label hugs nudged visible bottom (lbl_y=%.1f vs expected=%.1f, raw_bot=%.1f)" % [si, slbl.position.y, expected_lbl_y, str_tex.position.y + str_tex.size.y])
+		_assert(slbl.position.y < float(se.get("base_y", 0.0)) + 120.0, "Slot %d label sits above raw 120px canvas bottom" % si)
+		var lbl_screen_bot := stage_26.position.y + slbl.position.y + slbl.size.y
+		_assert(lbl_screen_bot <= cards_26.position.y, "Slot %d label bottom (%.1f) clears party cards top (%.1f)" % [si, lbl_screen_bot, cards_26.position.y])
+		if si == 3:
+			var used_cx_3 := 2.0 + 43.0 * 0.5
+			var vis_cx_screen := sroot.position.x + used_cx_3
+			var lbl_cx_screen := sroot.position.x + slbl.position.x + slbl.size.x * 0.5
+			_assert(absf(lbl_cx_screen - vis_cx_screen) <= 1.5, "Rightmost narrow slot label centered on visible sprite center (lbl_cx=%.1f vs vis_cx=%.1f)" % [lbl_cx_screen, vis_cx_screen])
+
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 26b. Full-height 144x120 monster sits strictly below nudged sprite AND above party cards across all 4 skins
+	BattleSystem.run_battle([912], 0, false, 0)
+	await get_tree().process_frame
+	var bstate_26b: Dictionary = BattleSystem.get("_battle_state")
+	bstate_26b["phase"] = "target"
+	bstate_26b["target_scope"] = "enemy"
+	bstate_26b["target_idx"] = 0
+	bstate_26b["target_range"] = 0
+	for skin_id in [0, 1, 2, 3]:
+		MenuStack.psx_window_skin_style = skin_id
+		BattleSystem.call("_apply_battle_ui_theme")
+		var tall_entry: Dictionary = BattleSystem.get("_enemy_slot_nodes")[0]
+		var tall_tr := tall_entry.get("tex") as TextureRect
+		var tall_lbl := tall_entry.get("name_lbl") as Label
+		var tall_img_bot := tall_tr.position.y + tall_tr.size.y
+		var tall_screen_bot := stage_26.position.y + tall_lbl.position.y + tall_lbl.size.y
+		_assert(tall_lbl.position.y >= tall_img_bot, "Skin %d TallFoe label (%.1f) >= nudged sprite bottom (%.1f)" % [skin_id, tall_lbl.position.y, tall_img_bot])
+		_assert(tall_screen_bot <= cards_26.position.y, "Skin %d TallFoe label (bot=%.1f) clears party cards (%.1f)" % [skin_id, tall_screen_bot, cards_26.position.y])
+	MenuStack.psx_window_skin_style = prev_skin_26
+	BattleSystem.call("_apply_battle_ui_theme")
+
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	await get_tree().process_frame
+
+	# 26c. flip_h (reverse_180 = true) mirrors vis_center_x on off-center padded custom texture
+	BattleSystem.run_battle([913, 914], 0, false, 0)
+	await get_tree().process_frame
+	var bstate_26c: Dictionary = BattleSystem.get("_battle_state")
+	bstate_26c["phase"] = "target"
+	bstate_26c["target_scope"] = "enemy"
+	bstate_26c["target_range"] = 0
+	var nodes_26c: Dictionary = BattleSystem.get("_enemy_slot_nodes")
+	var lbl_unflipped := (nodes_26c[0] as Dictionary).get("name_lbl") as Label
+	var lbl_flipped := (nodes_26c[1] as Dictionary).get("name_lbl") as Label
+	var unflip_cx := lbl_unflipped.position.x + lbl_unflipped.size.x * 0.5
+	var flip_cx := lbl_flipped.position.x + lbl_flipped.size.x * 0.5
+	_assert(unflip_cx < 36.0 and flip_cx > 36.0, "Off-center label shifts left unflipped (%.1f) and right when flip_h=true (%.1f)" % [unflip_cx, flip_cx])
+	_assert(absf((unflip_cx + flip_cx) - 72.0) <= 2.0, "flip_h mirrors label center across 72px canvas (sum=%.1f)" % (unflip_cx + flip_cx))
+
+	BattleSystem.set("_battle_finished_won", true)
+	BattleSystem.set("_battle_ended_cleanly", true)
+	BattleSystem.emit_signal("_modal_closed")
+	BattleSystem.battle_card_font_size = prev_card_fs_26
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
