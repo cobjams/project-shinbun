@@ -430,7 +430,7 @@ func _apply_battle_panel_style(panel: PanelContainer, pad_x: float = 5.0, pad_y:
 func _apply_battle_ui_theme() -> void:
 	_apply_battle_panel_style(_action_strip_panel, 4.0, 1.0)
 	_apply_battle_panel_style(_sub_menu_panel, 5.0, 3.0)
-	MenuStack.apply_ui_font_to_label(_action_banner_label, battle_message_font_size, battle_message_use_compact_font, true, false)
+	MenuStack.apply_ui_font_to_label(_action_banner_label, battle_message_font_size, battle_message_use_compact_font, true)
 	if _action_banner_label != null:
 		_action_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_action_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -797,14 +797,15 @@ func _make_battle_label(
 	fsize: int = 9,
 	color: Color = Color(-1.0, -1.0, -1.0, -1.0),
 	align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT,
-	compact: bool = false
+	compact: bool = false,
+	with_fallback: bool = true
 ) -> Label:
 	var lbl := Label.new()
 	lbl.text = text
 	lbl.horizontal_alignment = align
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	MenuStack.apply_ui_font_to_label(lbl, fsize, compact, true, MenuStack.text_needs_bitmap_fallback(text))
+	MenuStack.apply_ui_font_to_label(lbl, fsize, compact, true, with_fallback)
 	if compact:
 		lbl.add_theme_constant_override("line_spacing", 0)
 	var col := color if color.a >= 0.0 else MenuStack.get_default_text_color()
@@ -992,7 +993,7 @@ func _get_party_card_row_count() -> int:
 
 
 func _get_effective_party_card_font_size() -> int:
-	var cf := MenuStack.get_ui_bitmap_font(true, false)
+	var cf := MenuStack.get_ui_bitmap_font(true, true)
 	if cf != null:
 		return battle_card_font_size
 	if ThemeDB.fallback_font != null:
@@ -1011,7 +1012,7 @@ func _get_battle_layout(vp: Vector2) -> Dictionary:
 	else:
 		card_pad_v = card_sb.get_margin(SIDE_TOP) + card_sb.get_margin(SIDE_BOTTOM)
 	var eff_card_fs := _get_effective_party_card_font_size()
-	var cf := MenuStack.get_ui_bitmap_font(true, false)
+	var cf := MenuStack.get_ui_bitmap_font(true, true)
 	var card_row_h := 0.0
 	if cf != null:
 		card_row_h = ceilf(cf.get_height(eff_card_fs))
@@ -1213,7 +1214,8 @@ func _rebuild_enemy_slots(start_hidden_for_drop: bool = false, preserve_existing
 					battle_message_font_size,
 					Color(0.35, 0.88, 1.0, 1.0),
 					HORIZONTAL_ALIGNMENT_CENTER,
-					battle_message_use_compact_font
+					battle_message_use_compact_font,
+					MenuStack.text_needs_bitmap_fallback(String(mon.get("name", "Monster")))
 				)
 				name_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
 				name_lbl.add_theme_constant_override("outline_size", 2)
@@ -1580,12 +1582,10 @@ func _render_battle() -> void:
 			_action_strip_panel.visible = true
 			if _action_strip_hbox != null:
 				_action_strip_hbox.visible = false
-			var msg_needs_fb := MenuStack.text_needs_bitmap_fallback(msg_txt)
 			if _action_banner_label != null:
 				_action_banner_label.visible = true
 				_action_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				_action_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-				MenuStack.apply_ui_font_to_label(_action_banner_label, battle_message_font_size, battle_message_use_compact_font, true, msg_needs_fb)
 				_action_banner_label.text = msg_txt
 			var sbox := _action_strip_panel.get_theme_stylebox("panel")
 			var pad_v := 4.0
@@ -1595,7 +1595,7 @@ func _render_battle() -> void:
 				pad_h = sbox.get_margin(SIDE_LEFT) + sbox.get_margin(SIDE_RIGHT)
 			var msg_font: Font = _action_banner_label.get_theme_font("font") if _action_banner_label != null else null
 			if msg_font == null:
-				msg_font = MenuStack.get_ui_bitmap_font(battle_message_use_compact_font, msg_needs_fb)
+				msg_font = MenuStack.get_ui_bitmap_font(battle_message_use_compact_font, true)
 			var msg_font_h := ceilf(msg_font.get_height(battle_message_font_size)) if msg_font != null else float(battle_message_font_size) + 2.0
 			var min_sz := _action_strip_panel.get_combined_minimum_size()
 			var msg_h := maxf(min_sz.y, clampf(ceilf(pad_v + msg_font_h), 15.0, strip_h))

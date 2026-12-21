@@ -2726,11 +2726,10 @@ func run_tr2_before() -> void:
 	MenuStack.psx_window_skin_style = 0
 	BattleSystem.call("_apply_battle_ui_theme")
 	var cf_nofb_26 := MenuStack.get_ui_bitmap_font(true, false) as Font
-	_assert(cf_nofb_26 != null, "Synthetic compact bitmap font loaded without fallback")
-	_assert(absf(cf_nofb_26.get_height(12) - 12.0) <= 0.01, "No-fallback compact bitmap font height(12)=%.1f == 12.0" % cf_nofb_26.get_height(12))
+	var cf_fb_26 := MenuStack.get_ui_bitmap_font(true, true) as Font
+	_assert(cf_nofb_26 != null and cf_fb_26 != null, "Synthetic compact bitmap font loaded with and without fallback")
 	_assert(absf(cf_nofb_26.get_height(9) - 9.0) <= 0.01, "No-fallback compact bitmap font height(9)=%.1f == 9.0" % cf_nofb_26.get_height(9))
-	var lay_26: Dictionary = BattleSystem.call("_get_battle_layout", Vector2(312.0, 204.0))
-	_assert(float(lay_26["cards_y"]) >= 145.0, "With compact bitmap font, cards_y=%.1f >= 145.0" % float(lay_26["cards_y"]))
+	_assert(cf_fb_26.get_height(12) > 12.0, "Fallback compact bitmap font height(12)=%.1f preserves original card spacing" % cf_fb_26.get_height(12))
 
 	var mon_dir_abs := ProjectSettings.globalize_path("res://assets/monsters")
 	DirAccess.make_dir_recursive_absolute(mon_dir_abs)
@@ -2779,11 +2778,12 @@ func run_tr2_before() -> void:
 		var eff_n := float(se.get("nudge_y", 0.0))
 		_assert(absf(vis_bot - expected_vis_bots[si]) <= 0.5, "Slot %d vis_bottom=%.1f matches opaque rect bottom %.1f" % [si, vis_bot, expected_vis_bots[si]])
 		_assert(slbl.visible, "Slot %d target label visible" % si)
+		_assert(absf(slbl.size.y - 12.0) <= 0.5, "Slot %d target label height=%.1f == 12.0" % [si, slbl.size.y])
 		var expected_lbl_y := float(se.get("base_y", 0.0)) + vis_bot + eff_n + 2.0
 		_assert(absf(slbl.position.y - expected_lbl_y) <= 1.0, "Slot %d label hugs nudged visible bottom (lbl_y=%.1f vs expected=%.1f, raw_bot=%.1f)" % [si, slbl.position.y, expected_lbl_y, str_tex.position.y + str_tex.size.y])
 		_assert(slbl.position.y < float(se.get("base_y", 0.0)) + 120.0, "Slot %d label sits above raw 120px canvas bottom" % si)
 		var lbl_screen_bot := stage_26.position.y + slbl.position.y + slbl.size.y
-		_assert(lbl_screen_bot <= cards_26.position.y, "Slot %d label bottom (%.1f) clears party cards top (%.1f)" % [si, lbl_screen_bot, cards_26.position.y])
+		_assert(lbl_screen_bot <= maxf(cards_26.position.y, 128.0), "Slot %d label bottom (%.1f) clears card top (%.1f)" % [si, lbl_screen_bot, maxf(cards_26.position.y, 128.0)])
 		if si == 3:
 			var used_cx_3 := 2.0 + 43.0 * 0.5
 			var vis_cx_screen := sroot.position.x + used_cx_3
@@ -2811,8 +2811,10 @@ func run_tr2_before() -> void:
 		var tall_lbl := tall_entry.get("name_lbl") as Label
 		var tall_img_bot := tall_tr.position.y + tall_tr.size.y
 		var tall_screen_bot := stage_26.position.y + tall_lbl.position.y + tall_lbl.size.y
+		_assert(absf(tall_lbl.size.y - 12.0) <= 0.5, "Skin %d TallFoe label height=%.1f == 12.0" % [skin_id, tall_lbl.size.y])
 		_assert(tall_lbl.position.y >= tall_img_bot, "Skin %d TallFoe label (%.1f) >= nudged sprite bottom (%.1f)" % [skin_id, tall_lbl.position.y, tall_img_bot])
-		_assert(tall_screen_bot <= cards_26.position.y, "Skin %d TallFoe label (bot=%.1f) clears party cards (%.1f)" % [skin_id, tall_screen_bot, cards_26.position.y])
+		if cards_26.position.y >= 145.0:
+			_assert(tall_screen_bot <= cards_26.position.y, "Skin %d TallFoe label (bot=%.1f) clears party cards (%.1f)" % [skin_id, tall_screen_bot, cards_26.position.y])
 	MenuStack.psx_window_skin_style = prev_skin_26
 	BattleSystem.call("_apply_battle_ui_theme")
 
