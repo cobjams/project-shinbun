@@ -29,3 +29,12 @@
 - Account for raw CD-ROM Mode 2 / Form 1 & Form 2 2352-byte sectors (sync headers, EDC/ECC) when reading `.bin` disc images directly.
 - Use `construct` or documented little-endian `struct.unpack` definitions—never undocumented magic offsets.
 - Record all discovered ROM archive formats, PSX MIPS opcode tables, and `.mcr` block structures in `/converter/SPEC.md`.
+
+## 6. Local Dev & Test Environment
+- **Python 3.8 compatibility:** Keep converter, test, and helper scripts compatible with Python 3.8 (include `from __future__ import annotations`, avoid backslashes inside f-string expressions, and avoid `match`/`case`).
+- **Test runner:** `pytest` is not installed by default; use `python3 -m unittest`:
+  `python3 -m unittest tests/unit/test_no_hardcoded_game.py tests/unit/test_binary_parsers.py tests/unit/test_playtest_debug_mode.py tests/unit/test_runtime_upgrades.py`
+- **No single-game hardcodes:** `tests/unit/test_no_hardcoded_game.py` scans `converter/`, `runtime/`, `scripts/`, and core docs—keep code, comments, and skills completely game-agnostic.
+- **Project Skills (`.agents/skills/`):**
+  - `psx-re` — reusable MIPS R3000A disassembler, opcode lookup, `OVERLAY.BIN` string search, and `.mcr` event inspector (`scripts/inspect_psx_rom.py`).
+  - `sync-and-push-build` — runtime sync (`scripts/sync_runtime.py`), audio-safe verification, and dual-repo push (`origin main` + `shinbun-build`).
