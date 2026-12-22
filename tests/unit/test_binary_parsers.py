@@ -1197,16 +1197,20 @@ class TestBinaryParsers(unittest.TestCase):
             gl2_anim_rows={40: 1},
             sub_anim_rows={3: 0},
         )
-        # Verify animated source IDs (3, 4, 5) encoded in tile_map_data cells
-        def decode_cells(layer_name: str) -> List[Tuple[int, int, int, int, int]]:
-            marker = f'[node name="{layer_name}" type="TileMapLayer" parent="."]'
+        # Verify WallpaperLayer wraps SubGroundLayer0 and animated source IDs (3, 4, 5) are encoded
+        self.assertIn('[node name="WallpaperLayer" type="CanvasLayer" parent="."]', scene_txt)
+        self.assertIn("layer = -1", scene_txt)
+        self.assertIn("metadata/wallpaper_size = Vector2i(312, 240)", scene_txt)
+
+        def decode_cells(layer_name: str, parent_name: str = ".") -> List[Tuple[int, int, int, int, int]]:
+            marker = f'[node name="{layer_name}" type="TileMapLayer" parent="{parent_name}"]'
             block = scene_txt.split(marker, 1)[1]
             pba_line = next(ln for ln in block.splitlines() if ln.startswith("tile_map_data = PackedByteArray("))
             raw = bytes(int(x.strip()) for x in pba_line[len("tile_map_data = PackedByteArray(") : -1].split(","))
             return [struct.unpack_from("<hhHHH", raw, 2 + i * 12) for i in range((len(raw) - 2) // 12)]
 
-        self.assertEqual(decode_cells("SubGroundLayer0"), [(0, 0, 5, 0, 0), (1, 0, 2, 4, 0)])
-        self.assertEqual(decode_cells("GroundLayer1"), [(0, 0, 5, 0, 0), (1, 0, 3, 0, 2)])
+        self.assertEqual(decode_cells("SubGroundLayer0", "WallpaperLayer"), [(0, 0, 5, 0, 0), (1, 0, 2, 4, 0)])
+        self.assertEqual(decode_cells("GroundLayer1"), [(1, 0, 3, 0, 2)])
         self.assertEqual(decode_cells("ObjectLayer2"), [(0, 0, 4, 0, 1), (1, 0, 3, 0, 4)])
 
         # 4. Optional full ROM verification when disc image is available
@@ -1221,6 +1225,41 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertEqual(len(anims["primary"]["0"]), 4)
             self.assertEqual(len(anims["sub"]), 9)
             self.assertEqual(len(anims["global_l2"]), 12)
+
+    def test_sub_mode_wallpaper_non_repeating(self) -> None:
+        sub_map = [1 + (i % 90) for i in range(130)]
+        scene_txt = _emit_map_scene(
+            {
+                "map_id": 25,
+                "name": "WallpaperTest",
+                "width": 24,
+                "height": 20,
+                "sub_mode": 1,
+                "sub_tile_map": sub_map,
+                "layer1": [[0] * 24 for _ in range(20)],
+                "layer2": [[-1] * 24 for _ in range(20)],
+                "layer2_above": [[0] * 24 for _ in range(20)],
+                "events": [],
+            },
+            "res://m25.gd",
+            "res://resources/tilesets/tileset_rec_000_sub_01.tres",
+            sub_dims=(13, 10),
+        )
+        self.assertIn('[node name="WallpaperLayer" type="CanvasLayer" parent="."]', scene_txt)
+        self.assertIn("layer = -1", scene_txt)
+        self.assertIn("metadata/wallpaper_size = Vector2i(312, 240)", scene_txt)
+
+        def decode_cells(layer_name: str, parent_name: str = ".") -> List[Tuple[int, int, int, int, int]]:
+            marker = f'[node name="{layer_name}" type="TileMapLayer" parent="{parent_name}"]'
+            block = scene_txt.split(marker, 1)[1]
+            pba_line = next(ln for ln in block.splitlines() if ln.startswith("tile_map_data = PackedByteArray("))
+            raw = bytes(int(x.strip()) for x in pba_line[len("tile_map_data = PackedByteArray(") : -1].split(","))
+            return [struct.unpack_from("<hhHHH", raw, 2 + i * 12) for i in range((len(raw) - 2) // 12)]
+
+        sub_cells = decode_cells("SubGroundLayer0", "WallpaperLayer")
+        self.assertEqual(len(sub_cells), 130)
+        self.assertEqual({(c[0], c[1]) for c in sub_cells}, {(x, y) for y in range(10) for x in range(13)})
+        self.assertEqual(decode_cells("GroundLayer1"), [])
 
     def test_compose_psx_window_frame(self) -> None:
         from PIL import Image

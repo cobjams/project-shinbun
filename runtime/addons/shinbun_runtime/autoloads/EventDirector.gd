@@ -954,9 +954,7 @@ func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1, ignore_cha
 		return true
 	if _ground_layer != null:
 		var td1 := _ground_layer.get_cell_tile_data(tile_pos)
-		if td1 == null:
-			return false
-		var p1_ok := bool(td1.get_custom_data("passable"))
+		var p1_ok := td1 != null and bool(td1.get_custom_data("passable"))
 		var layer2_ok := true
 		var has_bridge := false
 		var layers_l2: Array[TileMapLayer] = [_object_layer, _ysort_layer, _overhead_layer]

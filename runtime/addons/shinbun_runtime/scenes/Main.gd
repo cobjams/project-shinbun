@@ -73,6 +73,7 @@ var _map_pixel_size: Vector2 = Vector2.ZERO
 var _cam_clamp_x: bool = true
 var _cam_clamp_y: bool = true
 var _camera_clamp_bypassed_for_oob: bool = false
+var _wallpaper_viewport: Viewport = null
 
 
 func _ready() -> void:
@@ -86,9 +87,60 @@ func _ready() -> void:
 	PartyCaterpillar.bind_actors(player_leader, actor_container)
 	_setup_title_ui()
 	_setup_field_ui()
+	_sync_viewport_resize_signal()
 	MenuStack.ui_theme_changed.connect(_apply_main_ui_theme)
 	_apply_main_ui_theme()
 	return_to_title()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_ENTER_TREE:
+		_sync_viewport_resize_signal()
+
+
+func _sync_viewport_resize_signal() -> void:
+	var vp := get_viewport()
+	if _wallpaper_viewport != vp:
+		if _wallpaper_viewport != null and is_instance_valid(_wallpaper_viewport) and _wallpaper_viewport.size_changed.is_connected(_on_viewport_size_changed):
+			_wallpaper_viewport.size_changed.disconnect(_on_viewport_size_changed)
+		_wallpaper_viewport = vp
+		if _wallpaper_viewport != null and not _wallpaper_viewport.size_changed.is_connected(_on_viewport_size_changed):
+			_wallpaper_viewport.size_changed.connect(_on_viewport_size_changed)
+	fit_map_wallpaper()
+
+
+func _on_viewport_size_changed() -> void:
+	fit_map_wallpaper()
+
+
+func fit_map_wallpaper(map_node: Node2D = current_map_node, viewport_size_override: Vector2 = Vector2.ZERO) -> void:
+	if map_node == null or not is_instance_valid(map_node):
+		return
+	var sub_layer := map_node.get_node_or_null("WallpaperLayer/SubGroundLayer0") as TileMapLayer
+	if sub_layer == null:
+		return
+	var native_sz := Vector2.ZERO
+	var meta_sz: Variant = sub_layer.get_meta("wallpaper_size", Vector2i.ZERO)
+	if typeof(meta_sz) == TYPE_VECTOR2I and (meta_sz as Vector2i).x > 0 and (meta_sz as Vector2i).y > 0:
+		native_sz = Vector2(meta_sz as Vector2i)
+	else:
+		var used_sz := sub_layer.get_used_rect().size
+		if used_sz.x > 0 and used_sz.y > 0:
+			native_sz = Vector2(used_sz * PartyCaterpillar.tile_size)
+	if native_sz.x <= 0.0 or native_sz.y <= 0.0:
+		native_sz = Vector2(312.0, 240.0)
+	var vp_size := viewport_size_override
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		var vp := get_viewport()
+		vp_size = vp.get_visible_rect().size if vp != null else Vector2(312.0, 204.0)
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		vp_size = Vector2(312.0, 204.0)
+	var s := maxf(vp_size.x / native_sz.x, vp_size.y / native_sz.y)
+	var ref_h := minf(native_sz.y, 224.0) if native_sz.y >= 224.0 else native_sz.y
+	var px := floorf((vp_size.x - native_sz.x * s) * 0.5)
+	var py := floorf(clampf((vp_size.y - ref_h * s) * 0.5, vp_size.y - native_sz.y * s, 0.0))
+	sub_layer.scale = Vector2(s, s)
+	sub_layer.position = Vector2(px, py)
 
 
 func _apply_main_ui_theme() -> void:
@@ -583,6 +635,7 @@ func load_map_scene(
 		ScreenFX.set_blackout_immediate(false)
 		return
 	map_container.add_child(current_map_node)
+	fit_map_wallpaper(current_map_node)
 	GameRegistry.current_map_id = map_id
 
 	var mw := maxi(1, int(current_map_node.get("map_width")))

@@ -829,6 +829,7 @@ def _emit_map_scene(
     prim_anim_rows: Optional[Dict[int, int]] = None,
     gl2_anim_rows: Optional[Dict[int, int]] = None,
     sub_anim_rows: Optional[Dict[int, int]] = None,
+    sub_dims: Optional[Tuple[int, int]] = None,
 ) -> str:
     map_id = int(map_data["map_id"])
     slug = _safe_slug(str(map_data.get("name", "")), f"Map_{map_id:02d}")
@@ -841,6 +842,12 @@ def _emit_map_scene(
     sub_mode = int(map_data.get("sub_mode", 0))
     sub_tile_map = map_data.get("sub_tile_map")
     has_sub_layer = sub_mode == 1 and isinstance(sub_tile_map, list) and len(sub_tile_map) > 0
+    if sub_dims is not None:
+        sub_w = int(sub_dims[0]) or 13
+        sub_h = int(sub_dims[1]) or 10
+    else:
+        sub_w = int(map_data.get("sub_width", 13)) or 13
+        sub_h = int(map_data.get("sub_height", 10)) or 10
 
     sub_cells: List[Tuple[int, int, int, int, int, int]] = []
     l1_cells: List[Tuple[int, int, int, int, int, int]] = []
@@ -858,21 +865,25 @@ def _emit_map_scene(
             return (x, y, 3, 0, prim_anim_rows[tid], 0)
         return (x, y, 0, tid % 10, tid // 10, 0)
 
+    if has_sub_layer:
+        # RPG3.EXE 0x8002A60C..0x8002AC48: sub_mode == 1 renders the sub_w x sub_h grid
+        # once in fixed screen space without camera scrolling or world-space tiling.
+        for sy in range(sub_h):
+            for sx in range(sub_w):
+                idx_s = sx + sy * sub_w
+                if idx_s >= len(sub_tile_map):
+                    break
+                stid = int(sub_tile_map[idx_s])
+                sub_cells.append(_sub_cell(sx, sy, stid))
+
     for y in range(height):
         row1 = l1[y] if y < len(l1) else []
         row2 = l2[y] if y < len(l2) else []
         above_row = l2_above[y] if y < len(l2_above) else []
         for x in range(width):
-            if has_sub_layer:
-                idx_s = (x % 13) + (y % 10) * 13
-                stid = int(sub_tile_map[idx_s]) if idx_s < len(sub_tile_map) else 0
-                sub_cells.append(_sub_cell(x, y, stid))
             t1 = int(row1[x]) if x < len(row1) else 0
-            if has_sub_layer and t1 == 0:
-                idx_s = (x % 13) + (y % 10) * 13
-                stid = int(sub_tile_map[idx_s]) if idx_s < len(sub_tile_map) else 0
-                l1_cells.append(_sub_cell(x, y, stid))
-            else:
+            # RPG3.EXE 0x80028B8C..0x80028B94: Layer 1 skips tile ID 0 so the fixed wallpaper shows through.
+            if not (has_sub_layer and t1 == 0):
                 l1_cells.append(_prim_cell(x, y, t1))
 
             t2 = int(row2[x]) if x < len(row2) else -1
@@ -922,12 +933,15 @@ def _emit_map_scene(
     ])
 
     if has_sub_layer:
-        lines.append('[node name="SubGroundLayer0" type="TileMapLayer" parent="."]')
-        lines.append("z_index = -1")
+        lines.append('[node name="WallpaperLayer" type="CanvasLayer" parent="."]')
+        lines.append("layer = -1")
+        lines.append("")
+        lines.append('[node name="SubGroundLayer0" type="TileMapLayer" parent="WallpaperLayer"]')
         lines.append("collision_enabled = false")
         lines.append(f"tile_map_data = {_encode_tile_map_data(sub_cells)}")
         if tileset_res_path:
             lines.append('tile_set = ExtResource("2_tileset")')
+        lines.append(f"metadata/wallpaper_size = Vector2i({sub_w * 24}, {sub_h * 24})")
         lines.append("")
 
     for layer_name, layer_cells, extra_props in [
@@ -1140,6 +1154,7 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
     prim_anim_lookup: Dict[int, Dict[int, int]] = {}
     gl2_anim_lookup: Dict[int, int] = {}
     sub_anim_lookup: Dict[int, Dict[int, int]] = {}
+    sub_dims_lookup: Dict[int, Tuple[int, int]] = {}
     if ts_manifest_path.exists():
         ts_manifest = json.loads(ts_manifest_path.read_text(encoding="utf-8"))
         tileset_paths = _emit_all_tileset_resources(out_dir, ts_manifest, maps_payloads)
@@ -1158,9 +1173,12 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
             if rmap:
                 prim_anim_lookup[int(pinfo.get("rec_id", int(rkey)))] = rmap
         for skey, sinfo in ts_manifest.get("sub_tilesets", {}).items():
+            sid = int(sinfo.get("sub_id", int(skey)))
+            dims = int(sinfo.get("dims", 0x0A0D))
+            sub_dims_lookup[sid] = ((dims & 0xFF) or 13, ((dims >> 8) & 0xFF) or 10)
             smap = _anim_row_map(sinfo)
             if smap:
-                sub_anim_lookup[int(sinfo.get("sub_id", int(skey)))] = smap
+                sub_anim_lookup[sid] = smap
 
     # 5. Write per-map Godot 4 scenes (.tscn) and typed GDScript 2.0 event scripts
     for map_id, map_data in sorted(maps_payloads.items()):
@@ -1182,5 +1200,6 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
                 prim_anim_lookup.get(rec_id),
                 gl2_anim_lookup or None,
                 sub_anim_lookup.get(sub_id) if sub_id > 0 else None,
+                sub_dims_lookup.get(sub_id) if sub_id > 0 else None,
             ),
         )

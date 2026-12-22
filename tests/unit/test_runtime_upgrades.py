@@ -3199,6 +3199,87 @@ func run_tr2_before() -> void:
 	delay_map.queue_free()
 	await get_tree().process_frame
 
+	# ------------------------------------------------------------------
+	# Screen-space WallpaperLayer fitting, color modulation & bridge passability
+	# ------------------------------------------------------------------
+	var wp_map := Node2D.new()
+	wp_map.name = "WallpaperTestMap"
+	var wp_script := GDScript.new()
+	wp_script.source_code = "extends Node2D\n@export var map_width: int = 8\n@export var map_height: int = 6\nconst EVENT_DEFS: Array = []\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\n"
+	wp_script.reload()
+	wp_map.set_script(wp_script)
+	var wp_cl := CanvasLayer.new()
+	wp_cl.name = "WallpaperLayer"
+	wp_cl.layer = -1
+	wp_map.add_child(wp_cl)
+	var wp_sub := TileMapLayer.new()
+	wp_sub.name = "SubGroundLayer0"
+	wp_sub.set_meta("wallpaper_size", Vector2i(312, 240))
+	wp_cl.add_child(wp_sub)
+
+	var wp_ts := TileSet.new()
+	wp_ts.tile_size = Vector2i(24, 24)
+	wp_ts.add_custom_data_layer(-1)
+	wp_ts.set_custom_data_layer_name(0, "passable")
+	wp_ts.set_custom_data_layer_type(0, TYPE_BOOL)
+	wp_ts.add_custom_data_layer(-1)
+	wp_ts.set_custom_data_layer_name(1, "pass_byte")
+	wp_ts.set_custom_data_layer_type(1, TYPE_INT)
+	wp_ts.add_custom_data_layer(-1)
+	wp_ts.set_custom_data_layer_name(2, "overhead")
+	wp_ts.set_custom_data_layer_type(2, TYPE_BOOL)
+	wp_ts.add_custom_data_layer(-1)
+	wp_ts.set_custom_data_layer_name(3, "bridge_override")
+	wp_ts.set_custom_data_layer_type(3, TYPE_BOOL)
+	var wp_img := Image.create(24, 24, false, Image.FORMAT_RGBA8)
+	wp_img.fill(Color.WHITE)
+	var wp_src := TileSetAtlasSource.new()
+	wp_src.texture = ImageTexture.create_from_image(wp_img)
+	wp_src.texture_region_size = Vector2i(24, 24)
+	wp_src.create_tile(Vector2i(0, 0))
+	wp_ts.add_source(wp_src, 0)
+	wp_src.get_tile_data(Vector2i(0, 0), 0).set_custom_data("passable", true)
+	wp_src.get_tile_data(Vector2i(0, 0), 0).set_custom_data("bridge_override", true)
+
+	var wp_l1 := TileMapLayer.new()
+	wp_l1.name = "GroundLayer1"
+	wp_l1.tile_set = wp_ts
+	wp_map.add_child(wp_l1)
+	var wp_l2 := TileMapLayer.new()
+	wp_l2.name = "ObjectLayer2"
+	wp_l2.tile_set = wp_ts
+	wp_l2.set_cell(Vector2i(3, 2), 0, Vector2i(0, 0), 0)
+	wp_map.add_child(wp_l2)
+
+	var main_host := get_tree().current_scene
+	if main_host == null:
+		main_host = get_tree().root.get_node_or_null("Main")
+	_assert(main_host != null and main_host.has_method("fit_map_wallpaper"), "Main exposes fit_map_wallpaper")
+	main_host.add_child(wp_map)
+	var prev_map_ref: Node2D = main_host.get("current_map_node")
+	main_host.set("current_map_node", wp_map)
+
+	main_host.call("fit_map_wallpaper", wp_map, Vector2(312.0, 204.0))
+	_assert(wp_sub.scale.is_equal_approx(Vector2(1.0, 1.0)) and wp_sub.position.is_equal_approx(Vector2(0.0, -10.0)), "fit_map_wallpaper aligns 312x240 wallpaper at 312x204")
+	main_host.call("fit_map_wallpaper", wp_map, Vector2(312.0, 224.0))
+	_assert(wp_sub.scale.is_equal_approx(Vector2(1.0, 1.0)) and wp_sub.position.is_equal_approx(Vector2(0.0, 0.0)), "fit_map_wallpaper aligns 312x240 wallpaper at 312x224")
+	main_host.call("fit_map_wallpaper", wp_map, Vector2(640.0, 360.0))
+	_assert(wp_sub.scale.x >= (640.0 / 312.0) - 0.001 and is_equal_approx(wp_sub.position.x, 0.0) and wp_sub.position.y <= 0.0 and wp_sub.position.y + 240.0 * wp_sub.scale.y >= 359.5, "fit_map_wallpaper covers 640x360 edge-to-edge centered")
+	main_host.call("fit_map_wallpaper", wp_map, Vector2(312.0, 300.0))
+	_assert(wp_sub.scale.x >= 1.249 and wp_sub.position.x <= 0.0 and wp_sub.position.x + 312.0 * wp_sub.scale.x >= 311.5 and is_equal_approx(wp_sub.position.y, 0.0), "fit_map_wallpaper covers 312x300 edge-to-edge centered")
+
+	await ScreenFX.change_color(0x01, 64, 96, 128, false)
+	_assert(wp_sub.modulate.is_equal_approx(ScreenFX.psx_rgb_to_modulate(Vector3i(64, 96, 128))), "ScreenFX.change_color modulates WallpaperLayer/SubGroundLayer0")
+	await ScreenFX.default_color(false)
+
+	EventDirector.bind_map(wp_map)
+	_assert(not EventDirector.is_tile_passable(Vector2i(2, 2)), "Empty GroundLayer1 cell without bridge is impassable")
+	_assert(EventDirector.is_tile_passable(Vector2i(3, 2)), "Empty GroundLayer1 cell with bridge_override is passable")
+	EventDirector.bind_map(null)
+	main_host.set("current_map_node", prev_map_ref)
+	wp_map.queue_free()
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''

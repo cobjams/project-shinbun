@@ -920,7 +920,7 @@ func apply_persisted_colors_to_current_map() -> void:
 	var party_col := get_party_color()
 	var cur_map := MapDirector.get_current_map_node()
 	if cur_map != null:
-		for lname in ["SubGroundLayer0", "GroundLayer1", "ObjectLayer2", "YSortLayer2", "OverheadLayer2"]:
+		for lname in ["SubGroundLayer0", "WallpaperLayer/SubGroundLayer0", "GroundLayer1", "ObjectLayer2", "YSortLayer2", "OverheadLayer2"]:
 			var lyr := cur_map.get_node_or_null(lname) as CanvasItem
 			if lyr != null:
 				lyr.modulate = map_col
@@ -949,7 +949,7 @@ func change_color(target_mask: int, r_byte: int, g_byte: int, b_byte: int, fade:
 		_map_rgb = rgb
 		_kill_color_group_tweens("map")
 		if cur_map != null:
-			for lname in ["SubGroundLayer0", "GroundLayer1", "ObjectLayer2", "YSortLayer2", "OverheadLayer2"]:
+			for lname in ["SubGroundLayer0", "WallpaperLayer/SubGroundLayer0", "GroundLayer1", "ObjectLayer2", "YSortLayer2", "OverheadLayer2"]:
 				var lyr := cur_map.get_node_or_null(lname) as CanvasItem
 				if lyr != null:
 					applied_to_node = true
