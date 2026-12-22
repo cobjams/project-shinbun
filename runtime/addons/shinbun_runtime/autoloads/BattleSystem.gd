@@ -598,6 +598,7 @@ func run_battle(
 		"victory": false,
 		"defeat": false,
 		"fled": false,
+		"interrupted": false,
 		"log": "%s appear!" % ", ".join(names),
 	}
 	if _count_alive_heroes() == 0:
@@ -621,9 +622,9 @@ func run_battle(
 			for ei in range(enemies.size()):
 				enter_indices.append(ei)
 			await _play_enemy_enter_anim(enter_indices)
-			if _active and not bool(_battle_state.get("fled", false)):
+			if _active and not bool(_battle_state.get("fled", false)) and not bool(_battle_state.get("interrupted", false)):
 				await _enter_round_selection()
-		if _active and not _battle_ended_cleanly and not bool(_battle_state.get("fled", false)):
+		if _active and not _battle_ended_cleanly and not bool(_battle_state.get("fled", false)) and not bool(_battle_state.get("interrupted", false)):
 			_render_battle()
 			await _modal_closed
 		if _bg_dim_tween != null and _bg_dim_tween.is_valid():
@@ -688,6 +689,16 @@ func _make_enemy_actor(mon: Dictionary, slot_idx: int) -> Dictionary:
 
 func _is_hero_alive(h: Dictionary) -> bool:
 	return int(h.get("hp", 0)) > 0 and (int(h.get("status_flags", 0)) & 0x04) == 0
+
+
+func _is_battle_phase_ended() -> bool:
+	return (
+		not _active
+		or bool(_battle_state.get("fled", false))
+		or bool(_battle_state.get("interrupted", false))
+		or bool(_battle_state.get("victory", false))
+		or bool(_battle_state.get("defeat", false))
+	)
 
 
 func _hero_has_battle_ability(hero: Dictionary, ability_id: int) -> bool:
@@ -896,11 +907,11 @@ func _show_auto_battle_notice_once() -> void:
 
 
 func _enter_round_selection() -> void:
-	if not _active or bool(_battle_state.get("fled", false)) or bool(_battle_state.get("victory", false)) or bool(_battle_state.get("defeat", false)):
+	if _is_battle_phase_ended():
 		return
 	if bool(_battle_state.get("auto_battle", false)):
 		await _show_auto_battle_notice_once()
-		if not _active or bool(_battle_state.get("fled", false)) or bool(_battle_state.get("victory", false)) or bool(_battle_state.get("defeat", false)):
+		if _is_battle_phase_ended():
 			return
 	if show_party_command_bar and not bool(_battle_state.get("auto_battle", false)) and _has_any_controllable_hero():
 		_battle_state["phase"] = "party_cmd"
@@ -915,7 +926,7 @@ func _enter_round_selection() -> void:
 
 func _advance_to_next_controllable_hero(start_idx: int) -> void:
 	var idx_start := start_idx
-	while _active and not bool(_battle_state.get("fled", false)) and not bool(_battle_state.get("victory", false)) and not bool(_battle_state.get("defeat", false)):
+	while not _is_battle_phase_ended():
 		var hstates: Array = _battle_state.get("hero_states", [])
 		var is_auto := bool(_battle_state.get("auto_battle", false))
 		var found := false
@@ -945,7 +956,7 @@ func _advance_to_next_controllable_hero(start_idx: int) -> void:
 			_render_battle()
 			return
 		await _resolve_battle_round()
-		if not _active or bool(_battle_state.get("fled", false)) or bool(_battle_state.get("victory", false)) or bool(_battle_state.get("defeat", false)):
+		if _is_battle_phase_ended():
 			return
 		if show_party_command_bar and not bool(_battle_state.get("auto_battle", false)) and _has_any_controllable_hero():
 			_battle_state["phase"] = "party_cmd"
@@ -2413,6 +2424,8 @@ func _handle_battle_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	var is_left_click: bool = (mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT)
 	var phase := String(_battle_state.get("phase", "party_cmd"))
+	if bool(_battle_state.get("interrupted", false)) or phase == "interrupted":
+		return
 	if bool(_battle_state.get("victory", false)) or phase == "victory":
 		if event.is_action_pressed("ui_accept") or is_left_click:
 			_battle_finished_won = true
@@ -2800,7 +2813,7 @@ func _queue_hero_action(hero_idx: int, kind: String, param_id: int, chosen_targe
 		}
 	AudioDirector.play_sfx(choice_confirm_sfx, 10)
 	await _advance_to_next_controllable_hero(hero_idx + 1)
-	if _active and not bool(_battle_state.get("fled", false)):
+	if _active and not bool(_battle_state.get("fled", false)) and not bool(_battle_state.get("interrupted", false)):
 		_render_battle()
 
 
@@ -2835,7 +2848,7 @@ func _attempt_flee() -> void:
 	for hs in hstates:
 		hs["queued"] = {"kind": "none"}
 	await _resolve_battle_round()
-	if _active and not bool(_battle_state.get("fled", false)) and not bool(_battle_state.get("victory", false)) and not bool(_battle_state.get("defeat", false)):
+	if not _is_battle_phase_ended():
 		await _enter_round_selection()
 
 
@@ -3238,7 +3251,7 @@ func _play_hero_hit_fx(hero_idx: int, dmg: int, is_magic: bool = false, slash_su
 
 
 func _resolve_battle_round() -> void:
-	if _resolving_round or not _active or bool(_battle_state.get("fled", false)) or bool(_battle_state.get("victory", false)) or bool(_battle_state.get("defeat", false)) or _count_alive_heroes() == 0:
+	if _resolving_round or _is_battle_phase_ended() or _count_alive_heroes() == 0:
 		return
 	if _count_alive_enemies() == 0:
 		var empty_logs: Array[String] = []
@@ -3331,11 +3344,15 @@ func _resolve_battle_round() -> void:
 
 	_battle_state["turn_count"] = int(_battle_state.get("turn_count", 0)) + 1
 	var tlimit := int(_battle_state.get("turn_limit", 0))
-	if _count_alive_enemies() == 0 or (tlimit > 0 and int(_battle_state["turn_count"]) >= tlimit):
-		if bool(_battle_state.get("is_event_battle", false)) and tlimit > 0 and _count_alive_heroes() == 0 and not GameRegistry.party.is_empty():
+	if _count_alive_enemies() == 0:
+		_handle_victory(log_lines)
+		_resolving_round = false
+		return
+	if tlimit > 0 and int(_battle_state["turn_count"]) >= tlimit:
+		if bool(_battle_state.get("is_event_battle", false)) and _count_alive_heroes() == 0 and not GameRegistry.party.is_empty():
 			GameRegistry.party[0]["hp"] = maxi(1, int(GameRegistry.party[0].get("hp", 0)))
 			GameRegistry.party[0]["status_flags"] = int(GameRegistry.party[0].get("status_flags", 0)) & ~0x04
-		_handle_victory(log_lines)
+		_handle_turn_limit_interrupt(log_lines)
 		_resolving_round = false
 		return
 	if _count_alive_heroes() == 0:
@@ -4990,6 +5007,16 @@ func _count_alive_enemies() -> int:
 
 func _count_alive_heroes() -> int:
 	return _get_alive_hero_indices().size()
+
+
+func _handle_turn_limit_interrupt(log_lines: Array[String]) -> void:
+	_battle_state["interrupted"] = true
+	_battle_state["phase"] = "interrupted"
+	_battle_state["banner_text"] = ""
+	_battle_state["log"] = "\n".join(log_lines)
+	_battle_finished_won = true
+	_battle_ended_cleanly = true
+	_modal_closed.emit()
 
 
 func _handle_victory(log_lines: Array[String]) -> void:

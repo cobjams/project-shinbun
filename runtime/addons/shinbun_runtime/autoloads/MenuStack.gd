@@ -90,6 +90,7 @@ signal ui_theme_changed()
 @export var shop_transaction_sfx: int = 4
 @export var item_break_sfx: int = 30
 @export var show_field_item_break_message: bool = true
+@export var field_item_event_delay_sec: float = 0.4
 @export var status_toast_duration_sec: float = 1.6
 @export var status_toast_fade_sec: float = 0.25
 
@@ -212,6 +213,7 @@ var _debug_ui: Node = null
 var _debug_from_pause: bool = false
 var _deferred_debug_action: Dictionary = {}
 var _deferred_field_item_use: Dictionary = {}
+var _allow_headless_field_item_delay: bool = false
 
 var _panel_box: PanelContainer
 var _panel_vbox: VBoxContainer
@@ -1648,14 +1650,18 @@ func open_pause_menu() -> void:
 	_render_pause_menu()
 	await modal_closed
 	_hide_menu_overlay()
-	pop_menu()
 	_mode = ""
 	clear_cached_save_thumbnail()
 	AudioDirector.resume_bgm_from_menu()
+	var f_act: Dictionary = {}
 	if not _deferred_field_item_use.is_empty():
-		var f_act := _deferred_field_item_use.duplicate(true)
+		f_act = _deferred_field_item_use.duplicate(true)
 		_deferred_field_item_use.clear()
-		var f_kind := String(f_act.get("kind", ""))
+	var f_kind := String(f_act.get("kind", ""))
+	if f_kind == "event" and field_item_event_delay_sec > 0.0 and is_inside_tree() and (DisplayServer.get_name() != "headless" or _allow_headless_field_item_delay):
+		await get_tree().create_timer(field_item_event_delay_sec).timeout
+	pop_menu()
+	if not f_act.is_empty():
 		var broken_name := String(f_act.get("broken_item_name", ""))
 		if f_kind == "event":
 			EventDirector.trigger_use_item_event_index(int(f_act.get("ev_idx", -1)), int(f_act.get("player_facing", PartyCaterpillar.leader_facing)), broken_name)
@@ -4210,6 +4216,7 @@ func _confirm_pause_action() -> void:
 		var eq_hero_idx := _find_equipped_hero_idx_for_item(iid) if GameRegistry.get_item_count(iid) <= 0 else -1
 		var ev_idx := EventDirector.find_use_item_event_index(PartyCaterpillar.leader_tile, PartyCaterpillar.leader_facing, iid)
 		if ev_idx >= 0:
+			AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			var brk_res := GameRegistry.roll_item_break(iid, eq_hero_idx)
 			var did_break := _did_item_break(brk_res)
 			_deferred_field_item_use = {

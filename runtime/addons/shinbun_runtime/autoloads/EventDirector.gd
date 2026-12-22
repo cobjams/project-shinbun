@@ -1838,7 +1838,7 @@ func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: D
 			_append_unique_dir(cands_adj, 3 if dx > 0 else 1)
 		for d in cands_adj:
 			var np := gpos + PS1_DIRS[d]
-			if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx):
+			if _can_event_step_to(ev_idx, np):
 				return d
 		return -1
 
@@ -1856,7 +1856,7 @@ func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: D
 					_append_unique_dir(cands_yield, d)
 			for d in cands_yield:
 				var np := gpos + PS1_DIRS[d]
-				if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx) and (absi(target_pos.x - np.x) + absi(target_pos.y - np.y)) >= dist:
+				if _can_event_step_to(ev_idx, np) and (absi(target_pos.x - np.x) + absi(target_pos.y - np.y)) >= dist:
 					return d
 
 	var x_dir := 1 if dx > 0 else (3 if dx < 0 else -1)
@@ -1875,14 +1875,17 @@ func _choose_follow_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: D
 
 	for d in cands:
 		var np := gpos + PS1_DIRS[d]
-		if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx):
+		if _can_event_step_to(ev_idx, np):
 			return d
 	return -1
 
 
-func _choose_flee_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i) -> int:
+func _choose_flee_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i, st: Dictionary = {}) -> int:
 	var dx := target_pos.x - gpos.x
 	var dy := target_pos.y - gpos.y
+	var dist := absi(dx) + absi(dy)
+	var last_dir := int(st.get("last_move_dir", -1))
+	var rev_last := ((last_dir + 2) & 3) if last_dir >= 0 else -1
 	var x_dir := 3 if dx > 0 else (1 if dx < 0 else -1)
 	var y_dir := 0 if dy > 0 else (2 if dy < 0 else -1)
 	var cands: Array[int] = []
@@ -1892,9 +1895,37 @@ func _choose_flee_dir(ev_idx: int, gpos: Vector2i, target_pos: Vector2i) -> int:
 	else:
 		_append_unique_dir(cands, y_dir)
 		_append_unique_dir(cands, x_dir)
+
+	var pref := int(st.get("flee_lat_pref", 0)) & 1
+	var perp_dirs: Array[int] = []
+	if dx == 0 and dy == 0:
+		perp_dirs = [0, 1, 2, 3]
+	elif dx == 0:
+		if pref == 0:
+			perp_dirs = [1, 3]
+		else:
+			perp_dirs = [3, 1]
+	elif dy == 0:
+		if pref == 0:
+			perp_dirs = [0, 2]
+		else:
+			perp_dirs = [2, 0]
+
+	if not perp_dirs.is_empty():
+		var rev_only: Array[int] = []
+		for pd in perp_dirs:
+			if pd == rev_last:
+				rev_only.append(pd)
+			else:
+				_append_unique_dir(cands, pd)
+		for pd in rev_only:
+			_append_unique_dir(cands, pd)
+
 	for d in cands:
 		var np := gpos + PS1_DIRS[d]
-		if not PartyCaterpillar.is_tile_occupied_by_party(np) and is_tile_passable(np, ev_idx):
+		if _can_event_step_to(ev_idx, np):
+			if perp_dirs.has(d) and dist <= 1:
+				st["flee_lat_pref"] = 1 - pref
 			return d
 	return -1
 
@@ -1964,7 +1995,7 @@ func _process(delta: float) -> void:
 		st["move_timer"] = float(st.get("move_timer", 0.5)) - delta
 		if float(st["move_timer"]) > 0.0:
 			continue
-		st["move_timer"] = 0.48 + randf() * 0.28 if mt == 4 else 0.65 + randf() * 0.55
+		st["move_timer"] = 0.48 + randf() * 0.28 if (mt == 4 or mt == 5) else 0.65 + randf() * 0.55
 
 		var gpos: Vector2i = st["grid_pos"]
 		var pg_m: Dictionary = st.get("active_page", {})
@@ -1984,7 +2015,7 @@ func _process(delta: float) -> void:
 				if dir < 0:
 					continue
 			5:
-				dir = _choose_flee_dir(ev_idx, gpos, PartyCaterpillar.leader_tile)
+				dir = _choose_flee_dir(ev_idx, gpos, PartyCaterpillar.leader_tile, st)
 				if dir < 0:
 					continue
 

@@ -2977,6 +2977,228 @@ func run_tr2_before() -> void:
 	GameRegistry.heroes_by_id.erase(804)
 	GameRegistry.magics_by_id.erase(801)
 
+	# ------------------------------------------------------------------
+	# Turn-limited event battle interrupt (no Victory message or rewards)
+	# ------------------------------------------------------------------
+	var tl_prev_auto := BattleSystem.start_battle_auto
+	BattleSystem.start_battle_auto = true
+	if GameRegistry.party.is_empty():
+		GameRegistry.reset_for_new_game()
+	var tl_prev_exp := int(GameRegistry.party[0].get("exp", 0))
+	var tl_prev_gold := GameRegistry.currency
+	var tl_prev_hp := int(GameRegistry.party[0].get("hp", 20))
+	var tl_prev_max_hp := int(GameRegistry.party[0].get("maxHp", 20))
+	GameRegistry.party[0]["hp"] = maxi(tl_prev_max_hp, 50)
+	GameRegistry.party[0]["maxHp"] = maxi(tl_prev_max_hp, 50)
+	GameRegistry.party[0]["status_flags"] = 0
+	GameRegistry.monsters_by_id[995] = {
+		"id": 995,
+		"name": "StallDummy",
+		"hp": 9999,
+		"mp": 0,
+		"atk": 1,
+		"def": 1,
+		"agi": 1,
+		"exp": 50,
+		"gold": 25,
+		"drop_item_id": 0,
+		"drop_rate_pct": 0,
+		"width": 32,
+	}
+	GameRegistry.monsters_by_id[996] = {
+		"id": 996,
+		"name": "FragileDummy",
+		"hp": 1,
+		"mp": 0,
+		"atk": 1,
+		"def": 1,
+		"agi": 1,
+		"exp": 10,
+		"gold": 5,
+		"drop_item_id": 0,
+		"drop_rate_pct": 0,
+		"width": 32,
+	}
+	var tl_won := await BattleSystem.run_battle([995], 0, true, 1, false)
+	var tl_state: Dictionary = BattleSystem.get("_battle_state")
+	_assert(tl_won, "Turn-limited battle interrupt returns true to continue event")
+	_assert(GameRegistry.last_battle_won, "Turn-limited battle interrupt sets last_battle_won = true")
+	_assert(bool(tl_state.get("interrupted", false)), "Turn-limited battle interrupt sets interrupted flag")
+	_assert(not bool(tl_state.get("victory", false)), "Turn-limited battle interrupt does not set victory flag")
+	_assert((tl_state.get("victory_summary", {}) as Dictionary).is_empty(), "Turn-limited battle interrupt skips victory_summary")
+	_assert(int(GameRegistry.party[0].get("exp", 0)) == tl_prev_exp, "Turn-limited battle interrupt grants no EXP")
+	_assert(GameRegistry.currency == tl_prev_gold, "Turn-limited battle interrupt grants no Gold")
+	_assert(not BattleSystem.is_active(), "BattleSystem inactive after turn-limit interrupt")
+
+	# Defeating all enemies before turn limit still triggers normal Victory
+	var vic_done := [false, false]
+	var run_vic := func() -> void:
+		vic_done[1] = await BattleSystem.run_battle([996], 0, true, 2, false)
+		vic_done[0] = true
+	run_vic.call()
+	for _i in range(10):
+		await get_tree().process_frame
+		if bool((BattleSystem.get("_battle_state") as Dictionary).get("victory", false)):
+			break
+	var v_state: Dictionary = BattleSystem.get("_battle_state")
+	_assert(bool(v_state.get("victory", false)), "Defeating all enemies before turn limit triggers Victory")
+	_assert(not bool(v_state.get("interrupted", false)), "Normal Victory before turn limit does not set interrupted")
+	_assert(int(GameRegistry.party[0].get("exp", 0)) > tl_prev_exp, "Normal Victory before turn limit grants EXP")
+	_assert(GameRegistry.currency > tl_prev_gold, "Normal Victory before turn limit grants Gold")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	for _i in range(5):
+		await get_tree().process_frame
+		if vic_done[0]:
+			break
+	_assert(bool(vic_done[0]) and bool(vic_done[1]), "Normal Victory closes cleanly after confirm")
+	BattleSystem.start_battle_auto = tl_prev_auto
+	GameRegistry.monsters_by_id.erase(995)
+	GameRegistry.monsters_by_id.erase(996)
+	GameRegistry.party[0]["exp"] = tl_prev_exp
+	GameRegistry.currency = tl_prev_gold
+	GameRegistry.party[0]["hp"] = tl_prev_hp
+	GameRegistry.party[0]["maxHp"] = tl_prev_max_hp
+
+	# ------------------------------------------------------------------
+	# Fleeing NPC perpendicular escape pathing
+	# ------------------------------------------------------------------
+	var flee_map := Node2D.new()
+	flee_map.name = "FleeTestMap"
+	var flee_ev_root := Node2D.new()
+	flee_ev_root.name = "Events"
+	flee_map.add_child(flee_ev_root)
+	var flee_defs := [
+		{
+			"event_id": 1,
+			"x": 5,
+			"y": 5,
+			"pages": [{"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1, "trigger_byte": 2, "move_type": 5, "conditions": [], "func_name": ""}],
+		},
+		{
+			"event_id": 2,
+			"x": 5,
+			"y": 4,
+			"pages": [{"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1, "trigger_byte": 2, "move_type": 0, "conditions": [], "func_name": ""}],
+		},
+		{
+			"event_id": 3,
+			"x": 6,
+			"y": 5,
+			"pages": [{"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1, "trigger_byte": 2, "move_type": 0, "conditions": [], "func_name": ""}],
+		},
+		{
+			"event_id": 4,
+			"x": 4,
+			"y": 5,
+			"pages": [{"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1, "trigger_byte": 2, "move_type": 0, "conditions": [], "func_name": ""}],
+		},
+	]
+	for fd_i in range(flee_defs.size()):
+		var fd: Dictionary = flee_defs[fd_i]
+		var fa := Area2D.new()
+		fa.name = "Ev_%d" % fd_i
+		fa.position = Vector2(float(fd["x"]) * 24.0, float(fd["y"]) * 24.0)
+		var fcol := CollisionShape2D.new()
+		var fshp := RectangleShape2D.new()
+		fshp.size = Vector2(24, 24)
+		fcol.shape = fshp
+		fcol.position = Vector2(12, 12)
+		fa.add_child(fcol)
+		var fspr := Sprite2D.new()
+		fspr.name = "EventSprite"
+		fa.add_child(fspr)
+		flee_ev_root.add_child(fa)
+	var flee_script := GDScript.new()
+	flee_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 10\nvar EVENT_DEFS := []\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\n"
+	flee_script.reload()
+	flee_map.set_script(flee_script)
+	flee_map.set("EVENT_DEFS", flee_defs)
+	host.add_child(flee_map)
+	EventDirector.bind_map(flee_map, false)
+	await get_tree().process_frame
+	var f_states: Dictionary = EventDirector.get("_event_states")
+	PartyCaterpillar.leader_tile = Vector2i(5, 6)
+	(f_states[2] as Dictionary)["hidden"] = true
+	(f_states[3] as Dictionary)["hidden"] = true
+	var d_open := int(EventDirector.call("_choose_flee_dir", 0, Vector2i(5, 5), Vector2i(5, 6), {}))
+	_assert(d_open == 1 or d_open == 3, "Fleeing NPC chooses perpendicular escape when North is blocked (got %d)" % d_open)
+	var d_pref := int(EventDirector.call("_choose_flee_dir", 0, Vector2i(5, 5), Vector2i(5, 6), {"last_move_dir": 1, "flee_lat_pref": 1}))
+	_assert(d_pref == 1, "Fleeing NPC deprioritizes reversing last_move_dir on perpendicular escape (got %d)" % d_pref)
+	(f_states[2] as Dictionary)["hidden"] = false
+	var d_fallback := int(EventDirector.call("_choose_flee_dir", 0, Vector2i(5, 5), Vector2i(5, 6), {"last_move_dir": 1, "flee_lat_pref": 0}))
+	_assert(d_fallback == 3, "Fleeing NPC falls back to opposite perpendicular dir when preferred side is blocked (got %d)" % d_fallback)
+	(f_states[3] as Dictionary)["hidden"] = false
+	var d_trapped := int(EventDirector.call("_choose_flee_dir", 0, Vector2i(5, 5), Vector2i(5, 6), {}))
+	_assert(d_trapped == -1, "Fleeing NPC returns -1 when truly trapped on all sides (got %d)" % d_trapped)
+	flee_map.queue_free()
+	await get_tree().process_frame
+
+	# ------------------------------------------------------------------
+	# Inventory item-triggered event brief post-menu-close pause
+	# ------------------------------------------------------------------
+	_assert(is_equal_approx(MenuStack.field_item_event_delay_sec, 0.4), "Default field_item_event_delay_sec is 0.4s")
+	var delay_map := Node2D.new()
+	delay_map.name = "DelayUseTestMap"
+	var delay_ev_root := Node2D.new()
+	delay_ev_root.name = "Events"
+	delay_map.add_child(delay_ev_root)
+	var delay_defs := [
+		{
+			"event_id": 1,
+			"x": 3,
+			"y": 3,
+			"pages": [{"page_index": 0, "sprite_type": "builtin_char", "sprite_id": 1, "trigger_byte": 4, "required_item_id": 943, "dir_mask": 255, "move_type": 0, "conditions": [], "func_name": "run_delay_use"}],
+		},
+	]
+	var da := Area2D.new()
+	da.name = "Ev_0"
+	da.position = Vector2(3.0 * 24.0, 3.0 * 24.0)
+	var dcol := CollisionShape2D.new()
+	var dshp := RectangleShape2D.new()
+	dshp.size = Vector2(24, 24)
+	dcol.shape = dshp
+	dcol.position = Vector2(12, 12)
+	da.add_child(dcol)
+	var dspr := Sprite2D.new()
+	dspr.name = "EventSprite"
+	da.add_child(dspr)
+	delay_ev_root.add_child(da)
+	var delay_script := GDScript.new()
+	delay_script.source_code = "extends Node2D\nvar map_width := 10\nvar map_height := 10\nvar EVENT_DEFS := []\nvar ran := 0\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\nfunc run_delay_use() -> void:\n\tran += 1\n"
+	delay_script.reload()
+	delay_map.set_script(delay_script)
+	delay_map.set("EVENT_DEFS", delay_defs)
+	host.add_child(delay_map)
+	EventDirector.bind_map(delay_map, false)
+	await get_tree().process_frame
+	GameRegistry.items_by_id[943] = {"id": 943, "name": "DelayKey", "item_type": 9, "sub_type": 0, "break_rate_pct": 0}
+	GameRegistry.inventory.clear()
+	GameRegistry.add_item(943, 1)
+	PartyCaterpillar.leader_tile = Vector2i(3, 4)
+	PartyCaterpillar.leader_facing = 0
+	var prev_allow_hd := bool(MenuStack.get("_allow_headless_field_item_delay"))
+	var prev_delay := MenuStack.field_item_event_delay_sec
+	MenuStack.set("_allow_headless_field_item_delay", true)
+	MenuStack.field_item_event_delay_sec = 0.08
+	MenuStack.open_pause_menu()
+	await get_tree().process_frame
+	MenuStack.set("_pause_tab", "item")
+	MenuStack.set("_pause_sub_cur", 0)
+	await MenuStack.call("_confirm_pause_action")
+	await get_tree().process_frame
+	_assert(MenuStack.has_active_menu(), "Menu stack stays locked during field item event delay")
+	_assert(int(delay_map.get("ran")) == 0, "Item-triggered event waits before executing after menu close")
+	await get_tree().create_timer(0.12).timeout
+	await get_tree().process_frame
+	_assert(not MenuStack.has_active_menu(), "Menu stack clears after field item event delay")
+	_assert(int(delay_map.get("ran")) == 1, "Item-triggered event executes after brief delay")
+	MenuStack.set("_allow_headless_field_item_delay", prev_allow_hd)
+	MenuStack.field_item_event_delay_sec = prev_delay
+	GameRegistry.items_by_id.erase(943)
+	delay_map.queue_free()
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -3094,6 +3316,14 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "func is_banner_heading_line(",
         ):
             self.assertIn(sym, sfx_text)
+
+        battle_text = (ADDON_DIR / "autoloads" / "BattleSystem.gd").read_text(encoding="utf-8")
+        self.assertIn("func _handle_turn_limit_interrupt(", battle_text)
+
+        ev_text = (ADDON_DIR / "autoloads" / "EventDirector.gd").read_text(encoding="utf-8")
+        self.assertIn("func _can_event_step_to(", ev_text)
+
+        self.assertIn("@export var field_item_event_delay_sec:", menu_text)
 
     def test_headless_godot_runtime_upgrades(self) -> None:
         godot_bin = shutil.which("godot")
