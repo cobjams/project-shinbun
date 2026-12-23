@@ -13,7 +13,10 @@ signal system_loaded()
 signal game_saved(slot: int)
 signal game_loaded(slot: int)
 signal save_slot_deleted(slot: int)
+signal snapshot_capture_finished()
 signal debug_state_changed()
+
+const SNAPSHOT_SIZE := Vector2i(312, 204)
 
 const DEFAULT_EXP_TABLE: Array[int] = [
 	0, 0, 10, 25, 47, 80, 129, 202, 311, 474, 718, 1084, 1633,
@@ -227,6 +230,8 @@ var disabled_events: Dictionary = {}
 var game_system_flags: Array[bool] = [true, true, true, true, true, true, true, true, true, true, true]
 var prohibit_escape: bool = false
 var snapshots: Array[Dictionary] = []
+var _snapshot_images: Array[Image] = []
+var _capturing_snapshot: bool = false
 var active_field_id: int = 0
 var active_field_town_idx: int = 0
 var step_count: int = 0
@@ -895,6 +900,7 @@ func reset_for_new_game() -> void:
 	party.clear()
 	hero_roster.clear()
 	snapshots.clear()
+	_snapshot_images.clear()
 	prohibit_escape = false
 	encounters_enabled = true
 	active_field_id = 0
@@ -947,18 +953,127 @@ func set_prohibit_escape(flag: bool) -> void:
 	prohibit_escape = flag
 
 
+func is_capturing_snapshot() -> bool:
+	return _capturing_snapshot
+
+
+func wait_pending_snapshot_capture() -> void:
+	while _capturing_snapshot:
+		await snapshot_capture_finished
+
+
+func get_save_snapshot_path(slot: int, snap_idx: int) -> String:
+	return "user://shinbun_save_slot_%d_snap_%02d.png" % [slot, snap_idx]
+
+
+func resize_snapshot_image(img: Image) -> Image:
+	if img == null or img.is_empty():
+		return null
+	var copy_img := img.duplicate() as Image
+	var w := copy_img.get_width()
+	var h := copy_img.get_height()
+	if w != SNAPSHOT_SIZE.x or h != SNAPSHOT_SIZE.y:
+		var interp := Image.INTERPOLATE_NEAREST if (w % SNAPSHOT_SIZE.x == 0 and h % SNAPSHOT_SIZE.y == 0) else Image.INTERPOLATE_BILINEAR
+		copy_img.resize(SNAPSHOT_SIZE.x, SNAPSHOT_SIZE.y, interp)
+	return copy_img
+
+
+func _ensure_snapshot_image_slots() -> void:
+	while _snapshot_images.size() < snapshots.size():
+		_snapshot_images.append(null)
+	if _snapshot_images.size() > snapshots.size():
+		_snapshot_images.resize(snapshots.size())
+
+
+func set_snapshot_image(index: int, img: Image) -> void:
+	if index < 0 or index >= snapshots.size():
+		return
+	_ensure_snapshot_image_slots()
+	var resized := resize_snapshot_image(img)
+	_snapshot_images[index] = resized
+	snapshots[index]["has_image"] = (resized != null and not resized.is_empty())
+
+
+func get_snapshot_image(index: int) -> Image:
+	if index < 0 or index >= snapshots.size():
+		return null
+	if index < _snapshot_images.size() and _snapshot_images[index] != null and not _snapshot_images[index].is_empty():
+		return _snapshot_images[index]
+	var b64 := String(snapshots[index].get("image_png_b64", ""))
+	if not b64.is_empty():
+		var bytes := Marshalls.base64_to_raw(b64)
+		if not bytes.is_empty():
+			var img := Image.new()
+			if img.load_png_from_buffer(bytes) == OK and not img.is_empty():
+				_ensure_snapshot_image_slots()
+				_snapshot_images[index] = resize_snapshot_image(img)
+				snapshots[index]["has_image"] = true
+				return _snapshot_images[index]
+	return null
+
+
+func get_snapshot_texture(index: int) -> Texture2D:
+	var img := get_snapshot_image(index)
+	if img == null or img.is_empty():
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+func _cleanup_slot_snapshot_files(slot: int, keep_count: int = 0) -> void:
+	var da := DirAccess.open("user://")
+	if da == null:
+		return
+	var prefix := "shinbun_save_slot_%d_snap_" % slot
+	da.list_dir_begin()
+	var fname := da.get_next()
+	while fname != "":
+		if not da.current_is_dir() and fname.begins_with(prefix) and fname.ends_with(".png"):
+			var idx_str := fname.substr(prefix.length(), fname.length() - prefix.length() - 4)
+			var idx_val := idx_str.to_int() if idx_str.is_valid_int() else -1
+			if keep_count <= 0 or idx_val < 0 or idx_val >= keep_count:
+				da.remove(fname)
+		fname = da.get_next()
+	da.list_dir_end()
+
+
 func capture_snapshot() -> void:
-	var cap := 20 if enforce_ps1_snapshot_cap else 999
+	var cap := maxi(1, max_snapshots) if enforce_ps1_snapshot_cap else 999
 	if snapshots.size() >= cap:
 		return
 	var minfo := get_map_info(current_map_id)
+	var snap_idx := snapshots.size()
 	snapshots.append({
 		"map_id": current_map_id,
 		"map_name": String(minfo.get("name", "Map#%02d" % current_map_id)),
 		"tile_x": PartyCaterpillar.leader_tile.x,
 		"tile_y": PartyCaterpillar.leader_tile.y,
 		"step_count": step_count,
+		"has_image": false,
 	})
+	_ensure_snapshot_image_slots()
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	while _capturing_snapshot:
+		await snapshot_capture_finished
+	_capturing_snapshot = true
+	if MenuStack != null and MenuStack.has_method("set_snapshot_capture_hidden"):
+		MenuStack.set_snapshot_capture_hidden(true)
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var target_vp := get_viewport()
+	if TouchControls != null and TouchControls.is_game_frame_active():
+		var gvp := TouchControls.get_game_viewport()
+		if gvp != null:
+			target_vp = gvp
+	if target_vp != null:
+		var tex := target_vp.get_texture()
+		var raw_img := tex.get_image() if tex != null else null
+		if raw_img != null and not raw_img.is_empty():
+			set_snapshot_image(snap_idx, raw_img)
+	if MenuStack != null and MenuStack.has_method("set_snapshot_capture_hidden"):
+		MenuStack.set_snapshot_capture_hidden(false)
+	_capturing_snapshot = false
+	snapshot_capture_finished.emit()
 
 
 func remove_hero_equip(hero_id: int) -> void:
@@ -1787,6 +1902,7 @@ func delete_save_slot(slot: int) -> bool:
 				deleted_any = true
 			else:
 				all_ok = false
+	_cleanup_slot_snapshot_files(slot, 0)
 	if deleted_any and all_ok:
 		save_slot_deleted.emit(slot)
 		return true
@@ -1848,6 +1964,10 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 	var party_ids: Array[int] = []
 	for member in party:
 		party_ids.append(int(member.get("id", 0)))
+	_ensure_snapshot_image_slots()
+	for si in range(snapshots.size()):
+		var simg := _snapshot_images[si]
+		snapshots[si]["has_image"] = (simg != null and not simg.is_empty())
 	var payload := {
 		"save_version": 2,
 		"saved_at_unix": Time.get_unix_time_from_system(),
@@ -1888,6 +2008,14 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 	active_save_slot = slot
 	if thumbnail != null:
 		save_slot_thumbnail(slot, thumbnail)
+	for si in range(snapshots.size()):
+		var spath := get_save_snapshot_path(slot, si)
+		var simg := _snapshot_images[si] if si < _snapshot_images.size() else null
+		if simg != null and not simg.is_empty():
+			simg.save_png(spath)
+		elif FileAccess.file_exists(spath):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(spath))
+	_cleanup_slot_snapshot_files(slot, snapshots.size())
 	game_saved.emit(slot)
 	return true
 
@@ -1969,17 +2097,40 @@ func load_game(slot: int = 0) -> Dictionary:
 			game_system_flags.append(bool(bval))
 	var saved_snaps: Variant = data.get("snapshots", [])
 	snapshots.clear()
+	_snapshot_images.clear()
 	if typeof(saved_snaps) == TYPE_ARRAY:
-		for sn in (saved_snaps as Array):
+		var snap_arr := saved_snaps as Array
+		for si in range(snap_arr.size()):
+			var sn: Variant = snap_arr[si]
 			if typeof(sn) == TYPE_DICTIONARY:
 				var sd := sn as Dictionary
-				snapshots.append({
+				var snap_rec := {
 					"map_id": int(sd.get("map_id", 1)),
 					"map_name": String(sd.get("map_name", "")),
 					"tile_x": int(sd.get("tile_x", 0)),
 					"tile_y": int(sd.get("tile_y", 0)),
 					"step_count": int(sd.get("step_count", 0)),
-				})
+					"has_image": false,
+				}
+				var loaded_img: Image = null
+				var spath := get_save_snapshot_path(slot, snapshots.size())
+				if FileAccess.file_exists(spath):
+					var sbytes := FileAccess.get_file_as_bytes(spath)
+					if not sbytes.is_empty():
+						var tmp_img := Image.new()
+						if tmp_img.load_png_from_buffer(sbytes) == OK and not tmp_img.is_empty():
+							loaded_img = resize_snapshot_image(tmp_img)
+				if loaded_img == null:
+					var b64 := String(sd.get("image_png_b64", ""))
+					if not b64.is_empty():
+						var bbytes := Marshalls.base64_to_raw(b64)
+						if not bbytes.is_empty():
+							var tmp_b := Image.new()
+							if tmp_b.load_png_from_buffer(bbytes) == OK and not tmp_b.is_empty():
+								loaded_img = resize_snapshot_image(tmp_b)
+				snap_rec["has_image"] = (loaded_img != null and not loaded_img.is_empty())
+				snapshots.append(snap_rec)
+				_snapshot_images.append(loaded_img)
 	if data.has("battle_message_speed"):
 		BattleSystem.battle_message_speed = clampi(int(data["battle_message_speed"]), 0, 4)
 	if data.has("start_battle_auto"):

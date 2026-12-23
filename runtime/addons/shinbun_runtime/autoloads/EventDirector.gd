@@ -1218,6 +1218,7 @@ func get_active_event_sprite_height() -> float:
 
 
 func call_map_event(event_id: int, page_num: int = 1) -> void:
+	await GameRegistry.wait_pending_snapshot_capture()
 	if _active_map == null:
 		return
 	for pass_i in range(2):
@@ -1287,6 +1288,7 @@ func pace_event_frames(ps1_frames: int) -> void:
 
 
 func pace_sfx_command(sfx_id: int, param: int = 10) -> void:
+	await GameRegistry.wait_pending_snapshot_capture()
 	if not ScreenFX.is_pre_fade_intro():
 		AudioDirector.play_sfx(sfx_id, param)
 	await pace_event_frames(sfx_command_frames)
@@ -1303,6 +1305,7 @@ func pace_party_display_mode(mode: int) -> void:
 
 
 func pace_hero_gfx(hero_id: int, gfx_id: int, pal_var: int = 0) -> void:
+	await GameRegistry.wait_pending_snapshot_capture()
 	PartyCaterpillar.set_hero_gfx(hero_id, gfx_id, pal_var)
 	await pace_event_frames(gfx_command_frames)
 
@@ -1717,6 +1720,7 @@ func set_active_event_visible(visible_flag: bool) -> void:
 
 
 func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: String, facing: int = -1) -> void:
+	await GameRegistry.wait_pending_snapshot_capture()
 	if _active_event_stack.is_empty():
 		return
 	var ev_idx := _active_event_stack[_active_event_stack.size() - 1]

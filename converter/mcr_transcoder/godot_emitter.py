@@ -575,7 +575,7 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op == "ENDING":
         return [f"{indent}await MenuStack.show_credits({int(cmd.get('bgm_id', 255))})"]
     if op == "SNAPSHOT":
-        return [f"{indent}GameRegistry.capture_snapshot()"]
+        return [f"{indent}await GameRegistry.capture_snapshot()"]
     if op == "PARTY_DISAPPEAR":
         return [f"{indent}await EventDirector.pace_party_display_mode(1)"]
     if op == "PARTY_DEFAULT":

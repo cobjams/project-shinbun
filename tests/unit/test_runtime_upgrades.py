@@ -3415,6 +3415,114 @@ func run_tr2_before() -> void:
 	tmp_leader.queue_free()
 	await get_tree().process_frame
 
+	# 42. End credits sequence, snapshot scheduling, PNG persistence, & font horizontal fit
+	_assert(MenuStack.compute_credits_snapshot_index(1, 0, 37) == 0, "0 snapshots maps to index 0")
+	_assert(MenuStack.compute_credits_snapshot_index(1, 1, 37) == 1 and MenuStack.compute_credits_snapshot_index(37, 1, 37) == 1, "1 snapshot stays on index 1")
+	_assert(MenuStack.compute_credits_snapshot_index(1, 5, 37) == 1 and MenuStack.compute_credits_snapshot_index(37, 5, 37) == 5, "5 snapshots span 1..5 across 37 slots")
+	_assert(MenuStack.compute_credits_snapshot_index(1, 20, 37) == 1 and MenuStack.compute_credits_snapshot_index(37, 20, 37) == 20, "20 snapshots span 1..20 across 37 slots")
+	_assert(MenuStack.compute_credits_snapshot_index(19, 37, 37) == 19 and MenuStack.compute_credits_snapshot_index(37, 37, 37) == 37, "37 snapshots map 1:1")
+
+	# Snapshot PNG persistence, stale file cleanup, and delete cleanup
+	var prev_credits := GameRegistry.credits.duplicate(true)
+	var prev_enforce_cap := GameRegistry.enforce_ps1_snapshot_cap
+	var prev_return_title := MenuStack.credits_return_to_title
+	var prev_include_staff := MenuStack.include_ps1_engine_staff_credits
+	var prev_custom_pages := MenuStack.custom_credit_pages.duplicate(true)
+
+	GameRegistry.snapshots.clear()
+	GameRegistry.reset_for_new_game()
+	await GameRegistry.capture_snapshot()
+	await GameRegistry.capture_snapshot()
+	await GameRegistry.capture_snapshot()
+	_assert(GameRegistry.snapshots.size() == 3, "capture_snapshot records 3 metadata entries headlessly")
+	var snap_img_0 := Image.create(312, 204, false, Image.FORMAT_RGBA8)
+	snap_img_0.fill(Color(0.8, 0.2, 0.1, 1.0))
+	var snap_img_1 := Image.create(624, 408, false, Image.FORMAT_RGBA8)
+	snap_img_1.fill(Color(0.1, 0.7, 0.3, 1.0))
+	GameRegistry.set_snapshot_image(0, snap_img_0)
+	GameRegistry.set_snapshot_image(1, snap_img_1)
+	var stex_1 := GameRegistry.get_snapshot_texture(1)
+	_assert(stex_1 != null and stex_1.get_width() == 312 and stex_1.get_height() == 204, "Snapshot image resizes to 312x204 texture")
+	var slot_snap := 17
+	_assert(GameRegistry.save_game(slot_snap, Vector2i(2, 3), 2, true), "save_game persists snapshot PNGs")
+	_assert(FileAccess.file_exists(GameRegistry.get_save_snapshot_path(slot_snap, 0)), "Snapshot 0 PNG written to user://")
+	_assert(FileAccess.file_exists(GameRegistry.get_save_snapshot_path(slot_snap, 1)), "Snapshot 1 PNG written to user://")
+	_assert(not FileAccess.file_exists(GameRegistry.get_save_snapshot_path(slot_snap, 2)), "Empty snapshot 2 does not write stale PNG")
+
+	GameRegistry.reset_for_new_game()
+	_assert(GameRegistry.snapshots.is_empty(), "reset_for_new_game clears snapshots")
+	GameRegistry.load_game(slot_snap)
+	_assert(GameRegistry.snapshots.size() == 3, "load_game restores 3 snapshot records")
+	_assert(GameRegistry.get_snapshot_texture(0) != null and GameRegistry.get_snapshot_texture(1) != null and GameRegistry.get_snapshot_texture(2) == null, "load_game restores PNG textures for saved snapshots only")
+
+	# Overwrite save with fewer snapshots cleans up stale snap PNGs
+	GameRegistry.reset_for_new_game()
+	await GameRegistry.capture_snapshot()
+	GameRegistry.set_snapshot_image(0, snap_img_0)
+	GameRegistry.save_game(slot_snap, Vector2i(1, 1), 2, true)
+	_assert(FileAccess.file_exists(GameRegistry.get_save_snapshot_path(slot_snap, 0)), "Overwritten snapshot 0 PNG remains")
+	_assert(not FileAccess.file_exists(GameRegistry.get_save_snapshot_path(slot_snap, 1)), "Overwritten save cleans up stale snapshot 1 PNG")
+	GameRegistry.delete_save_slot(slot_snap)
+	_assert(not FileAccess.file_exists(GameRegistry.get_save_snapshot_path(slot_snap, 0)), "delete_save_slot removes snapshot PNGs")
+
+	# Headless multi-page show_credits() with user slots + snapshots
+	GameRegistry.credits = {
+		"game_design": "Creator A",
+		"game_concept": "Creator B",
+		"programmer": "Creator C",
+		"thanks": "Creator D",
+		"entries": [
+			{"role": "DIRECTOR", "author": "Creator A"},
+			{"role": "WRITER", "author": "Creator B"},
+			{"role": "CODER", "author": "Creator C"},
+			{"role": "THANKS", "author": "Creator D"},
+		],
+	}
+	GameRegistry.reset_for_new_game()
+	for _si in range(5):
+		await GameRegistry.capture_snapshot()
+	MenuStack.credits_return_to_title = false
+	MenuStack.include_ps1_engine_staff_credits = true
+	MenuStack.custom_credit_pages = []
+	await MenuStack.show_credits(255)
+	_assert(MenuStack.credits_last_pages_shown == 41, "Full PS1 credits plays all 41 pages (got %d)" % MenuStack.credits_last_pages_shown)
+	_assert(MenuStack.credits_last_rendered_lines.has("ORIGINAL GAME STAFF") and MenuStack.credits_last_rendered_lines.has("Creator A") and MenuStack.credits_last_rendered_lines.has("RPG MAKER STAFF") and MenuStack.credits_last_rendered_lines.has("End"), "Full PS1 credits resolves user slots and engine staff")
+	_assert(MenuStack.credits_last_snapshots_shown == [1, 2, 3, 4, 5], "5 snapshots step 1..5 across credits (got %s)" % str(MenuStack.credits_last_snapshots_shown))
+
+	# Engine staff filtered off mode
+	MenuStack.include_ps1_engine_staff_credits = false
+	await MenuStack.show_credits(255)
+	_assert(MenuStack.credits_last_pages_shown == 7, "Creator-only credits plays 7 pages (got %d)" % MenuStack.credits_last_pages_shown)
+	_assert(not MenuStack.credits_last_rendered_lines.has("RPG MAKER STAFF"), "Creator-only credits omits engine staff")
+
+	# Custom credit pages override
+	MenuStack.custom_credit_pages = [
+		{"role": "LEAD", "authors": ["Person One"], "snapshot": true},
+		{"lines": ["FIN"]},
+	]
+	await MenuStack.show_credits(255)
+	_assert(MenuStack.credits_last_pages_shown == 2 and MenuStack.credits_last_rendered_lines.has("Person One") and MenuStack.credits_last_rendered_lines.has("FIN"), "custom_credit_pages overrides ending script")
+
+	# Restore MenuStack / GameRegistry state
+	GameRegistry.credits = prev_credits
+	GameRegistry.enforce_ps1_snapshot_cap = prev_enforce_cap
+	MenuStack.credits_return_to_title = prev_return_title
+	MenuStack.include_ps1_engine_staff_credits = prev_include_staff
+	MenuStack.custom_credit_pages = prev_custom_pages
+	GameRegistry.reset_for_new_game()
+
+	# Horizontal compression & bitmap NBSP advance helper
+	var wide_lbl := Label.new()
+	var short_lbl := Label.new()
+	ScreenFX.apply_psx_title_label_style(wide_lbl, "PACKAGE ILLUSTRATION WIDE CREDIT HEADER", 1)
+	ScreenFX.apply_psx_title_label_style(short_lbl, "End", 3)
+	var wide_sx := ScreenFX.fit_psx_title_label_horizontal(wide_lbl, 312.0, 12.0)
+	var short_sx := ScreenFX.fit_psx_title_label_horizontal(short_lbl, 312.0, 12.0)
+	_assert(wide_sx < 1.0 and wide_lbl.size.x * wide_sx <= 316.0, "Wide credit string compresses to fit 312px (sx=%.3f, w=%.1f)" % [wide_sx, wide_lbl.size.x])
+	_assert(is_equal_approx(short_sx, 1.0), "Short credit string stays at 1.0 scale")
+	wide_lbl.queue_free()
+	short_lbl.queue_free()
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''

@@ -42,7 +42,11 @@ from converter.mcr_transcoder.mcr_reader import (
     select_game_pair,
 )
 from converter.rom_extractor.comdata_extractor import get_comdata_entry
-from converter.rom_extractor.exe_tables import KNOWN_EVENT_OPCODES, STUBBED_ROM_OPCODES
+from converter.rom_extractor.exe_tables import (
+    KNOWN_EVENT_OPCODES,
+    STUBBED_ROM_OPCODES,
+    extract_ending_script,
+)
 
 CHANGE_STAT_FIELDS = {
     0x1D: "str",
@@ -1584,18 +1588,22 @@ def export_game_data(
         if b in heroes_by_id
     ]
     init_party = [b for b in sce_hdr["init_party_raw"] if b in heroes_by_id] or her_hdr_party or [1]
+    credits_payload: Dict[str, Any] = {
+        "game_design": credit_vals[0],
+        "game_concept": credit_vals[1],
+        "programmer": credit_vals[2],
+        "thanks": credit_vals[3],
+        "entries": credit_entries,
+    }
+    ending_script = extract_ending_script(exe_data)
+    if ending_script:
+        credits_payload["ending_script"] = ending_script
     system_json: Dict[str, Any] = {
         "game_title": game_title,
         "combined_title": title_text,
         "edition": "Transcoded Edition",
         "engine": "PS1 RPG Maker (USA) [SLUS-00640]",
-        "credits": {
-            "game_design": credit_vals[0],
-            "game_concept": credit_vals[1],
-            "programmer": credit_vals[2],
-            "thanks": credit_vals[3],
-            "entries": credit_entries,
-        },
+        "credits": credits_payload,
         "startup": {
             "map_id": start_map_id,
             "map_name": map_names.get(start_map_id, f"Map#{start_map_id}"),

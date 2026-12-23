@@ -13,6 +13,7 @@ signal load_save_requested(slot: int)
 signal save_menu_requested(source: String)
 signal load_menu_requested(source: String)
 signal _custom_save_load_finished()
+signal _credits_interrupt()
 signal ui_theme_changed()
 
 @export_group("PSX Window Styling")
@@ -99,6 +100,19 @@ signal ui_theme_changed()
 @export var game_over_exit_sec: float = 0.85
 @export var game_over_color_idx: int = 3
 @export var game_over_auto_load_save: bool = false
+
+@export_group("End Credits")
+@export var credits_fade_sec: float = 1.0
+@export var credits_hold_sec: float = 4.0
+@export var credits_snapshot_fade_sec: float = 0.5
+@export var credits_snapshot_hold_sec: float = 1.0
+@export var credits_snapshot_dim_brightness: float = 0.5
+@export var include_ps1_engine_staff_credits: bool = true
+@export var credits_skip_empty_user_slots: bool = false
+@export var credits_return_to_title: bool = true
+@export var credits_hold_fast_forward_multiplier: float = 4.0
+@export var credits_allow_cancel_skip: bool = true
+@export var custom_credit_pages: Array[Dictionary] = []
 
 @export_group("Menu Scrolling")
 @export var menu_continuous_scroll: bool = true
@@ -247,12 +261,180 @@ var _slot_picker_no_lbl: Label = null
 var _title_settings_cur: int = 0
 var _scroll_hold_action: String = ""
 var _scroll_hold_timer: float = 0.0
+var _snapshot_hidden_prev_visible: bool = true
+var _snapshot_hidden_active: bool = false
+var _credits_layer: CanvasLayer = null
+var _credits_backdrop: ColorRect = null
+var _credits_snap_rect: TextureRect = null
+var _credits_text_root: Control = null
+var _credits_active: bool = false
+var _credits_cancel_requested: bool = false
+var _credits_active_slots: Array[Dictionary] = []
+var _credits_active_tweens: Array[Tween] = []
+var credits_last_pages_shown: int = 0
+var credits_last_snapshots_shown: Array[int] = []
+var credits_last_rendered_lines: Array[String] = []
+
+const PS1_DEFAULT_ENDING_SCRIPT: Array = [
+	{"snap": false, "kh": false, "fo": false, "g": [
+		{"a": [1, 25, 1, 50], "i": [[108, 3, "ORIGINAL GAME STAFF"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "@credit_role", 0]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "@credit_author", 0]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "@credit_role", 1]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "@credit_author", 1]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "@credit_role", 2]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "@credit_author", 2]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "@credit_role", 3]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "@credit_author", 3]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "MAIN DIRECTOR"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Daizaburo Takami"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "DIRECTOR"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Kentaro Takemoto"], [138, 2, "Nobusuke Nosaka"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[63, 1, "PLANNER"]]},
+		{"a": [6, 25, 1, 50], "i": [[93, 2, "Toshiharu Kawashima"], [123, 2, "Masato Horiai"], [153, 2, "Kunito Ikeda"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[63, 1, "GRAPHIC DESIGN"]]},
+		{"a": [6, 25, 1, 25], "i": [[108, 2, "Hironobu Terakado"], [153, 2, "Masaru Endo"]]},
+	]},
+	{"snap": true, "kh": true, "fo": false, "g": [
+		{"a": [6, 25, 1, 25], "i": [[93, 2, "Koji Katuno"], [123, 2, "Horomiti Sakuma"], [153, 2, "Hidehiko Tukamoto"]]},
+	]},
+	{"snap": true, "kh": true, "fo": false, "g": [
+		{"a": [6, 25, 1, 25], "i": [[93, 2, "Tomoyuki Fumotogawa"], [123, 2, "Takeshi Takahashi"], [153, 2, "Ken Shimizu"]]},
+	]},
+	{"snap": true, "kh": true, "fo": false, "g": [
+		{"a": [6, 25, 1, 50], "i": [[93, 2, "Shinich Matuoka"], [123, 2, "Syungo Yamasaki"], [153, 2, "Hajime Okano"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "PROGRAM MANAGER"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Takashi Mori"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "PROGRAMMER"]]},
+		{"a": [6, 25, 1, 25], "i": [[108, 2, "Yuzaburo Tsuruoka"], [138, 2, "Takamichi Nitta"]]},
+	]},
+	{"snap": true, "kh": true, "fo": false, "g": [
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Tetsukuni Moriguchi"], [138, 2, "Akihito Tsubokawa"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "SOUND"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Kenichi Hirata"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "PACKAGE DESIGN"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Hajime Senboku"], [138, 2, "Tsuyoshi Kusano"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "SALES"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Hidetake Komiya"], [138, 2, "Mitsuhiro Yuuki"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "PUBLICITY"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Akiyoshi Yamazaki"], [138, 2, "Shinichi Mayuzumi"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[63, 1, "SOFTWARE MANUAL"]]},
+		{"a": [6, 25, 1, 50], "i": [[93, 2, "Keisuke Kawashima"], [123, 2, "Asuka Hinoki"], [153, 2, "Hiroko Kaji"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "PACKAGE ILLUSTRATION"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Shin Yamanouchi"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "SUPERVISOR"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Kazuo Fuchigami"], [138, 2, "Takato Yoshinari"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[63, 1, "SPECIAL THANKS"]]},
+		{"a": [6, 25, 1, 25], "i": [[93, 2, "Yasuomi Nakanishi"], [123, 2, "Eiji Yamada"], [153, 2, "Akira kato"]]},
+	]},
+	{"snap": true, "kh": true, "fo": false, "g": [
+		{"a": [6, 25, 1, 25], "i": [[93, 2, "Takanori Nagamine"], [123, 2, "Seigirou Ai"], [153, 2, "Hijiri Soumatou"]]},
+	]},
+	{"snap": true, "kh": true, "fo": false, "g": [
+		{"a": [6, 25, 1, 25], "i": [[93, 2, "Hiroyuki Izumi"], [123, 2, "Ryuichi Nakamura"], [153, 2, "Shinichiro Sasayama"]]},
+	]},
+	{"snap": true, "kh": true, "fo": false, "g": [
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Junichi Ikehata"], [153, 2, "Takashi Saruyama"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "EXECUTIVE PRODUCER"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Hirokazu Hamamura"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "PRODUCER"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Kenji Sugiuchi"], [138, 2, "Toru Yoshida"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [1, 25, 1, 50], "i": [[108, 3, "RPG MAKER STAFF"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "DIRECTOR"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Tadahiro Sato"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "PROGRAMMER"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Yuzaburo Tsuruoka"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "GRAPHIC DESIGN"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Yuzuru Suzuki"], [138, 2, "Michihiko Kosugi"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "DEBUG TEAM"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "POLE TO WIN, Inc."]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "SPECIAL THANKS"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Akira Maeda"], [138, 2, "Nobuhiro Onuki"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "PRODUCT COORDINATOR"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Satoshi Shimojima"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "ASSISTANT PRODUCER"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "Franz Stoppenbach"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "PRODUCER"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Kenji Sugiuchi"], [138, 2, "Mark Johnson"]]},
+	]},
+	{"snap": true, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[78, 1, "EXECUTIVE PRODUCER"]]},
+		{"a": [6, 25, 1, 50], "i": [[108, 2, "Hirokazu Hamamura"], [138, 2, "Hideaki Irie"]]},
+	]},
+	{"snap": false, "kh": false, "fo": false, "g": [
+		{"a": [4, 25, 1, 50], "i": [[93, 1, "LOCALIZATION TEAM"]]},
+		{"a": [6, 25, 1, 50], "i": [[123, 2, "AGETEC, Inc."]]},
+	]},
+	{"snap": false, "kh": false, "fo": true, "g": []},
+	{"snap": false, "kh": false, "fo": false, "g": [
+		{"a": [1, 120, 1, 60], "i": [[108, 3, "End"]]},
+	]},
+]
 
 
 func _ready() -> void:
 	layer = 40
 	_build_dialogue_and_choice_ui()
 	_build_overlay_panels()
+	_build_credits_overlay()
 	_debug_ui = PlaytestDebugUIScript.new()
 	_debug_ui.name = "PlaytestDebugUI"
 	add_child(_debug_ui)
@@ -806,6 +988,50 @@ void fragment() {
 	_status_toast_panel.add_child(_status_toast_label)
 
 
+func _build_credits_overlay() -> void:
+	_credits_layer = CanvasLayer.new()
+	_credits_layer.name = "CreditsLayer"
+	_credits_layer.layer = 60
+	_credits_layer.visible = false
+	add_child(_credits_layer)
+
+	_credits_backdrop = ColorRect.new()
+	_credits_backdrop.name = "CreditsBackdrop"
+	_credits_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_credits_backdrop.color = Color(0.0, 0.0, 0.0, 1.0)
+	_credits_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_credits_layer.add_child(_credits_backdrop)
+
+	_credits_snap_rect = TextureRect.new()
+	_credits_snap_rect.name = "CreditsSnapshot"
+	_credits_snap_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_credits_snap_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_credits_snap_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_credits_snap_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_credits_snap_rect.modulate = Color(0.0, 0.0, 0.0, 1.0)
+	_credits_snap_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_credits_layer.add_child(_credits_snap_rect)
+
+	_credits_text_root = Control.new()
+	_credits_text_root.name = "CreditsTextRoot"
+	_credits_text_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_credits_text_root.clip_contents = true
+	_credits_text_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_credits_layer.add_child(_credits_text_root)
+
+
+func set_snapshot_capture_hidden(hidden: bool) -> void:
+	if hidden:
+		if not _snapshot_hidden_active:
+			_snapshot_hidden_prev_visible = visible
+			_snapshot_hidden_active = true
+		visible = false
+	else:
+		if _snapshot_hidden_active:
+			visible = _snapshot_hidden_prev_visible
+			_snapshot_hidden_active = false
+
+
 func push_menu(menu_name: String) -> void:
 	_stack.append(menu_name)
 	menu_pushed.emit(menu_name)
@@ -1154,6 +1380,7 @@ func _close_pending_dialogue_containers() -> void:
 
 
 func show_message(text: String, style: int = 0) -> void:
+	await GameRegistry.wait_pending_snapshot_capture()
 	text = format_psx_quotes(text)
 	if ScreenFX.is_pre_fade_intro():
 		await ScreenFX.finish_pre_fade_intro()
@@ -1336,6 +1563,7 @@ func _on_scroll_finished() -> void:
 
 
 func show_choices(options: Array) -> int:
+	await GameRegistry.wait_pending_snapshot_capture()
 	if options.is_empty():
 		return 0
 	_close_pending_dialogue_containers()
@@ -3082,6 +3310,7 @@ func _format_skill_description(sk: Dictionary) -> String:
 
 
 func open_save_menu() -> void:
+	await GameRegistry.wait_pending_snapshot_capture()
 	_close_pending_dialogue_containers()
 	push_menu("save")
 	_mode = "save"
@@ -3449,42 +3678,478 @@ func show_title_card(text: String) -> void:
 	_mode = ""
 
 
+func compute_credits_snapshot_index(slide_idx: int, snap_count: int, total_snap_slots: int = 37) -> int:
+	if snap_count <= 0 or slide_idx <= 0 or total_snap_slots <= 0:
+		return 0
+	return mini(snap_count, int((slide_idx * snap_count + total_snap_slots - 1) / total_snap_slots))
+
+
+func _resolve_credit_slot_text(slot_kind: String, slot_index: int) -> String:
+	var cr := GameRegistry.credits
+	if slot_kind == "game_title":
+		return GameRegistry.game_title
+	var entries: Array = cr.get("entries", [])
+	if slot_index >= 0 and slot_index < entries.size() and typeof(entries[slot_index]) == TYPE_DICTIONARY:
+		var e: Dictionary = entries[slot_index]
+		if slot_kind == "credit_role":
+			return String(e.get("role", "")).strip_edges()
+		if slot_kind == "credit_author":
+			return String(e.get("author", "")).strip_edges()
+	var fallback_keys: Array[String] = ["game_design", "game_concept", "programmer", "thanks"]
+	if slot_kind == "credit_author" and slot_index >= 0 and slot_index < fallback_keys.size():
+		return String(cr.get(fallback_keys[slot_index], "")).strip_edges()
+	return ""
+
+
+func _expand_default_ending_script() -> Array[Dictionary]:
+	var ops: Array[Dictionary] = []
+	var cur_anim: Array = []
+	for page_idx in range(PS1_DEFAULT_ENDING_SCRIPT.size()):
+		var pg: Dictionary = PS1_DEFAULT_ENDING_SCRIPT[page_idx]
+		if page_idx > 0:
+			if bool(pg.get("kh", false)):
+				ops.append({"op": "clear_sub"})
+			elif not bool(pg.get("fo", false)):
+				ops.append({"op": "clear_all"})
+		if bool(pg.get("snap", false)):
+			ops.append({"op": "next_snapshot"})
+		if bool(pg.get("fo", false)):
+			ops.append({"op": "clear_all"})
+			ops.append({"op": "fade_out_snapshot"})
+		var groups: Array = pg.get("g", [])
+		for gi in range(groups.size()):
+			var grp: Dictionary = groups[gi]
+			var a: Array = grp.get("a", [1, 25, 1, 50])
+			if a != cur_anim:
+				ops.append({
+					"op": "set_anim",
+					"in_fx": int(a[0]),
+					"in_frames": int(a[1]),
+					"out_fx": int(a[2]),
+					"out_frames": int(a[3]),
+				})
+				cur_anim = a.duplicate()
+			var items: Array = grp.get("i", [])
+			for raw_it in items:
+				var it: Array = raw_it
+				var y_val := int(it[0])
+				var c_val := int(it[1])
+				var label_or_kind := String(it[2])
+				if label_or_kind == "@credit_role" or label_or_kind == "@credit_author":
+					ops.append({
+						"op": "text",
+						"y": y_val,
+						"color": c_val,
+						"slot_kind": label_or_kind.substr(1),
+						"slot_index": int(it[3]),
+					})
+				else:
+					ops.append({
+						"op": "text",
+						"y": y_val,
+						"color": c_val,
+						"text": label_or_kind,
+					})
+			if gi < groups.size() - 1:
+				ops.append({"op": "wait_enter"})
+		ops.append({"op": "wait_hold", "frames": 240})
+	ops.append({"op": "end"})
+	return ops
+
+
+func _convert_custom_credit_pages(pages: Array[Dictionary]) -> Array[Dictionary]:
+	var ops: Array[Dictionary] = []
+	for page_idx in range(pages.size()):
+		var pg: Dictionary = pages[page_idx]
+		if pg.has("op"):
+			ops.append(pg.duplicate(true))
+			continue
+		if page_idx > 0:
+			ops.append({"op": "clear_sub" if bool(pg.get("keep_header", false)) else "clear_all"})
+		if bool(pg.get("snapshot", false)):
+			ops.append({"op": "next_snapshot"})
+		if bool(pg.get("fade_out_snapshot", false)):
+			ops.append({"op": "fade_out_snapshot"})
+		var hold_frames := int(round(float(pg.get("hold_sec", credits_hold_sec)) * 60.0))
+		var in_fx := int(pg.get("in_fx", 4))
+		var in_frames := int(pg.get("in_frames", 25))
+		var out_frames := int(pg.get("out_frames", 50))
+		if pg.has("lines"):
+			var raw_lines: Array = pg.get("lines", [])
+			ops.append({"op": "set_anim", "in_fx": int(pg.get("in_fx", 1)), "in_frames": in_frames, "out_fx": 1, "out_frames": out_frames})
+			for li in range(raw_lines.size()):
+				var entry: Variant = raw_lines[li]
+				var count := raw_lines.size()
+				var auto_y := 108 + int(round((float(li) - float(count - 1) * 0.5) * 30.0))
+				if typeof(entry) == TYPE_DICTIONARY:
+					var ed := entry as Dictionary
+					ops.append({"op": "text", "y": int(ed.get("y", auto_y)), "color": int(ed.get("color", 2)), "text": String(ed.get("text", ""))})
+				else:
+					ops.append({"op": "text", "y": auto_y, "color": int(pg.get("color", 3 if count == 1 else 2)), "text": String(entry)})
+		else:
+			var has_role := pg.has("role") and not String(pg.get("role", "")).is_empty()
+			var authors: Array = pg.get("authors", [])
+			if pg.has("author") and authors.is_empty():
+				authors = [String(pg.get("author", ""))]
+			var total := (1 if has_role else 0) + authors.size()
+			var base_y := 108 - int(round(float(maxi(0, total - 1)) * 15.0))
+			if has_role:
+				ops.append({"op": "set_anim", "in_fx": in_fx, "in_frames": in_frames, "out_fx": 1, "out_frames": out_frames})
+				ops.append({"op": "text", "y": base_y, "color": int(pg.get("role_color", 1)), "text": String(pg.get("role", ""))})
+				if not authors.is_empty():
+					ops.append({"op": "wait_enter"})
+				base_y += 30
+			if not authors.is_empty():
+				ops.append({"op": "set_anim", "in_fx": 6, "in_frames": in_frames, "out_fx": 1, "out_frames": out_frames})
+				for ai in range(authors.size()):
+					ops.append({"op": "text", "y": base_y + ai * 30, "color": int(pg.get("author_color", 2)), "text": String(authors[ai])})
+		ops.append({"op": "wait_hold", "frames": maxi(1, hold_frames)})
+	ops.append({"op": "end"})
+	return ops
+
+
+func _filter_ending_script(raw_ops: Array[Dictionary]) -> Array[Dictionary]:
+	var ops := raw_ops
+	if not include_ps1_engine_staff_credits:
+		var last_user_slot_end := -1
+		for i in range(ops.size()):
+			var o: Dictionary = ops[i]
+			if String(o.get("op", "")) == "text" and o.has("slot_kind"):
+				for j in range(i + 1, ops.size()):
+					if String(ops[j].get("op", "")) == "wait_hold":
+						last_user_slot_end = j
+						break
+		var tail_start := -1
+		for i in range(ops.size() - 1, -1, -1):
+			if String(ops[i].get("op", "")) == "fade_out_snapshot":
+				tail_start = i
+				break
+		if last_user_slot_end >= 0 and tail_start > last_user_slot_end:
+			var trimmed: Array[Dictionary] = []
+			for i in range(last_user_slot_end + 1):
+				trimmed.append(ops[i])
+			trimmed.append({"op": "clear_all"})
+			for i in range(tail_start, ops.size()):
+				trimmed.append(ops[i])
+			ops = trimmed
+	if credits_skip_empty_user_slots:
+		var filtered: Array[Dictionary] = []
+		var i := 0
+		while i < ops.size():
+			var o: Dictionary = ops[i]
+			if String(o.get("op", "")) == "text" and String(o.get("slot_kind", "")) in ["credit_role", "credit_author"]:
+				# Check if this entire user slot block (up to wait_hold) is empty.
+				var block_start := filtered.size()
+				while block_start > 0 and String(filtered[block_start - 1].get("op", "")) in ["set_anim", "next_snapshot", "clear_all", "clear_sub"]:
+					block_start -= 1
+				var block_end := i
+				var any_non_empty := false
+				while block_end < ops.size():
+					var bo: Dictionary = ops[block_end]
+					var bop := String(bo.get("op", ""))
+					if bop == "text" and bo.has("slot_kind"):
+						if not _resolve_credit_slot_text(String(bo.get("slot_kind", "")), int(bo.get("slot_index", 0))).is_empty():
+							any_non_empty = true
+					if bop == "wait_hold":
+						break
+					block_end += 1
+				if not any_non_empty:
+					filtered.resize(block_start)
+					i = block_end + 1
+					continue
+			filtered.append(o)
+			i += 1
+		ops = filtered
+	return ops
+
+
+func build_credits_script() -> Array[Dictionary]:
+	if not custom_credit_pages.is_empty():
+		return _convert_custom_credit_pages(custom_credit_pages)
+	var raw_script: Variant = GameRegistry.credits.get("ending_script", [])
+	var ops: Array[Dictionary] = []
+	if typeof(raw_script) == TYPE_ARRAY and not (raw_script as Array).is_empty():
+		for item in (raw_script as Array):
+			if typeof(item) == TYPE_DICTIONARY:
+				ops.append((item as Dictionary).duplicate(true))
+	else:
+		ops = _expand_default_ending_script()
+	return _filter_ending_script(ops)
+
+
+func _credits_is_fast_forward() -> bool:
+	return credits_hold_fast_forward_multiplier > 1.0 and (
+		Input.is_action_pressed("ui_accept") or Input.is_action_pressed("ui_down")
+	)
+
+
+func _credits_clear_all_nodes() -> void:
+	for tw in _credits_active_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_credits_active_tweens.clear()
+	_credits_active_slots.clear()
+	if _credits_text_root != null:
+		for ch in _credits_text_root.get_children():
+			_credits_text_root.remove_child(ch)
+			ch.queue_free()
+
+
+func _credits_wait(duration_sec: float) -> void:
+	if duration_sec <= 0.0 or _credits_cancel_requested:
+		return
+	var elapsed := 0.0
+	while elapsed < duration_sec and not _credits_cancel_requested:
+		await get_tree().process_frame
+		if _credits_cancel_requested:
+			break
+		var mult := credits_hold_fast_forward_multiplier if _credits_is_fast_forward() else 1.0
+		elapsed += get_process_delta_time() * mult
+
+
+func _credits_await_tweens(tweens: Array[Tween]) -> void:
+	while not _credits_cancel_requested:
+		var any_running := false
+		var mult := credits_hold_fast_forward_multiplier if _credits_is_fast_forward() else 1.0
+		for tw in tweens:
+			if tw != null and tw.is_valid() and tw.is_running():
+				tw.set_speed_scale(mult)
+				any_running = true
+		if not any_running:
+			break
+		await get_tree().process_frame
+	for tw in tweens:
+		if tw != null and tw.is_valid():
+			if _credits_cancel_requested:
+				tw.kill()
+			_credits_active_tweens.erase(tw)
+
+
+func _credits_fade_snap_to(target_brightness: float, dur_sec: float) -> void:
+	if _credits_snap_rect == null or _credits_cancel_requested:
+		return
+	var target_col := Color(target_brightness, target_brightness, target_brightness, 1.0)
+	if dur_sec <= 0.0:
+		_credits_snap_rect.modulate = target_col
+		return
+	var tw := create_tween()
+	tw.tween_property(_credits_snap_rect, "modulate", target_col, dur_sec)
+	_credits_active_tweens.append(tw)
+	var tw_list: Array[Tween] = [tw]
+	await _credits_await_tweens(tw_list)
+
+
 func show_credits(bgm_id: int = 255) -> void:
+	await GameRegistry.wait_pending_snapshot_capture()
 	_close_pending_dialogue_containers()
+	_hide_menu_overlay()
 	push_menu("credits")
-	_mode = "modal"
+	_mode = "credits"
+	_credits_active = true
+	_credits_cancel_requested = false
+	credits_last_pages_shown = 0
+	credits_last_snapshots_shown.clear()
+	credits_last_rendered_lines.clear()
+
+	var script := build_credits_script()
+	var total_snap_slots := 0
+	for op_rec in script:
+		if String(op_rec.get("op", "")) == "next_snapshot":
+			total_snap_slots += 1
+	var snap_count := GameRegistry.snapshots.size()
+	var cur_snap := 0
+	var slide_idx := 0
+	var cur_in_fx := 1
+	var cur_in_frames := 25
+	var cur_out_frames := 50
+
+	if bgm_id != 255:
+		AudioDirector.play_bgm(0)
+
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		if bgm_id > 0 and bgm_id != 255:
+			AudioDirector.play_bgm(bgm_id, false, -1.0, true)
+		for op_rec in script:
+			var kind := String(op_rec.get("op", ""))
+			if kind == "text":
+				var txt := String(op_rec.get("text", ""))
+				if op_rec.has("slot_kind"):
+					txt = _resolve_credit_slot_text(String(op_rec.get("slot_kind", "")), int(op_rec.get("slot_index", 0)))
+				if not txt.is_empty():
+					credits_last_rendered_lines.append(txt)
+			elif kind == "wait_hold":
+				credits_last_pages_shown += 1
+			elif kind == "next_snapshot":
+				slide_idx += 1
+				var new_snap := compute_credits_snapshot_index(slide_idx, snap_count, total_snap_slots)
+				if new_snap != cur_snap:
+					cur_snap = new_snap
+					if cur_snap > 0:
+						credits_last_snapshots_shown.append(cur_snap)
+			elif kind == "fade_out_snapshot":
+				cur_snap = 0
+			elif kind == "end":
+				break
+		_credits_active = false
+		pop_menu()
+		_mode = ""
+		if credits_return_to_title:
+			MapDirector.return_to_title()
+		return
+
+	await ScreenFX.fade_to_black(credits_fade_sec)
+	_credits_clear_all_nodes()
+	_credits_snap_rect.texture = null
+	_credits_snap_rect.modulate = Color(0.0, 0.0, 0.0, 1.0)
+	_credits_layer.visible = true
+	ScreenFX.set_blackout_immediate(false)
+
 	if bgm_id > 0 and bgm_id != 255:
 		AudioDirector.play_bgm(bgm_id, false, -1.0, true)
-	var cr := GameRegistry.credits
-	var lines := PackedStringArray([GameRegistry.game_title, ""])
-	var entries: Array = cr.get("entries", [])
-	if not entries.is_empty():
-		for raw_e in entries:
-			var e: Dictionary = raw_e
-			var r := String(e.get("role", "")).strip_edges()
-			var a := String(e.get("author", "")).strip_edges()
-			if not r.is_empty() or not a.is_empty():
-				lines.append("%s: %s" % [r, a] if not r.is_empty() else a)
-	else:
-		lines.append(String(cr.get("game_design", "")))
-		lines.append(String(cr.get("game_concept", "")))
-		lines.append(String(cr.get("programmer", "")))
-		lines.append(String(cr.get("thanks", "")))
-	if not GameRegistry.snapshots.is_empty():
-		lines.append("")
-		lines.append("Adventure Snapshots (%d):" % GameRegistry.snapshots.size())
-		for sn in GameRegistry.snapshots:
-			lines.append("  • %s (%d, %d)" % [String(sn.get("map_name", "")), int(sn.get("tile_x", 0)), int(sn.get("tile_y", 0))])
-	lines.append("")
-	lines.append("[Press Enter / Space]")
-	_modal_rect.color = Color(0.02, 0.02, 0.04, 1.0)
-	_modal_label.text = "\n".join(lines)
-	_modal_rect.visible = true
-	await modal_closed
-	_modal_rect.visible = false
+
+	var vp := get_viewport().get_visible_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		vp = Vector2(312.0, 204.0)
+	var pending_enter_tweens: Array[Tween] = []
+	var hold_scale := credits_hold_sec / 4.0 if credits_hold_sec > 0.0 else 0.0
+
+	for op_rec in script:
+		if _credits_cancel_requested:
+			break
+		var kind := String(op_rec.get("op", ""))
+		match kind:
+			"set_anim":
+				cur_in_fx = int(op_rec.get("in_fx", 1))
+				cur_in_frames = maxi(1, int(op_rec.get("in_frames", 25)))
+				cur_out_frames = maxi(1, int(op_rec.get("out_frames", 50)))
+			"text":
+				var txt := String(op_rec.get("text", ""))
+				if op_rec.has("slot_kind"):
+					txt = _resolve_credit_slot_text(String(op_rec.get("slot_kind", "")), int(op_rec.get("slot_index", 0)))
+				if txt.is_empty():
+					continue
+				credits_last_rendered_lines.append(txt)
+				var ps1_y := int(op_rec.get("y", 108))
+				var color_idx := int(op_rec.get("color", 2))
+				var lbl := Label.new()
+				lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				ScreenFX.apply_psx_title_label_style(lbl, txt, color_idx)
+				var sx := ScreenFX.fit_psx_title_label_horizontal(lbl, vp.x, 12.0)
+				var target_x := roundf((vp.x - lbl.size.x) * 0.5)
+				var target_y := roundf(vp.y * 0.5 - 12.0 + float(ps1_y - 108))
+				lbl.position = Vector2(target_x, target_y)
+				lbl.scale = Vector2(sx, 1.0)
+				lbl.modulate = Color(1.0, 1.0, 1.0, 1.0)
+				_credits_text_root.add_child(lbl)
+				var dur := float(cur_in_frames) / 60.0
+				var tw: Tween = null
+				match cur_in_fx:
+					1:
+						lbl.modulate.a = 0.0
+						tw = create_tween()
+						tw.tween_property(lbl, "modulate:a", 1.0, dur)
+					4:
+						lbl.position.x = target_x + vp.x
+						tw = create_tween()
+						tw.tween_property(lbl, "position:x", target_x, dur)
+					6:
+						lbl.scale = Vector2(0.05 * sx, 0.05)
+						lbl.modulate.a = 0.0
+						tw = create_tween().set_parallel(true)
+						tw.tween_property(lbl, "scale", Vector2(sx, 1.0), dur)
+						tw.tween_property(lbl, "modulate:a", 1.0, dur)
+					_:
+						pass
+				if tw != null:
+					_credits_active_tweens.append(tw)
+					pending_enter_tweens.append(tw)
+				_credits_active_slots.append({"label": lbl, "out_frames": cur_out_frames})
+			"wait_enter":
+				if not pending_enter_tweens.is_empty():
+					var enter_batch := pending_enter_tweens.duplicate()
+					pending_enter_tweens.clear()
+					await _credits_await_tweens(enter_batch)
+			"wait_hold":
+				if not pending_enter_tweens.is_empty():
+					var enter_batch := pending_enter_tweens.duplicate()
+					pending_enter_tweens.clear()
+					await _credits_await_tweens(enter_batch)
+				credits_last_pages_shown += 1
+				var hold_dur := (float(op_rec.get("frames", 240)) / 60.0) * hold_scale
+				await _credits_wait(hold_dur)
+			"clear_all", "clear_sub":
+				var start_idx := 1 if kind == "clear_sub" else 0
+				if _credits_active_slots.size() > start_idx:
+					var fade_tweens: Array[Tween] = []
+					var to_free: Array[Label] = []
+					for si in range(start_idx, _credits_active_slots.size()):
+						var slot_info: Dictionary = _credits_active_slots[si]
+						var slbl := slot_info.get("label") as Label
+						if slbl != null and is_instance_valid(slbl):
+							var out_sec := maxf(0.05, float(slot_info.get("out_frames", 50)) / 60.0)
+							var ftw := create_tween()
+							ftw.tween_property(slbl, "modulate:a", 0.0, out_sec)
+							_credits_active_tweens.append(ftw)
+							fade_tweens.append(ftw)
+							to_free.append(slbl)
+					_credits_active_slots.resize(start_idx)
+					await _credits_await_tweens(fade_tweens)
+					for flbl in to_free:
+						if flbl != null and is_instance_valid(flbl):
+							flbl.queue_free()
+			"next_snapshot":
+				slide_idx += 1
+				var new_snap := compute_credits_snapshot_index(slide_idx, snap_count, total_snap_slots)
+				if new_snap != cur_snap:
+					if cur_snap != 0:
+						await _credits_fade_snap_to(0.0, credits_snapshot_fade_sec)
+					cur_snap = new_snap
+					if cur_snap > 0:
+						var stex := GameRegistry.get_snapshot_texture(cur_snap - 1)
+						_credits_snap_rect.texture = stex
+						_credits_snap_rect.modulate = Color(0.0, 0.0, 0.0, 1.0)
+						credits_last_snapshots_shown.append(cur_snap)
+						if stex != null:
+							await _credits_fade_snap_to(1.0, credits_snapshot_fade_sec)
+							await _credits_wait(credits_snapshot_hold_sec)
+							await _credits_fade_snap_to(clampf(credits_snapshot_dim_brightness, 0.0, 1.0), credits_snapshot_fade_sec)
+					else:
+						_credits_snap_rect.texture = null
+			"fade_out_snapshot":
+				if cur_snap != 0 or _credits_snap_rect.texture != null:
+					await _credits_fade_snap_to(0.0, credits_snapshot_fade_sec)
+					_credits_snap_rect.texture = null
+					cur_snap = 0
+			"end":
+				if not _credits_active_slots.is_empty():
+					var end_tweens: Array[Tween] = []
+					for slot_info in _credits_active_slots:
+						var slbl := slot_info.get("label") as Label
+						if slbl != null and is_instance_valid(slbl):
+							var out_sec := maxf(0.05, float(slot_info.get("out_frames", 60)) / 60.0)
+							var ftw := create_tween()
+							ftw.tween_property(slbl, "modulate:a", 0.0, out_sec)
+							_credits_active_tweens.append(ftw)
+							end_tweens.append(ftw)
+					await _credits_await_tweens(end_tweens)
+				break
+
+	_credits_clear_all_nodes()
+	_credits_snap_rect.texture = null
+	_credits_snap_rect.modulate = Color(0.0, 0.0, 0.0, 1.0)
+	_credits_active = false
+	_credits_cancel_requested = false
 	pop_menu()
 	_mode = ""
-	MapDirector.return_to_title()
+	if credits_return_to_title:
+		_credits_layer.visible = false
+		MapDirector.return_to_title()
+	else:
+		ScreenFX.set_blackout_immediate(true)
+		_credits_layer.visible = false
+		await ScreenFX.fade_from_black(credits_fade_sec)
 
 
 func show_game_over() -> void:
@@ -3646,6 +4311,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					_deferred_debug_action = act
 					modal_closed.emit()
+		get_viewport().set_input_as_handled()
+		return
+
+	if _mode == "credits":
+		if credits_allow_cancel_skip and event.is_action_pressed("ui_cancel"):
+			_credits_cancel_requested = true
+			_credits_interrupt.emit()
 		get_viewport().set_input_as_handled()
 		return
 

@@ -2381,6 +2381,44 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertIn("custom_characters = {", tres_text)
             self.assertIn("char_custom_4C_Vehicle.png", tres_text)
 
+    def test_extract_ending_script_and_snapshot_await_emission(self) -> None:
+        from converter.mcr_transcoder.godot_emitter import _emit_cmd_gdscript
+        from converter.rom_extractor.exe_tables import (
+            RPG3_ENDING_SCRIPT_START_RAM,
+            extract_ending_script,
+        )
+
+        # 1. Emitter emits await for SNAPSHOT (0x5B)
+        snap_lines = _emit_cmd_gdscript({"op": "SNAPSHOT"}, "\t")
+        self.assertEqual(snap_lines, ["\tawait GameRegistry.capture_snapshot()"])
+
+        # 2. Synthetic short EXE returns empty list safely
+        self.assertEqual(extract_ending_script(b"\x00" * 16), [])
+
+        # 3. Real ROM check when available
+        rom_path = Path("input/rom/RPG Maker (USA).bin")
+        if rom_path.exists():
+            from converter.rom_extractor.iso_reader import DiscImageReader
+
+            with DiscImageReader(rom_path) as disc:
+                _, entries = disc.walk_iso9660()
+                by_path = {e.path.upper(): e for e in entries}
+                exe = disc.read_file(by_path["/RPG3/RPG3.EXE"])
+            script = extract_ending_script(exe)
+            self.assertGreater(len(script), 250)
+            self.assertEqual(sum(1 for e in script if e.get("op") == "next_snapshot"), 37)
+            self.assertEqual(sum(1 for e in script if e.get("op") == "wait_hold"), 41)
+            self.assertEqual(script[-1]["op"], "end")
+            texts = [e.get("text", "") for e in script if e.get("op") == "text"]
+            self.assertIn("ORIGINAL GAME STAFF", texts)
+            self.assertIn("RPG MAKER STAFF", texts)
+            self.assertIn("End", texts)
+            roles = [e for e in script if e.get("slot_kind") == "credit_role"]
+            authors = [e for e in script if e.get("slot_kind") == "credit_author"]
+            self.assertEqual([r["slot_index"] for r in roles], [0, 1, 2, 3])
+            self.assertEqual([a["slot_index"] for a in authors], [0, 1, 2, 3])
+            self.assertEqual(RPG3_ENDING_SCRIPT_START_RAM, 0x800986E8)
+
 
 if __name__ == "__main__":
     unittest.main()

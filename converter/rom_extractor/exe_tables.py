@@ -189,6 +189,88 @@ def parse_clut_anim_record(exe_data: bytes, ram_addr: int, t_addr: int | None = 
     return entries
 
 
+RPG3_ENDING_SCRIPT_START_RAM = 0x800986E8
+RPG3_ENDING_SCRIPT_END_RAM = 0x80098E70
+
+
+def extract_ending_script(exe_data: bytes) -> List[Dict[str, Any]]:
+    """Decode the PS1 Task 52 ending credits script table (RPG3.EXE 0x800986E8..0x80098E70)."""
+    if len(exe_data) < 0x800:
+        return []
+    t_addr = struct.unpack_from("<I", exe_data, 0x18)[0]
+    start_off = (RPG3_ENDING_SCRIPT_START_RAM - t_addr) + 0x800
+    end_off = (RPG3_ENDING_SCRIPT_END_RAM - t_addr) + 0x800
+    if start_off < 0 or end_off > len(exe_data) or start_off >= end_off:
+        return []
+    word_count = (end_off - start_off) // 4
+    words = struct.unpack_from(f"<{word_count}I", exe_data, start_off)
+    out: List[Dict[str, Any]] = []
+    pc = 0
+    while pc < word_count:
+        w = words[pc]
+        if w == 0:
+            out.append({"op": "end"})
+            break
+        if w == 1:
+            out.append({"op": "clear_all"})
+            pc += 1
+        elif w == 2:
+            out.append({"op": "clear_sub"})
+            pc += 1
+        elif w == 3:
+            out.append({"op": "wait_hold", "frames": 240})
+            pc += 1
+        elif w == 4:
+            out.append({"op": "wait_enter"})
+            pc += 1
+        elif w == 5:
+            out.append({"op": "next_snapshot"})
+            pc += 1
+        elif w == 6:
+            out.append({"op": "fade_out_snapshot"})
+            pc += 1
+        elif w == 7:
+            if pc + 1 >= word_count:
+                break
+            p = words[pc + 1]
+            out.append({
+                "op": "set_anim",
+                "in_fx": (p >> 24) & 0x0F,
+                "in_frames": (p >> 16) & 0xFF,
+                "out_fx": (p >> 8) & 0xFF,
+                "out_frames": p & 0xFF,
+            })
+            pc += 2
+        else:
+            if pc + 1 >= word_count:
+                break
+            w1 = words[pc + 1]
+            entry: Dict[str, Any] = {
+                "op": "text",
+                "y": (w >> 8) & 0xFF,
+                "color": (w >> 24) & 0x0F,
+            }
+            if w1 == 0x09:
+                entry["slot_kind"] = "game_title"
+            elif 0x0A <= w1 <= 0x0D:
+                entry["slot_kind"] = "credit_author"
+                entry["slot_index"] = w1 - 0x0A
+            elif 0x0E <= w1 <= 0x11:
+                entry["slot_kind"] = "credit_role"
+                entry["slot_index"] = w1 - 0x0E
+            else:
+                str_off = (w1 - t_addr) + 0x800
+                if 0 <= str_off < len(exe_data):
+                    nul = exe_data.find(b"\x00", str_off)
+                    raw_s = exe_data[str_off:] if nul == -1 else exe_data[str_off:nul]
+                    entry["text"] = raw_s.decode("ascii", "replace")
+                else:
+                    entry["text"] = ""
+            out.append(entry)
+            pc += 2
+    return out
+
+
 def extract_tile_animations(exe_data: bytes) -> Dict[str, Any]:
     """Extract MIPS-verified Primary, Sub-Tileset, and Global L2 CLUT cycling tables."""
     if len(exe_data) < PSX_EXE_HEADER.size:
@@ -341,6 +423,7 @@ def extract_exe_tables(exe_data: bytes, out_json: Path | None = None) -> Dict[st
             "sub_tilesets": sub_tilesets,
         },
         "tile_animations": extract_tile_animations(exe_data),
+        "ending_script": extract_ending_script(exe_data),
         "monster_gfx_table": monster_gfx_table,
         "comdata_directory_count": len(comdata_dir),
         "sound0_directory_count": len(sound0_dir),

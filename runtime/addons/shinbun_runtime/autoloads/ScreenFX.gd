@@ -1471,6 +1471,7 @@ func _get_psx_title_bitmap_font(color_idx: int) -> Font:
 	for ch in range(0x20, 0x7F):
 		if ch == 0x20:
 			font.set_glyph_advance(0, 24, ch, Vector2(12.0, 0.0))
+			font.set_glyph_advance(0, 24, 0xA0, Vector2(12.0, 0.0))
 			continue
 		var idx := ch - 0x20
 		var u := (idx % 10) * 24
@@ -1717,6 +1718,27 @@ func apply_psx_title_label_style(lbl: Label, title_txt: String, color_idx: int) 
 		lbl.add_theme_color_override("font_color", get_psx_title_color(color_idx))
 		lbl.add_theme_constant_override("outline_size", 2)
 		lbl.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+
+func fit_psx_title_label_horizontal(lbl: Label, vp_width: float, margin_px: float = 12.0) -> float:
+	if lbl == null:
+		return 1.0
+	var fnt := lbl.get_theme_font("font")
+	var fsz := lbl.get_theme_font_size("font_size")
+	if fsz <= 0:
+		fsz = 24
+	var measured_w := 0.0
+	if fnt != null:
+		measured_w = fnt.get_string_size(lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fsz).x
+	else:
+		measured_w = float(lbl.text.length() * 12)
+	var max_w := maxf(24.0, vp_width - margin_px)
+	var sx := 1.0
+	if measured_w > max_w and measured_w > 0.0:
+		sx = clampf(max_w / measured_w, 0.25, 1.0)
+	lbl.size = Vector2(maxf(vp_width, ceilf(measured_w) + 8.0), 28.0)
+	lbl.pivot_offset = lbl.size * 0.5
+	return sx
 
 
 func play_title_sequence() -> void:
