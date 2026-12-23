@@ -3280,6 +3280,141 @@ func run_tr2_before() -> void:
 	wp_map.queue_free()
 	await get_tree().process_frame
 
+	# Spotlight apex origin above top of screen (RPG3.EXE 0x80069924 / 0x80069984..0x800699a8)
+	for sp_cy in [24.0, 102.0, 112.0, 196.0, 224.0]:
+		var got_apex := ScreenFX.compute_spotlight_apex_y(sp_cy)
+		var exp_apex := minf(-8.0, sp_cy - 180.0)
+		_assert(is_equal_approx(got_apex, exp_apex), "Spotlight apex for cy=%.1f equals %.1f (got %.1f)" % [sp_cy, exp_apex, got_apex])
+		_assert(got_apex < 0.0, "Spotlight apex for cy=%.1f is strictly above screen top" % sp_cy)
+	var sp_origin := Vector2(156.0, 102.0)
+	var sp_apex := ScreenFX.compute_spotlight_apex_y(sp_origin.y)
+	var sp_top_band := PackedVector2Array([
+		Vector2(0.0, 0.0),
+		Vector2(312.0, 0.0),
+		Vector2(312.0, sp_origin.y),
+		Vector2(0.0, sp_origin.y),
+	])
+	var sp_cone := PackedVector2Array([
+		Vector2(sp_origin.x, sp_apex),
+		Vector2(sp_origin.x + 60.0, sp_origin.y),
+		Vector2(sp_origin.x - 60.0, sp_origin.y),
+	])
+	var sp_flanks := Geometry2D.clip_polygons(sp_top_band, sp_cone)
+	var sp_non_empty := 0
+	var sp_left_edge := 0.0
+	var sp_right_edge := 312.0
+	for sp_poly in sp_flanks:
+		if sp_poly.size() >= 3 and not Geometry2D.is_polygon_clockwise(sp_poly):
+			sp_non_empty += 1
+			for sp_pt in sp_poly:
+				if absf(sp_pt.y) <= 0.5:
+					if sp_pt.x < sp_origin.x:
+						sp_left_edge = maxf(sp_left_edge, sp_pt.x)
+					else:
+						sp_right_edge = minf(sp_right_edge, sp_pt.x)
+	_assert(sp_non_empty == 2, "Spotlight top band clips into 2 dark flank polygons (got %d)" % sp_non_empty)
+	_assert((sp_right_edge - sp_left_edge) > 1.0, "Spotlight beam has positive width at top edge y=0 (%.1f..%.1f)" % [sp_left_edge, sp_right_edge])
+
+	# Consecutive Style 0 dialogue boxes stay open without hide/show flash
+	var dlg_box_node := MenuStack.get("_dialogue_box") as PanelContainer
+	var dlg_lbl_node := MenuStack.get("_dialogue_label") as Label
+	var dlg_vis_stats := {"hides": 0}
+	var dlg_vis_cb := func() -> void:
+		if not dlg_box_node.visible:
+			dlg_vis_stats["hides"] = int(dlg_vis_stats["hides"]) + 1
+	dlg_box_node.visibility_changed.connect(dlg_vis_cb)
+	var dlg_seq := {"done": false}
+	var run_dlg_seq := func() -> void:
+		await MenuStack.show_message("First block of dialogue.", 0)
+		await MenuStack.show_message("Second block of dialogue.", 0)
+		dlg_seq["done"] = true
+	run_dlg_seq.call()
+	await get_tree().process_frame
+	_assert(dlg_box_node.visible and dlg_lbl_node.text == "First block of dialogue.", "Style 0 block 1 visible with expected text")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(dlg_box_node.visible and dlg_lbl_node.text == "Second block of dialogue.", "Style 0 transitions directly to block 2 while staying visible")
+	_assert(int(dlg_vis_stats["hides"]) == 0, "Style 0 dialogue box never hid between consecutive blocks (hides=%d)" % int(dlg_vis_stats["hides"]))
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(bool(dlg_seq["done"]), "Style 0 sequence completes after dismissing block 2")
+	_assert(not dlg_box_node.visible and not MenuStack.has_active_menu(), "Style 0 dialogue box closes cleanly after final block")
+	dlg_box_node.visibility_changed.disconnect(dlg_vis_cb)
+
+	# Consecutive Style 4 Message 2 banners stay open without closing/reopening
+	var bn_panel_node := ScreenFX.get("_banner_panel") as Control
+	var bn_bg_node := ScreenFX.get("_banner_bg") as TextureRect
+	var bn_lbl_node := ScreenFX.get("_banner_label") as Label
+	var bn_vis_stats := {"hides": 0}
+	var bn_vis_cb := func() -> void:
+		if not bn_panel_node.visible:
+			bn_vis_stats["hides"] = int(bn_vis_stats["hides"]) + 1
+	bn_panel_node.visibility_changed.connect(bn_vis_cb)
+	var bn_seq := {"done": false}
+	var run_bn_seq := func() -> void:
+		await MenuStack.show_message("Banner block one.", 4)
+		await MenuStack.show_message("Banner block two.", 4)
+		bn_seq["done"] = true
+	run_bn_seq.call()
+	await get_tree().process_frame
+	_assert(bn_panel_node.visible and bn_lbl_node.text == "Banner block one.", "Style 4 block 1 visible with expected text")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(bn_panel_node.visible and is_equal_approx(bn_bg_node.modulate.a, 1.0) and bn_lbl_node.text == "Banner block two.", "Style 4 transitions directly to block 2 with background steady at alpha 1.0")
+	_assert(int(bn_vis_stats["hides"]) == 0, "Style 4 banner never hid between consecutive blocks (hides=%d)" % int(bn_vis_stats["hides"]))
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(bool(bn_seq["done"]), "Style 4 sequence completes after dismissing block 2")
+	_assert(not bn_panel_node.visible and not MenuStack.has_active_menu(), "Style 4 banner closes cleanly after final block")
+	bn_panel_node.visibility_changed.disconnect(bn_vis_cb)
+
+	# Multi-chunk and consecutive same-speaker Style 1 speech balloons stay open without hide/show flash
+	var prev_leader_node := PartyCaterpillar.leader_node
+	var tmp_leader := Node2D.new()
+	tmp_leader.position = Vector2(144.0, 120.0)
+	add_child(tmp_leader)
+	PartyCaterpillar.leader_node = tmp_leader
+	var bal_root_node := MenuStack.get("_balloon_root") as Control
+	var bal_lbl_node := MenuStack.get("_balloon_label") as Label
+	var bal_vis_stats := {"hides": 0}
+	var bal_vis_cb := func() -> void:
+		if not bal_root_node.visible:
+			bal_vis_stats["hides"] = int(bal_vis_stats["hides"]) + 1
+	bal_root_node.visibility_changed.connect(bal_vis_cb)
+	var bal_seq := {"done": false}
+	var run_bal_seq := func() -> void:
+		await MenuStack.show_message("B1L1\nB1L2\nB1L3\nB1L4", 1)
+		await MenuStack.show_message("B2L1", 1)
+		bal_seq["done"] = true
+	run_bal_seq.call()
+	await get_tree().process_frame
+	_assert(bal_root_node.visible and bal_lbl_node.text == "B1L1\nB1L2\nB1L3", "Style 1 balloon chunk 1 visible")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(bal_root_node.visible and bal_lbl_node.text == "B1L4", "Style 1 balloon chunk 2 visible")
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	_assert(bal_root_node.visible and bal_lbl_node.text == "B2L1", "Style 1 consecutive same-speaker balloon visible")
+	_assert(int(bal_vis_stats["hides"]) == 0, "Style 1 balloon never hid across chunks or consecutive same-speaker blocks (hides=%d)" % int(bal_vis_stats["hides"]))
+	_send_action("ui_accept", true)
+	_send_action("ui_accept", false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_assert(bool(bal_seq["done"]), "Style 1 balloon sequence completes after final dismiss")
+	_assert(not bal_root_node.visible and not MenuStack.has_active_menu(), "Style 1 balloon closes cleanly after final dismiss")
+	bal_root_node.visibility_changed.disconnect(bal_vis_cb)
+	PartyCaterpillar.leader_node = prev_leader_node
+	tmp_leader.queue_free()
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -3395,6 +3530,10 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "@export var banner_text_fade_in_sec:",
             "@export var banner_text_fade_out_sec:",
             "func is_banner_heading_line(",
+            "func compute_spotlight_apex_y(",
+            "func is_message_banner_open(",
+            "func transition_message_banner(",
+            "func hide_message_banner_immediate(",
         ):
             self.assertIn(sym, sfx_text)
 

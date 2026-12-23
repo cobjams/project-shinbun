@@ -136,6 +136,11 @@ var _stack: Array[String] = []
 var _mode: String = ""
 
 var _dialogue_open: bool = false
+var _dialogue_close_gen: int = 0
+var _balloon_close_gen: int = 0
+var _balloon_open_style: int = -1
+var _balloon_open_anchor: Vector2 = Vector2(-1.0, -1.0)
+var _banner_close_gen: int = 0
 var _message2_waiting_input: bool = false
 var _typewriter_tween: Tween = null
 var _scroll_tween: Tween = null
@@ -259,6 +264,8 @@ func _ready() -> void:
 			MapDirector.title_entered.connect(clear_cached_save_thumbnail)
 		if not MapDirector.title_entered.is_connected(hide_status_toast):
 			MapDirector.title_entered.connect(hide_status_toast)
+		if not MapDirector.title_entered.is_connected(_close_pending_dialogue_containers):
+			MapDirector.title_entered.connect(_close_pending_dialogue_containers)
 	_refresh_ui_theme()
 
 
@@ -890,7 +897,7 @@ func _paginate_dialogue_text(text: String, max_width: float, font_size: int = 9,
 	return pages if not pages.is_empty() else [""]
 
 
-func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp: Vector2) -> void:
+func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp: Vector2, animate_open: bool = true) -> void:
 	var has_tex := _ensure_balloon_textures()
 	_balloon_bg.visible = has_tex
 	_balloon_fallback.visible = not has_tex
@@ -955,7 +962,7 @@ func _layout_speech_balloon(chunk: String, anchor: Vector2, sprite_h: float, vp:
 
 	if _balloon_expand_tween != null and _balloon_expand_tween.is_valid():
 		_balloon_expand_tween.kill()
-	if DisplayServer.get_name() != "headless" and is_inside_tree() and balloon_expand_sec > 0.0:
+	if animate_open and DisplayServer.get_name() != "headless" and is_inside_tree() and balloon_expand_sec > 0.0:
 		var start_w := minf(bw, 24.0)
 		var start_x := clampf(roundf(tail_x + 4.0 - start_w * 0.5), bx, bx + bw - start_w)
 		target_node.position = Vector2(start_x, by)
@@ -1001,9 +1008,14 @@ func _fit_dialogue_box_for_chunk(chunk: String, vp: Vector2) -> void:
 	var needed_inner_h := maxf(measured.y, float(est_lines) * line_h) + float(maxi(0, est_lines - 1)) * float(line_sp) + 2.0
 	var box_h := clampf(maxf(dialogue_box_height_px, ceilf(needed_inner_h + vert_m)), 46.0, maxf(46.0, vp.y - top_margin - bottom_margin))
 	var box_y := clampf(vp.y - bottom_margin - box_h, top_margin, maxf(top_margin, vp.y - bottom_margin - box_h))
-	_dialogue_box.custom_minimum_size = Vector2(box_w, box_h)
-	_dialogue_box.size = Vector2(box_w, box_h)
-	_dialogue_box.position = Vector2(roundf((vp.x - box_w) * 0.5), box_y)
+	var target_size := Vector2(box_w, box_h)
+	var target_pos := Vector2(roundf((vp.x - box_w) * 0.5), box_y)
+	if not _dialogue_box.custom_minimum_size.is_equal_approx(target_size):
+		_dialogue_box.custom_minimum_size = target_size
+	if not _dialogue_box.size.is_equal_approx(target_size):
+		_dialogue_box.size = target_size
+	if not _dialogue_box.position.is_equal_approx(target_pos):
+		_dialogue_box.position = target_pos
 
 
 func _play_message_sfx() -> void:
@@ -1075,12 +1087,82 @@ func format_psx_quotes(text: String) -> String:
 	return out
 
 
+func _close_dialogue_box_immediately() -> void:
+	_dialogue_close_gen += 1
+	if _dialogue_box != null:
+		_dialogue_box.visible = false
+	if _dialogue_hint != null:
+		_dialogue_hint.visible = false
+
+
+func _schedule_dialogue_box_close() -> void:
+	_dialogue_close_gen += 1
+	call_deferred("_flush_pending_dialogue_close", _dialogue_close_gen)
+
+
+func _flush_pending_dialogue_close(gen: int) -> void:
+	if gen != _dialogue_close_gen or _dialogue_open:
+		return
+	if _dialogue_box != null:
+		_dialogue_box.visible = false
+	if _dialogue_hint != null:
+		_dialogue_hint.visible = false
+
+
+func _close_balloon_immediately() -> void:
+	_balloon_close_gen += 1
+	if _balloon_root != null:
+		_balloon_root.visible = false
+	_balloon_open_style = -1
+	_balloon_open_anchor = Vector2(-1.0, -1.0)
+
+
+func _schedule_balloon_close() -> void:
+	_balloon_close_gen += 1
+	call_deferred("_flush_pending_balloon_close", _balloon_close_gen)
+
+
+func _flush_pending_balloon_close(gen: int) -> void:
+	if gen != _balloon_close_gen or _dialogue_open:
+		return
+	if _balloon_root != null:
+		_balloon_root.visible = false
+	_balloon_open_style = -1
+	_balloon_open_anchor = Vector2(-1.0, -1.0)
+
+
+func _close_banner_immediately() -> void:
+	_banner_close_gen += 1
+	ScreenFX.hide_message_banner_immediate()
+
+
+func _schedule_banner_close() -> void:
+	_banner_close_gen += 1
+	call_deferred("_flush_pending_banner_close", _banner_close_gen)
+
+
+func _flush_pending_banner_close(gen: int) -> void:
+	if gen != _banner_close_gen or _dialogue_open:
+		return
+	await ScreenFX.hide_message_banner()
+
+
+func _close_pending_dialogue_containers() -> void:
+	_close_dialogue_box_immediately()
+	_close_balloon_immediately()
+	_close_banner_immediately()
+
+
 func show_message(text: String, style: int = 0) -> void:
 	text = format_psx_quotes(text)
 	if ScreenFX.is_pre_fade_intro():
 		await ScreenFX.finish_pre_fade_intro()
 
 	if style == 4:
+		_banner_close_gen += 1
+		_close_dialogue_box_immediately()
+		_close_balloon_immediately()
+		var banner_already_open := ScreenFX.is_message_banner_open()
 		var banner_pages := ScreenFX.paginate_message_banner(text)
 		_dialogue_open = true
 		_mode = "message2"
@@ -1088,20 +1170,25 @@ func show_message(text: String, style: int = 0) -> void:
 		for page_idx in range(banner_pages.size()):
 			var has_more := page_idx < banner_pages.size() - 1
 			if page_idx == 0:
-				ScreenFX.show_message_banner(banner_pages[0], has_more, banner_pages, 0)
+				if banner_already_open:
+					ScreenFX.transition_message_banner(banner_pages[0], has_more, banner_pages, 0)
+				else:
+					ScreenFX.show_message_banner(banner_pages[0], has_more, banner_pages, 0)
 			else:
 				await ScreenFX.fade_out_message_banner_text()
 				ScreenFX.set_message_banner_page(banner_pages[page_idx], has_more, page_idx)
 			_message2_waiting_input = true
 			await message_dismissed
 			_message2_waiting_input = false
-		await ScreenFX.hide_message_banner()
+		await ScreenFX.fade_out_message_banner_text()
 		_dialogue_open = false
 		_mode = ""
+		_schedule_banner_close()
 		return
 
 	var vp := get_viewport().get_visible_rect().size
 	if style == 3:
+		_close_pending_dialogue_containers()
 		var scroll_w := clampf(roundf(vp.x * scrolling_width_ratio), 120.0, maxf(120.0, vp.x - 16.0))
 		var scroll_x := roundf((vp.x - scroll_w) * 0.5)
 		var spacing_px := maxi(0, scrolling_line_spacing_px)
@@ -1173,33 +1260,46 @@ func show_message(text: String, style: int = 0) -> void:
 
 	var use_balloon := (style == 1 or style == 2) and anchor.x >= 0.0 and anchor.y >= 0.0
 	var chunks: Array[String] = []
+	var balloon_already_open := false
 	if use_balloon:
+		_balloon_close_gen += 1
+		_close_dialogue_box_immediately()
+		_close_banner_immediately()
+		balloon_already_open = _balloon_root.visible and _balloon_open_style == style and _balloon_open_anchor.distance_to(anchor) <= 2.0
+		_balloon_open_style = style
+		_balloon_open_anchor = anchor
 		var lines := text.split("\n")
 		for i in range(0, maxi(1, lines.size()), 3):
 			chunks.append("\n".join(lines.slice(i, mini(lines.size(), i + 3))))
 	else:
+		_dialogue_close_gen += 1
+		_close_balloon_immediately()
+		_close_banner_immediately()
 		var dlg_box_w := maxf(140.0, vp.x - 24.0)
 		var dlg_margins := _get_dialogue_box_margins()
 		var paginate_w := maxf(100.0, dlg_box_w - float(dlg_margins["left"]) - float(dlg_margins["right"]) - 4.0)
 		var max_dlg_lines := 3 if dialogue_font_size >= 10 else 4
 		chunks = _paginate_dialogue_text(text, paginate_w, dialogue_font_size, max_dlg_lines)
-		_fit_dialogue_box_for_chunk(chunks[0], vp)
-		_dialogue_box.visible = true
 
 	var target_lbl := _balloon_label if use_balloon else _dialogue_label
 	_dialogue_open = true
 	_mode = "dialogue"
 
-	for chunk in chunks:
+	for chunk_idx in range(chunks.size()):
+		var chunk := chunks[chunk_idx]
 		if _typewriter_tween != null and _typewriter_tween.is_valid():
 			_typewriter_tween.kill()
 		if use_balloon:
-			_layout_speech_balloon(chunk, anchor, sprite_h, vp)
-			_balloon_root.visible = true
+			var animate_open := (chunk_idx == 0) and not balloon_already_open
+			_layout_speech_balloon(chunk, anchor, sprite_h, vp, animate_open)
+			if not _balloon_root.visible:
+				_balloon_root.visible = true
 			if _dialogue_hint != null:
 				_dialogue_hint.visible = false
 		else:
 			_fit_dialogue_box_for_chunk(chunk, vp)
+			if not _dialogue_box.visible:
+				_dialogue_box.visible = true
 			target_lbl.text = chunk
 			target_lbl.visible_characters = 0
 			var total_chars := chunk.length()
@@ -1222,10 +1322,12 @@ func show_message(text: String, style: int = 0) -> void:
 		_typewriter_tween.kill()
 	if _balloon_expand_tween != null and _balloon_expand_tween.is_valid():
 		_balloon_expand_tween.kill()
-	_dialogue_box.visible = false
-	_balloon_root.visible = false
 	_dialogue_open = false
 	_mode = ""
+	if use_balloon:
+		_schedule_balloon_close()
+	else:
+		_schedule_dialogue_box_close()
 
 
 func _on_scroll_finished() -> void:
@@ -1236,6 +1338,7 @@ func _on_scroll_finished() -> void:
 func show_choices(options: Array) -> int:
 	if options.is_empty():
 		return 0
+	_close_pending_dialogue_containers()
 	_choice_options.clear()
 	for opt in options:
 		_choice_options.append(format_psx_quotes(String(opt)))
@@ -1535,6 +1638,7 @@ func clear_cached_save_thumbnail() -> void:
 
 func _on_map_changed_clear_thumb(_map_id: int, _map_node: Node2D) -> void:
 	clear_cached_save_thumbnail()
+	_close_pending_dialogue_containers()
 
 
 func _capture_clean_save_thumbnail() -> Image:
@@ -1627,6 +1731,7 @@ func _try_delegate_save_load(action: String, source: String) -> Dictionary:
 func open_pause_menu() -> void:
 	if has_active_menu():
 		return
+	_close_pending_dialogue_containers()
 	push_menu("pause_menu")
 	_mode = "pause"
 	AudioDirector.pause_bgm_for_menu()
@@ -2545,6 +2650,7 @@ func _get_equippable_inventory_ids() -> Array[int]:
 
 
 func open_inn(cost: int) -> void:
+	_close_pending_dialogue_containers()
 	push_menu("inn")
 	_mode = "inn"
 	AudioDirector.pause_bgm_for_menu()
@@ -2580,6 +2686,7 @@ func _render_inn() -> void:
 
 
 func open_shop(entries: Array, shop_mode_or_flag: Variant = "item", legacy_sell: bool = false) -> void:
+	_close_pending_dialogue_containers()
 	if typeof(shop_mode_or_flag) == TYPE_STRING:
 		_shop_mode = String(shop_mode_or_flag)
 	else:
@@ -2975,6 +3082,7 @@ func _format_skill_description(sk: Dictionary) -> String:
 
 
 func open_save_menu() -> void:
+	_close_pending_dialogue_containers()
 	push_menu("save")
 	_mode = "save"
 	AudioDirector.pause_bgm_for_menu()
@@ -3012,6 +3120,7 @@ func open_save_menu() -> void:
 func open_load_menu(source: String = "title") -> void:
 	if has_active_menu():
 		return
+	_close_pending_dialogue_containers()
 	push_menu("load")
 	_mode = "slot_picker"
 	var dlg := await _try_delegate_save_load("load", source)
@@ -3341,6 +3450,7 @@ func show_title_card(text: String) -> void:
 
 
 func show_credits(bgm_id: int = 255) -> void:
+	_close_pending_dialogue_containers()
 	push_menu("credits")
 	_mode = "modal"
 	if bgm_id > 0 and bgm_id != 255:
@@ -3378,6 +3488,7 @@ func show_credits(bgm_id: int = 255) -> void:
 
 
 func show_game_over() -> void:
+	_close_pending_dialogue_containers()
 	push_menu("gameover")
 	_mode = ""
 	_dialogue_box.visible = false

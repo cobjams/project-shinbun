@@ -58,6 +58,7 @@ var _banner_gradient_tex: GradientTexture2D = null
 var _banner_grad_key: String = ""
 var _banner_tween: Tween = null
 var _banner_fading_in: bool = false
+var _banner_closing: bool = false
 var _banner_show_hint: bool = false
 var _title_ov_layer: CanvasLayer
 var _title_ov_root: Control
@@ -133,9 +134,11 @@ class _ScreenEffectPlayer extends Control:
 			add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 			material = add_mat
 		elif sub == 5:
+			clip_contents = true
 			_glow_child = Control.new()
 			_glow_child.set_anchors_preset(Control.PRESET_FULL_RECT)
 			_glow_child.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_glow_child.clip_contents = true
 			var glow_mat := CanvasItemMaterial.new()
 			glow_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 			_glow_child.material = glow_mat
@@ -327,7 +330,7 @@ class _ScreenEffectPlayer extends Control:
 			return
 		var cx := origin.x
 		var cy := origin.y
-		var apex_y := maxf(0.0, cy - 180.0)
+		var apex_y := ScreenFX.compute_spotlight_apex_y(cy)
 		var glow_col := Color(1.0, 1.0, 1.0, 0.14)
 		var cone_pts := PackedVector2Array([
 			Vector2(cx, apex_y),
@@ -389,14 +392,12 @@ class _ScreenEffectPlayer extends Control:
 			5:
 				var cx := origin.x
 				var cy := origin.y
-				var apex_y := maxf(0.0, cy - 180.0)
+				var apex_y := ScreenFX.compute_spotlight_apex_y(cy)
 				var shade := Color(0.0, 0.0, 0.0, 0.50)
-				if apex_y > 0.0:
-					draw_rect(Rect2(0.0, 0.0, vp_size.x, apex_y), shade)
-				if cy > apex_y:
+				if cy > 0.0:
 					var top_band := PackedVector2Array([
-						Vector2(0.0, apex_y),
-						Vector2(vp_size.x, apex_y),
+						Vector2(0.0, 0.0),
+						Vector2(vp_size.x, 0.0),
 						Vector2(vp_size.x, cy),
 						Vector2(0.0, cy),
 					])
@@ -406,10 +407,11 @@ class _ScreenEffectPlayer extends Control:
 						Vector2(cx - 60.0, cy),
 					])
 					_draw_clipped_polygons(top_band, cone, shade)
-				if vp_size.y > cy:
+				var bot_top := maxf(0.0, cy)
+				if vp_size.y > bot_top:
 					var bot_band := PackedVector2Array([
-						Vector2(0.0, cy),
-						Vector2(vp_size.x, cy),
+						Vector2(0.0, bot_top),
+						Vector2(vp_size.x, bot_top),
 						Vector2(vp_size.x, vp_size.y),
 						Vector2(0.0, vp_size.y),
 					])
@@ -2059,9 +2061,20 @@ func _layout_message_banner(sizing_pages: Array[String]) -> void:
 		_banner_hint.size = Vector2(10.0, 10.0)
 
 
+func compute_spotlight_apex_y(cy: float) -> float:
+	# RPG3.EXE 0x80069984..0x800699a8: apex_psx = min(0, cy_psx - 180) with visible top at y=8.
+	# In Godot viewport coordinates (y_vp = y_psx - 8), apex_y = min(-8.0, cy - 180.0).
+	return minf(-8.0, cy - 180.0)
+
+
+func is_message_banner_open() -> bool:
+	return _banner_panel != null and _banner_panel.visible and not _banner_closing
+
+
 func show_message_banner(text: String, show_continue_hint: bool = false, sizing_pages: Array[String] = [], page_idx: int = -1) -> void:
 	if _banner_tween != null and _banner_tween.is_valid():
 		_banner_tween.kill()
+	_banner_closing = false
 	var page_data := _resolve_banner_page_data(text, page_idx)
 	var page_text := String(page_data.get("text", ""))
 	var page_lines: Array = page_data.get("lines", [])
@@ -2107,9 +2120,55 @@ func show_message_banner(text: String, show_continue_hint: bool = false, sizing_
 	_banner_tween.finished.connect(_on_banner_fade_in_finished, CONNECT_ONE_SHOT)
 
 
+func transition_message_banner(text: String, show_continue_hint: bool = false, sizing_pages: Array[String] = [], page_idx: int = -1) -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_closing = false
+	var page_data := _resolve_banner_page_data(text, page_idx)
+	var page_text := String(page_data.get("text", ""))
+	var page_lines: Array = page_data.get("lines", [])
+	var pages_for_layout: Array[String] = []
+	if not sizing_pages.is_empty():
+		pages_for_layout = sizing_pages
+	else:
+		pages_for_layout.append(page_text)
+	_layout_message_banner(pages_for_layout)
+	_banner_label.text = page_text
+	_populate_banner_lines(page_lines)
+	_banner_show_hint = show_continue_hint and MenuStack.show_dialogue_continue_arrow
+	_banner_panel.visible = true
+	_banner_panel.modulate.a = 1.0
+	if _banner_bg != null:
+		_banner_bg.modulate.a = 1.0
+
+	if DisplayServer.get_name() == "headless" or not is_inside_tree() or banner_text_fade_in_sec <= 0.001:
+		_banner_fading_in = false
+		_banner_label.modulate.a = 1.0
+		if _banner_vbox != null:
+			_banner_vbox.modulate.a = 1.0
+		if _banner_hint != null:
+			_banner_hint.visible = _banner_show_hint
+			_banner_hint.modulate.a = 1.0
+		return
+
+	_banner_label.modulate.a = 0.0
+	if _banner_vbox != null:
+		_banner_vbox.modulate.a = 0.0
+	if _banner_hint != null:
+		_banner_hint.visible = false
+		_banner_hint.modulate.a = 0.0
+	_banner_fading_in = true
+	_banner_tween = create_tween().set_parallel(true)
+	_banner_tween.tween_property(_banner_label, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
+	if _banner_vbox != null:
+		_banner_tween.tween_property(_banner_vbox, "modulate:a", 1.0, maxf(0.01, banner_text_fade_in_sec))
+	_banner_tween.finished.connect(_on_banner_fade_in_finished, CONNECT_ONE_SHOT)
+
+
 func set_message_banner_page(text: String, show_continue_hint: bool = false, page_idx: int = -1) -> void:
 	if _banner_tween != null and _banner_tween.is_valid():
 		_banner_tween.kill()
+	_banner_closing = false
 	if _banner_bg != null:
 		_banner_bg.modulate.a = 1.0
 	var page_data := _resolve_banner_page_data(text, page_idx)
@@ -2197,24 +2256,39 @@ func finish_banner_fade_in() -> bool:
 	return true
 
 
+func hide_message_banner_immediate() -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_tween = null
+	_banner_fading_in = false
+	_banner_closing = false
+	var was_visible := _banner_panel != null and _banner_panel.visible
+	if _banner_panel != null:
+		_banner_panel.visible = false
+	if _banner_bg != null:
+		_banner_bg.modulate.a = 0.0
+	if _banner_label != null:
+		_banner_label.modulate.a = 0.0
+	if _banner_vbox != null:
+		_banner_vbox.modulate.a = 0.0
+	if _banner_hint != null:
+		_banner_hint.visible = false
+		_banner_hint.modulate.a = 0.0
+	if was_visible:
+		banner_closed.emit()
+
+
 func hide_message_banner() -> void:
 	if _banner_tween != null and _banner_tween.is_valid():
 		_banner_tween.kill()
 	_banner_fading_in = false
-	if not _banner_panel.visible:
+	if _banner_panel == null or not _banner_panel.visible:
+		_banner_closing = false
 		return
 	if DisplayServer.get_name() == "headless" or not is_inside_tree() or (banner_close_sec <= 0.001 and banner_text_fade_out_sec <= 0.001):
-		_banner_panel.visible = false
-		if _banner_bg != null:
-			_banner_bg.modulate.a = 0.0
-		_banner_label.modulate.a = 0.0
-		if _banner_vbox != null:
-			_banner_vbox.modulate.a = 0.0
-		if _banner_hint != null:
-			_banner_hint.visible = false
-			_banner_hint.modulate.a = 0.0
-		banner_closed.emit()
+		hide_message_banner_immediate()
 		return
+	_banner_closing = true
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(_banner_label, "modulate:a", 0.0, maxf(0.01, banner_text_fade_out_sec))
 	if _banner_vbox != null:
@@ -2225,6 +2299,10 @@ func hide_message_banner() -> void:
 		tw.tween_property(_banner_bg, "modulate:a", 0.0, maxf(0.01, banner_close_sec))
 	_banner_tween = tw
 	await tw.finished
+	if _banner_tween != tw:
+		return
+	_banner_tween = null
+	_banner_closing = false
 	_banner_panel.visible = false
 	if _banner_hint != null:
 		_banner_hint.visible = false
