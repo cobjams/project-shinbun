@@ -2419,6 +2419,87 @@ class TestBinaryParsers(unittest.TestCase):
             self.assertEqual([a["slot_index"] for a in authors], [0, 1, 2, 3])
             self.assertEqual(RPG3_ENDING_SCRIPT_START_RAM, 0x800986E8)
 
+    def test_set_event_gfx_builtin_char_palette_variants(self) -> None:
+        from converter.mcr_transcoder.data_exporter import disassemble_bytecode
+        from converter.mcr_transcoder.godot_emitter import _emit_cmd_gdscript
+
+        len_tbl = [0] * 128
+        len_tbl[0x54] = 3
+        spr_manifest = {
+            "builtin_characters": {
+                "27": {
+                    "file": "char_builtin_1B.png",
+                    "variant_files": [
+                        "char_builtin_1B.png",
+                        "char_builtin_1B_p1.png",
+                        "char_builtin_1B_p2.png",
+                        "char_builtin_1B_p3.png",
+                    ],
+                },
+            },
+            "map_objects": {
+                "112": {
+                    "file": "obj_70.png",
+                    "variant_files": [
+                        "obj_70.png",
+                        "obj_70_p1.png",
+                        "obj_70_p2.png",
+                        "obj_70_p3.png",
+                    ],
+                },
+            },
+            "custom_characters": {
+                "77": {"file": "char_custom_4D_Test.png"},
+            },
+        }
+        code = bytes([
+            0x54, 0x9B, 0x02,  # builtin_char 27, pal 2
+            0x54, 0x9B, 0x00,  # builtin_char 27, pal 0
+            0x54, 0x70, 0x03,  # map_object 112, pal 3
+            0x54, 0xCD, 0x02,  # custom_char 77, pal 2 (ignored)
+            0x54, 0x80, 0x00,  # none
+        ])
+        cmds, _ = disassemble_bytecode(
+            code, len_tbl, {}, {}, {}, {}, {}, spr_manifest
+        )
+        self.assertEqual(len(cmds), 5)
+
+        self.assertEqual(cmds[0]["sprite_type"], "builtin_char")
+        self.assertEqual(cmds[0]["sprite_id"], 27)
+        self.assertEqual(cmds[0]["pal"], 2)
+        self.assertEqual(cmds[0]["sprite_file"], "char_builtin_1B_p2.png")
+
+        self.assertEqual(cmds[1]["sprite_type"], "builtin_char")
+        self.assertEqual(cmds[1]["sprite_id"], 27)
+        self.assertEqual(cmds[1]["pal"], 0)
+        self.assertEqual(cmds[1]["sprite_file"], "char_builtin_1B.png")
+
+        self.assertEqual(cmds[2]["sprite_type"], "map_object")
+        self.assertEqual(cmds[2]["sprite_id"], 112)
+        self.assertEqual(cmds[2]["pal"], 3)
+        self.assertEqual(cmds[2]["sprite_file"], "obj_70_p3.png")
+
+        self.assertEqual(cmds[3]["sprite_type"], "custom_char")
+        self.assertEqual(cmds[3]["sprite_id"], 77)
+        self.assertEqual(cmds[3]["sprite_file"], "char_custom_4D_Test.png")
+
+        self.assertEqual(cmds[4]["sprite_type"], "none")
+        self.assertEqual(cmds[4]["sprite_id"], 0)
+        self.assertIsNone(cmds[4]["sprite_file"])
+
+        # Emitter uses explicit facing/pal, and defaults to -1 when both omitted
+        self.assertEqual(
+            _emit_cmd_gdscript(cmds[0], "\t"),
+            ['\tawait EventDirector.set_active_event_gfx("builtin_char", 27, "char_builtin_1B_p2.png", 2)'],
+        )
+        self.assertEqual(
+            _emit_cmd_gdscript(
+                {"op": "SET_EVENT_GFX", "opcode": 0x54, "sprite_type": "builtin_char", "sprite_id": 27, "sprite_file": "char_builtin_1B_p2.png"},
+                "\t",
+            ),
+            ['\tawait EventDirector.set_active_event_gfx("builtin_char", 27, "char_builtin_1B_p2.png", -1)'],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

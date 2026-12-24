@@ -1719,7 +1719,7 @@ func set_active_event_visible(visible_flag: bool) -> void:
 	_rebuild_moving_list()
 
 
-func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: String, facing: int = -1) -> void:
+func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: String, pal_var: int = -1) -> void:
 	await GameRegistry.wait_pending_snapshot_capture()
 	if _active_event_stack.is_empty():
 		return
@@ -1727,22 +1727,31 @@ func set_active_event_gfx(sprite_type: String, sprite_id: int, sprite_file: Stri
 	if not _event_states.has(ev_idx):
 		return
 	var chosen_file := sprite_file
+	var pal := (pal_var & 3) if pal_var >= 0 else 0
 	if sprite_type == "map_object" and sprite_id >= 0:
 		var om := _get_map_object_meta(sprite_id)
 		var vfiles: Array = om.get("variant_files", [])
-		var pal := (facing & 3) if facing >= 0 else 0
 		if pal < vfiles.size() and String(vfiles[pal]) != "":
 			chosen_file = String(vfiles[pal])
+	elif sprite_type == "builtin_char" and sprite_id > 0 and pal_var >= 0:
+		var resolved := PartyCaterpillar.resolve_hero_gfx_file(sprite_id, pal)
+		var resolved_exists := (not resolved.is_empty()) and (
+			ResourceLoader.exists("res://assets/sprites/" + resolved)
+			or FileAccess.file_exists("res://assets/sprites/" + resolved)
+		)
+		if resolved_exists:
+			chosen_file = resolved
+		elif chosen_file.is_empty() or (pal > 0 and chosen_file == ("char_builtin_%02X.png" % sprite_id)):
+			chosen_file = ("char_builtin_%02X_p%d.png" % [sprite_id, pal]) if pal > 0 else ("char_builtin_%02X.png" % sprite_id)
+	var ghost_flag := (pal_var >= 0) and ((pal_var & 0x80) != 0)
 	for t_idx in _get_linked_event_indices(ev_idx):
 		if not _event_states.has(t_idx):
 			continue
 		var st: Dictionary = _event_states[t_idx]
 		st["sprite_type"] = sprite_type
 		st["sprite_id"] = sprite_id
-		st["ghost_override"] = false
+		st["ghost_override"] = ghost_flag
 		st["sprite_file"] = chosen_file
-		if sprite_type != "map_object" and facing >= 0 and facing <= 3:
-			st["facing"] = facing
 		refresh_event_sprite(t_idx, false)
 	_rebuild_moving_list()
 	await pace_event_frames(gfx_command_frames)

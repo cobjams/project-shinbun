@@ -625,7 +625,7 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         return [
             f"{indent}await EventDirector.set_active_event_gfx({_gd_str(str(cmd.get('sprite_type', 'none')))}, "
             f"{int(cmd.get('sprite_id', 0))}, {_gd_str(str(cmd.get('sprite_file') or ''))}, "
-            f"{int(cmd.get('facing', 255))})"
+            f"{int(cmd.get('facing', cmd.get('pal', -1)))})"
         ]
     return [f"{indent}# {op} (opcode 0x{opcode:02X})"]
 

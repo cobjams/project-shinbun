@@ -3523,6 +3523,81 @@ func run_tr2_before() -> void:
 	wide_lbl.queue_free()
 	short_lbl.queue_free()
 
+	# SET_EVENT_GFX (0x54): builtin_char palette variant resolution, ghost flag (0x80), and preserving facing
+	var seg_dir := DirAccess.open("res://")
+	if seg_dir != null:
+		seg_dir.make_dir_recursive("assets/sprites")
+	var seg_img := Image.create(72, 96, false, Image.FORMAT_RGBA8)
+	seg_img.fill(Color(0.3, 0.7, 1.0, 1.0))
+	for seg_fn in ["char_builtin_05.png", "char_builtin_05_p2.png", "char_builtin_05_p3.png", "char_custom_4C_Vehicle.png"]:
+		if not FileAccess.file_exists("res://assets/sprites/" + seg_fn):
+			seg_img.save_png("res://assets/sprites/" + seg_fn)
+	var seg_map := Node2D.new()
+	seg_map.name = "SetEventGfxTestMap"
+	var seg_ev_root := Node2D.new()
+	seg_ev_root.name = "Events"
+	seg_map.add_child(seg_ev_root)
+	var seg_area := Area2D.new()
+	seg_area.name = "Ev_000_ID000"
+	var seg_col := CollisionShape2D.new()
+	seg_col.name = "CollisionShape2D"
+	seg_area.add_child(seg_col)
+	var seg_spr := Sprite2D.new()
+	seg_spr.name = "EventSprite"
+	seg_spr.centered = false
+	seg_area.add_child(seg_spr)
+	seg_ev_root.add_child(seg_area)
+	var seg_defs := [
+		{
+			"event_id": 0, "x": 1, "y": 1, "is_treasure": false, "is_overlay": false, "is_clone": false, "master_index": -1,
+			"pages": [
+				{
+					"page_index": 0, "func_name": "", "sprite_type": "builtin_char", "sprite_id": 5,
+					"sprite_file": "char_builtin_05.png", "initial_facing": 0, "trigger_byte": 2,
+					"move_type": 0, "is_ghost": false, "conditions": [],
+				}
+			],
+		}
+	]
+	var seg_script := GDScript.new()
+	seg_script.source_code = "extends Node2D\nvar map_width := 8\nvar map_height := 8\nvar EVENT_DEFS := []\nfunc get_event_defs() -> Array:\n\treturn EVENT_DEFS\n"
+	seg_script.reload()
+	seg_map.set_script(seg_script)
+	seg_map.set("EVENT_DEFS", seg_defs)
+	host.add_child(seg_map)
+	EventDirector.bind_map(seg_map, false)
+	await get_tree().process_frame
+	var seg_prev_stack: Array = (EventDirector.get("_active_event_stack") as Array).duplicate()
+	var seg_stack: Array[int] = [0]
+	EventDirector.set("_active_event_stack", seg_stack)
+	var seg_states: Dictionary = EventDirector.get("_event_states")
+
+	seg_states[0]["facing"] = 0
+	await EventDirector.set_active_event_gfx("builtin_char", 5, "char_builtin_05.png", 2)
+	_assert(String(seg_states[0]["sprite_file"]) == "char_builtin_05_p2.png", "SET_EVENT_GFX resolves builtin_char _p2 variant")
+	_assert(int(seg_states[0]["facing"]) == 0, "SET_EVENT_GFX builtin_char pal=2 preserves facing=0")
+	_assert(not bool(seg_states[0].get("ghost_override", false)), "SET_EVENT_GFX pal=2 clears ghost_override")
+
+	seg_states[0]["facing"] = 1
+	await EventDirector.set_active_event_gfx("builtin_char", 5, "char_builtin_05_p3.png", 3)
+	_assert(String(seg_states[0]["sprite_file"]) == "char_builtin_05_p3.png", "SET_EVENT_GFX keeps builtin_char _p3 variant")
+	_assert(int(seg_states[0]["facing"]) == 1, "SET_EVENT_GFX builtin_char pal=3 preserves facing=1")
+
+	seg_states[0]["facing"] = 2
+	await EventDirector.set_active_event_gfx("custom_char", 76, "char_custom_4C_Vehicle.png", 0)
+	_assert(int(seg_states[0]["facing"]) == 2, "SET_EVENT_GFX custom_char pal=0 preserves facing=2")
+
+	await EventDirector.set_active_event_gfx("builtin_char", 5, "char_builtin_05.png", 0x82)
+	_assert(String(seg_states[0]["sprite_file"]) == "char_builtin_05_p2.png", "SET_EVENT_GFX pal=0x82 resolves builtin_char _p2 variant")
+	_assert(bool(seg_states[0].get("ghost_override", false)), "SET_EVENT_GFX pal=0x82 sets ghost_override=true")
+
+	await EventDirector.set_active_event_gfx("builtin_char", 5, "char_builtin_05.png", 2)
+	_assert(not bool(seg_states[0].get("ghost_override", false)), "SET_EVENT_GFX pal=2 clears ghost_override=false")
+
+	EventDirector.set("_active_event_stack", seg_prev_stack)
+	seg_map.queue_free()
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''

@@ -636,11 +636,11 @@ def disassemble_bytecode(
         elif op == 0x53:
             cmds.append({"offset": start, "op": "TURN_LEFT", "opcode": 0x53})
         elif op == 0x54 and len(args) >= 2:
-            pal_var = (args[1] & 3) if args[0] < 0x80 else 0
+            pal_var = args[1] & 3
             stype, sid, sfile = resolve_sprite_byte(args[0], spr_manifest, pal_var)
             cmds.append({
                 "offset": start, "op": "SET_EVENT_GFX", "opcode": 0x54,
-                "gfx_byte": args[0], "facing": args[1], "pal": args[1] & 3,
+                "gfx_byte": args[0], "facing": args[1], "pal": pal_var,
                 "sprite_type": stype, "sprite_id": sid, "sprite_file": sfile,
             })
         elif op == 0x55:
