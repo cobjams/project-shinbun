@@ -814,8 +814,17 @@ class TestBinaryParsers(unittest.TestCase):
     def test_text_formatter_dialogue_and_scrolling(self) -> None:
         self.assertTrue(is_speaker_header("Alice:"))
         self.assertTrue(is_speaker_header("Guard #2:"))
+        self.assertTrue(is_speaker_header("Alice, Bob, Carol:"))
+        self.assertTrue(is_speaker_header("Alice, Bob, Carol, Dave:"))
+        self.assertTrue(is_speaker_header("half-a-Hero:"))
         self.assertFalse(is_speaker_header("as far as the:"))
         self.assertFalse(is_speaker_header("Cost: 10 Gold"))
+        self.assertFalse(is_speaker_header("   Listen very carefully:"))
+        self.assertFalse(is_speaker_header("components:", prev_line="  A tool has 3 main"))
+        self.assertFalse(is_speaker_header("You learned:"))
+        self.assertFalse(is_speaker_header("You received:"))
+        self.assertFalse(is_speaker_header("You got:"))
+        self.assertFalse(is_speaker_header("To activate:"))
 
         lines = [
             "Alice:",
@@ -833,6 +842,98 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertTrue(windows[0].startswith("Alice:\n  There is a guy in the cafeteria asking questions."))
         self.assertIn("It's easy -\n  Just push the button.", windows[0])
         self.assertEqual(windows[1], "Bob:\n  What? as far as the:\n  NORTH GATE?")
+
+        # Context-aware speaker rejections keep prose in the same window
+        self.assertEqual(
+            format_dialogue_windows([
+                "Alice:",
+                "  A tool has 3 main",
+                "components:",
+                " A Handle, a Metal Rod, and",
+                "...ummm...",
+                "Oh - a Bent Metal Rod.",
+            ]),
+            ["Alice:\n  A tool has 3 main components: A Handle, a Metal Rod, and ...ummm... Oh - a Bent Metal Rod."],
+        )
+        self.assertEqual(
+            format_dialogue_windows([
+                "Bob:",
+                "   You have it...",
+                "   don't you?",
+                "   Listen very carefully:",
+                "The longer it exists,",
+                "the worse it gets.",
+            ]),
+            ["Bob:\n  You have it...\n  don't you?\n  Listen very carefully: The longer it exists, the worse it gets."],
+        )
+        self.assertEqual(
+            format_dialogue_windows([
+                "To activate:",
+                "Insert an old tool you",
+                "wish to upgrade.",
+            ]),
+            ["  To activate: Insert an old tool you wish to upgrade."],
+        )
+        self.assertEqual(
+            format_dialogue_windows([
+                "You learned:",
+                "       \u201cSPELL\"!",
+            ]),
+            ["  You learned:\n  \u201cSPELL\"!"],
+        )
+        self.assertEqual(
+            format_dialogue_windows([
+                "Alice:",
+                "  I have a piece",
+                "of info:",
+                "   There is a path ahead.",
+            ]),
+            ["Alice:\n  I have a piece of info: There is a path ahead."],
+        )
+
+        # Comma-separated group speakers start new dialogue windows with indented body
+        group_windows = format_dialogue_windows([
+            "Alice:",
+            "  Ready?",
+            "",
+            "Alice, Bob, Carol, Dave:",
+            "  NOOOO!!!",
+        ])
+        self.assertEqual(group_windows, ["Alice:\n  Ready?", "Alice, Bob, Carol, Dave:\n  NOOOO!!!"])
+
+        # Quote / title colon newline rule (multi-line & inline)
+        self.assertEqual(
+            format_dialogue_windows([
+                "This door is locked.",
+                "It says:",
+                "   \u201cROOM A\"",
+                "If only I had the key.",
+            ]),
+            ["  This door is locked. It says:\n  \u201cROOM A\"\n  If only I had the key."],
+        )
+        self.assertEqual(
+            format_dialogue_windows([
+                "This door is locked.",
+                "It says:  \u201cLAB\".",
+            ]),
+            ["  This door is locked. It says:\n  \u201cLAB\"."],
+        )
+        self.assertEqual(
+            format_dialogue_windows([
+                "This door is locked.",
+                "",
+                "It says:  MAIN OFFICE",
+            ]),
+            ["  This door is locked.\n  It says:\n  MAIN OFFICE"],
+        )
+        self.assertEqual(
+            format_dialogue_windows(["You found:  Pure Elixir!"]),
+            ["  You found:\n  Pure Elixir!"],
+        )
+        self.assertEqual(
+            format_dialogue_windows(["You received:", "     400 gold coins!"]),
+            ["  You received:\n  400 gold coins!"],
+        )
 
         scroll_lines = [
             "    - LOG ENTRY -",
