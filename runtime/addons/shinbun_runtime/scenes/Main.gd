@@ -405,6 +405,7 @@ func enter_field_map(field_id: int, town_idx: int = 0, transition: int = 0) -> v
 	if fm.is_empty():
 		return
 	var had_map := current_map_node != null
+	AudioDirector.clear_pending_map_bgm()
 	if had_map and transition >= 0:
 		if is_inside_tree() and DisplayServer.get_name() != "headless":
 			await get_tree().process_frame
@@ -653,17 +654,21 @@ func load_map_scene(
 	ScreenFX.apply_persisted_colors_to_current_map()
 	MapDirector.notify_map_changed(map_id, current_map_node)
 	var map_bgm := int(current_map_node.get("bgm_id"))
-	if map_bgm > 0:
-		AudioDirector.play_bgm(map_bgm)
 	var reveal_sec := ScreenFX.teleport_fade_sec if (had_map and transition >= 0) else 0.0
 	if run_intro:
+		AudioDirector.set_pending_map_bgm(map_bgm)
 		ScreenFX.begin_pre_fade_intro(reveal_sec, cover_col)
 		await EventDirector.run_map_intro(current_map_node)
 		await ScreenFX.finish_pre_fade_intro()
-	elif reveal_sec > 0.0:
-		await ScreenFX.play_teleport_in(transition, reveal_sec)
+		AudioDirector.commit_pending_map_bgm()
 	else:
-		ScreenFX.set_blackout_immediate(false)
+		AudioDirector.clear_pending_map_bgm()
+		if map_bgm > 0:
+			AudioDirector.play_bgm(map_bgm)
+		if reveal_sec > 0.0:
+			await ScreenFX.play_teleport_in(transition, reveal_sec)
+		else:
+			ScreenFX.set_blackout_immediate(false)
 	if old_map != null and is_instance_valid(old_map):
 		old_map.call_deferred("queue_free")
 

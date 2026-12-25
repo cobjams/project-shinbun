@@ -222,6 +222,8 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
     - `0x49`/`0x54`/`0x40`/`0x41`/`0x43`/`0x44` (`SET_HERO_FACING`, `SET_EVENT_GFX`, `PARTY_*`, `SET_HERO_GFX`): `1` tick (`1/60s`).
     - `0x52`/`0x53` (`TURN_RIGHT`/`TURN_LEFT` @ `0x8003A32C`): 4 quarter-turn steps (`360°` spin) × `4` ticks/step (`16` ticks).
     - `0x51` (`FLASH_EVENT` @ `0x80039FB4`): `frames * 6` ticks (`frames * 0.1s`).
+    - `0x11` (`PLAY_BGM` @ `0x8003BB8C`) & `0x3B` (`RESTORE_MAP_BGM` @ `0x8003B56C`): compare the requested BGM ID against the currently playing BGM (`110(s0)`) and SPU status (`0x8001A0F0 == 4`); when the same track is already playing, return immediately without stopping, restarting, or resetting tempo/volume.
     - `0x13` (`SET_BGM_VOLUME` @ `0x8003BDD0`): `40` ticks (`40/60s`) blocking volume ramp.
+    - `0x14` (`SET_BGM_TEMPO` @ `0x8003BED8` -> `0x8001A3B0` -> `0x8008B644`): updates the active sequence tempo in-place (`base_tempo * pct / 100`) without restarting playback.
     - `0x4F`/`0x50` (`MOVE_SELF`/`MOVE_EVENT_TO` @ `0x800398A8`/`0x80039694`): `speed & 0x10` = fast, `speed & 0x08` = slow, `speed & 0x02` = fixed facing. `0x4F` (`0x80039718` -> `0x8002AE1C`) stops only at map boundaries (`return == 2`) and ignores impassable terrain/events/party; `0x50` (`0x80039CDC`/`0x80039E50`) performs no collision check and walks the shorter non-zero axis first, then the longer axis. Autonomous NPCs (`0x80036280`/`0x80036430`) enforce terrain, event, and party collision unless Ghost.
   - Hero stats, levels, skills, magics, and equipment live in a persistent hero roster (`*(0x800CAA10)`) across `ADD_PARTY`/`REMOVE_PARTY`/`SET_PARTY` and save files (`save_slot_*.json` v2).

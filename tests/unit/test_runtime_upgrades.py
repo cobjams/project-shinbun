@@ -3598,6 +3598,150 @@ func run_tr2_before() -> void:
 	seg_map.queue_free()
 	await get_tree().process_frame
 
+	# 15. Seamless same-BGM map transitions (dungeon data & intro events) + smooth tempo ramps
+	var bgm_events: Array[int] = []
+	var on_bgm_changed := func(bid: int) -> void:
+		bgm_events.append(bid)
+	AudioDirector.bgm_changed.connect(on_bgm_changed)
+	var saved_map_dir: Dictionary = GameRegistry.map_directory.duplicate(true)
+	var bgm_test_defs: Array = [
+		{"id": 910, "name": "BgmMapA", "bgm_id": 7, "intro": ""},
+		{"id": 911, "name": "BgmMapB", "bgm_id": 7, "intro": ""},
+		{"id": 912, "name": "BgmMapC", "bgm_id": 4, "intro": "\tAudioDirector.play_bgm(17)\n"},
+		{"id": 913, "name": "BgmMapD", "bgm_id": 8, "intro": "\tAudioDirector.play_bgm(17)\n"},
+		{"id": 914, "name": "BgmMapE", "bgm_id": 4, "intro": ""},
+		{"id": 915, "name": "BgmMapF", "bgm_id": 0, "intro": "\tAudioDirector.play_bgm(4)\n"},
+		{"id": 916, "name": "BgmMapG", "bgm_id": 4, "intro": ""},
+		{"id": 917, "name": "BgmMapH", "bgm_id": 8, "intro": ""},
+		{"id": 918, "name": "BgmMapI", "bgm_id": 4, "intro": "\tAudioDirector.play_bgm(0)\n"},
+	]
+	for bdef in bgm_test_defs:
+		var bid_map := int(bdef["id"])
+		var bname := String(bdef["name"])
+		var bpath := "res://_test_%s.tscn" % bname
+		var bnode := Node2D.new()
+		bnode.name = bname
+		var bscr := GDScript.new()
+		bscr.source_code = "extends Node2D\n@export var map_width: int = 8\n@export var map_height: int = 6\n@export var bgm_id: int = %d\nfunc get_event_defs() -> Array:\n\treturn []\nfunc run_intro() -> void:\n%s\tpass\n" % [int(bdef["bgm_id"]), String(bdef["intro"])]
+		_assert(bscr.reload() == OK, "Synthetic BGM map script reloaded: " + bname)
+		bnode.set_script(bscr)
+		var bpacked := PackedScene.new()
+		_assert(bpacked.pack(bnode) == OK, "Packed synthetic BGM map: " + bname)
+		_assert(ResourceSaver.save(bpacked, bpath) == OK, "Saved synthetic BGM map: " + bname)
+		bnode.free()
+		GameRegistry.map_directory[bid_map] = {"map_id": bid_map, "name": bname, "scene_path": bpath, "bgm_id": int(bdef["bgm_id"])}
+
+	# Map A (bgm=7) -> Map B (bgm=7, no intro BGM): uninterrupted
+	AudioDirector.play_bgm(0)
+	bgm_events.clear()
+	await MapDirector.change_map(910, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 7 and bgm_events == [7], "Map A starts BGM 7")
+	var gen_after_a := int(AudioDirector.get("_bgm_transition_gen"))
+	bgm_events.clear()
+	await MapDirector.change_map(911, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 7, "Map B keeps BGM 7")
+	_assert(bgm_events.is_empty(), "Map A -> Map B same dungeon BGM emits no bgm_changed (got %s)" % [str(bgm_events)])
+	_assert(int(AudioDirector.get("_bgm_transition_gen")) == gen_after_a, "Map A -> Map B does not restart BGM")
+
+	# Map C (bgm=4, intro=17) -> Map D (bgm=8, intro=17): never switches to 4/8 or restarts 17
+	bgm_events.clear()
+	await MapDirector.change_map(912, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 17 and bgm_events == [17], "Map C intro starts BGM 17 directly without touching 4 (got %s)" % [str(bgm_events)])
+	var gen_after_c := int(AudioDirector.get("_bgm_transition_gen"))
+	bgm_events.clear()
+	await MapDirector.change_map(913, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 17, "Map D intro keeps BGM 17")
+	_assert(bgm_events.is_empty(), "Map C -> Map D same intro BGM emits no bgm_changed (got %s)" % [str(bgm_events)])
+	_assert(int(AudioDirector.get("_bgm_transition_gen")) == gen_after_c, "Map C -> Map D does not restart BGM 17")
+
+	# Map E (bgm=4) -> Map F (bgm=0, intro=4) -> Map G (bgm=4, no intro): uninterrupted
+	bgm_events.clear()
+	await MapDirector.change_map(914, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 4 and bgm_events == [4], "Map E starts BGM 4")
+	var gen_after_e := int(AudioDirector.get("_bgm_transition_gen"))
+	bgm_events.clear()
+	await MapDirector.change_map(915, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 4 and bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_after_e, "Map E -> Map F intro BGM 4 continues uninterrupted")
+	await MapDirector.change_map(916, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 4 and bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_after_e, "Map F -> Map G dungeon BGM 4 continues uninterrupted")
+
+	# Map G (bgm=4) -> Map H (bgm=8): switches cleanly to 8
+	await MapDirector.change_map(917, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 8 and bgm_events == [8], "Map G -> Map H switches cleanly to BGM 8 (got %s)" % [str(bgm_events)])
+
+	# Map H (bgm=8) -> Map I (bgm=4, intro=0): stops directly to 0 without starting 4
+	bgm_events.clear()
+	await MapDirector.change_map(918, Vector2i(1, 1), -1, 2, true)
+	_assert(AudioDirector.current_bgm_id == 0 and bgm_events == [0], "Map H -> Map I intro stops directly to 0 without starting 4 (got %s)" % [str(bgm_events)])
+
+	# Same BGM requested while _fade_mode == "in" must not restart
+	AudioDirector.play_bgm(10)
+	var gen_fade_in := int(AudioDirector.get("_bgm_transition_gen"))
+	AudioDirector.set("_fade_mode", "in")
+	bgm_events.clear()
+	AudioDirector.play_bgm(10)
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_fade_in, "play_bgm(same_id) during fade-in does not restart")
+	AudioDirector.set("_fade_mode", "")
+
+	# Bug 2: Tempo adjustments apply immediately on newly started track and ramp smoothly without restarting
+	bgm_events.clear()
+	AudioDirector.play_bgm(10)
+	AudioDirector.set_bgm_tempo_index(3) # 50%
+	var tempo_tw_init: Variant = AudioDirector.get("_tempo_tween")
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.5), "Initial tempo on freshly started track applies immediately (0.5)")
+	_assert(tempo_tw_init == null or not (tempo_tw_init as Tween).is_running(), "Initial tempo on freshly started track does not tween from 1.0")
+	await get_tree().process_frame
+
+	var gen_before_tempo := int(AudioDirector.get("_bgm_transition_gen"))
+	bgm_events.clear()
+	AudioDirector.set_bgm_tempo_index(14, 0.30) # 140%
+	var tempo_tw_up := AudioDirector.get("_tempo_tween") as Tween
+	_assert(tempo_tw_up != null and tempo_tw_up.is_valid() and tempo_tw_up.is_running(), "Tempo ramp-up creates active tween")
+	_assert(AudioDirector.current_bgm_rate < 1.4, "Tempo ramp-up does not snap immediately to 1.4")
+	var mid_up := AudioDirector.current_bgm_rate
+	for _i in range(6):
+		await get_tree().process_frame
+		mid_up = AudioDirector.current_bgm_rate
+		if mid_up > 0.51:
+			break
+	_assert(mid_up > 0.51 and mid_up < 1.39, "Tempo smoothly ramping up (got %f)" % mid_up)
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo ramp-up does not restart track")
+	await tempo_tw_up.finished
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Tempo ramp-up finishes at 1.4 (got %f)" % AudioDirector.current_bgm_rate)
+
+	# Redundant play_bgm(same_id) must preserve current rate, and next tempo change ramps smoothly down
+	AudioDirector.play_bgm(10)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Redundant play_bgm(same_id) preserves current tempo rate")
+	AudioDirector.set_bgm_tempo_index(6, 0.30) # 75%
+	var tempo_tw_down := AudioDirector.get("_tempo_tween") as Tween
+	_assert(tempo_tw_down != null and tempo_tw_down.is_valid() and tempo_tw_down.is_running(), "Tempo ramp-down creates active tween")
+	var mid_down := AudioDirector.current_bgm_rate
+	for _i in range(6):
+		await get_tree().process_frame
+		mid_down = AudioDirector.current_bgm_rate
+		if mid_down < 1.39:
+			break
+	_assert(mid_down < 1.39 and mid_down > 0.76, "Tempo smoothly ramping down (got %f)" % mid_down)
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo ramp-down does not restart track")
+	await tempo_tw_down.finished
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.75), "Tempo ramp-down finishes at 0.75 (got %f)" % AudioDirector.current_bgm_rate)
+
+	# Index 0 (5%) reaches 0.05 floor (not clamped at 0.1)
+	AudioDirector.set_bgm_tempo_index(0, 0.0)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.05), "Tempo index 0 reaches 0.05 (got %f)" % AudioDirector.current_bgm_rate)
+	var bgm_pl := AudioDirector.get("_bgm_player") as AudioStreamPlayer
+	_assert(bgm_pl != null and is_equal_approx(bgm_pl.pitch_scale, 0.05), "BGM player pitch_scale reaches 0.05 (got %f)" % (bgm_pl.pitch_scale if bgm_pl != null else -1.0))
+
+	AudioDirector.play_bgm(0)
+	AudioDirector.bgm_changed.disconnect(on_bgm_changed)
+	GameRegistry.map_directory = saved_map_dir
+	for bdef in bgm_test_defs:
+		var rm_path := "res://_test_%s.tscn" % String(bdef["name"])
+		if FileAccess.file_exists(rm_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(rm_path))
+	await MapDirector.change_map(1, Vector2i(1, 1), -1, 2, false)
+	await get_tree().process_frame
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -3726,6 +3870,18 @@ class TestRuntimeUpgrades(unittest.TestCase):
         ev_text = (ADDON_DIR / "autoloads" / "EventDirector.gd").read_text(encoding="utf-8")
         self.assertIn("func _can_event_step_to(", ev_text)
 
+        audio_text = (ADDON_DIR / "autoloads" / "AudioDirector.gd").read_text(encoding="utf-8")
+        for sym in (
+            "@export var bgm_tempo_ramp_sec:",
+            "func set_pending_map_bgm(",
+            "func commit_pending_map_bgm(",
+            "var _tempo_tween: Tween",
+        ):
+            self.assertIn(sym, audio_text)
+
+        main_text = (ADDON_DIR / "scenes" / "Main.gd").read_text(encoding="utf-8")
+        self.assertIn("AudioDirector.set_pending_map_bgm(", main_text)
+
         self.assertIn("@export var field_item_event_delay_sec:", menu_text)
 
     def test_headless_godot_runtime_upgrades(self) -> None:
@@ -3773,7 +3929,7 @@ class TestRuntimeUpgrades(unittest.TestCase):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
-                    timeout=20,
+                    timeout=45,
                     env=env,
                     check=False,
                 )

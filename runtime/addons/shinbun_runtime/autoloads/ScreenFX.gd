@@ -645,6 +645,7 @@ func reset_pre_fade_intro() -> void:
 	_pre_fade_intro_active = false
 	_pre_fade_reveal_sec = 0.0
 	_pre_fade_color = Color(0.0, 0.0, 0.0, 1.0)
+	AudioDirector.clear_pending_map_bgm()
 
 
 func finish_pre_fade_intro() -> void:
@@ -655,6 +656,7 @@ func finish_pre_fade_intro() -> void:
 	var cover_col := _pre_fade_color
 	_pre_fade_reveal_sec = 0.0
 	_pre_fade_color = Color(0.0, 0.0, 0.0, 1.0)
+	AudioDirector.commit_pending_map_bgm()
 	if dur > 0.0 and DisplayServer.get_name() != "headless" and is_inside_tree():
 		await restore_from_color(cover_col, dur)
 	else:
