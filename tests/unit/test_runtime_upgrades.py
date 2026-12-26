@@ -3693,6 +3693,8 @@ func run_tr2_before() -> void:
 	var eidx := int(AudioDirector.get("_bgm_pitch_effect_idx"))
 	var peff := AudioDirector.get("_bgm_pitch_effect") as AudioEffectPitchShift
 	_assert(eidx >= 0 and peff != null, "AudioEffectPitchShift attached to ShinbunBGM bus")
+	_assert(peff.fft_size == AudioEffectPitchShift.FFT_SIZE_1024, "Pitch-shift uses safe default FFT_SIZE_1024")
+	_assert(peff.oversampling >= 4, "Pitch-shift oversampling is valid (>= 4)")
 
 	bgm_events.clear()
 	AudioDirector.play_bgm(10)
@@ -3888,10 +3890,13 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "const BGM_BUS_NAME:",
             "func _ensure_bgm_bus(",
             "AudioEffectPitchShift",
+            "bgm_pitch_shift_fft_size",
+            "FFT_SIZE_1024",
             "func set_pending_map_bgm(",
             "func commit_pending_map_bgm(",
         ):
             self.assertIn(sym, audio_text)
+        self.assertNotIn("FFT_SIZE_4096", audio_text)
 
         main_text = (ADDON_DIR / "scenes" / "Main.gd").read_text(encoding="utf-8")
         self.assertIn("AudioDirector.set_pending_map_bgm(", main_text)

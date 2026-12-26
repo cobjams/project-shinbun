@@ -34,6 +34,8 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 @export var jingle_fade_out_sec: float = 0.15
 @export var jingle_resume_gap_sec: float = 0.25
 @export var jingle_enabled: bool = true
+@export var bgm_pitch_shift_fft_size: AudioEffectPitchShift.FFTSize = AudioEffectPitchShift.FFT_SIZE_1024
+@export_range(4, 32, 1) var bgm_pitch_shift_oversampling: int = 8
 
 @export_group("PSX SPU Pitch & Volume Tables")
 @export var pitch_table_semitones: PackedFloat32Array = PackedFloat32Array([
@@ -93,8 +95,10 @@ func _ensure_bgm_bus() -> void:
 			_bgm_pitch_effect = eff as AudioEffectPitchShift
 			return
 	_bgm_pitch_effect = AudioEffectPitchShift.new()
-	_bgm_pitch_effect.fft_size = AudioEffectPitchShift.FFT_SIZE_4096
-	_bgm_pitch_effect.oversampling = 8
+	# Default to FFT_SIZE_1024: avoids a Godot 4.x PitchShift bounds-check bug
+	# that rejects larger FFT sizes (2048/4096) and outputs silence, while keeping latency low.
+	_bgm_pitch_effect.fft_size = bgm_pitch_shift_fft_size
+	_bgm_pitch_effect.oversampling = clampi(bgm_pitch_shift_oversampling, 4, 32)
 	_bgm_pitch_effect.pitch_scale = 1.0
 	AudioServer.add_bus_effect(_bgm_bus_idx, _bgm_pitch_effect)
 	_bgm_pitch_effect_idx = AudioServer.get_bus_effect_count(_bgm_bus_idx) - 1
@@ -1013,8 +1017,11 @@ func _apply_bgm_props() -> void:
 	var target_pitch := clampf(current_bgm_pitch_scale, 0.1, 4.0)
 	_bgm_player.pitch_scale = rate
 	_ensure_bgm_bus()
+	if _bgm_player.bus != BGM_BUS_NAME:
+		_bgm_player.bus = BGM_BUS_NAME
 	if _bgm_pitch_effect != null and _bgm_bus_idx >= 0 and _bgm_pitch_effect_idx >= 0:
-		var eff_shift := clampf(target_pitch / rate, 0.01, 24.0)
+		var raw_shift := target_pitch / rate
+		var eff_shift := clampf(raw_shift if is_finite(raw_shift) else 1.0, 0.01, 24.0)
 		var need_shift := not is_equal_approx(eff_shift, 1.0)
 		_bgm_pitch_effect.pitch_scale = eff_shift
 		AudioServer.set_bus_effect_enabled(_bgm_bus_idx, _bgm_pitch_effect_idx, need_shift)
