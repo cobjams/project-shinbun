@@ -16,6 +16,7 @@
 - `/runtime`: Standalone Godot 4.3 project containing the self-contained `/runtime/addons/shinbun_runtime` plugin/runtime framework and a synthetic demo map for headless verification.
 - `/input/rom` & `/input/memory_cards`: Local gitignored directories where users place their legal disc image (`.bin`/`.cue` or `.iso`) and `.mcr` memory cards.
 - `/build`: Default gitignored output directory for generated Godot 4 projects.
+- `/build_godot_native`: Gitignored output directory for side-by-side Godot-native architecture builds (`shinbun convert --out build_godot_native/<game>`).
 
 ## 4. Non-Negotiable Agent Rules
 1. **Preserve Reverse-Engineered Knowledge:** Keep all working map, graphic, audio, and event decoding logic cleanly modularized inside `/converter` and `/runtime`.
@@ -38,3 +39,10 @@
 - **Project Skills (`.agents/skills/`):**
   - `psx-re` — reusable MIPS R3000A disassembler, opcode lookup, `OVERLAY.BIN` string search, and `.mcr` event inspector (`scripts/inspect_psx_rom.py`).
   - `sync-and-push-build` — runtime sync (`scripts/sync_runtime.py`), audio-safe verification, and dual-repo push (`origin main` + `shinbun-build`).
+
+## 7. Next Development Phases: Godot-Native Architecture
+- **Layered Strategy:** Preserve verified Stages 1–5 ROM/MCR extraction (`iso_reader`, `exe_tables`, `comdata_extractor`, `audio_extractor`, `mcr_reader`, `anime_extractor`, `data_exporter`) untouched; layer semantic analysis, idiomatic Godot emission, and runtime bridge components on top while maintaining deterministic output and PS1 gameplay fidelity.
+- **Phase 1 — Semantic Flag Registry & Named Constants:** Statically analyze switches across maps to classify scopes (`event_local`, `map_local`, `global`) with auto-generated usage context; emit an editable `FlagRegistry` resource supporting human-readable names/aliases alongside legacy numeric IDs, plus generated database ID constants (`Items`, `Heroes`, `Monsters`, `Magics`, `Maps`, `Flags`).
+- **Phase 2 — Typed Database Resources & Visual Map Metadata:** Replace untyped nested dictionaries in `SystemDatabaseResource` with typed Godot `Resource` classes (`HeroData`, `ItemData`, `MonsterData`, `MagicData`, `ClassData`) emitted as individual `.tres` files for Inspector editing and drag-and-drop; replace inline `encounter_zone` script dictionaries with visual `EncounterZone2D` nodes on map scenes.
+- **Phase 3 — Decentralized Reusable Event Scenes:** Pattern-classify common events during emission into reusable Inspector-driven base scenes (`WarpDoor.tscn`, `TreasureChest.tscn`, `SimpleNPC.tscn`, `ShopEvent.tscn`, `InnEvent.tscn`, `SavePoint.tscn`) and self-contained `ShinbunEvent` nodes (preserving `CALL_EVENT` ID lookup and clone linkage), retiring `EVENT_DEFS` bloat and shrinking per-map scripts to focused scripts only for complex/cutscene events.
+- **Phase 4 — Godot Composition & Escape-Hatch Components:** Add opt-in `shinbun_runtime` bridge nodes (`FlagListener`, `AnimationCutsceneHook`, `PhysicsTriggerBridge`) so creators can connect RPG flags/events to native Godot nodes (`AnimationPlayer`, `PointLight2D`, `GPUParticles2D`, `CharacterBody2D`/`RigidBody2D`, `Area2D`, or 3D/HD-2D scenes) without breaking the default PS1 grid movement engine.
