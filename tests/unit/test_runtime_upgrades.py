@@ -3683,54 +3683,67 @@ func run_tr2_before() -> void:
 	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_fade_in, "play_bgm(same_id) during fade-in does not restart")
 	AudioDirector.set("_fade_mode", "")
 
-	# Bug 2: Tempo adjustments apply immediately on newly started track and ramp smoothly without restarting
+	# Bug 2: Tempo adjustments apply instantly in-place without restarting or shifting pitch
+	var bgm_pl := AudioDirector.get("_bgm_player") as AudioStreamPlayer
+	var sfx_pls: Array = AudioDirector.get("_sfx_players")
+	var bidx := AudioServer.get_bus_index(AudioDirector.BGM_BUS_NAME)
+	_assert(bidx >= 0, "ShinbunBGM audio bus exists")
+	_assert(bgm_pl != null and bgm_pl.bus == AudioDirector.BGM_BUS_NAME, "BGM player routed to ShinbunBGM bus")
+	_assert(not sfx_pls.is_empty() and (sfx_pls[0] as AudioStreamPlayer).bus == "Master", "SFX players stay on Master bus")
+	var eidx := int(AudioDirector.get("_bgm_pitch_effect_idx"))
+	var peff := AudioDirector.get("_bgm_pitch_effect") as AudioEffectPitchShift
+	_assert(eidx >= 0 and peff != null, "AudioEffectPitchShift attached to ShinbunBGM bus")
+
 	bgm_events.clear()
 	AudioDirector.play_bgm(10)
-	AudioDirector.set_bgm_tempo_index(3) # 50%
-	var tempo_tw_init: Variant = AudioDirector.get("_tempo_tween")
-	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.5), "Initial tempo on freshly started track applies immediately (0.5)")
-	_assert(tempo_tw_init == null or not (tempo_tw_init as Tween).is_running(), "Initial tempo on freshly started track does not tween from 1.0")
-	await get_tree().process_frame
-
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect bypassed at default tempo 1.0 and pitch 1.0")
 	var gen_before_tempo := int(AudioDirector.get("_bgm_transition_gen"))
-	bgm_events.clear()
-	AudioDirector.set_bgm_tempo_index(14, 0.30) # 140%
-	var tempo_tw_up := AudioDirector.get("_tempo_tween") as Tween
-	_assert(tempo_tw_up != null and tempo_tw_up.is_valid() and tempo_tw_up.is_running(), "Tempo ramp-up creates active tween")
-	_assert(AudioDirector.current_bgm_rate < 1.4, "Tempo ramp-up does not snap immediately to 1.4")
-	var mid_up := AudioDirector.current_bgm_rate
-	for _i in range(6):
-		await get_tree().process_frame
-		mid_up = AudioDirector.current_bgm_rate
-		if mid_up > 0.51:
-			break
-	_assert(mid_up > 0.51 and mid_up < 1.39, "Tempo smoothly ramping up (got %f)" % mid_up)
-	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo ramp-up does not restart track")
-	await tempo_tw_up.finished
-	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Tempo ramp-up finishes at 1.4 (got %f)" % AudioDirector.current_bgm_rate)
 
-	# Redundant play_bgm(same_id) must preserve current rate, and next tempo change ramps smoothly down
+	# Tempo up (index 14 = 140%): instant speed change, compensated pitch = 1.0, no restart
+	AudioDirector.set_bgm_tempo_index(14)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Tempo index 14 applies immediately (1.4)")
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 1.4), "BGM player speed set to 1.4")
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect enabled when tempo != 1.0")
+	_assert(is_equal_approx(peff.pitch_scale, 1.0 / 1.4), "Pitch-shift compensates tempo 1.4 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.0), "Net pitch stays 1.0 at tempo 1.4")
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo up does not restart track")
+
+	# Redundant play_bgm(same_id) must preserve current rate and pitch compensation
 	AudioDirector.play_bgm(10)
 	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Redundant play_bgm(same_id) preserves current tempo rate")
-	AudioDirector.set_bgm_tempo_index(6, 0.30) # 75%
-	var tempo_tw_down := AudioDirector.get("_tempo_tween") as Tween
-	_assert(tempo_tw_down != null and tempo_tw_down.is_valid() and tempo_tw_down.is_running(), "Tempo ramp-down creates active tween")
-	var mid_down := AudioDirector.current_bgm_rate
-	for _i in range(6):
-		await get_tree().process_frame
-		mid_down = AudioDirector.current_bgm_rate
-		if mid_down < 1.39:
-			break
-	_assert(mid_down < 1.39 and mid_down > 0.76, "Tempo smoothly ramping down (got %f)" % mid_down)
-	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo ramp-down does not restart track")
-	await tempo_tw_down.finished
-	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.75), "Tempo ramp-down finishes at 0.75 (got %f)" % AudioDirector.current_bgm_rate)
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Redundant play_bgm(same_id) does not restart track")
 
-	# Index 0 (5%) reaches 0.05 floor (not clamped at 0.1)
-	AudioDirector.set_bgm_tempo_index(0, 0.0)
+	# Tempo down (index 6 = 75%): instant speed change, compensated pitch = 1.0, no restart
+	AudioDirector.set_bgm_tempo_index(6)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.75), "Tempo index 6 applies immediately (0.75)")
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 0.75), "BGM player speed set to 0.75")
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect enabled at tempo 0.75")
+	_assert(is_equal_approx(peff.pitch_scale, 1.0 / 0.75), "Pitch-shift compensates tempo 0.75 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.0), "Net pitch stays 1.0 at tempo 0.75")
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo down does not restart track")
+
+	# Slowest tempo (index 0 = 5%): track keeps playing (not stopped) at original pitch 1.0
+	AudioDirector.set_bgm_tempo_index(0)
+	_assert(AudioDirector.current_bgm_id == 10 and int(AudioDirector.get("_active_stream_bgm_id")) == 10, "Slowest tempo index 0 does not stop track")
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Slowest tempo index 0 does not restart track")
 	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.05), "Tempo index 0 reaches 0.05 (got %f)" % AudioDirector.current_bgm_rate)
-	var bgm_pl := AudioDirector.get("_bgm_player") as AudioStreamPlayer
-	_assert(bgm_pl != null and is_equal_approx(bgm_pl.pitch_scale, 0.05), "BGM player pitch_scale reaches 0.05 (got %f)" % (bgm_pl.pitch_scale if bgm_pl != null else -1.0))
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 0.05), "BGM player pitch_scale reaches 0.05 (got %f)" % bgm_pl.pitch_scale)
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect enabled at tempo 0.05")
+	_assert(is_equal_approx(peff.pitch_scale, 20.0), "Pitch-shift compensates tempo 0.05 with 20.0 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.0), "Net pitch stays 1.0 at slowest tempo 0.05")
+
+	# Explicit pitch adjustment stacks independently from tempo
+	AudioDirector.set_bgm_tempo_index(3) # 0.5x
+	AudioDirector.set_bgm_pitch_scale(1.5)
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 0.5), "Explicit pitch change preserves tempo speed 0.5")
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift enabled for combined tempo 0.5 and pitch 1.5")
+	_assert(is_equal_approx(peff.pitch_scale, 3.0), "Pitch-shift sets 1.5 / 0.5 = 3.0 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.5), "Net pitch equals explicit target 1.5")
+
+	# Reset back to default tempo 1.0 and pitch 1.0 bypasses the effect again
+	AudioDirector.set_bgm_tempo_index(10)
+	AudioDirector.set_bgm_pitch_scale(1.0)
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift bypassed again after resetting tempo and pitch to 1.0")
 
 	AudioDirector.play_bgm(0)
 	AudioDirector.bgm_changed.disconnect(on_bgm_changed)
@@ -3872,10 +3885,11 @@ class TestRuntimeUpgrades(unittest.TestCase):
 
         audio_text = (ADDON_DIR / "autoloads" / "AudioDirector.gd").read_text(encoding="utf-8")
         for sym in (
-            "@export var bgm_tempo_ramp_sec:",
+            "const BGM_BUS_NAME:",
+            "func _ensure_bgm_bus(",
+            "AudioEffectPitchShift",
             "func set_pending_map_bgm(",
             "func commit_pending_map_bgm(",
-            "var _tempo_tween: Tween",
         ):
             self.assertIn(sym, audio_text)
 
