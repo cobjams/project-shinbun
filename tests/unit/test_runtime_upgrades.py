@@ -3326,6 +3326,21 @@ func run_tr2_before() -> void:
 	sp_player.queue_free()
 	await get_tree().process_frame
 
+	# PS1 SCREEN_EFFECT ground-anchor origin offset (RPG3.EXE 0x80041D2C..0x80041E44)
+	var prev_fx_leader := PartyCaterpillar.leader_node
+	var tmp_fx_leader := Node2D.new()
+	tmp_fx_leader.position = Vector2(144.0, 120.0)
+	add_child(tmp_fx_leader)
+	PartyCaterpillar.leader_node = tmp_fx_leader
+	var orig_exp: Vector2 = ScreenFX.call("_resolve_fx_origin", 0, Vector2(312.0, 204.0), Vector2(-1.0, -1.0), 0)
+	_assert(is_equal_approx(orig_exp.y, 128.0), "Explosion (sub 0) origin.y centers on sprite (expected 128.0, got %.1f)" % orig_exp.y)
+	for ga_sub in [3, 5, 9]:
+		var orig_ga: Vector2 = ScreenFX.call("_resolve_fx_origin", 0, Vector2(312.0, 204.0), Vector2(-1.0, -1.0), ga_sub)
+		_assert(is_equal_approx(orig_ga.y, 144.0), "Ground-anchored sub %d origin.y lands at hero feet (expected 144.0, got %.1f)" % [ga_sub, orig_ga.y])
+	PartyCaterpillar.leader_node = prev_fx_leader
+	tmp_fx_leader.queue_free()
+	await get_tree().process_frame
+
 	# Consecutive Style 0 dialogue boxes stay open without hide/show flash
 	var dlg_box_node := MenuStack.get("_dialogue_box") as PanelContainer
 	var dlg_lbl_node := MenuStack.get("_dialogue_label") as Label

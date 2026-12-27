@@ -269,7 +269,7 @@ class _ScreenEffectPlayer extends Control:
 				if frame >= 240:
 					_finish()
 			9:
-				var ty := origin.y + 4.0
+				var ty := origin.y
 				var y_start := fposmod(ty, 24.0)
 				if _impact_frame < 0:
 					var cur_y := y_start + float(int(frame / 4) * 24)
@@ -383,7 +383,7 @@ class _ScreenEffectPlayer extends Control:
 				var w := 48.0 * clampf(frac, 0.0, 1.0)
 				if w <= 0.05:
 					return
-				var cy := origin.y + 4.0
+				var cy := origin.y
 				var x0 := origin.x - w * 0.5
 				var cyc := int(frame / 2)
 				_draw_fx_frame(8, Rect2(x0, cy - 12.0, w, 12.0), cyc, 0.75, Rect2(0.0, 12.0, 48.0, 12.0))
@@ -451,7 +451,7 @@ class _ScreenEffectPlayer extends Control:
 					var col := Color(float(s0 + 31) / 255.0, float(s0 + 127) / 255.0, float(s0 + 31) / 255.0, 1.0)
 					draw_line(origin + dir * 16.0, origin + dir * float(r_end), col, 1.0)
 			9:
-				var ty := origin.y + 4.0
+				var ty := origin.y
 				if _impact_frame < 0:
 					var y_start := fposmod(ty, 24.0)
 					var cur_y := minf(ty, y_start + float(int(frame / 4) * 24))
@@ -1322,18 +1322,22 @@ func _load_fx_tex(fx_idx: int, prefer_cycle: bool = false) -> Dictionary:
 	}
 
 
-func _resolve_fx_origin(target: int, vp: Vector2, other_origin: Vector2 = Vector2(-1.0, -1.0)) -> Vector2:
+func _resolve_fx_origin(target: int, vp: Vector2, other_origin: Vector2 = Vector2(-1.0, -1.0), sub: int = -1) -> Vector2:
 	var base := target & 0xF7
 	var is_rnd := (target & 0x08) != 0
+	# RPG3.EXE 0x80041E08..0x80041E40: Light (3), Spotlight (5), and Lightning (9)
+	# shift the origin from sprite vertical center down by sprite_height / 2 (to feet / tile bottom).
+	var ground_anchored := (sub == 3 or sub == 5 or sub == 9)
 	match base:
 		0:
 			var ppos := PartyCaterpillar.get_leader_screen_pos()
 			if ppos.x >= 0.0 and ppos.y >= 0.0:
-				return ppos + Vector2(0.0, 16.0)
+				return ppos + Vector2(0.0, 32.0 if ground_anchored else 16.0)
 		1:
 			var epos := EventDirector.get_active_event_screen_pos()
 			if epos.x >= 0.0 and epos.y >= 0.0:
-				return epos + Vector2(0.0, EventDirector.get_active_event_sprite_height() * 0.5)
+				var ev_h := EventDirector.get_active_event_sprite_height()
+				return epos + Vector2(0.0, ev_h if ground_anchored else ev_h * 0.5)
 		2:
 			return Vector2(
 				randf_range(24.0, maxf(24.0, vp.x - 24.0)),
@@ -1368,13 +1372,13 @@ func play_screen_effect(sub: int, sfx_id: int = 0, target: int = 0, target2: int
 	if sub == 4:
 		var other_first := ((target & 0xF7) >= 3 and (target & 0xF7) <= 6) and ((target2 & 0xF7) < 3)
 		if other_first:
-			dst = _resolve_fx_origin(target2, vp)
-			origin = _resolve_fx_origin(target, vp, dst)
+			dst = _resolve_fx_origin(target2, vp, Vector2(-1.0, -1.0), sub)
+			origin = _resolve_fx_origin(target, vp, dst, sub)
 		else:
-			origin = _resolve_fx_origin(target, vp)
-			dst = _resolve_fx_origin(target2, vp, origin)
+			origin = _resolve_fx_origin(target, vp, Vector2(-1.0, -1.0), sub)
+			dst = _resolve_fx_origin(target2, vp, origin, sub)
 	else:
-		origin = _resolve_fx_origin(target, vp)
+		origin = _resolve_fx_origin(target, vp, Vector2(-1.0, -1.0), sub)
 
 	var needed_tex: Dictionary = {}
 	match sub:
