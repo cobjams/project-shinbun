@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import math
@@ -472,6 +473,176 @@ def _resample_linear(samples: List[float], orig_sr: float, target_sr: float) -> 
     return out
 
 
+def build_spu_bgm_bank_tres(
+    bgm_id: int,
+    vab_info: Dict[str, Any],
+    vags: Dict[int, Dict[str, Any]],
+    seq_info: Dict[str, Any],
+) -> str:
+    """Serialize a PS1 BGM bank as a deterministic Godot 4 SpuBgmBank `.tres` resource."""
+    used_vags: List[int] = sorted({
+        int(t["vag"])
+        for tones in vab_info.get("tones_by_prog", {}).values()
+        for t in tones
+        if int(t["vag"]) in vags and len(vags[int(t["vag"])].get("samples", [])) > 0
+    })
+    pcm_chunks: List[bytes] = []
+    vag_meta: Dict[str, Dict[str, Any]] = {}
+    sample_cursor = 0
+    for vid in used_vags:
+        v = vags[vid]
+        samples = v["samples"]
+        n_samps = len(samples)
+        has_loop = bool(v.get("has_loop", False))
+        ls = max(0, min(n_samps - 1, int(v.get("loop_start", 0))))
+        le = max(ls + 1, min(n_samps, int(v.get("loop_end", n_samps))))
+        pcm_ints: List[int] = []
+        fade_len = 0 if has_loop or n_samps <= 16 else 16
+        fade_start = n_samps - fade_len
+        for idx, s in enumerate(samples):
+            val = float(s)
+            if fade_len > 0 and idx >= fade_start:
+                val *= float(n_samps - 1 - idx) / float(max(1, fade_len - 1))
+            pcm_ints.append(max(-32768, min(32767, int(round(val * 32767.0)))))
+        raw = struct.pack(f"<{n_samps}h", *pcm_ints)
+        pcm_chunks.append(raw)
+        vag_meta[str(vid)] = {
+            "off": sample_cursor,
+            "len": n_samps,
+            "loop": has_loop,
+            "ls": ls if has_loop else 0,
+            "le": le if has_loop else n_samps,
+        }
+        sample_cursor += n_samps
+
+    pcm_b64 = base64.b64encode(b"".join(pcm_chunks)).decode("ascii")
+
+    programs_out: Dict[str, Dict[str, Any]] = {}
+    tones_by_prog = vab_info.get("tones_by_prog", {})
+    for prog_id in sorted(tones_by_prog.keys()):
+        pvol = int(vab_info.get("programs", {}).get(prog_id, {}).get("vol", 127))
+        tone_list: List[Dict[str, int]] = []
+        for t in tones_by_prog[prog_id]:
+            vid = int(t["vag"])
+            if str(vid) not in vag_meta:
+                continue
+            tone_list.append({
+                "min": int(t["min"]),
+                "max": int(t["max"]),
+                "vag": vid,
+                "vol": int(t["vol"]),
+                "pan": int(t["pan"]),
+                "center": int(t["center"]),
+                "shift": int(t["shift"]),
+                "pbmin": int(t.get("pbmin", 0)),
+                "pbmax": int(t.get("pbmax", 0)),
+                "adsr1": int(t["adsr1"]),
+                "adsr2": int(t["adsr2"]),
+            })
+        if tone_list:
+            programs_out[str(int(prog_id))] = {"vol": pvol, "tones": tone_list}
+
+    voices = seq_info.get("voices", [])
+    events_out: List[List[Any]] = []
+    # Estimate peak layered gain in 50ms buckets for deterministic headroom normalization.
+    bucket_amp: Dict[int, float] = {}
+    for ev in voices:
+        prog_entry = programs_out.get(str(int(ev["p"])))
+        if not prog_entry:
+            continue
+        pvol = float(prog_entry["vol"])
+        note = int(ev["n"])
+        matched = [t for t in prog_entry["tones"] if t["min"] <= note <= t["max"]]
+        if not matched:
+            continue
+        ev_t = round(float(ev["t"]), 4)
+        ev_dur = round(max(0.02, float(ev["dur"])), 4)
+        row: List[Any] = [
+            ev_t,
+            ev_dur,
+            note,
+            int(ev["v"]),
+            int(ev["p"]),
+            int(ev["vol"]),
+            int(ev["expr"]),
+            int(ev["pan"]),
+            round(float(ev.get("bend", 0.0)), 4),
+        ]
+        bends = ev.get("bend_events") or []
+        if bends:
+            row.append([[round(float(dt_s), 4), round(float(bv), 4)] for dt_s, bv in bends])
+        events_out.append(row)
+        b_start = int(ev_t / 0.05)
+        b_end = min(b_start + 20, int((ev_t + ev_dur) / 0.05) + 1)
+        ev_amp = (ev["v"] / 127.0) * (pvol / 127.0) * (ev["vol"] / 127.0) * (ev["expr"] / 127.0) * 0.42 * 0.70710678
+        for t in matched:
+            ta = ev_amp * (t["vol"] / 127.0)
+            for bi in range(b_start, b_end):
+                bucket_amp[bi] = bucket_amp.get(bi, 0.0) + ta * 0.55
+
+    peak_est = max(bucket_amp.values()) if bucket_amp else 0.5
+    norm_gain = round(max(0.65, min(1.4, 0.82 / max(0.15, peak_est))), 4)
+
+    loop_start_raw = seq_info.get("loop_start_sec")
+    loop_end_raw = seq_info.get("loop_end_sec")
+    loop_start_val = round(float(loop_start_raw), 4) if loop_start_raw is not None else -1.0
+    loop_end_val = round(float(loop_end_raw), 4) if loop_end_raw is not None else -1.0
+    dur_val = round(max(0.5, float(seq_info.get("duration_sec", 0.5))), 4)
+    bpm_val = round(float(seq_info.get("bpm", 120.0)), 2)
+    ppqn_val = int(seq_info.get("ppqn", 480))
+
+    vags_json = json.dumps(vag_meta, sort_keys=True, separators=(",", ":"))
+    progs_json = json.dumps(programs_out, sort_keys=True, separators=(",", ":"))
+    events_json = json.dumps(events_out, separators=(",", ":"))
+
+    lines = [
+        '[gd_resource type="Resource" script_class="SpuBgmBank" load_steps=2 format=3]',
+        "",
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/SpuBgmBank.gd" id="1_spubank"]',
+        "",
+        "[resource]",
+        'script = ExtResource("1_spubank")',
+        f"bgm_id = {int(bgm_id)}",
+        f"bpm = {bpm_val}",
+        f"ppqn = {ppqn_val}",
+        f"duration_sec = {dur_val}",
+        f"loop_start_sec = {loop_start_val}",
+        f"loop_end_sec = {loop_end_val}",
+        f"norm_gain = {norm_gain}",
+        f"vags = {vags_json}",
+        f"programs = {progs_json}",
+        f"events = {events_json}",
+        f'pcm_b64 = "{pcm_b64}"',
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def export_spu_bgm_banks(
+    exe_data: bytes,
+    snd_data: bytes,
+    out_audio_dir: Path,
+) -> List[str]:
+    """Emit deterministic `audio/spu/bgm_01.tres .. bgm_35.tres` banks without touching OGG/manifest."""
+    spu_dir = out_audio_dir / "spu"
+    spu_dir.mkdir(parents=True, exist_ok=True)
+    emitted: List[str] = []
+    for bgm_id in range(1, RPG3_BGM_COUNT + 1):
+        off = RPG3_BGM_TABLE_OFFSET + (bgm_id - 1) * 10
+        vh_idx, vb_idx, seq_idx, _, _ = struct.unpack_from("<5H", exe_data, off)
+        vh_bytes = get_snd_entry(exe_data, snd_data, vh_idx)
+        vb_bytes = get_snd_entry(exe_data, snd_data, vb_idx)
+        seq_bytes = get_snd_entry(exe_data, snd_data, seq_idx)
+        vab_info = parse_vab_header(vh_bytes)
+        vags = extract_vags(vb_bytes, vab_info["vag_sizes"])
+        _, seq_info = parse_seq(seq_bytes)
+        spu_fname = f"bgm_{bgm_id:02d}.tres"
+        tres_text = build_spu_bgm_bank_tres(bgm_id, vab_info, vags, seq_info)
+        write_text_if_changed(spu_dir / spu_fname, tres_text)
+        emitted.append(f"spu/{spu_fname}")
+    return emitted
+
+
 def extract_all_audio(
     exe_data: bytes,
     snd_data: bytes,
@@ -481,7 +652,8 @@ def extract_all_audio(
     midi_dir = out_audio_dir / "midi"
     sfx_dir = out_audio_dir / "sfx"
     bgm_dir = out_audio_dir / "bgm"
-    for d in (midi_dir, sfx_dir, bgm_dir):
+    spu_dir = out_audio_dir / "spu"
+    for d in (midi_dir, sfx_dir, bgm_dir, spu_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     can_synth, synth_reason = can_synthesize_bgm() if synthesize_bgm else (False, "disabled by option")
@@ -516,10 +688,12 @@ def extract_all_audio(
         write_bytes_if_changed(midi_dir / midi_fname, midi_bytes)
 
         dur_rendered = seq_info["duration_sec"]
+        vb_bytes = get_snd_entry(exe_data, snd_data, vb_idx)
+        vags = extract_vags(vb_bytes, vab_info["vag_sizes"])
+        spu_fname = f"bgm_{bgm_id:02d}.tres"
+        write_text_if_changed(spu_dir / spu_fname, build_spu_bgm_bank_tres(bgm_id, vab_info, vags, seq_info))
         ogg_synthesized = False
         if can_synth:
-            vb_bytes = get_snd_entry(exe_data, snd_data, vb_idx)
-            vags = extract_vags(vb_bytes, vab_info["vag_sizes"])
             dur_rendered = synthesize_bgm_ogg(vab_info, vags, seq_info, bgm_dir / ogg_fname)
             ogg_synthesized = True
 
@@ -532,6 +706,7 @@ def extract_all_audio(
             "bgm_id": bgm_id,
             "hex_id": f"0x{bgm_id:02X}",
             "sound0_indices": {"vh": vh_idx, "vb": vb_idx, "seq": seq_idx},
+            "spu_file": f"spu/{spu_fname}",
             "ogg_file": f"bgm/{ogg_fname}" if ogg_synthesized else None,
             "ogg_synthesized": ogg_synthesized,
             "midi_file": f"midi/{midi_fname}",

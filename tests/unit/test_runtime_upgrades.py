@@ -3747,6 +3747,71 @@ func run_tr2_before() -> void:
 	AudioDirector.set_bgm_pitch_scale(1.0)
 	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift bypassed again after resetting tempo and pitch to 1.0")
 
+	# Real-time SPU wavetable sequencer: tempo changes alter ONLY the sequencer clock
+	# without altering voice pitch_scale or enabling AudioEffectPitchShift.
+	var spu_bank: Resource = (ResourceLoader.load("res://addons/shinbun_runtime/resources/SpuBgmBank.gd") as GDScript).new()
+	var pcm := PackedByteArray()
+	var wav_len := 256
+	pcm.resize(wav_len * 2)
+	for si in range(wav_len):
+		var sv := int(round(sin(TAU * float(si) / float(wav_len)) * 20000.0))
+		pcm.encode_s16(si * 2, sv)
+	spu_bank.set("bgm_id", 99)
+	spu_bank.set("bpm", 120.0)
+	spu_bank.set("ppqn", 480)
+	spu_bank.set("duration_sec", 4.0)
+	spu_bank.set("loop_start_sec", 0.0)
+	spu_bank.set("loop_end_sec", 4.0)
+	spu_bank.set("norm_gain", 1.0)
+	spu_bank.set("vags", {"1": {"off": 0, "len": wav_len, "loop": true, "ls": 0, "le": wav_len}})
+	spu_bank.set("programs", {"0": {"vol": 127, "tones": [{"min": 0, "max": 127, "vag": 1, "vol": 127, "pan": 64, "center": 60, "shift": 0, "pbmin": 0, "pbmax": 0, "adsr1": 0x80FF, "adsr2": 0x5FC8}]}})
+	spu_bank.set("events", [[0.0, 3.0, 60, 120, 0, 127, 127, 64, 0.0]])
+	spu_bank.set("pcm_b64", Marshalls.raw_to_base64(pcm))
+	var spu_cache: Dictionary = AudioDirector.get("_spu_bank_cache")
+	spu_cache[99] = spu_bank
+	var spu_pl: Node = AudioDirector.get("_spu_player")
+	_assert(spu_pl != null, "SpuBgmPlayer child exists on AudioDirector")
+	AudioDirector.play_bgm(99)
+	bgm_events.clear()
+	_assert(bool(AudioDirector.get("_spu_active")), "AudioDirector activates SPU sequencer when SpuBgmBank exists")
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "PitchShift bypassed in SPU mode at tempo 1.0")
+	var spu_voices: Array = spu_pl.get("_voices")
+	_assert(int(spu_pl.call("get_active_voice_count")) >= 1, "SPU sequencer triggered note at t=0")
+	var v0_pl: AudioStreamPlayer = (spu_voices[0] as Dictionary)["player"]
+	var base_ps := v0_pl.pitch_scale
+	_assert(is_equal_approx(base_ps, 1.0), "SPU voice starts at pitch_scale 1.0 (got %f)" % base_ps)
+
+	spu_pl.call("step_simulation", 0.1)
+	var pos_after_100 := float(spu_pl.call("get_playback_position"))
+	_assert(is_equal_approx(pos_after_100, 0.1), "SPU clock advances 0.1s at 100%% tempo (got %f)" % pos_after_100)
+
+	# Tempo 8 (85%), 3 (50%), 0 (5%), 15 (150%): clock scales, voice pitch stays 1.0, PitchShift stays OFF
+	for tidx in [8, 3, 0, 15]:
+		AudioDirector.set_bgm_tempo_index(tidx)
+		_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "PitchShift stays bypassed in SPU mode at tempo idx %d" % tidx)
+		_assert(is_equal_approx(v0_pl.pitch_scale, base_ps), "SPU voice pitch stays constant at tempo idx %d (got %f)" % [tidx, v0_pl.pitch_scale])
+		_assert(int(spu_pl.call("get_active_voice_count")) >= 1, "SPU sustained voice stays active at tempo idx %d" % tidx)
+		_assert(bgm_events.is_empty(), "SPU tempo change idx %d does not restart track" % tidx)
+
+	# Slowest tempo (index 0 = 5%) advances sequencer clock at 0.05x
+	AudioDirector.set_bgm_tempo_index(0)
+	var p_before_slow := float(spu_pl.call("get_playback_position"))
+	spu_pl.call("step_simulation", 0.2)
+	var p_delta_slow := float(spu_pl.call("get_playback_position")) - p_before_slow
+	_assert(absf(p_delta_slow - 0.01) < 0.001, "SPU clock advances 0.01s for 0.2s real time at 5%% tempo (got %f)" % p_delta_slow)
+
+	# Redundant play_bgm(99) leaves SPU position and tempo uninterrupted
+	var pos_before_dup := float(spu_pl.call("get_playback_position"))
+	AudioDirector.play_bgm(99)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.05), "Redundant play_bgm preserves SPU tempo")
+	_assert(is_equal_approx(float(spu_pl.call("get_playback_position")), pos_before_dup), "Redundant play_bgm preserves SPU position")
+
+	# Explicit pitch adjustment shifts active SPU voices without enabling PitchShift
+	AudioDirector.set_bgm_pitch_scale(1.5)
+	_assert(is_equal_approx(v0_pl.pitch_scale, 1.5), "Explicit pitch shifts active SPU voice to 1.5 (got %f)" % v0_pl.pitch_scale)
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Explicit pitch in SPU mode does not enable PitchShift")
+	spu_cache.erase(99)
+
 	AudioDirector.play_bgm(0)
 	AudioDirector.bgm_changed.disconnect(on_bgm_changed)
 	GameRegistry.map_directory = saved_map_dir
@@ -3888,15 +3953,19 @@ class TestRuntimeUpgrades(unittest.TestCase):
         audio_text = (ADDON_DIR / "autoloads" / "AudioDirector.gd").read_text(encoding="utf-8")
         for sym in (
             "const BGM_BUS_NAME:",
+            "const SPU_BUS_NAME:",
             "func _ensure_bgm_bus(",
             "AudioEffectPitchShift",
             "bgm_pitch_shift_fft_size",
             "FFT_SIZE_1024",
+            "func _load_spu_bank(",
             "func set_pending_map_bgm(",
             "func commit_pending_map_bgm(",
         ):
             self.assertIn(sym, audio_text)
         self.assertNotIn("FFT_SIZE_4096", audio_text)
+        self.assertTrue((ADDON_DIR / "resources" / "SpuBgmBank.gd").is_file())
+        self.assertTrue((ADDON_DIR / "audio" / "SpuBgmPlayer.gd").is_file())
 
         main_text = (ADDON_DIR / "scenes" / "Main.gd").read_text(encoding="utf-8")
         self.assertIn("AudioDirector.set_pending_map_bgm(", main_text)

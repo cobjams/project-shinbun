@@ -10,6 +10,9 @@ signal volume_settings_changed(music_vol: float, sfx_vol: float)
 
 const AUDIO_SETTINGS_PATH: String = "user://audio_settings.json"
 const BGM_BUS_NAME: String = "ShinbunBGM"
+const SPU_BUS_NAME: String = "ShinbunSPU"
+const SPU_PAN_VALUES: Array[float] = [-0.9, -0.6, -0.3, 0.0, 0.3, 0.6, 0.9]
+const SpuBgmPlayerScript := preload("res://addons/shinbun_runtime/audio/SpuBgmPlayer.gd")
 const DEFAULT_BGM_VOL_TABLE: Array[int] = [9, 19, 28, 38, 47, 57, 66, 76, 85, 95]
 const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 	5, 25, 40, 50, 60, 70, 75, 80, 85, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200
@@ -17,6 +20,9 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 
 @export_group("Audio Paths & Polyphony")
 @export var bgm_dir: String = "res://audio/bgm"
+@export var spu_bgm_dir: String = "res://audio/spu"
+@export var prefer_spu_sequencer: bool = true
+@export_range(12, 64, 1) var spu_polyphony: int = 36
 @export var sfx_dir: String = "res://audio/sfx"
 @export var sfx_pool_size: int = 8
 @export var audio_enabled: bool = true
@@ -46,8 +52,13 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 @export var bgm_loop_offsets: Dictionary = {}
 
 var _bgm_player: AudioStreamPlayer
+var _spu_player: Node = null
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _stream_cache: Dictionary = {}
+var _spu_bank_cache: Dictionary = {}
+var _spu_active: bool = false
+var _spu_bus_idx: int = -1
+var _spu_pan_bus_names: Array[String] = []
 var _vol_tween: Tween
 var _fade_tween: Tween
 var _menu_duck_tween: Tween = null
@@ -88,21 +99,54 @@ func _ensure_bgm_bus() -> void:
 		AudioServer.set_bus_name(_bgm_bus_idx, BGM_BUS_NAME)
 		AudioServer.set_bus_send(_bgm_bus_idx, "Master")
 	var eff_count := AudioServer.get_bus_effect_count(_bgm_bus_idx)
+	_bgm_pitch_effect_idx = -1
+	_bgm_pitch_effect = null
 	for i in range(eff_count):
 		var eff := AudioServer.get_bus_effect(_bgm_bus_idx, i)
 		if eff is AudioEffectPitchShift:
 			_bgm_pitch_effect_idx = i
 			_bgm_pitch_effect = eff as AudioEffectPitchShift
-			return
-	_bgm_pitch_effect = AudioEffectPitchShift.new()
-	# Default to FFT_SIZE_1024: avoids a Godot 4.x PitchShift bounds-check bug
-	# that rejects larger FFT sizes (2048/4096) and outputs silence, while keeping latency low.
-	_bgm_pitch_effect.fft_size = bgm_pitch_shift_fft_size
-	_bgm_pitch_effect.oversampling = clampi(bgm_pitch_shift_oversampling, 4, 32)
-	_bgm_pitch_effect.pitch_scale = 1.0
-	AudioServer.add_bus_effect(_bgm_bus_idx, _bgm_pitch_effect)
-	_bgm_pitch_effect_idx = AudioServer.get_bus_effect_count(_bgm_bus_idx) - 1
-	AudioServer.set_bus_effect_enabled(_bgm_bus_idx, _bgm_pitch_effect_idx, false)
+			break
+	if _bgm_pitch_effect == null:
+		_bgm_pitch_effect = AudioEffectPitchShift.new()
+		# Default to FFT_SIZE_1024: avoids a Godot 4.x PitchShift bounds-check bug
+		# that rejects larger FFT sizes (2048/4096) and outputs silence, while keeping latency low.
+		_bgm_pitch_effect.fft_size = bgm_pitch_shift_fft_size
+		_bgm_pitch_effect.oversampling = clampi(bgm_pitch_shift_oversampling, 4, 32)
+		_bgm_pitch_effect.pitch_scale = 1.0
+		AudioServer.add_bus_effect(_bgm_bus_idx, _bgm_pitch_effect)
+		_bgm_pitch_effect_idx = AudioServer.get_bus_effect_count(_bgm_bus_idx) - 1
+		AudioServer.set_bus_effect_enabled(_bgm_bus_idx, _bgm_pitch_effect_idx, false)
+
+	_spu_bus_idx = AudioServer.get_bus_index(SPU_BUS_NAME)
+	if _spu_bus_idx < 0:
+		_spu_bus_idx = AudioServer.bus_count
+		AudioServer.add_bus(_spu_bus_idx)
+		AudioServer.set_bus_name(_spu_bus_idx, SPU_BUS_NAME)
+		AudioServer.set_bus_send(_spu_bus_idx, BGM_BUS_NAME)
+	if _spu_pan_bus_names.size() != SPU_PAN_VALUES.size():
+		_spu_pan_bus_names.clear()
+		for i in range(SPU_PAN_VALUES.size()):
+			var bname := "ShinbunBGMPan%d" % i
+			var pidx := AudioServer.get_bus_index(bname)
+			if pidx < 0:
+				pidx = AudioServer.bus_count
+				AudioServer.add_bus(pidx)
+				AudioServer.set_bus_name(pidx, bname)
+				AudioServer.set_bus_send(pidx, SPU_BUS_NAME)
+			if not is_zero_approx(SPU_PAN_VALUES[i]):
+				var has_pan := false
+				for ei in range(AudioServer.get_bus_effect_count(pidx)):
+					var pe := AudioServer.get_bus_effect(pidx, ei)
+					if pe is AudioEffectPanner:
+						(pe as AudioEffectPanner).pan = SPU_PAN_VALUES[i]
+						has_pan = true
+						break
+				if not has_pan:
+					var pan_eff := AudioEffectPanner.new()
+					pan_eff.pan = SPU_PAN_VALUES[i]
+					AudioServer.add_bus_effect(pidx, pan_eff)
+			_spu_pan_bus_names.append(bname)
 
 
 func _ready() -> void:
@@ -113,6 +157,11 @@ func _ready() -> void:
 	_bgm_player.bus = BGM_BUS_NAME
 	add_child(_bgm_player)
 	_bgm_player.finished.connect(_on_bgm_finished)
+
+	_spu_player = SpuBgmPlayerScript.new()
+	_spu_player.name = "SpuBgmPlayer"
+	add_child(_spu_player)
+	_spu_player.call("configure", _spu_pan_bus_names, clampi(spu_polyphony, 12, 64))
 
 	for i in range(maxi(1, sfx_pool_size)):
 		var player := AudioStreamPlayer.new()
@@ -129,9 +178,13 @@ func _exit_tree() -> void:
 	if _bgm_bus_idx >= 0 and _bgm_bus_idx < AudioServer.bus_count and _bgm_pitch_effect_idx >= 0 and _bgm_pitch_effect_idx < AudioServer.get_bus_effect_count(_bgm_bus_idx):
 		AudioServer.set_bus_effect_enabled(_bgm_bus_idx, _bgm_pitch_effect_idx, false)
 	_fade_mode = ""
+	_spu_active = false
 	_active_stream_bgm_id = 0
 	_pending_transition_bgm_id = 0
 	_pending_map_bgm_id = 0
+	if _spu_player != null and is_instance_valid(_spu_player):
+		_spu_player.call("stop")
+	_spu_player = null
 	if _bgm_player != null:
 		_bgm_player.stop()
 		_bgm_player.stream = null
@@ -141,6 +194,7 @@ func _exit_tree() -> void:
 			sp.stop()
 			sp.stream = null
 	_stream_cache.clear()
+	_spu_bank_cache.clear()
 
 
 func _kill_fade_tween() -> void:
@@ -248,13 +302,34 @@ func _set_fade_scalar(val: float) -> void:
 	_apply_bgm_props()
 
 
+func _is_bgm_output_playing() -> bool:
+	if _spu_active and _spu_player != null and is_instance_valid(_spu_player):
+		return bool(_spu_player.call("is_playing"))
+	return _bgm_player != null and _bgm_player.playing
+
+
+func _is_bgm_output_paused() -> bool:
+	if _spu_active and _spu_player != null and is_instance_valid(_spu_player):
+		return bool(_spu_player.call("is_paused"))
+	return _bgm_player != null and _bgm_player.stream_paused
+
+
+func _get_active_fade_db() -> float:
+	if _spu_active and _spu_bus_idx >= 0 and _spu_bus_idx < AudioServer.bus_count:
+		return AudioServer.get_bus_volume_db(_spu_bus_idx)
+	if _bgm_player != null:
+		return _bgm_player.volume_db
+	return -80.0
+
+
 func _set_player_fade_linear(lin: float) -> void:
+	var target_db := -80.0 if lin <= 0.001 else base_bgm_volume_db + linear_to_db(lin)
+	if _spu_active and _spu_bus_idx >= 0 and _spu_bus_idx < AudioServer.bus_count:
+		AudioServer.set_bus_volume_db(_spu_bus_idx, target_db)
+		return
 	if _bgm_player == null:
 		return
-	if lin <= 0.001:
-		_bgm_player.volume_db = -80.0
-	else:
-		_bgm_player.volume_db = base_bgm_volume_db + linear_to_db(lin)
+	_bgm_player.volume_db = target_db
 
 
 func _clear_active_jingle() -> int:
@@ -300,10 +375,29 @@ func _tween_fade_in(fade_in_sec: float, my_gen: int, from_scalar: float = 0.0) -
 	_apply_bgm_props()
 
 
-func _start_bgm_player(stream: AudioStream, start_pos: float = 0.0, fade_in_sec: float = 0.0, my_gen: int = -1) -> void:
-	if _bgm_player == null or stream == null or not audio_enabled or DisplayServer.get_name() == "headless":
+func _start_bgm_player(stream: AudioStream, start_pos: float = 0.0, fade_in_sec: float = 0.0, my_gen: int = -1, spu_bank: Resource = null) -> void:
+	if not audio_enabled or DisplayServer.get_name() == "headless":
 		return
 	var gen := _bgm_transition_gen if my_gen < 0 else my_gen
+	if spu_bank != null and _spu_player != null and is_instance_valid(_spu_player):
+		if _bgm_player != null:
+			_bgm_player.stream_paused = false
+			_bgm_player.stop()
+		_spu_active = true
+		if fade_in_sec > 0.01 and is_inside_tree():
+			_bgm_fade_scalar = 0.0
+		else:
+			_bgm_fade_scalar = 1.0
+		_apply_bgm_props()
+		_spu_player.call("play_bank", spu_bank, maxf(0.0, start_pos), clampf(current_bgm_rate, 0.05, 4.0), clampf(current_bgm_pitch_scale, 0.1, 4.0))
+		if fade_in_sec > 0.01 and is_inside_tree():
+			_tween_fade_in(fade_in_sec, gen)
+		return
+	_spu_active = false
+	if _spu_player != null and is_instance_valid(_spu_player):
+		_spu_player.call("stop")
+	if _bgm_player == null or stream == null:
+		return
 	_bgm_player.stream_paused = false
 	var seek_pos := maxf(0.0, start_pos)
 	var slen := stream.get_length()
@@ -323,12 +417,13 @@ func _start_bgm_player(stream: AudioStream, start_pos: float = 0.0, fade_in_sec:
 		_tween_fade_in(fade_in_sec, gen)
 
 
-func _transition_to_stream(stream: AudioStream, fade_out_sec: float, play_if_enabled: bool, start_pos: float = 0.0, fade_in_sec: float = 0.0, target_bgm_id: int = 0) -> void:
+func _transition_to_stream(stream: AudioStream, fade_out_sec: float, play_if_enabled: bool, start_pos: float = 0.0, fade_in_sec: float = 0.0, target_bgm_id: int = 0, spu_bank: Resource = null) -> void:
 	_kill_fade_tween()
 	_bgm_transition_gen += 1
 	var my_gen := _bgm_transition_gen
-	if _bgm_player != null and _bgm_player.playing and not _bgm_player.stream_paused and fade_out_sec > 0.01 and DisplayServer.get_name() != "headless" and is_inside_tree():
-		var start_lin := clampf(db_to_linear(_bgm_player.volume_db - base_bgm_volume_db), 0.0, 2.0)
+	var has_target := (stream != null or spu_bank != null)
+	if _is_bgm_output_playing() and not _is_bgm_output_paused() and fade_out_sec > 0.01 and DisplayServer.get_name() != "headless" and is_inside_tree():
+		var start_lin := clampf(db_to_linear(_get_active_fade_db() - base_bgm_volume_db), 0.0, 2.0)
 		if start_lin > 0.002:
 			_fade_mode = "out"
 			_pending_transition_bgm_id = target_bgm_id if play_if_enabled else 0
@@ -341,26 +436,35 @@ func _transition_to_stream(stream: AudioStream, fade_out_sec: float, play_if_ena
 					return
 				_fade_mode = ""
 				_pending_transition_bgm_id = 0
+				if _spu_player != null and is_instance_valid(_spu_player):
+					_spu_player.call("stop")
+				_spu_active = (play_if_enabled and spu_bank != null)
 				_bgm_player.stream_paused = false
 				_bgm_player.stop()
 				_bgm_fade_scalar = 1.0
-				_bgm_player.stream = stream
-				_active_stream_bgm_id = target_bgm_id if (play_if_enabled and stream != null) else 0
+				_bgm_player.stream = null if spu_bank != null else stream
+				_active_stream_bgm_id = target_bgm_id if (play_if_enabled and has_target) else 0
 				_apply_bgm_props()
 				if play_if_enabled:
-					_start_bgm_player(stream, start_pos, fade_in_sec, my_gen), CONNECT_ONE_SHOT)
+					_start_bgm_player(stream, start_pos, fade_in_sec, my_gen, spu_bank), CONNECT_ONE_SHOT)
 			return
 	_fade_mode = ""
 	_pending_transition_bgm_id = 0
+	if _spu_player != null and is_instance_valid(_spu_player):
+		_spu_player.call("stop")
+	_spu_active = (play_if_enabled and spu_bank != null)
 	if _bgm_player != null:
 		_bgm_player.stream_paused = false
 		_bgm_player.stop()
-		_bgm_player.stream = stream
-	_active_stream_bgm_id = target_bgm_id if (play_if_enabled and (stream != null or DisplayServer.get_name() == "headless")) else 0
+		_bgm_player.stream = null if spu_bank != null else stream
+	_active_stream_bgm_id = target_bgm_id if (play_if_enabled and (has_target or DisplayServer.get_name() == "headless")) else 0
 	_bgm_fade_scalar = 1.0
 	_apply_bgm_props()
 	if play_if_enabled:
-		_start_bgm_player(stream, start_pos, fade_in_sec, my_gen)
+		if spu_bank != null and DisplayServer.get_name() == "headless" and _spu_player != null and is_instance_valid(_spu_player):
+			_spu_player.call("play_bank", spu_bank, maxf(0.0, start_pos), clampf(current_bgm_rate, 0.05, 4.0), clampf(current_bgm_pitch_scale, 0.1, 4.0))
+		else:
+			_start_bgm_player(stream, start_pos, fade_in_sec, my_gen, spu_bank)
 
 
 func _finish_post_jingle_transition(finished_jingle: int, resume_st: Dictionary, next_id: int) -> void:
@@ -419,7 +523,10 @@ func set_audio_enabled(enabled: bool) -> void:
 		_kill_fade_tween()
 		_bgm_transition_gen += 1
 		_bgm_fade_scalar = 1.0
+		_spu_active = false
 		_active_stream_bgm_id = 0
+		if _spu_player != null and is_instance_valid(_spu_player):
+			_spu_player.call("stop")
 		if _bgm_player != null:
 			_bgm_player.stream_paused = false
 			_bgm_player.stop()
@@ -480,10 +587,16 @@ func load_audio_manifest(res_path: String = "res://audio/manifest.json") -> bool
 
 
 func is_bgm_playing() -> bool:
-	return current_bgm_id > 0 or _playing_jingle_id > 0 or (_bgm_player != null and _bgm_player.playing)
+	return current_bgm_id > 0 or _playing_jingle_id > 0 or _is_bgm_output_playing()
 
 
 func get_current_bgm_position() -> float:
+	if _spu_active and _spu_player != null and is_instance_valid(_spu_player) and bool(_spu_player.call("is_playing")):
+		var spos := float(_spu_player.call("get_playback_position"))
+		var slen_spu := float(_spu_player.call("get_track_length"))
+		if slen_spu > 0.05:
+			return clampf(spos, 0.0, slen_spu - 0.02)
+		return maxf(0.0, spos)
 	if _bgm_player != null and _bgm_player.stream != null and (_bgm_player.playing or _bgm_player.stream_paused):
 		var pos := _bgm_player.get_playback_position()
 		var slen := _bgm_player.stream.get_length()
@@ -491,6 +604,20 @@ func get_current_bgm_position() -> float:
 			return clampf(pos, 0.0, slen - 0.02)
 		return maxf(0.0, pos)
 	return maxf(0.0, _tracked_bgm_pos)
+
+
+func _load_spu_bank(bgm_id: int) -> Resource:
+	if not prefer_spu_sequencer or bgm_id <= 0:
+		return null
+	if _spu_bank_cache.has(bgm_id):
+		return _spu_bank_cache[bgm_id] as Resource
+	var path := "%s/bgm_%02d.tres" % [spu_bgm_dir, bgm_id]
+	if ResourceLoader.exists(path):
+		var loaded := ResourceLoader.load(path)
+		if loaded is Resource and loaded.get("pcm_b64") != null:
+			_spu_bank_cache[bgm_id] = loaded
+			return loaded
+	return null
 
 
 func _capture_current_bgm_state() -> Dictionary:
@@ -542,8 +669,9 @@ func _resume_bgm_state(state: Dictionary, fade_out_sec: float = 0.0, fade_in_sec
 	if not audio_enabled:
 		_transition_to_stream(null, 0.0, false, 0.0, 0.0, 0)
 		return
-	var stream := _load_bgm_stream(target_id)
-	_transition_to_stream(stream, fade_out_sec, true, pos, fade_in_sec, target_id)
+	var spu_bank := _load_spu_bank(target_id)
+	var stream: AudioStream = null if spu_bank != null else _load_bgm_stream(target_id)
+	_transition_to_stream(stream, fade_out_sec, true, pos, fade_in_sec, target_id, spu_bank)
 
 
 func pause_bgm_for_menu() -> void:
@@ -607,7 +735,7 @@ func recall_bgm(fade_sec: float = -1.0) -> void:
 		return
 	if not recall_st.is_empty():
 		_resume_bgm_state(recall_st, out_dur, bgm_resume_fade_in_sec)
-	elif _bgm_player != null and _bgm_player.playing:
+	elif _is_bgm_output_playing():
 		play_bgm(0, false, out_dur)
 
 
@@ -632,11 +760,14 @@ func push_battle_bgm_state() -> void:
 		saved_bgm_volume = float(st.get("volume", 1.0))
 		saved_bgm_rate = float(st.get("rate", 1.0))
 		saved_bgm_pitch_scale = float(st.get("pitch_scale", 1.0))
-	if _bgm_player != null and _bgm_player.playing:
+	if _is_bgm_output_playing():
 		_kill_fade_tween()
 		_bgm_transition_gen += 1
 		_bgm_fade_scalar = 1.0
-		_bgm_player.stream_paused = true
+		if _spu_active and _spu_player != null and is_instance_valid(_spu_player):
+			_spu_player.call("set_paused", true)
+		elif _bgm_player != null:
+			_bgm_player.stream_paused = true
 
 
 func push_battle_bgm(battle_bgm_id: int) -> void:
@@ -700,7 +831,10 @@ func discard_battle_bgm() -> void:
 	_menu_duck_scalar = 1.0
 	_bgm_transition_gen += 1
 	_bgm_fade_scalar = 1.0
+	_spu_active = false
 	_active_stream_bgm_id = 0
+	if _spu_player != null and is_instance_valid(_spu_player):
+		_spu_player.call("stop")
 	if _bgm_player != null:
 		_bgm_player.stream_paused = false
 		_bgm_player.stop()
@@ -742,9 +876,12 @@ func restore_persisted_audio_state(state: Dictionary) -> void:
 		_kill_fade_tween()
 		_bgm_transition_gen += 1
 		_bgm_fade_scalar = 1.0
+		_spu_active = false
 		_active_stream_bgm_id = 0
 		if _vol_tween != null and _vol_tween.is_valid():
 			_vol_tween.kill()
+		if _spu_player != null and is_instance_valid(_spu_player):
+			_spu_player.call("stop")
 		if _bgm_player != null:
 			_bgm_player.stream_paused = false
 			_bgm_player.stop()
@@ -831,9 +968,9 @@ func play_bgm(bgm_id: int, preserve_if_zero: bool = false, fade_sec: float = -1.
 	_menu_paused_state.clear()
 	# RPG3.EXE 0x8003BB8C: if the requested BGM is already playing, leave playback,
 	# volume, and tempo completely uninterrupted.
-	if _bgm_player != null and _bgm_player.playing and not _bgm_player.stream_paused and _active_stream_bgm_id == bgm_id:
+	if _is_bgm_output_playing() and not _is_bgm_output_paused() and _active_stream_bgm_id == bgm_id:
 		if _fade_mode == "out":
-			var cur_lin := clampf(db_to_linear(_bgm_player.volume_db - base_bgm_volume_db), 0.0, 2.0)
+			var cur_lin := clampf(db_to_linear(_get_active_fade_db() - base_bgm_volume_db), 0.0, 2.0)
 			var denom := maxf(0.001, current_bgm_volume * _menu_duck_scalar * clampf(music_volume, 0.0, 1.0))
 			var cur_scalar := clampf(cur_lin / denom, 0.0, 1.0)
 			_kill_fade_tween()
@@ -864,8 +1001,9 @@ func play_bgm(bgm_id: int, preserve_if_zero: bool = false, fade_sec: float = -1.
 	if not audio_enabled:
 		_transition_to_stream(null, 0.0, false, 0.0, 0.0, 0)
 		return
-	var stream := _load_bgm_stream(bgm_id)
-	_transition_to_stream(stream, out_dur, true, 0.0, 0.0, bgm_id)
+	var spu_bank := _load_spu_bank(bgm_id)
+	var stream: AudioStream = null if spu_bank != null else _load_bgm_stream(bgm_id)
+	_transition_to_stream(stream, out_dur, true, 0.0, 0.0, bgm_id, spu_bank)
 
 
 func fade_out_bgm(duration_sec: float = 1.0) -> void:
@@ -878,10 +1016,13 @@ func fade_out_bgm(duration_sec: float = 1.0) -> void:
 	_kill_fade_tween()
 	_bgm_transition_gen += 1
 	_bgm_fade_scalar = 1.0
-	if _bgm_player == null or not _bgm_player.playing:
+	if not _is_bgm_output_playing():
+		if _spu_player != null and is_instance_valid(_spu_player):
+			_spu_player.call("stop")
 		if _bgm_player != null:
 			_bgm_player.stream_paused = false
 			_bgm_player.stop()
+		_spu_active = false
 		_active_stream_bgm_id = 0
 		current_bgm_id = 0
 		current_bgm_volume = 1.0
@@ -893,8 +1034,12 @@ func fade_out_bgm(duration_sec: float = 1.0) -> void:
 	if _vol_tween != null and _vol_tween.is_valid():
 		_vol_tween.kill()
 	if duration_sec <= 0.01 or DisplayServer.get_name() == "headless" or not is_inside_tree():
-		_bgm_player.stream_paused = false
-		_bgm_player.stop()
+		if _spu_player != null and is_instance_valid(_spu_player):
+			_spu_player.call("stop")
+		if _bgm_player != null:
+			_bgm_player.stream_paused = false
+			_bgm_player.stop()
+		_spu_active = false
 		_active_stream_bgm_id = 0
 		current_bgm_id = 0
 		current_bgm_volume = 1.0
@@ -908,9 +1053,12 @@ func fade_out_bgm(duration_sec: float = 1.0) -> void:
 	_vol_tween.set_ease(Tween.EASE_IN)
 	_vol_tween.tween_method(_set_bgm_vol_scalar, current_bgm_volume, 0.0, duration_sec)
 	await _vol_tween.finished
+	if _spu_player != null and is_instance_valid(_spu_player):
+		_spu_player.call("stop")
 	if is_instance_valid(_bgm_player):
 		_bgm_player.stream_paused = false
 		_bgm_player.stop()
+	_spu_active = false
 	_active_stream_bgm_id = 0
 	current_bgm_id = 0
 	current_bgm_volume = 1.0
@@ -1009,14 +1157,20 @@ func _apply_bgm_props() -> void:
 	if _bgm_player == null or _fade_mode == "out":
 		return
 	var scalar := current_bgm_volume * _bgm_fade_scalar * _menu_duck_scalar * clampf(music_volume, 0.0, 1.0)
-	if scalar <= 0.001:
-		_bgm_player.volume_db = -80.0
-	else:
-		_bgm_player.volume_db = base_bgm_volume_db + linear_to_db(scalar)
+	var target_db := -80.0 if scalar <= 0.001 else base_bgm_volume_db + linear_to_db(scalar)
 	var rate := clampf(current_bgm_rate, 0.05, 4.0)
 	var target_pitch := clampf(current_bgm_pitch_scale, 0.1, 4.0)
-	_bgm_player.pitch_scale = rate
 	_ensure_bgm_bus()
+	if _spu_active and _spu_player != null and is_instance_valid(_spu_player):
+		if _spu_bus_idx >= 0 and _spu_bus_idx < AudioServer.bus_count:
+			AudioServer.set_bus_volume_db(_spu_bus_idx, target_db)
+		_spu_player.call("set_tempo_scale", rate)
+		_spu_player.call("set_pitch_scale", target_pitch)
+		if _bgm_bus_idx >= 0 and _bgm_pitch_effect_idx >= 0:
+			AudioServer.set_bus_effect_enabled(_bgm_bus_idx, _bgm_pitch_effect_idx, false)
+		return
+	_bgm_player.volume_db = target_db
+	_bgm_player.pitch_scale = rate
 	if _bgm_player.bus != BGM_BUS_NAME:
 		_bgm_player.bus = BGM_BUS_NAME
 	if _bgm_pitch_effect != null and _bgm_bus_idx >= 0 and _bgm_pitch_effect_idx >= 0:

@@ -67,6 +67,7 @@ from converter.mcr_transcoder.mcr_reader import (
     xor_checksum,
 )
 from converter.rom_extractor.audio_extractor import (
+    build_spu_bgm_bank_tres,
     decode_spu_adpcm_with_loop,
     parse_seq,
     parse_vab_header,
@@ -220,6 +221,42 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual(res["loop_start"], 0)
         self.assertEqual(res["loop_end"], 56)
         self.assertEqual(len(res["samples"]), 56)
+
+    def test_build_spu_bgm_bank_tres_deterministic(self) -> None:
+        import base64
+
+        vab_info = {
+            "programs": {0: {"tones_count": 1, "vol": 127, "pan": 64}},
+            "tones_by_prog": {
+                0: [{
+                    "min": 0, "max": 127, "vag": 1, "vol": 127, "pan": 64,
+                    "center": 60, "shift": 0, "pbmin": 2, "pbmax": 2,
+                    "adsr1": 0x80FF, "adsr2": 0x5FC8,
+                }],
+            },
+        }
+        vags = {1: {"samples": [0.0, 0.5, -0.5, 0.25], "has_loop": True, "loop_start": 0, "loop_end": 4}}
+        seq_info = {
+            "ppqn": 480,
+            "bpm": 110.0,
+            "duration_sec": 2.0,
+            "loop_start_sec": 0.0,
+            "loop_end_sec": 2.0,
+            "voices": [{
+                "t": 0.0, "dur": 1.5, "n": 60, "v": 100, "p": 0,
+                "vol": 127, "expr": 127, "pan": 64, "bend": 0.0, "bend_events": [],
+            }],
+        }
+        out_a = build_spu_bgm_bank_tres(5, vab_info, vags, seq_info)
+        out_b = build_spu_bgm_bank_tres(5, vab_info, vags, seq_info)
+        self.assertEqual(out_a, out_b)
+        self.assertIn('script_class="SpuBgmBank"', out_a)
+        self.assertIn("bgm_id = 5", out_a)
+        self.assertIn('"loop":true', out_a)
+        self.assertIn('"le":4,"len":4,"loop":true,"ls":0,"off":0', out_a)
+        self.assertIn("events = [[0.0,1.5,60,100,0,127,127,64,0.0]]", out_a)
+        expected_pcm = base64.b64encode(struct.pack("<4h", 0, 16384, -16384, 8192)).decode("ascii")
+        self.assertIn(f'pcm_b64 = "{expected_pcm}"', out_a)
 
     def test_parse_tim_4bpp_and_8bpp(self) -> None:
         clut = struct.pack("<IHHHH", 12 + 32, 0, 480, 16, 1) + (b"\x1f\x00" * 16)
