@@ -3314,6 +3314,17 @@ func run_tr2_before() -> void:
 						sp_right_edge = minf(sp_right_edge, sp_pt.x)
 	_assert(sp_non_empty == 2, "Spotlight top band clips into 2 dark flank polygons (got %d)" % sp_non_empty)
 	_assert((sp_right_edge - sp_left_edge) > 1.0, "Spotlight beam has positive width at top edge y=0 (%.1f..%.1f)" % [sp_left_edge, sp_right_edge])
+	var sp_fx_container := ScreenFX.get("_fx_container") as Control
+	var sp_player: Control = ScreenFX._ScreenEffectPlayer.new()
+	sp_fx_container.add_child(sp_player)
+	sp_player.setup(5, 0, Vector2(156.0, 102.0), Vector2.ZERO, Vector2(312.0, 204.0), {})
+	await get_tree().process_frame
+	var sp_glow := sp_player.get("_glow_child") as Control
+	_assert(sp_player.size.is_equal_approx(Vector2(312.0, 204.0)), "Spotlight player spans full viewport size (got %s)" % str(sp_player.size))
+	_assert(not sp_player.clip_contents, "Spotlight player does not clip to a stale rect")
+	_assert(sp_glow != null and sp_glow.size.is_equal_approx(Vector2(312.0, 204.0)) and not sp_glow.clip_contents, "Spotlight glow child spans full viewport without clipping")
+	sp_player.queue_free()
+	await get_tree().process_frame
 
 	# Consecutive Style 0 dialogue boxes stay open without hide/show flash
 	var dlg_box_node := MenuStack.get("_dialogue_box") as PanelContainer

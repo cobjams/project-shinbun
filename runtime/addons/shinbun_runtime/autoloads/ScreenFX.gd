@@ -125,7 +125,9 @@ class _ScreenEffectPlayer extends Control:
 		done = false
 		_instances.clear()
 		_impact_frame = -1
-		set_anchors_preset(Control.PRESET_FULL_RECT)
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		position = Vector2.ZERO
+		size = vp_size
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
@@ -134,16 +136,16 @@ class _ScreenEffectPlayer extends Control:
 			add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 			material = add_mat
 		elif sub == 5:
-			clip_contents = true
 			_glow_child = Control.new()
-			_glow_child.set_anchors_preset(Control.PRESET_FULL_RECT)
 			_glow_child.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_glow_child.clip_contents = true
 			var glow_mat := CanvasItemMaterial.new()
 			glow_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 			_glow_child.material = glow_mat
 			_glow_child.draw.connect(_draw_spotlight_glow)
 			add_child(_glow_child)
+			_glow_child.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			_glow_child.position = Vector2.ZERO
+			_glow_child.size = vp_size
 
 		match sub:
 			0:
@@ -332,12 +334,16 @@ class _ScreenEffectPlayer extends Control:
 		var cy := origin.y
 		var apex_y := ScreenFX.compute_spotlight_apex_y(cy)
 		var glow_col := Color(1.0, 1.0, 1.0, 0.14)
-		var cone_pts := PackedVector2Array([
-			Vector2(cx, apex_y),
-			Vector2(cx + 60.0, cy),
-			Vector2(cx - 60.0, cy),
-		])
-		_glow_child.draw_colored_polygon(cone_pts, glow_col)
+		if cy > 0.0:
+			var t_top := clampf(-apex_y / maxf(0.001, cy - apex_y), 0.0, 1.0)
+			var top_half_w := 60.0 * t_top
+			var cone_pts := PackedVector2Array([
+				Vector2(cx - top_half_w, 0.0),
+				Vector2(cx + top_half_w, 0.0),
+				Vector2(cx + 60.0, cy),
+				Vector2(cx - 60.0, cy),
+			])
+			_glow_child.draw_colored_polygon(cone_pts, glow_col)
 		var ell_pts := PackedVector2Array()
 		for i in range(24):
 			var a := float(i) * (TAU / 24.0)
