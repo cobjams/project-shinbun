@@ -3775,6 +3775,12 @@ func run_tr2_before() -> void:
 	bgm_events.clear()
 	_assert(bool(AudioDirector.get("_spu_active")), "AudioDirector activates SPU sequencer when SpuBgmBank exists")
 	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "PitchShift bypassed in SPU mode at tempo 1.0")
+	var streams_before: Dictionary = spu_pl.get("_streams")
+	_assert(streams_before.has("1"), "SPU bank stream 1 built")
+	var wav1 := streams_before["1"] as AudioStreamWAV
+	var wav1_frames := wav1.data.size() / 2
+	_assert(wav1_frames >= 256 + 64, "SPU AudioStreamWAV padded with guard frames (got %d)" % wav1_frames)
+	_assert(wav1.loop_begin < wav1.loop_end and wav1.loop_end <= wav1_frames - 64, "SPU loop_end strictly inside padded buffer")
 	var spu_voices: Array = spu_pl.get("_voices")
 	_assert(int(spu_pl.call("get_active_voice_count")) >= 1, "SPU sequencer triggered note at t=0")
 	var v0_pl: AudioStreamPlayer = (spu_voices[0] as Dictionary)["player"]
@@ -3810,6 +3816,13 @@ func run_tr2_before() -> void:
 	AudioDirector.set_bgm_pitch_scale(1.5)
 	_assert(is_equal_approx(v0_pl.pitch_scale, 1.5), "Explicit pitch shifts active SPU voice to 1.5 (got %f)" % v0_pl.pitch_scale)
 	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Explicit pitch in SPU mode does not enable PitchShift")
+
+	# Re-playing the same SPU bank reuses cached padded AudioStreamWAV instances
+	var cached_wav1: AudioStreamWAV = wav1
+	AudioDirector.play_bgm(0)
+	AudioDirector.play_bgm(99)
+	var streams_after: Dictionary = spu_pl.get("_streams")
+	_assert(streams_after.get("1") == cached_wav1, "SPU bank AudioStreamWAV reused from cache across play_bgm calls")
 	spu_cache.erase(99)
 
 	AudioDirector.play_bgm(0)
@@ -3965,7 +3978,9 @@ class TestRuntimeUpgrades(unittest.TestCase):
             self.assertIn(sym, audio_text)
         self.assertNotIn("FFT_SIZE_4096", audio_text)
         self.assertTrue((ADDON_DIR / "resources" / "SpuBgmBank.gd").is_file())
-        self.assertTrue((ADDON_DIR / "audio" / "SpuBgmPlayer.gd").is_file())
+        spu_player_path = ADDON_DIR / "audio" / "SpuBgmPlayer.gd"
+        self.assertTrue(spu_player_path.is_file())
+        self.assertIn("WAV_TAIL_PAD_SAMPLES", spu_player_path.read_text(encoding="utf-8"))
 
         main_text = (ADDON_DIR / "scenes" / "Main.gd").read_text(encoding="utf-8")
         self.assertIn("AudioDirector.set_pending_map_bgm(", main_text)

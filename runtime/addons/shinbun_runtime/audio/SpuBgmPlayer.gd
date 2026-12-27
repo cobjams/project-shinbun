@@ -12,6 +12,9 @@ const MIN_SEEK_HOLD_SEC: float = 0.1
 const MIN_LINEAR_GAIN: float = 0.0001
 const ENV_RELEASE_CUTOFF: float = 16.0
 const MAX_FRAME_DELTA: float = 0.05
+# Extra guard frames appended after loop_end / sample end to avoid a Godot 4
+# AudioStreamWAV resampler overread (SIGSEGV on Android Scudo guard pages).
+const WAV_TAIL_PAD_SAMPLES: int = 64
 
 var _pan_buses: Array[String] = []
 var _voices: Array[Dictionary] = []
@@ -20,6 +23,7 @@ var _allow_headless_playback: bool = false
 var _playing: bool = false
 var _paused: bool = false
 var _bank: Resource = null
+var _bank_streams_cache: Dictionary = {}
 var _streams: Dictionary = {}
 var _vag_meta: Dictionary = {}
 var _programs: Dictionary = {}
@@ -87,8 +91,37 @@ func _exit_tree() -> void:
 			pl.stream = null
 	_voices.clear()
 	_streams.clear()
+	_bank_streams_cache.clear()
 	_vag_meta.clear()
 	_adsr_cache.clear()
+
+
+func _build_padded_wav(raw_pcm: PackedByteArray, off_bytes: int, len_samps: int, is_loop: bool, ls_in: int, le_in: int) -> AudioStreamWAV:
+	var base := raw_pcm.slice(off_bytes, off_bytes + len_samps * 2)
+	var pad := PackedByteArray()
+	pad.resize(WAV_TAIL_PAD_SAMPLES * 2)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = int(SPU_SAMPLE_RATE)
+	wav.stereo = false
+	if is_loop and len_samps >= 2:
+		var ls := clampi(ls_in, 0, len_samps - 2)
+		var le := clampi(le_in, ls + 1, len_samps)
+		var span := le - ls
+		for k in range(WAV_TAIL_PAD_SAMPLES):
+			var src_i := ls + (k % span)
+			pad[k * 2] = base[src_i * 2]
+			pad[k * 2 + 1] = base[src_i * 2 + 1]
+		base.append_array(pad)
+		wav.data = base
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_begin = ls
+		wav.loop_end = le
+	else:
+		base.append_array(pad)
+		wav.data = base
+		wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	return wav
 
 
 func play_bank(bank: Resource, start_pos: float = 0.0, tempo_rate: float = 1.0, pitch_scale: float = 1.0) -> void:
@@ -105,38 +138,36 @@ func play_bank(bank: Resource, start_pos: float = 0.0, tempo_rate: float = 1.0, 
 	_programs = bank.get("programs") as Dictionary
 	_events = bank.get("events") as Array
 	_vag_meta = bank.get("vags") as Dictionary
-	_streams.clear()
-	_adsr_cache.clear()
-
-	var pcm_b64 := String(bank.get("pcm_b64"))
-	if not pcm_b64.is_empty():
-		var raw_pcm := Marshalls.base64_to_raw(pcm_b64)
-		var total_bytes := raw_pcm.size()
-		for vid_key in _vag_meta.keys():
-			var meta_var: Variant = _vag_meta[vid_key]
-			if typeof(meta_var) != TYPE_DICTIONARY:
-				continue
-			var meta := meta_var as Dictionary
-			var off_bytes := int(meta.get("off", 0)) * 2
-			var len_samps := int(meta.get("len", 0))
-			var len_bytes := len_samps * 2
-			if len_samps <= 0 or off_bytes < 0 or off_bytes + len_bytes > total_bytes:
-				continue
-			var wav := AudioStreamWAV.new()
-			wav.format = AudioStreamWAV.FORMAT_16_BITS
-			wav.mix_rate = int(SPU_SAMPLE_RATE)
-			wav.stereo = false
-			wav.data = raw_pcm.slice(off_bytes, off_bytes + len_bytes)
-			var is_loop := bool(meta.get("loop", false))
-			if is_loop:
-				var ls := clampi(int(meta.get("ls", 0)), 0, maxi(0, len_samps - 1))
-				var le := clampi(int(meta.get("le", len_samps)), ls + 1, len_samps)
-				wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-				wav.loop_begin = ls
-				wav.loop_end = le
-			else:
-				wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
-			_streams[String(vid_key)] = wav
+	var bank_key := bank.get_instance_id()
+	if _bank_streams_cache.has(bank_key):
+		_streams = _bank_streams_cache[bank_key] as Dictionary
+	else:
+		var built: Dictionary = {}
+		var pcm_b64 := String(bank.get("pcm_b64"))
+		if not pcm_b64.is_empty():
+			var raw_pcm := Marshalls.base64_to_raw(pcm_b64)
+			var total_bytes := raw_pcm.size()
+			for vid_key in _vag_meta.keys():
+				var meta_var: Variant = _vag_meta[vid_key]
+				if typeof(meta_var) != TYPE_DICTIONARY:
+					continue
+				var meta := meta_var as Dictionary
+				var off_bytes := int(meta.get("off", 0)) * 2
+				var len_samps := int(meta.get("len", 0))
+				var len_bytes := len_samps * 2
+				if len_samps <= 0 or off_bytes < 0 or off_bytes + len_bytes > total_bytes:
+					continue
+				var is_loop := bool(meta.get("loop", false))
+				built[str(vid_key)] = _build_padded_wav(
+					raw_pcm,
+					off_bytes,
+					len_samps,
+					is_loop,
+					int(meta.get("ls", 0)),
+					int(meta.get("le", len_samps))
+				)
+		_bank_streams_cache[bank_key] = built
+		_streams = built
 
 	var seek_t := maxf(0.0, start_pos)
 	var span_end := _loop_end_sec if _loop_end_sec > 0.25 else _duration_sec
@@ -414,9 +445,9 @@ func _trigger_event(ev: Array, elapsed_offset: float) -> void:
 			if not skip_hw:
 				var seek_s := 0.0
 				if elapsed_offset > 0.0 and has_loop:
-					var wlen := wav.get_length()
-					if wlen > 0.05:
-						seek_s = fmod(elapsed_offset * pitch_step, wlen)
+					var loop_limit_s := maxf(0.0, float(maxi(1, wav.loop_end - 1)) / SPU_SAMPLE_RATE)
+					if loop_limit_s > 0.05:
+						seek_s = clampf(fmod(elapsed_offset * pitch_step, loop_limit_s), 0.0, loop_limit_s)
 				pl.play(seek_s)
 
 

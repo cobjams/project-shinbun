@@ -92,6 +92,19 @@ var _tracked_bgm_pos: float = 0.0
 
 
 func _ensure_bgm_bus() -> void:
+	if (
+		_bgm_bus_idx >= 0
+		and _bgm_bus_idx < AudioServer.bus_count
+		and AudioServer.get_bus_name(_bgm_bus_idx) == BGM_BUS_NAME
+		and _bgm_pitch_effect != null
+		and _bgm_pitch_effect_idx >= 0
+		and _bgm_pitch_effect_idx < AudioServer.get_bus_effect_count(_bgm_bus_idx)
+		and _spu_bus_idx >= 0
+		and _spu_bus_idx < AudioServer.bus_count
+		and AudioServer.get_bus_name(_spu_bus_idx) == SPU_BUS_NAME
+		and _spu_pan_bus_names.size() == SPU_PAN_VALUES.size()
+	):
+		return
 	_bgm_bus_idx = AudioServer.get_bus_index(BGM_BUS_NAME)
 	if _bgm_bus_idx < 0:
 		_bgm_bus_idx = AudioServer.bus_count
