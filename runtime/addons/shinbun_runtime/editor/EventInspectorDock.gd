@@ -20,6 +20,9 @@ const GAME_SYSTEM_FLAG_NAMES: Array[String] = [
 	"Magic", "Level", "Head", "Body", "R Hand", "L Hand",
 	"Access1", "Access2", "Skill", "Gold", "Monster",
 ]
+const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
+	5, 25, 40, 50, 60, 70, 75, 80, 85, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200
+]
 
 var _map_root: Node = null
 var _map_script: Script = null
@@ -874,7 +877,11 @@ func _humanize_line(line: String) -> String:
 		"AudioDirector.set_bgm_volume_level":
 			return "Set BGM Volume Level %s" % (args[0] if args.size() >= 1 else "9")
 		"AudioDirector.set_bgm_tempo_index":
-			return "Set BGM Tempo Index %s" % (args[0] if args.size() >= 1 else "10")
+			var t_count := DEFAULT_BGM_TEMPO_PCT.size()
+			var default_idx := t_count >> 1
+			var raw_idx := int(args[0]) if args.size() >= 1 else default_idx
+			var eff_idx := raw_idx if (raw_idx >= 0 and raw_idx < t_count) else default_idx
+			return "Set BGM Tempo %d/%d (%d%%)" % [eff_idx + 1, t_count, DEFAULT_BGM_TEMPO_PCT[eff_idx]]
 		"AudioDirector.set_bgm_reverb":
 			return "Set BGM Reverb type=%s depth=%s" % [args[0] if args.size() >= 1 else "0", args[1] if args.size() >= 2 else "0"]
 	return line

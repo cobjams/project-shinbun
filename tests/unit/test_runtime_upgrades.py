@@ -3773,6 +3773,45 @@ func run_tr2_before() -> void:
 	AudioDirector.set_bgm_pitch_scale(1.0)
 	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift bypassed again after resetting tempo and pitch to 1.0")
 
+	# Verify exact PS1 21-step tempo table, out-of-range fallback to 100% (index 10 / step 11),
+	# 1-based set_bgm_tempo_step(), and Inspector-customizable bgm_tempo_pct_table.
+	var expected_tempo_pct: Array[int] = [
+		5, 25, 40, 50, 60, 70, 75, 80, 85, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200
+	]
+	_assert(AudioDirector.DEFAULT_BGM_TEMPO_PCT == expected_tempo_pct, "DEFAULT_BGM_TEMPO_PCT matches PS1 ROM table")
+	_assert(Array(AudioDirector.bgm_tempo_pct_table) == expected_tempo_pct, "bgm_tempo_pct_table export matches PS1 ROM table")
+	for bad_idx in [-1, 21, 99]:
+		_assert(int(AudioDirector.get_bgm_tempo_pct(bad_idx)) == 100, "Out-of-range tempo index %d falls back to 100%%" % bad_idx)
+		AudioDirector.set_bgm_tempo_index(bad_idx)
+		_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.0), "Out-of-range tempo index %d sets rate 1.0" % bad_idx)
+	AudioDirector.set_bgm_tempo_step(1)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.05), "set_bgm_tempo_step(1) sets 0.05")
+	AudioDirector.set_bgm_tempo_step(4)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.50), "set_bgm_tempo_step(4) sets 0.50")
+	AudioDirector.set_bgm_tempo_step(11)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.0), "set_bgm_tempo_step(11) sets 1.0")
+	AudioDirector.set_bgm_tempo_step(21)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 2.0), "set_bgm_tempo_step(21) sets 2.0")
+	var orig_tempo_tbl: PackedInt32Array = AudioDirector.bgm_tempo_pct_table.duplicate()
+	AudioDirector.bgm_tempo_pct_table = PackedInt32Array([50, 100, 150])
+	AudioDirector.set_bgm_tempo_index(0)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.5), "Custom bgm_tempo_pct_table idx 0 sets 0.5")
+	AudioDirector.set_bgm_tempo_index(99)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.0), "Custom bgm_tempo_pct_table out-of-range falls back to middle entry")
+	AudioDirector.bgm_tempo_pct_table = orig_tempo_tbl
+	AudioDirector.set_bgm_tempo_index(10)
+
+	# Verify EventInspectorDock formats set_bgm_tempo_index as 1-based PS1 step + percentage
+	var dock_script := ResourceLoader.load("res://addons/shinbun_runtime/editor/EventInspectorDock.gd") as GDScript
+	var dock_inst: Control = dock_script.new() as Control
+	var fmt_idx3 := String(dock_inst.call("_humanize_line", "AudioDirector.set_bgm_tempo_index(3)"))
+	var fmt_idx10 := String(dock_inst.call("_humanize_line", "AudioDirector.set_bgm_tempo_index(10)"))
+	var fmt_oob := String(dock_inst.call("_humanize_line", "AudioDirector.set_bgm_tempo_index(99)"))
+	dock_inst.free()
+	_assert(fmt_idx3.contains("4/21") and fmt_idx3.contains("50%"), "EventInspectorDock formats idx 3 as 4/21 (50%%), got: %s" % fmt_idx3)
+	_assert(fmt_idx10.contains("11/21") and fmt_idx10.contains("100%"), "EventInspectorDock formats idx 10 as 11/21 (100%%), got: %s" % fmt_idx10)
+	_assert(fmt_oob.contains("11/21") and fmt_oob.contains("100%"), "EventInspectorDock formats OOB idx as 11/21 (100%%), got: %s" % fmt_oob)
+
 	# Real-time SPU wavetable sequencer: tempo changes alter ONLY the sequencer clock
 	# without altering voice pitch_scale or enabling AudioEffectPitchShift.
 	var spu_bank: Resource = (ResourceLoader.load("res://addons/shinbun_runtime/resources/SpuBgmBank.gd") as GDScript).new()
@@ -3997,6 +4036,9 @@ class TestRuntimeUpgrades(unittest.TestCase):
             "AudioEffectPitchShift",
             "bgm_pitch_shift_fft_size",
             "FFT_SIZE_1024",
+            "bgm_tempo_pct_table",
+            "func get_bgm_tempo_pct(",
+            "func set_bgm_tempo_step(",
             "func _load_spu_bank(",
             "func set_pending_map_bgm(",
             "func commit_pending_map_bgm(",

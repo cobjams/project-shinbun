@@ -48,6 +48,9 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 	-17.0, -16.0, -14.0, -12.0, -10.0, -9.0, -7.0, -5.0, -4.0, -2.0,
 	0.0, 2.0, 3.0, 5.0, 7.0, 8.0, 10.0, 12.0, 14.0, 0.0, 19.0, 0.0, 0.0, 0.0
 ])
+@export var bgm_tempo_pct_table: PackedInt32Array = PackedInt32Array([
+	5, 25, 40, 50, 60, 70, 75, 80, 85, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200
+])
 @export var sfx_min_pitch: Dictionary = {}
 @export var bgm_loop_offsets: Dictionary = {}
 
@@ -1117,9 +1120,21 @@ func _set_bgm_tempo_rate(target_rate: float) -> void:
 	_apply_bgm_props()
 
 
+func get_bgm_tempo_pct(tempo_index: int) -> int:
+	var use_export := bgm_tempo_pct_table.size() > 0
+	var count := bgm_tempo_pct_table.size() if use_export else DEFAULT_BGM_TEMPO_PCT.size()
+	# RPG3.EXE 0x8003BED8 / 0x8001A3B0: out-of-range indices fall back to count / 2 (index 10 = PS1 step 11 = 100%).
+	var idx := tempo_index if (tempo_index >= 0 and tempo_index < count) else (count >> 1)
+	var pct := int(bgm_tempo_pct_table[idx]) if use_export else int(DEFAULT_BGM_TEMPO_PCT[idx])
+	return maxi(1, pct)
+
+
 func set_bgm_tempo_index(tempo_index: int) -> void:
-	var idx := clampi(tempo_index, 0, DEFAULT_BGM_TEMPO_PCT.size() - 1)
-	_set_bgm_tempo_rate(float(DEFAULT_BGM_TEMPO_PCT[idx]) / 100.0)
+	_set_bgm_tempo_rate(float(get_bgm_tempo_pct(tempo_index)) / 100.0)
+
+
+func set_bgm_tempo_step(step_1_based: int) -> void:
+	set_bgm_tempo_index(step_1_based - 1)
 
 
 func set_bgm_reverb(reverb_type: int, reverb_depth: int) -> void:
