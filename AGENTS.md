@@ -41,6 +41,7 @@
   - `sync-and-push-build` — runtime sync (`scripts/sync_runtime.py`), audio-safe verification, and dual-repo push (`origin main` + `shinbun-build`).
 
 ## 7. Next Development Phases: Godot-Native Architecture
+- **Detailed Plan & Handoff:** See [`docs/GODOT_NATIVE_PLAN.md`](docs/GODOT_NATIVE_PLAN.md) for the active phase tracker, Phase 1 specification, and verification gates.
 - **Layered Strategy:** Preserve verified Stages 1–5 ROM/MCR extraction (`iso_reader`, `exe_tables`, `comdata_extractor`, `audio_extractor`, `mcr_reader`, `anime_extractor`, `data_exporter`) untouched; layer semantic analysis, idiomatic Godot emission, and runtime bridge components on top while maintaining deterministic output and PS1 gameplay fidelity.
 - **Phase 1 — Semantic Flag Registry & Named Constants:** Statically analyze switches across maps to classify scopes (`event_local`, `map_local`, `global`) with auto-generated usage context; emit an editable `FlagRegistry` resource supporting human-readable names/aliases alongside legacy numeric IDs, plus generated database ID constants (`Items`, `Heroes`, `Monsters`, `Magics`, `Maps`, `Flags`).
 - **Phase 2 — Typed Database Resources & Visual Map Metadata:** Replace untyped nested dictionaries in `SystemDatabaseResource` with typed Godot `Resource` classes (`HeroData`, `ItemData`, `MonsterData`, `MagicData`, `ClassData`) emitted as individual `.tres` files for Inspector editing and drag-and-drop; replace inline `encounter_zone` script dictionaries with visual `EncounterZone2D` nodes on map scenes.
