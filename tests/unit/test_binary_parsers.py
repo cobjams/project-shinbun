@@ -2638,6 +2638,93 @@ class TestBinaryParsers(unittest.TestCase):
             ['\tawait EventDirector.set_active_event_gfx("builtin_char", 27, "char_builtin_1B_p2.png", -1)'],
         )
 
+    def test_sfx_bandlimited_gaussian_upsampling_and_dc_block(self) -> None:
+        import json
+        import math
+        from converter.rom_extractor.audio_extractor import (
+            _dc_block_highpass,
+            _resample_cubic_bspline,
+            export_sfx_wavs,
+        )
+        from converter.rom_extractor.bgm_synth import HAS_NUMPY, resample_bandlimited
+
+        orig_sr = 6000.0
+        target_sr = 44100
+        n_in = 600
+        freq = 750.0
+        sig = [0.7 * math.sin(2.0 * math.pi * freq * i / orig_sr) for i in range(n_in)]
+        expected_len = int(round(n_in / (orig_sr / float(target_sr))))
+
+        bsp = _resample_cubic_bspline(sig, orig_sr, target_sr)
+        self.assertEqual(len(bsp), expected_len)
+        self.assertEqual(bsp, _resample_cubic_bspline(sig, orig_sr, target_sr))
+
+        biased = [0.5 + 0.2 * math.sin(2.0 * math.pi * 440.0 * i / target_sr) for i in range(4410)]
+        dc_out = _dc_block_highpass(biased, float(target_sr), cutoff_hz=20.0)
+        self.assertLess(abs(sum(dc_out[2000:]) / len(dc_out[2000:])), 0.05)
+
+        if HAS_NUMPY:
+            import numpy as np
+
+            up_a = resample_bandlimited(sig, orig_sr, target_sr)
+            up_b = resample_bandlimited(sig, orig_sr, target_sr)
+            self.assertEqual(len(up_a), expected_len)
+            self.assertEqual(up_a, up_b)
+
+            arr = np.asarray(up_a, dtype=np.float64)
+            spec = np.abs(np.fft.rfft(arr)) ** 2
+            freqs = np.fft.rfftfreq(len(arr), d=1.0 / float(target_sr))
+            in_e = float(np.sum(spec[freqs <= orig_sr * 0.5])) + 1e-18
+            oob_e = float(np.sum(spec[freqs > orig_sr * 0.5]))
+            oob_db = 10.0 * math.log10((oob_e + 1e-24) / in_e)
+            self.assertLess(oob_db, -40.0)
+
+        # Verify export_sfx_wavs preserves existing BGM/jingle fields in manifest.json.
+        with tempfile.TemporaryDirectory() as tmp:
+            audio_dir = Path(tmp)
+            manifest_path = audio_dir / "manifest.json"
+            manifest_path.write_text(
+                json.dumps({
+                    "pitch_table_semitones": [0],
+                    "bgm_synthesis_status": "synthesized",
+                    "sfx_resampler": "legacy",
+                    "bgm_tracks": [{"bgm_id": 1, "ogg_file": "bgm/bgm_01.ogg"}],
+                    "jingles": [{"jingle_id": 1, "ogg_file": "bgm/jingle_01.ogg"}],
+                    "sfx_samples": [],
+                }),
+                encoding="utf-8",
+            )
+            exe_buf = bytearray(0x85000)
+            vab_info = {
+                "programs": {0: {"tones_count": 1, "vol": 127, "pan": 64}},
+                "tones_by_prog": {
+                    0: [{
+                        "tone_idx": 0, "mode": 0, "vol": 127, "pan": 64, "center": 60,
+                        "shift": 0, "min": 0, "max": 127, "pbmin": 0, "pbmax": 0,
+                        "adsr1": 0, "adsr2": 0, "prog": 0, "vag": 1,
+                    }],
+                },
+            }
+            vags = {1: {"samples": sig, "has_loop": False, "loop_start": 0, "loop_end": len(sig)}}
+            # SFX 1 entry: prog=0, tone=0, note=60, unk=0, vol=127, min_p=0
+            exe_buf[0x84804 : 0x84804 + 6] = bytes([0, 0, 60, 0, 127, 0])
+            emitted = export_sfx_wavs(
+                bytes(exe_buf),
+                b"",
+                audio_dir,
+                update_manifest=True,
+                sfx_vab=vab_info,
+                sfx_vags=vags,
+            )
+            self.assertEqual(len(emitted), 78)
+            self.assertEqual(emitted[0]["sfx_id"], 1)
+            self.assertEqual(emitted[0]["sample_rate"], 44100)
+            self.assertTrue((audio_dir / "sfx" / "sfx_001.wav").is_file())
+            updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(updated["bgm_tracks"], [{"bgm_id": 1, "ogg_file": "bgm/bgm_01.ogg"}])
+            self.assertEqual(updated["jingles"], [{"jingle_id": 1, "ogg_file": "bgm/jingle_01.ogg"}])
+            self.assertEqual(updated["sfx_resampler"], "bandlimited_fft_gaussian" if HAS_NUMPY else "cubic_bspline")
+
 
 if __name__ == "__main__":
     unittest.main()

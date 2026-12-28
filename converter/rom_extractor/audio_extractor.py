@@ -455,6 +455,11 @@ def find_tone(vab: Dict[str, Any], prog: int, note: int) -> Tuple[Optional[Dict[
     return None, pvol
 
 
+SFX_TARGET_SAMPLE_RATE = 44100
+SFX_PEAK_CEILING = 0.88
+SFX_WAV_TAIL_PAD_SAMPLES = 64
+
+
 def _resample_linear(samples: List[float], orig_sr: float, target_sr: float) -> List[float]:
     if len(samples) < 2 or abs(orig_sr - target_sr) < 1.0:
         return list(samples)
@@ -471,6 +476,161 @@ def _resample_linear(samples: List[float], orig_sr: float, target_sr: float) -> 
             frac = pos - i0
             out.append(samples[i0] * (1.0 - frac) + samples[i0 + 1] * frac)
     return out
+
+
+def _resample_cubic_bspline(samples: List[float], orig_sr: float, target_sr: float) -> List[float]:
+    """Pure-Python 4-tap cubic B-spline resampler (Gaussian-like smoothing, zero ringing)."""
+    n = len(samples)
+    if n < 4 or abs(orig_sr - target_sr) < 1.0:
+        return list(samples)
+    padded = [0.0, 0.0] + [float(s) for s in samples] + [0.0, 0.0]
+    ratio = orig_sr / float(target_sr)
+    out_len = max(1, int(round(n / ratio)))
+    max_i = n - 1
+    out: List[float] = []
+    for k in range(out_len):
+        pos = k * ratio
+        i = int(pos)
+        if i > max_i:
+            i = max_i
+            t = 1.0
+        else:
+            t = pos - i
+        t2 = t * t
+        t3 = t2 * t
+        inv = 1.0 - t
+        w0 = (inv * inv * inv) / 6.0
+        w1 = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0
+        w2 = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0
+        w3 = t3 / 6.0
+        out.append(
+            w0 * padded[i + 1]
+            + w1 * padded[i + 2]
+            + w2 * padded[i + 3]
+            + w3 * padded[i + 4]
+        )
+    return out
+
+
+def _dc_block_highpass(samples: List[float], sr: float, cutoff_hz: float = 20.0) -> List[float]:
+    """First-order AC-coupling DC blocker matching PS1 analog output coupling."""
+    if len(samples) < 2 or sr <= 0.0 or cutoff_hz <= 0.0:
+        return list(samples)
+    r = math.exp(-2.0 * math.pi * cutoff_hz / float(sr))
+    out: List[float] = []
+    prev_x = 0.0
+    prev_y = 0.0
+    for s in samples:
+        x = float(s)
+        y = x - prev_x + r * prev_y
+        out.append(y)
+        prev_x = x
+        prev_y = y
+    return out
+
+
+def export_sfx_wavs(
+    exe_data: bytes,
+    snd_data: bytes,
+    out_audio_dir: Path,
+    update_manifest: bool = True,
+    target_sfx_sr: int = SFX_TARGET_SAMPLE_RATE,
+    sfx_vab: Optional[Dict[str, Any]] = None,
+    sfx_vags: Optional[Dict[int, Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Export deterministic 44.1 kHz bandlimited Gaussian-smoothed SFX WAVs."""
+    sfx_dir = out_audio_dir / "sfx"
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    if sfx_vab is None or sfx_vags is None:
+        sfx_vh = get_snd_entry(exe_data, snd_data, 0)
+        sfx_vb = get_snd_entry(exe_data, snd_data, 1)
+        sfx_vab = parse_vab_header(sfx_vh)
+        sfx_vags = extract_vags(sfx_vb, sfx_vab["vag_sizes"])
+
+    resampler_name = "bandlimited_fft_gaussian" if HAS_NUMPY else "cubic_bspline"
+    sfx_samples_out: List[Dict[str, Any]] = []
+
+    for sfx_id in range(1, RPG3_SFX_COUNT + 1):
+        prog, _, base_note, _, vol, min_p = exe_data[
+            RPG3_SFX_TABLE_OFFSET + (sfx_id - 1) * 6 : RPG3_SFX_TABLE_OFFSET + sfx_id * 6
+        ]
+        tone, _ = find_tone(sfx_vab, prog, base_note)
+        if tone is None or tone["vag"] not in sfx_vags:
+            continue
+        vag = sfx_vags[tone["vag"]]
+        arr = list(vag["samples"])
+        # MIPS RPG3.EXE 0x8008E168 (note2pitch): shift is unsigned u8 and ADDED (+shift/128)
+        orig_sr = 44100.0 * (2.0 ** (((base_note - tone["center"]) + (tone["shift"] / 128.0)) / 12.0))
+        orig_sr = max(500.0, min(96000.0, orig_sr))
+
+        is_loop = bool(vag["has_loop"] and vag["loop_end"] > vag["loop_start"])
+        if is_loop:
+            target_orig_len = max(vag["loop_end"], min(24000, int(round(0.45 * orig_sr))))
+            if len(arr) < target_orig_len or len(arr) < 12000:
+                ls, le = vag["loop_start"], vag["loop_end"]
+                loop_seg = arr[ls:le]
+                unrolled = list(arr[:le])
+                while len(unrolled) < target_orig_len and len(loop_seg) > 0:
+                    unrolled.extend(loop_seg)
+                arr = unrolled[: max(le, target_orig_len)]
+                fade = min(max(32, int(0.05 * orig_sr)), len(arr) // 3)
+                if fade > 1:
+                    tail_start = len(arr) - fade
+                    for k in range(fade):
+                        arr[tail_start + k] *= 1.0 - (k / float(fade - 1))
+
+        if HAS_NUMPY:
+            arr = resample_bandlimited(arr, orig_sr, target_sfx_sr)
+        else:
+            arr = _resample_cubic_bspline(arr, orig_sr, target_sfx_sr)
+
+        arr = _dc_block_highpass(arr, float(target_sfx_sr), cutoff_hz=20.0)
+
+        if not is_loop and len(arr) > 4:
+            fade_n = min(32, len(arr) // 4)
+            if fade_n > 1:
+                tail_start = len(arr) - fade_n
+                for k in range(fade_n):
+                    arr[tail_start + k] *= 1.0 - (k / float(fade_n - 1))
+
+        gain = max(0.35, min(1.0, (vol / 127.0) * (tone["vol"] / 127.0) * 1.15))
+        peak = max((abs(s) for s in arr), default=0.0)
+        norm = min(SFX_PEAK_CEILING / peak, gain / max(0.35, peak)) if peak > 1e-4 else 1.0
+        pcm_vals = [max(-32768, min(32767, int(round(s * norm * 32767.0)))) for s in arr]
+        # Pad trailing silence to prevent Godot 4 AudioStreamWAV resampler overread at buffer end.
+        pcm_vals.extend([0] * SFX_WAV_TAIL_PAD_SAMPLES)
+        pcm_bytes = struct.pack(f"<{len(pcm_vals)}h", *pcm_vals)
+
+        wav_fname = f"sfx_{sfx_id:03d}.wav"
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(target_sfx_sr)
+            wf.writeframes(pcm_bytes)
+        write_bytes_if_changed(sfx_dir / wav_fname, wav_buf.getvalue())
+
+        sfx_samples_out.append({
+            "sfx_id": sfx_id,
+            "prog": prog,
+            "base_note": base_note,
+            "min_pitch": min_p,
+            "vag_id": tone["vag"],
+            "orig_sample_rate": round(orig_sr, 1),
+            "sample_rate": target_sfx_sr,
+            "pcm_samples": len(pcm_vals),
+            "duration_sec": round(len(pcm_vals) / target_sfx_sr, 3),
+            "wav_file": f"sfx/{wav_fname}",
+        })
+
+    manifest_path = out_audio_dir / "manifest.json"
+    if update_manifest and manifest_path.is_file():
+        existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+        existing["sfx_resampler"] = resampler_name
+        existing["sfx_samples"] = sfx_samples_out
+        write_text_if_changed(manifest_path, json.dumps(existing, indent=2))
+
+    return sfx_samples_out
 
 
 def build_spu_bgm_bank_tres(
@@ -668,7 +828,7 @@ def extract_all_audio(
     manifest: Dict[str, Any] = {
         "pitch_table_semitones": pitch_table,
         "bgm_synthesis_status": synth_status,
-        "sfx_resampler": "bandlimited_fft" if HAS_NUMPY else "linear",
+        "sfx_resampler": "bandlimited_fft_gaussian" if HAS_NUMPY else "cubic_bspline",
         "bgm_tracks": [],
         "jingles": [],
         "sfx_samples": [],
@@ -757,66 +917,14 @@ def extract_all_audio(
                 "note_count": len(seq_info["voices"]),
             })
 
-    target_sfx_sr = 22050
-    for sfx_id in range(1, RPG3_SFX_COUNT + 1):
-        prog, _, base_note, _, vol, min_p = exe_data[
-            RPG3_SFX_TABLE_OFFSET + (sfx_id - 1) * 6 : RPG3_SFX_TABLE_OFFSET + sfx_id * 6
-        ]
-        tone, _ = find_tone(sfx_vab, prog, base_note)
-        if tone is None or tone["vag"] not in sfx_vags:
-            continue
-        vag = sfx_vags[tone["vag"]]
-        arr = list(vag["samples"])
-        # MIPS RPG3.EXE 0x8008E168 (note2pitch): shift is unsigned u8 and ADDED (+shift/128)
-        orig_sr = 44100.0 * (2.0 ** (((base_note - tone["center"]) + (tone["shift"] / 128.0)) / 12.0))
-        orig_sr = max(500.0, min(96000.0, orig_sr))
-
-        if vag["has_loop"] and vag["loop_end"] > vag["loop_start"]:
-            target_orig_len = max(vag["loop_end"], min(24000, int(round(0.45 * orig_sr))))
-            if len(arr) < target_orig_len or len(arr) < 12000:
-                ls, le = vag["loop_start"], vag["loop_end"]
-                loop_seg = arr[ls:le]
-                unrolled = list(arr[:le])
-                while len(unrolled) < target_orig_len and len(loop_seg) > 0:
-                    unrolled.extend(loop_seg)
-                arr = unrolled[: max(le, target_orig_len)]
-                fade = min(max(32, int(0.05 * orig_sr)), len(arr) // 3)
-                if fade > 1:
-                    tail_start = len(arr) - fade
-                    for k in range(fade):
-                        arr[tail_start + k] *= 1.0 - (k / float(fade - 1))
-
-        if HAS_NUMPY:
-            arr = resample_bandlimited(arr, orig_sr, target_sfx_sr)
-        else:
-            arr = _resample_linear(arr, orig_sr, target_sfx_sr)
-        gain = max(0.35, min(1.0, (vol / 127.0) * (tone["vol"] / 127.0) * 1.15))
-        peak = max((abs(s) for s in arr), default=0.0)
-        norm = min(0.95 / peak, gain / max(0.35, peak)) if peak > 1e-4 else 1.0
-        pcm_vals = [max(-32768, min(32767, int(round(s * norm * 32767.0)))) for s in arr]
-        pcm_bytes = struct.pack(f"<{len(pcm_vals)}h", *pcm_vals)
-
-        wav_fname = f"sfx_{sfx_id:03d}.wav"
-        wav_buf = io.BytesIO()
-        with wave.open(wav_buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(target_sfx_sr)
-            wf.writeframes(pcm_bytes)
-        write_bytes_if_changed(sfx_dir / wav_fname, wav_buf.getvalue())
-
-        manifest["sfx_samples"].append({
-            "sfx_id": sfx_id,
-            "prog": prog,
-            "base_note": base_note,
-            "min_pitch": min_p,
-            "vag_id": tone["vag"],
-            "orig_sample_rate": round(orig_sr, 1),
-            "sample_rate": target_sfx_sr,
-            "pcm_samples": len(pcm_vals),
-            "duration_sec": round(len(pcm_vals) / target_sfx_sr, 3),
-            "wav_file": f"sfx/{wav_fname}",
-        })
+    manifest["sfx_samples"] = export_sfx_wavs(
+        exe_data,
+        snd_data,
+        out_audio_dir,
+        update_manifest=False,
+        sfx_vab=sfx_vab,
+        sfx_vags=sfx_vags,
+    )
 
     write_text_if_changed(out_audio_dir / "bgm_notes.json", json.dumps(bgm_notes, separators=(",", ":")))
     write_text_if_changed(out_audio_dir / "manifest.json", json.dumps(manifest, indent=2))

@@ -3890,6 +3890,46 @@ func run_tr2_before() -> void:
 	_assert(streams_after.get("1") == cached_wav1, "SPU bank AudioStreamWAV reused from cache across play_bgm calls")
 	spu_cache.erase(99)
 
+	# AudioDirector._load_wav_from_disk parses RIFF/WAVE PCM16 mono 44100 Hz and pads tail silence
+	var test_wav_path := "user://_test_sfx_load.wav"
+	var wav_pcm := PackedByteArray()
+	var n_test_samps := 32
+	wav_pcm.resize(n_test_samps * 2)
+	for si in range(n_test_samps):
+		wav_pcm.encode_s16(si * 2, int(round(sin(float(si) * 0.4) * 16000.0)))
+	var wav_hdr := PackedByteArray()
+	wav_hdr.resize(44)
+	wav_hdr[0] = 82; wav_hdr[1] = 73; wav_hdr[2] = 70; wav_hdr[3] = 70 # RIFF
+	wav_hdr.encode_u32(4, 36 + wav_pcm.size())
+	wav_hdr[8] = 87; wav_hdr[9] = 65; wav_hdr[10] = 86; wav_hdr[11] = 69 # WAVE
+	wav_hdr[12] = 102; wav_hdr[13] = 109; wav_hdr[14] = 116; wav_hdr[15] = 32 # fmt 
+	wav_hdr.encode_u32(16, 16)
+	wav_hdr.encode_u16(20, 1) # PCM
+	wav_hdr.encode_u16(22, 1) # mono
+	wav_hdr.encode_u32(24, 44100)
+	wav_hdr.encode_u32(28, 88200)
+	wav_hdr.encode_u16(32, 2)
+	wav_hdr.encode_u16(34, 16)
+	wav_hdr[36] = 100; wav_hdr[37] = 97; wav_hdr[38] = 116; wav_hdr[39] = 97 # data
+	wav_hdr.encode_u32(40, wav_pcm.size())
+	var wf := FileAccess.open(test_wav_path, FileAccess.WRITE)
+	_assert(wf != null, "Create temp WAV file for _load_wav_from_disk test")
+	wf.store_buffer(wav_hdr)
+	wf.store_buffer(wav_pcm)
+	wf.close()
+	var loaded_wav: AudioStreamWAV = AudioDirector.call("_load_wav_from_disk", test_wav_path)
+	_assert(loaded_wav != null, "_load_wav_from_disk returns AudioStreamWAV")
+	_assert(loaded_wav.format == AudioStreamWAV.FORMAT_16_BITS, "Loaded WAV is 16-bit")
+	_assert(loaded_wav.mix_rate == 44100, "Loaded WAV mix_rate is 44100")
+	_assert(not loaded_wav.stereo, "Loaded WAV is mono")
+	_assert(loaded_wav.data.size() == wav_pcm.size() + AudioDirector.SFX_WAV_TAIL_PAD_SAMPLES * 2, "Loaded WAV appends guard silence tail when unpadded")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_wav_path))
+
+	# Verify play_sfx advances round-robin index without error on valid stream cache
+	var rr_before := int(AudioDirector.get("_sfx_rr_idx"))
+	AudioDirector.play_sfx(4, 10)
+	_assert(int(AudioDirector.get("_sfx_rr_idx")) >= rr_before, "play_sfx runs cleanly with round-robin pool")
+
 	AudioDirector.play_bgm(0)
 	AudioDirector.bgm_changed.disconnect(on_bgm_changed)
 	GameRegistry.map_directory = saved_map_dir

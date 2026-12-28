@@ -162,6 +162,7 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
   - `SOUND0.BIN` `SND[2]` is a Sony SEP multi-sequence archive (`pQES` v0) containing `5` non-looping jingles (`1`=Defeat, `2`=Victory, `3`=Battle Intro, `4`=Event/Boss Battle Intro, `5`=Inn Rest) opened with `SsSepOpen(..., vab_id=0, 5)` against resident VAB `0` (`SND[0]`/`SND[1]`, programs `11..14`, `RPG3.EXE 0x80019584..0x8001962C`) and triggered via `RPG3.EXE 0x800198E0`.
 - **SPU ADPCM (`.vb`)**:
   - `16`-byte blocks (`[shift_filter, flags, 14B nibbles]`); `flags & 4` = loop start, `flags & 2` = repeat flag, `flags & 1` = loop end.
+  - **SFX Export Pipeline (`audio_extractor.export_sfx_wavs`)**: All `78` SFX (`SOUND0.BIN` `SND[0]`/`SND[1]`, native rates ~`1.6–20.8 kHz`) are upsampled to `44,100 Hz` mono 16-bit PCM using zero-padded FFT resampling with smooth PS1 SPU Gaussian passband rolloff (`-6.8 dB` at `0.5 * orig_sr`, cosine taper `0.42..0.50`; pure-Python 4-tap cubic B-spline fallback without `numpy`), filtered through a `20 Hz` first-order AC-coupling DC blocker, tail-faded (`min(32, len//4)` samples) on non-looping sounds, peak-normalized with headroom (`0.88` ceiling), and padded with `64` trailing zero samples to prevent Godot 4 `AudioStreamWAV` resampler overreads.
 
 ---
 

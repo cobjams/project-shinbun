@@ -11,6 +11,7 @@ signal volume_settings_changed(music_vol: float, sfx_vol: float)
 const AUDIO_SETTINGS_PATH: String = "user://audio_settings.json"
 const BGM_BUS_NAME: String = "ShinbunBGM"
 const SPU_BUS_NAME: String = "ShinbunSPU"
+const SFX_WAV_TAIL_PAD_SAMPLES: int = 64
 const SPU_PAN_VALUES: Array[float] = [-0.9, -0.6, -0.3, 0.0, 0.3, 0.6, 0.9]
 const SpuBgmPlayerScript := preload("res://addons/shinbun_runtime/audio/SpuBgmPlayer.gd")
 const DEFAULT_BGM_VOL_TABLE: Array[int] = [9, 19, 28, 38, 47, 57, 66, 76, 85, 95]
@@ -57,6 +58,7 @@ const DEFAULT_BGM_TEMPO_PCT: Array[int] = [
 var _bgm_player: AudioStreamPlayer
 var _spu_player: Node = null
 var _sfx_players: Array[AudioStreamPlayer] = []
+var _sfx_rr_idx: int = 0
 var _stream_cache: Dictionary = {}
 var _spu_bank_cache: Dictionary = {}
 var _spu_active: bool = false
@@ -1168,11 +1170,15 @@ func play_sfx(sfx_id: int, param: int = 10) -> void:
 	var stream := _load_stream(path)
 	if stream == null:
 		return
-	var chosen := _sfx_players[0]
+	var chosen: AudioStreamPlayer = null
 	for player in _sfx_players:
 		if not player.playing:
 			chosen = player
 			break
+	if chosen == null:
+		chosen = _sfx_players[_sfx_rr_idx % _sfx_players.size()]
+		_sfx_rr_idx = (_sfx_rr_idx + 1) % _sfx_players.size()
+		chosen.stop()
 	chosen.stream = stream
 	chosen.pitch_scale = pitch_scale
 	chosen.volume_db = base_sfx_volume_db + linear_to_db(clampf(sfx_volume, 0.001, 1.0))
@@ -1209,11 +1215,69 @@ func _apply_bgm_props() -> void:
 		AudioServer.set_bus_effect_enabled(_bgm_bus_idx, _bgm_pitch_effect_idx, need_shift)
 
 
+func _load_wav_from_disk(res_path: String) -> AudioStreamWAV:
+	if not FileAccess.file_exists(res_path):
+		return null
+	var bytes := FileAccess.get_file_as_bytes(res_path)
+	if bytes.size() < 44:
+		return null
+	if bytes.slice(0, 4).get_string_from_ascii() != "RIFF" or bytes.slice(8, 12).get_string_from_ascii() != "WAVE":
+		return null
+	var offset := 12
+	var audio_format := 0
+	var channels := 0
+	var sample_rate := 0
+	var bits_per_sample := 0
+	var pcm_data := PackedByteArray()
+	var total := bytes.size()
+	while offset + 8 <= total:
+		var chunk_id := bytes.slice(offset, offset + 4).get_string_from_ascii()
+		var chunk_size := bytes.decode_u32(offset + 4)
+		var body_start := offset + 8
+		var body_end := body_start + chunk_size
+		if body_end > total:
+			break
+		if chunk_id == "fmt " and chunk_size >= 16:
+			audio_format = bytes.decode_u16(body_start)
+			channels = bytes.decode_u16(body_start + 2)
+			sample_rate = bytes.decode_u32(body_start + 4)
+			bits_per_sample = bytes.decode_u16(body_start + 14)
+		elif chunk_id == "data":
+			pcm_data = bytes.slice(body_start, body_end)
+		offset = body_end + (chunk_size & 1)
+	if audio_format != 1 or (channels != 1 and channels != 2) or sample_rate <= 0:
+		return null
+	if bits_per_sample != 8 and bits_per_sample != 16:
+		return null
+	if pcm_data.is_empty():
+		return null
+	var bytes_per_frame := channels * (bits_per_sample >> 3)
+	var pad_bytes := SFX_WAV_TAIL_PAD_SAMPLES * bytes_per_frame
+	var needs_pad := pcm_data.size() < pad_bytes
+	if not needs_pad:
+		var tail_start := pcm_data.size() - pad_bytes
+		for bi in range(tail_start, pcm_data.size()):
+			if pcm_data[bi] != 0:
+				needs_pad = true
+				break
+	if needs_pad:
+		var pad := PackedByteArray()
+		pad.resize(pad_bytes)
+		pcm_data.append_array(pad)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS if bits_per_sample == 16 else AudioStreamWAV.FORMAT_8_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = (channels == 2)
+	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	wav.data = pcm_data
+	return wav
+
+
 func _load_stream(res_path: String) -> AudioStream:
 	if _stream_cache.has(res_path):
 		return _stream_cache[res_path]
-	# Prefer raw .ogg bytes on disk over ResourceLoader so regenerated jingles/BGMs
-	# cannot be shadowed by a stale .godot/imported/*.oggvorbisstr cache.
+	# Prefer raw .ogg/.wav bytes on disk over ResourceLoader so regenerated audio
+	# cannot be shadowed by a stale .godot/imported/ cache.
 	if res_path.ends_with(".ogg") and FileAccess.file_exists(res_path):
 		var bytes := FileAccess.get_file_as_bytes(res_path)
 		if not bytes.is_empty():
@@ -1221,6 +1285,11 @@ func _load_stream(res_path: String) -> AudioStream:
 			if ogg != null:
 				_stream_cache[res_path] = ogg
 				return ogg
+	if res_path.ends_with(".wav"):
+		var wav := _load_wav_from_disk(res_path)
+		if wav != null:
+			_stream_cache[res_path] = wav
+			return wav
 	if ResourceLoader.exists(res_path):
 		var loaded := ResourceLoader.load(res_path)
 		if loaded is AudioStream:
