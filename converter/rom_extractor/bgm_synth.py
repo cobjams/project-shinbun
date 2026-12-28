@@ -189,29 +189,68 @@ def _build_vag_mips(vag: Dict[str, Any]) -> Dict[str, Any]:
     return {"mips": mips, "has_loop": has_loop, "loop_start": ls, "loop_end": le}
 
 
-def _resample_bandlimited(sig: Any, orig_sr: float, target_sr: int = 22050) -> Any:
-    """Linear-phase bandlimited resampling via zero-padded FFT + linear interpolation."""
+def _resample_bandlimited(
+    sig: Any,
+    orig_sr: float,
+    target_sr: int = 44100,
+    gaussian_rolloff_db: float = 6.8,
+) -> Any:
+    """Zero-padded FFT resampling with anti-aliasing (down) and PS1 Gaussian rolloff (up)."""
     if len(sig) < 4 or abs(orig_sr - target_sr) < 1.0:
         return sig
+    arr = np.asarray(sig, dtype=np.float64)
     ratio = orig_sr / float(target_sr)
+    out_len = max(1, int(round(len(arr) / ratio)))
+    pad = min(256, max(64, len(arr) // 4))
+    padded = np.pad(arr, (pad, pad))
+    n_in = len(padded)
+    n_out = max(2, int(round(n_in / ratio)))
+    spec = np.fft.rfft(padded)
+    freqs_in = np.fft.rfftfreq(n_in, d=1.0)
     if ratio > 1.0:
-        sig = _fft_lowpass(sig, 0.46 / ratio)
-    out_len = max(1, int(round(len(sig) / ratio)))
-    pos = np.arange(out_len, dtype=np.float64) * ratio
-    i0 = np.floor(pos).astype(np.int32)
-    i1 = np.minimum(i0 + 1, len(sig) - 1)
-    frac = (pos - i0).astype(np.float32)
-    return (sig[i0] * (1.0 - frac) + sig[i1] * frac).astype(np.float32)
+        cutoff = 0.46 / ratio
+        lo = cutoff * 0.78
+        taper = np.ones_like(freqs_in, dtype=np.float64)
+        in_trans = (freqs_in > lo) & (freqs_in < cutoff)
+        if np.any(in_trans):
+            t = (freqs_in[in_trans] - lo) / max(1e-6, cutoff - lo)
+            taper[in_trans] = 0.5 * (1.0 + np.cos(math.pi * t))
+        taper[freqs_in >= cutoff] = 0.0
+        spec = spec * taper
+    else:
+        if gaussian_rolloff_db > 0.0:
+            alpha = math.log(10.0 ** (gaussian_rolloff_db / 20.0))
+            gauss_w = np.exp(-alpha * ((freqs_in / 0.5) ** 2))
+        else:
+            gauss_w = np.ones_like(freqs_in, dtype=np.float64)
+        taper = np.ones_like(freqs_in, dtype=np.float64)
+        in_trans = freqs_in > 0.42
+        if np.any(in_trans):
+            t = np.clip((freqs_in[in_trans] - 0.42) / 0.08, 0.0, 1.0)
+            taper[in_trans] = 0.5 * (1.0 + np.cos(math.pi * t))
+        spec = spec * gauss_w * taper
+
+    out_spec = np.zeros(n_out // 2 + 1, dtype=np.complex128)
+    n_copy = min(len(spec), len(out_spec))
+    out_spec[:n_copy] = spec[:n_copy]
+    out_padded = np.fft.irfft(out_spec, n=n_out) * (n_out / float(n_in))
+    start = int(round(pad / ratio))
+    return out_padded[start : start + out_len].astype(np.float32)
 
 
-def resample_bandlimited(samples: List[float], orig_sr: float, target_sr: int = 22050) -> List[float]:
+def resample_bandlimited(
+    samples: List[float],
+    orig_sr: float,
+    target_sr: int = 44100,
+    gaussian_rolloff_db: float = 6.8,
+) -> List[float]:
     """Bandlimited FFT resampling wrapper for Python float sample lists (requires numpy)."""
     if not HAS_NUMPY:
         raise RuntimeError("resample_bandlimited requires numpy")
     if len(samples) < 4 or abs(orig_sr - target_sr) < 1.0:
         return list(samples)
-    arr = np.asarray(samples, dtype=np.float32)
-    return [float(x) for x in _resample_bandlimited(arr, orig_sr, target_sr)]
+    arr = np.asarray(samples, dtype=np.float64)
+    return [float(x) for x in _resample_bandlimited(arr, orig_sr, target_sr, gaussian_rolloff_db)]
 
 
 SPU_MAX_PITCH_STEP = 0x3FFF / 4096.0  # PS1 SPU hardware pitch ceiling (~4.0x / +24 semitones)

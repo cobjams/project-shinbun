@@ -3314,6 +3314,32 @@ func run_tr2_before() -> void:
 						sp_right_edge = minf(sp_right_edge, sp_pt.x)
 	_assert(sp_non_empty == 2, "Spotlight top band clips into 2 dark flank polygons (got %d)" % sp_non_empty)
 	_assert((sp_right_edge - sp_left_edge) > 1.0, "Spotlight beam has positive width at top edge y=0 (%.1f..%.1f)" % [sp_left_edge, sp_right_edge])
+	var sp_fx_container := ScreenFX.get("_fx_container") as Control
+	var sp_player: Control = ScreenFX._ScreenEffectPlayer.new()
+	sp_fx_container.add_child(sp_player)
+	sp_player.setup(5, 0, Vector2(156.0, 102.0), Vector2.ZERO, Vector2(312.0, 204.0), {})
+	await get_tree().process_frame
+	var sp_glow := sp_player.get("_glow_child") as Control
+	_assert(sp_player.size.is_equal_approx(Vector2(312.0, 204.0)), "Spotlight player spans full viewport size (got %s)" % str(sp_player.size))
+	_assert(not sp_player.clip_contents, "Spotlight player does not clip to a stale rect")
+	_assert(sp_glow != null and sp_glow.size.is_equal_approx(Vector2(312.0, 204.0)) and not sp_glow.clip_contents, "Spotlight glow child spans full viewport without clipping")
+	sp_player.queue_free()
+	await get_tree().process_frame
+
+	# PS1 SCREEN_EFFECT ground-anchor origin offset (RPG3.EXE 0x80041D2C..0x80041E44)
+	var prev_fx_leader := PartyCaterpillar.leader_node
+	var tmp_fx_leader := Node2D.new()
+	tmp_fx_leader.position = Vector2(144.0, 120.0)
+	add_child(tmp_fx_leader)
+	PartyCaterpillar.leader_node = tmp_fx_leader
+	var orig_exp: Vector2 = ScreenFX.call("_resolve_fx_origin", 0, Vector2(312.0, 204.0), Vector2(-1.0, -1.0), 0)
+	_assert(is_equal_approx(orig_exp.y, 128.0), "Explosion (sub 0) origin.y centers on sprite (expected 128.0, got %.1f)" % orig_exp.y)
+	for ga_sub in [3, 5, 9]:
+		var orig_ga: Vector2 = ScreenFX.call("_resolve_fx_origin", 0, Vector2(312.0, 204.0), Vector2(-1.0, -1.0), ga_sub)
+		_assert(is_equal_approx(orig_ga.y, 144.0), "Ground-anchored sub %d origin.y lands at hero feet (expected 144.0, got %.1f)" % [ga_sub, orig_ga.y])
+	PartyCaterpillar.leader_node = prev_fx_leader
+	tmp_fx_leader.queue_free()
+	await get_tree().process_frame
 
 	# Consecutive Style 0 dialogue boxes stay open without hide/show flash
 	var dlg_box_node := MenuStack.get("_dialogue_box") as PanelContainer
@@ -3683,54 +3709,226 @@ func run_tr2_before() -> void:
 	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_fade_in, "play_bgm(same_id) during fade-in does not restart")
 	AudioDirector.set("_fade_mode", "")
 
-	# Bug 2: Tempo adjustments apply immediately on newly started track and ramp smoothly without restarting
+	# Bug 2: Tempo adjustments apply instantly in-place without restarting or shifting pitch
+	var bgm_pl := AudioDirector.get("_bgm_player") as AudioStreamPlayer
+	var sfx_pls: Array = AudioDirector.get("_sfx_players")
+	var bidx := AudioServer.get_bus_index(AudioDirector.BGM_BUS_NAME)
+	_assert(bidx >= 0, "ShinbunBGM audio bus exists")
+	_assert(bgm_pl != null and bgm_pl.bus == AudioDirector.BGM_BUS_NAME, "BGM player routed to ShinbunBGM bus")
+	_assert(not sfx_pls.is_empty() and (sfx_pls[0] as AudioStreamPlayer).bus == "Master", "SFX players stay on Master bus")
+	var eidx := int(AudioDirector.get("_bgm_pitch_effect_idx"))
+	var peff := AudioDirector.get("_bgm_pitch_effect") as AudioEffectPitchShift
+	_assert(eidx >= 0 and peff != null, "AudioEffectPitchShift attached to ShinbunBGM bus")
+	_assert(peff.fft_size == AudioEffectPitchShift.FFT_SIZE_1024, "Pitch-shift uses safe default FFT_SIZE_1024")
+	_assert(peff.oversampling >= 4, "Pitch-shift oversampling is valid (>= 4)")
+
 	bgm_events.clear()
 	AudioDirector.play_bgm(10)
-	AudioDirector.set_bgm_tempo_index(3) # 50%
-	var tempo_tw_init: Variant = AudioDirector.get("_tempo_tween")
-	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.5), "Initial tempo on freshly started track applies immediately (0.5)")
-	_assert(tempo_tw_init == null or not (tempo_tw_init as Tween).is_running(), "Initial tempo on freshly started track does not tween from 1.0")
-	await get_tree().process_frame
-
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect bypassed at default tempo 1.0 and pitch 1.0")
 	var gen_before_tempo := int(AudioDirector.get("_bgm_transition_gen"))
-	bgm_events.clear()
-	AudioDirector.set_bgm_tempo_index(14, 0.30) # 140%
-	var tempo_tw_up := AudioDirector.get("_tempo_tween") as Tween
-	_assert(tempo_tw_up != null and tempo_tw_up.is_valid() and tempo_tw_up.is_running(), "Tempo ramp-up creates active tween")
-	_assert(AudioDirector.current_bgm_rate < 1.4, "Tempo ramp-up does not snap immediately to 1.4")
-	var mid_up := AudioDirector.current_bgm_rate
-	for _i in range(6):
-		await get_tree().process_frame
-		mid_up = AudioDirector.current_bgm_rate
-		if mid_up > 0.51:
-			break
-	_assert(mid_up > 0.51 and mid_up < 1.39, "Tempo smoothly ramping up (got %f)" % mid_up)
-	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo ramp-up does not restart track")
-	await tempo_tw_up.finished
-	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Tempo ramp-up finishes at 1.4 (got %f)" % AudioDirector.current_bgm_rate)
 
-	# Redundant play_bgm(same_id) must preserve current rate, and next tempo change ramps smoothly down
+	# Tempo up (index 14 = 140%): instant speed change, compensated pitch = 1.0, no restart
+	AudioDirector.set_bgm_tempo_index(14)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Tempo index 14 applies immediately (1.4)")
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 1.4), "BGM player speed set to 1.4")
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect enabled when tempo != 1.0")
+	_assert(is_equal_approx(peff.pitch_scale, 1.0 / 1.4), "Pitch-shift compensates tempo 1.4 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.0), "Net pitch stays 1.0 at tempo 1.4")
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo up does not restart track")
+
+	# Redundant play_bgm(same_id) must preserve current rate and pitch compensation
 	AudioDirector.play_bgm(10)
 	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.4), "Redundant play_bgm(same_id) preserves current tempo rate")
-	AudioDirector.set_bgm_tempo_index(6, 0.30) # 75%
-	var tempo_tw_down := AudioDirector.get("_tempo_tween") as Tween
-	_assert(tempo_tw_down != null and tempo_tw_down.is_valid() and tempo_tw_down.is_running(), "Tempo ramp-down creates active tween")
-	var mid_down := AudioDirector.current_bgm_rate
-	for _i in range(6):
-		await get_tree().process_frame
-		mid_down = AudioDirector.current_bgm_rate
-		if mid_down < 1.39:
-			break
-	_assert(mid_down < 1.39 and mid_down > 0.76, "Tempo smoothly ramping down (got %f)" % mid_down)
-	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo ramp-down does not restart track")
-	await tempo_tw_down.finished
-	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.75), "Tempo ramp-down finishes at 0.75 (got %f)" % AudioDirector.current_bgm_rate)
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Redundant play_bgm(same_id) does not restart track")
 
-	# Index 0 (5%) reaches 0.05 floor (not clamped at 0.1)
-	AudioDirector.set_bgm_tempo_index(0, 0.0)
+	# Tempo down (index 6 = 75%): instant speed change, compensated pitch = 1.0, no restart
+	AudioDirector.set_bgm_tempo_index(6)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.75), "Tempo index 6 applies immediately (0.75)")
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 0.75), "BGM player speed set to 0.75")
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect enabled at tempo 0.75")
+	_assert(is_equal_approx(peff.pitch_scale, 1.0 / 0.75), "Pitch-shift compensates tempo 0.75 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.0), "Net pitch stays 1.0 at tempo 0.75")
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Tempo down does not restart track")
+
+	# Slowest tempo (index 0 = 5%): track keeps playing (not stopped) at original pitch 1.0
+	AudioDirector.set_bgm_tempo_index(0)
+	_assert(AudioDirector.current_bgm_id == 10 and int(AudioDirector.get("_active_stream_bgm_id")) == 10, "Slowest tempo index 0 does not stop track")
+	_assert(bgm_events.is_empty() and int(AudioDirector.get("_bgm_transition_gen")) == gen_before_tempo, "Slowest tempo index 0 does not restart track")
 	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.05), "Tempo index 0 reaches 0.05 (got %f)" % AudioDirector.current_bgm_rate)
-	var bgm_pl := AudioDirector.get("_bgm_player") as AudioStreamPlayer
-	_assert(bgm_pl != null and is_equal_approx(bgm_pl.pitch_scale, 0.05), "BGM player pitch_scale reaches 0.05 (got %f)" % (bgm_pl.pitch_scale if bgm_pl != null else -1.0))
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 0.05), "BGM player pitch_scale reaches 0.05 (got %f)" % bgm_pl.pitch_scale)
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift effect enabled at tempo 0.05")
+	_assert(is_equal_approx(peff.pitch_scale, 20.0), "Pitch-shift compensates tempo 0.05 with 20.0 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.0), "Net pitch stays 1.0 at slowest tempo 0.05")
+
+	# Explicit pitch adjustment stacks independently from tempo
+	AudioDirector.set_bgm_tempo_index(3) # 0.5x
+	AudioDirector.set_bgm_pitch_scale(1.5)
+	_assert(is_equal_approx(bgm_pl.pitch_scale, 0.5), "Explicit pitch change preserves tempo speed 0.5")
+	_assert(AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift enabled for combined tempo 0.5 and pitch 1.5")
+	_assert(is_equal_approx(peff.pitch_scale, 3.0), "Pitch-shift sets 1.5 / 0.5 = 3.0 (got %f)" % peff.pitch_scale)
+	_assert(is_equal_approx(bgm_pl.pitch_scale * peff.pitch_scale, 1.5), "Net pitch equals explicit target 1.5")
+
+	# Reset back to default tempo 1.0 and pitch 1.0 bypasses the effect again
+	AudioDirector.set_bgm_tempo_index(10)
+	AudioDirector.set_bgm_pitch_scale(1.0)
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Pitch-shift bypassed again after resetting tempo and pitch to 1.0")
+
+	# Verify exact PS1 21-step tempo table, out-of-range fallback to 100% (index 10 / step 11),
+	# 1-based set_bgm_tempo_step(), and Inspector-customizable bgm_tempo_pct_table.
+	var expected_tempo_pct: Array[int] = [
+		5, 25, 40, 50, 60, 70, 75, 80, 85, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200
+	]
+	_assert(AudioDirector.DEFAULT_BGM_TEMPO_PCT == expected_tempo_pct, "DEFAULT_BGM_TEMPO_PCT matches PS1 ROM table")
+	_assert(Array(AudioDirector.bgm_tempo_pct_table) == expected_tempo_pct, "bgm_tempo_pct_table export matches PS1 ROM table")
+	for bad_idx in [-1, 21, 99]:
+		_assert(int(AudioDirector.get_bgm_tempo_pct(bad_idx)) == 100, "Out-of-range tempo index %d falls back to 100%%" % bad_idx)
+		AudioDirector.set_bgm_tempo_index(bad_idx)
+		_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.0), "Out-of-range tempo index %d sets rate 1.0" % bad_idx)
+	AudioDirector.set_bgm_tempo_step(1)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.05), "set_bgm_tempo_step(1) sets 0.05")
+	AudioDirector.set_bgm_tempo_step(4)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.50), "set_bgm_tempo_step(4) sets 0.50")
+	AudioDirector.set_bgm_tempo_step(11)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.0), "set_bgm_tempo_step(11) sets 1.0")
+	AudioDirector.set_bgm_tempo_step(21)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 2.0), "set_bgm_tempo_step(21) sets 2.0")
+	var orig_tempo_tbl: PackedInt32Array = AudioDirector.bgm_tempo_pct_table.duplicate()
+	AudioDirector.bgm_tempo_pct_table = PackedInt32Array([50, 100, 150])
+	AudioDirector.set_bgm_tempo_index(0)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.5), "Custom bgm_tempo_pct_table idx 0 sets 0.5")
+	AudioDirector.set_bgm_tempo_index(99)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 1.0), "Custom bgm_tempo_pct_table out-of-range falls back to middle entry")
+	AudioDirector.bgm_tempo_pct_table = orig_tempo_tbl
+	AudioDirector.set_bgm_tempo_index(10)
+
+	# Verify EventInspectorDock formats set_bgm_tempo_index as 1-based PS1 step + percentage
+	var dock_script := ResourceLoader.load("res://addons/shinbun_runtime/editor/EventInspectorDock.gd") as GDScript
+	var dock_inst: Control = dock_script.new() as Control
+	var fmt_idx3 := String(dock_inst.call("_humanize_line", "AudioDirector.set_bgm_tempo_index(3)"))
+	var fmt_idx10 := String(dock_inst.call("_humanize_line", "AudioDirector.set_bgm_tempo_index(10)"))
+	var fmt_oob := String(dock_inst.call("_humanize_line", "AudioDirector.set_bgm_tempo_index(99)"))
+	dock_inst.free()
+	_assert(fmt_idx3.contains("4/21") and fmt_idx3.contains("50%"), "EventInspectorDock formats idx 3 as 4/21 (50%%), got: %s" % fmt_idx3)
+	_assert(fmt_idx10.contains("11/21") and fmt_idx10.contains("100%"), "EventInspectorDock formats idx 10 as 11/21 (100%%), got: %s" % fmt_idx10)
+	_assert(fmt_oob.contains("11/21") and fmt_oob.contains("100%"), "EventInspectorDock formats OOB idx as 11/21 (100%%), got: %s" % fmt_oob)
+
+	# Real-time SPU wavetable sequencer: tempo changes alter ONLY the sequencer clock
+	# without altering voice pitch_scale or enabling AudioEffectPitchShift.
+	var spu_bank: Resource = (ResourceLoader.load("res://addons/shinbun_runtime/resources/SpuBgmBank.gd") as GDScript).new()
+	var pcm := PackedByteArray()
+	var wav_len := 256
+	pcm.resize(wav_len * 2)
+	for si in range(wav_len):
+		var sv := int(round(sin(TAU * float(si) / float(wav_len)) * 20000.0))
+		pcm.encode_s16(si * 2, sv)
+	spu_bank.set("bgm_id", 99)
+	spu_bank.set("bpm", 120.0)
+	spu_bank.set("ppqn", 480)
+	spu_bank.set("duration_sec", 4.0)
+	spu_bank.set("loop_start_sec", 0.0)
+	spu_bank.set("loop_end_sec", 4.0)
+	spu_bank.set("norm_gain", 1.0)
+	spu_bank.set("vags", {"1": {"off": 0, "len": wav_len, "loop": true, "ls": 0, "le": wav_len}})
+	spu_bank.set("programs", {"0": {"vol": 127, "tones": [{"min": 0, "max": 127, "vag": 1, "vol": 127, "pan": 64, "center": 60, "shift": 0, "pbmin": 0, "pbmax": 0, "adsr1": 0x80FF, "adsr2": 0x5FC8}]}})
+	spu_bank.set("events", [[0.0, 3.0, 60, 120, 0, 127, 127, 64, 0.0]])
+	spu_bank.set("pcm_b64", Marshalls.raw_to_base64(pcm))
+	var spu_cache: Dictionary = AudioDirector.get("_spu_bank_cache")
+	spu_cache[99] = spu_bank
+	var spu_pl: Node = AudioDirector.get("_spu_player")
+	_assert(spu_pl != null, "SpuBgmPlayer child exists on AudioDirector")
+	AudioDirector.play_bgm(99)
+	bgm_events.clear()
+	_assert(bool(AudioDirector.get("_spu_active")), "AudioDirector activates SPU sequencer when SpuBgmBank exists")
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "PitchShift bypassed in SPU mode at tempo 1.0")
+	var streams_before: Dictionary = spu_pl.get("_streams")
+	_assert(streams_before.has("1"), "SPU bank stream 1 built")
+	var wav1 := streams_before["1"] as AudioStreamWAV
+	var wav1_frames := wav1.data.size() / 2
+	_assert(wav1_frames >= 256 + 64, "SPU AudioStreamWAV padded with guard frames (got %d)" % wav1_frames)
+	_assert(wav1.loop_begin < wav1.loop_end and wav1.loop_end <= wav1_frames - 64, "SPU loop_end strictly inside padded buffer")
+	var spu_voices: Array = spu_pl.get("_voices")
+	_assert(int(spu_pl.call("get_active_voice_count")) >= 1, "SPU sequencer triggered note at t=0")
+	var v0_pl: AudioStreamPlayer = (spu_voices[0] as Dictionary)["player"]
+	var base_ps := v0_pl.pitch_scale
+	_assert(is_equal_approx(base_ps, 1.0), "SPU voice starts at pitch_scale 1.0 (got %f)" % base_ps)
+
+	spu_pl.call("step_simulation", 0.1)
+	var pos_after_100 := float(spu_pl.call("get_playback_position"))
+	_assert(is_equal_approx(pos_after_100, 0.1), "SPU clock advances 0.1s at 100%% tempo (got %f)" % pos_after_100)
+
+	# Tempo 8 (85%), 3 (50%), 0 (5%), 15 (150%): clock scales, voice pitch stays 1.0, PitchShift stays OFF
+	for tidx in [8, 3, 0, 15]:
+		AudioDirector.set_bgm_tempo_index(tidx)
+		_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "PitchShift stays bypassed in SPU mode at tempo idx %d" % tidx)
+		_assert(is_equal_approx(v0_pl.pitch_scale, base_ps), "SPU voice pitch stays constant at tempo idx %d (got %f)" % [tidx, v0_pl.pitch_scale])
+		_assert(int(spu_pl.call("get_active_voice_count")) >= 1, "SPU sustained voice stays active at tempo idx %d" % tidx)
+		_assert(bgm_events.is_empty(), "SPU tempo change idx %d does not restart track" % tidx)
+
+	# Slowest tempo (index 0 = 5%) advances sequencer clock at 0.05x
+	AudioDirector.set_bgm_tempo_index(0)
+	var p_before_slow := float(spu_pl.call("get_playback_position"))
+	spu_pl.call("step_simulation", 0.2)
+	var p_delta_slow := float(spu_pl.call("get_playback_position")) - p_before_slow
+	_assert(absf(p_delta_slow - 0.01) < 0.001, "SPU clock advances 0.01s for 0.2s real time at 5%% tempo (got %f)" % p_delta_slow)
+
+	# Redundant play_bgm(99) leaves SPU position and tempo uninterrupted
+	var pos_before_dup := float(spu_pl.call("get_playback_position"))
+	AudioDirector.play_bgm(99)
+	_assert(is_equal_approx(AudioDirector.current_bgm_rate, 0.05), "Redundant play_bgm preserves SPU tempo")
+	_assert(is_equal_approx(float(spu_pl.call("get_playback_position")), pos_before_dup), "Redundant play_bgm preserves SPU position")
+
+	# Explicit pitch adjustment shifts active SPU voices without enabling PitchShift
+	AudioDirector.set_bgm_pitch_scale(1.5)
+	_assert(is_equal_approx(v0_pl.pitch_scale, 1.5), "Explicit pitch shifts active SPU voice to 1.5 (got %f)" % v0_pl.pitch_scale)
+	_assert(not AudioServer.is_bus_effect_enabled(bidx, eidx), "Explicit pitch in SPU mode does not enable PitchShift")
+
+	# Re-playing the same SPU bank reuses cached padded AudioStreamWAV instances
+	var cached_wav1: AudioStreamWAV = wav1
+	AudioDirector.play_bgm(0)
+	AudioDirector.play_bgm(99)
+	var streams_after: Dictionary = spu_pl.get("_streams")
+	_assert(streams_after.get("1") == cached_wav1, "SPU bank AudioStreamWAV reused from cache across play_bgm calls")
+	spu_cache.erase(99)
+
+	# AudioDirector._load_wav_from_disk parses RIFF/WAVE PCM16 mono 44100 Hz and pads tail silence
+	var test_wav_path := "user://_test_sfx_load.wav"
+	var wav_pcm := PackedByteArray()
+	var n_test_samps := 32
+	wav_pcm.resize(n_test_samps * 2)
+	for si in range(n_test_samps):
+		wav_pcm.encode_s16(si * 2, int(round(sin(float(si) * 0.4) * 16000.0)))
+	var wav_hdr := PackedByteArray()
+	wav_hdr.resize(44)
+	wav_hdr[0] = 82; wav_hdr[1] = 73; wav_hdr[2] = 70; wav_hdr[3] = 70 # RIFF
+	wav_hdr.encode_u32(4, 36 + wav_pcm.size())
+	wav_hdr[8] = 87; wav_hdr[9] = 65; wav_hdr[10] = 86; wav_hdr[11] = 69 # WAVE
+	wav_hdr[12] = 102; wav_hdr[13] = 109; wav_hdr[14] = 116; wav_hdr[15] = 32 # fmt 
+	wav_hdr.encode_u32(16, 16)
+	wav_hdr.encode_u16(20, 1) # PCM
+	wav_hdr.encode_u16(22, 1) # mono
+	wav_hdr.encode_u32(24, 44100)
+	wav_hdr.encode_u32(28, 88200)
+	wav_hdr.encode_u16(32, 2)
+	wav_hdr.encode_u16(34, 16)
+	wav_hdr[36] = 100; wav_hdr[37] = 97; wav_hdr[38] = 116; wav_hdr[39] = 97 # data
+	wav_hdr.encode_u32(40, wav_pcm.size())
+	var wf := FileAccess.open(test_wav_path, FileAccess.WRITE)
+	_assert(wf != null, "Create temp WAV file for _load_wav_from_disk test")
+	wf.store_buffer(wav_hdr)
+	wf.store_buffer(wav_pcm)
+	wf.close()
+	var loaded_wav: AudioStreamWAV = AudioDirector.call("_load_wav_from_disk", test_wav_path)
+	_assert(loaded_wav != null, "_load_wav_from_disk returns AudioStreamWAV")
+	_assert(loaded_wav.format == AudioStreamWAV.FORMAT_16_BITS, "Loaded WAV is 16-bit")
+	_assert(loaded_wav.mix_rate == 44100, "Loaded WAV mix_rate is 44100")
+	_assert(not loaded_wav.stereo, "Loaded WAV is mono")
+	_assert(loaded_wav.data.size() == wav_pcm.size() + AudioDirector.SFX_WAV_TAIL_PAD_SAMPLES * 2, "Loaded WAV appends guard silence tail when unpadded")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_wav_path))
+
+	# Verify play_sfx advances round-robin index without error on valid stream cache
+	var rr_before := int(AudioDirector.get("_sfx_rr_idx"))
+	AudioDirector.play_sfx(4, 10)
+	_assert(int(AudioDirector.get("_sfx_rr_idx")) >= rr_before, "play_sfx runs cleanly with round-robin pool")
 
 	AudioDirector.play_bgm(0)
 	AudioDirector.bgm_changed.disconnect(on_bgm_changed)
@@ -3872,12 +4070,25 @@ class TestRuntimeUpgrades(unittest.TestCase):
 
         audio_text = (ADDON_DIR / "autoloads" / "AudioDirector.gd").read_text(encoding="utf-8")
         for sym in (
-            "@export var bgm_tempo_ramp_sec:",
+            "const BGM_BUS_NAME:",
+            "const SPU_BUS_NAME:",
+            "func _ensure_bgm_bus(",
+            "AudioEffectPitchShift",
+            "bgm_pitch_shift_fft_size",
+            "FFT_SIZE_1024",
+            "bgm_tempo_pct_table",
+            "func get_bgm_tempo_pct(",
+            "func set_bgm_tempo_step(",
+            "func _load_spu_bank(",
             "func set_pending_map_bgm(",
             "func commit_pending_map_bgm(",
-            "var _tempo_tween: Tween",
         ):
             self.assertIn(sym, audio_text)
+        self.assertNotIn("FFT_SIZE_4096", audio_text)
+        self.assertTrue((ADDON_DIR / "resources" / "SpuBgmBank.gd").is_file())
+        spu_player_path = ADDON_DIR / "audio" / "SpuBgmPlayer.gd"
+        self.assertTrue(spu_player_path.is_file())
+        self.assertIn("WAV_TAIL_PAD_SAMPLES", spu_player_path.read_text(encoding="utf-8"))
 
         main_text = (ADDON_DIR / "scenes" / "Main.gd").read_text(encoding="utf-8")
         self.assertIn("AudioDirector.set_pending_map_bgm(", main_text)
