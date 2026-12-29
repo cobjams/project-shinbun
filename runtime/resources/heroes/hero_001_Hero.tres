@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="HeroData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/HeroData.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = 1
+physical_index = 0
+name = "Hero"
+sprite_id = 1
+sprite_file = ""
+palette_var = 0
+initial_level = 1
+class_id = 1
+initial_class_name = "Default"
+base_stats = {"agi": 5, "def": 10, "hp": 30, "int": 5, "luck": 5, "mdef": 5, "mp": 5, "sta": 30, "str": 10}
+growth = Array[int]([2, 2, 4, 1, 1, 1, 1])
+initial_equip_ids = Array[int]([0, 0, 0, 0, 0, 0])
+initial_equip_slots = {"acc1": 0, "acc2": 0, "body": 0, "head": 0, "lhand": 0, "rhand": 0}
+initial_equip_names = Array[String]([])
+initial_magic_ids = Array[int]([])
+learn_table = []

@@ -219,6 +219,11 @@ func format_status_flags(flags: int) -> String:
 
 var system_db: Resource = null
 var flag_registry: Resource = null
+var hero_resources_by_id: Dictionary = {}
+var class_resources_by_id: Dictionary = {}
+var item_resources_by_id: Dictionary = {}
+var magic_resources_by_id: Dictionary = {}
+var monster_resources_by_id: Dictionary = {}
 var switches: Dictionary = {}
 var treasure_switches: Dictionary = {}
 var custom_flags: Dictionary = {}
@@ -376,11 +381,11 @@ func load_system_database(res_path: String = "res://resources/system_database.tr
 			map_objects = _dict_or_empty(loaded.get("map_objects"))
 			custom_characters = _dict_or_empty(loaded.get("custom_characters"))
 			global_l2_coords = _array_or_empty(loaded.get("global_l2_coords"))
-			_index_records(heroes_by_id, _array_or_empty(loaded.get("heroes")))
-			_index_records(classes_by_id, _array_or_empty(loaded.get("classes")))
-			_index_records(items_by_id, _array_or_empty(loaded.get("items")))
-			_index_records(magics_by_id, _array_or_empty(loaded.get("magics")))
-			_index_records(monsters_by_id, _array_or_empty(loaded.get("monsters")))
+			_index_records(heroes_by_id, _array_or_empty(loaded.get("heroes")), hero_resources_by_id)
+			_index_records(classes_by_id, _array_or_empty(loaded.get("classes")), class_resources_by_id)
+			_index_records(items_by_id, _array_or_empty(loaded.get("items")), item_resources_by_id)
+			_index_records(magics_by_id, _array_or_empty(loaded.get("magics")), magic_resources_by_id)
+			_index_records(monsters_by_id, _array_or_empty(loaded.get("monsters")), monster_resources_by_id)
 			_index_field_maps(_array_or_empty(loaded.get("field_maps")))
 			_index_encounter_zones(_array_or_empty(loaded.get("encounter_zones")))
 			_index_map_directory(_array_or_empty(loaded.get("map_directory")))
@@ -414,11 +419,11 @@ func load_system_json(res_path: String = "res://data/system.json") -> bool:
 	map_objects = data.get("map_objects", {})
 	custom_characters = _dict_or_empty(data.get("custom_characters", {}))
 	global_l2_coords = data.get("global_l2_coords", [])
-	_index_records(heroes_by_id, data.get("heroes", []))
-	_index_records(classes_by_id, data.get("classes", []))
-	_index_records(items_by_id, data.get("items", []))
-	_index_records(magics_by_id, data.get("magics", []))
-	_index_records(monsters_by_id, data.get("monsters", []))
+	_index_records(heroes_by_id, data.get("heroes", []), hero_resources_by_id)
+	_index_records(classes_by_id, data.get("classes", []), class_resources_by_id)
+	_index_records(items_by_id, data.get("items", []), item_resources_by_id)
+	_index_records(magics_by_id, data.get("magics", []), magic_resources_by_id)
+	_index_records(monsters_by_id, data.get("monsters", []), monster_resources_by_id)
 	_index_field_maps(data.get("field_maps", []))
 	_index_encounter_zones(data.get("encounter_zones", []))
 	_index_map_directory(data.get("map_directory", []))
@@ -457,11 +462,43 @@ func _array_or_empty(val: Variant) -> Array:
 	return val if typeof(val) == TYPE_ARRAY else []
 
 
-func _index_records(target: Dictionary, records: Array) -> void:
+func _index_records(target: Dictionary, records: Array, res_target: Dictionary = {}) -> void:
 	target.clear()
+	res_target.clear()
 	for rec in records:
-		if typeof(rec) == TYPE_DICTIONARY and rec.has("id"):
+		if rec is Resource:
+			var res := rec as Resource
+			var d: Dictionary = {}
+			if res.has_method("to_dict"):
+				var raw_d: Variant = res.call("to_dict")
+				if typeof(raw_d) == TYPE_DICTIONARY:
+					d = raw_d as Dictionary
+			if d.has("id"):
+				var rid := int(d["id"])
+				target[rid] = d
+				res_target[rid] = res
+		elif typeof(rec) == TYPE_DICTIONARY and rec.has("id"):
 			target[int(rec["id"])] = rec
+
+
+func get_hero_resource(hero_id: int) -> Resource:
+	return hero_resources_by_id.get(hero_id, null) as Resource
+
+
+func get_class_resource(class_id: int) -> Resource:
+	return class_resources_by_id.get(class_id, null) as Resource
+
+
+func get_item_resource(item_id: int) -> Resource:
+	return item_resources_by_id.get(item_id, null) as Resource
+
+
+func get_magic_resource(magic_id: int) -> Resource:
+	return magic_resources_by_id.get(magic_id, null) as Resource
+
+
+func get_monster_resource(monster_id: int) -> Resource:
+	return monster_resources_by_id.get(monster_id, null) as Resource
 
 
 func _index_encounter_zones(zones: Array) -> void:

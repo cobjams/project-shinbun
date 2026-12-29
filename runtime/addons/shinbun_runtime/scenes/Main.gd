@@ -872,9 +872,44 @@ func _build_random_encounter_group(matched_mids: Array, party_size_override: int
 	return group
 
 
-func get_encounter_zone_debug_info(tile_pos: Vector2i) -> Dictionary:
+func _collect_encounter_zone_nodes(map_node: Node) -> Array[Node]:
+	var found: Array[Node] = []
+	if map_node == null:
+		return found
+	var ez_container := map_node.get_node_or_null("EncounterZones")
+	if ez_container != null:
+		for ch in ez_container.get_children():
+			if ch.has_method("contains_tile") and ch.has_method("get_resolved_monster_ids"):
+				found.append(ch)
+	for ch in map_node.get_children():
+		if ch == ez_container:
+			continue
+		if ch.has_method("contains_tile") and ch.has_method("get_resolved_monster_ids"):
+			found.append(ch)
+	return found
+
+
+func _resolve_encounter_at_tile(tile_pos: Vector2i) -> Dictionary:
 	if current_map_node == null:
-		return {"prob_level": 0, "threshold": 0, "monster_count": 0}
+		return {"matched_mids": [], "prob_level": 0, "battle_bgm_id": 0}
+	var ez_container := current_map_node.get_node_or_null("EncounterZones")
+	var zone_nodes := _collect_encounter_zone_nodes(current_map_node)
+	if ez_container != null or not zone_nodes.is_empty():
+		for zn in zone_nodes:
+			if not bool(zn.get("enabled")):
+				continue
+			var zmids_var: Variant = zn.call("get_resolved_monster_ids")
+			var zmids: Array = zmids_var if typeof(zmids_var) == TYPE_ARRAY else []
+			if zmids.is_empty():
+				continue
+			if bool(zn.call("contains_tile", tile_pos)):
+				return {
+					"matched_mids": zmids,
+					"prob_level": int(zn.get("prob_level")),
+					"battle_bgm_id": int(zn.get("battle_bgm_id")),
+				}
+		return {"matched_mids": [], "prob_level": 0, "battle_bgm_id": 0}
+
 	var ez_val: Variant = current_map_node.get("encounter_zone")
 	var ez: Dictionary = ez_val if typeof(ez_val) == TYPE_DICTIONARY else {}
 	if ez.is_empty():
@@ -883,56 +918,7 @@ func get_encounter_zone_debug_info(tile_pos: Vector2i) -> Dictionary:
 		if sy > 0:
 			ez = GameRegistry.encounter_zones_by_sys.get(sy, {})
 	if ez.is_empty():
-		return {"prob_level": 0, "threshold": 0, "monster_count": 0}
-	var matched_mids: Array = []
-	var prob_lv := 0
-	var zones: Array = ez.get("zones", [])
-	for raw_z in zones:
-		var z: Dictionary = raw_z
-		if not bool(z.get("enabled", true)):
-			continue
-		var zmids: Array = z.get("monster_ids", [])
-		if zmids.is_empty():
-			continue
-		var in_zone := bool(z.get("is_auto", false))
-		if not in_zone:
-			var zx := int(z.get("x", 0))
-			var zy := int(z.get("y", 0))
-			var zw := int(z.get("w", 0))
-			var zh := int(z.get("h", 0))
-			in_zone = (tile_pos.x >= zx and tile_pos.x < zx + zw and tile_pos.y >= zy and tile_pos.y < zy + zh)
-		if in_zone:
-			matched_mids = zmids
-			prob_lv = int(z.get("prob_level", 0))
-			break
-	if matched_mids.is_empty() and ez.has("rate"):
-		matched_mids = ez.get("monster_ids", [])
-		prob_lv = clampi(int(ez.get("rate", 0)), 0, 9)
-	if prob_lv <= 0 or matched_mids.is_empty():
-		return {"prob_level": 0, "threshold": 0, "monster_count": 0}
-	var tbl: Array = GameRegistry.engine_formulas.get("encounter_prob_table", DEFAULT_ENCOUNTER_PROB_TABLE)
-	var row: Array = tbl[clampi(prob_lv - 1, 0, tbl.size() - 1)]
-	var step_idx := clampi(GameRegistry.steps_since_battle, 0, row.size() - 1)
-	return {
-		"prob_level": prob_lv,
-		"threshold": int(row[step_idx]),
-		"monster_count": matched_mids.size(),
-	}
-
-
-func _check_random_encounter(tile_pos: Vector2i) -> void:
-	if not GameRegistry.are_encounters_active() or current_map_node == null or EventDirector.is_busy():
-		return
-	var ez_val: Variant = current_map_node.get("encounter_zone")
-	var ez: Dictionary = ez_val if typeof(ez_val) == TYPE_DICTIONARY else {}
-	if ez.is_empty():
-		var minfo := GameRegistry.get_map_info(GameRegistry.current_map_id)
-		var sy := int(minfo.get("sys_index", 0))
-		if sy > 0:
-			ez = GameRegistry.encounter_zones_by_sys.get(sy, {})
-	if ez.is_empty():
-		return
-
+		return {"matched_mids": [], "prob_level": 0, "battle_bgm_id": 0}
 	var matched_mids: Array = []
 	var prob_lv := 0
 	var battle_bgm_id := int(ez.get("battle_bgm_id", 0))
@@ -955,11 +941,35 @@ func _check_random_encounter(tile_pos: Vector2i) -> void:
 			matched_mids = zmids
 			prob_lv = int(z.get("prob_level", 0))
 			break
-
 	if matched_mids.is_empty() and ez.has("rate"):
 		matched_mids = ez.get("monster_ids", [])
 		prob_lv = clampi(int(ez.get("rate", 0)), 0, 9)
+	return {"matched_mids": matched_mids, "prob_level": prob_lv, "battle_bgm_id": battle_bgm_id}
 
+
+func get_encounter_zone_debug_info(tile_pos: Vector2i) -> Dictionary:
+	var resolved := _resolve_encounter_at_tile(tile_pos)
+	var matched_mids: Array = resolved.get("matched_mids", [])
+	var prob_lv := int(resolved.get("prob_level", 0))
+	if prob_lv <= 0 or matched_mids.is_empty():
+		return {"prob_level": 0, "threshold": 0, "monster_count": 0}
+	var tbl: Array = GameRegistry.engine_formulas.get("encounter_prob_table", DEFAULT_ENCOUNTER_PROB_TABLE)
+	var row: Array = tbl[clampi(prob_lv - 1, 0, tbl.size() - 1)]
+	var step_idx := clampi(GameRegistry.steps_since_battle, 0, row.size() - 1)
+	return {
+		"prob_level": prob_lv,
+		"threshold": int(row[step_idx]),
+		"monster_count": matched_mids.size(),
+	}
+
+
+func _check_random_encounter(tile_pos: Vector2i) -> void:
+	if not GameRegistry.are_encounters_active() or current_map_node == null or EventDirector.is_busy():
+		return
+	var resolved := _resolve_encounter_at_tile(tile_pos)
+	var matched_mids: Array = resolved.get("matched_mids", [])
+	var prob_lv := int(resolved.get("prob_level", 0))
+	var battle_bgm_id := int(resolved.get("battle_bgm_id", 0))
 	if prob_lv <= 0 or matched_mids.is_empty():
 		return
 

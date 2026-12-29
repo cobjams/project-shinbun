@@ -406,11 +406,18 @@ func _index_db_array(arr_val: Variant, target: Dictionary, id_key: String, name_
 	if typeof(arr_val) != TYPE_ARRAY:
 		return
 	for raw_entry in arr_val as Array:
-		if typeof(raw_entry) != TYPE_DICTIONARY:
-			continue
-		var entry: Dictionary = raw_entry
-		if entry.has(id_key):
-			target[int(entry[id_key])] = String(entry.get(name_key, "#%d" % int(entry[id_key])))
+		if raw_entry is Resource:
+			var res_entry := raw_entry as Resource
+			var raw_id: Variant = res_entry.get(id_key)
+			if raw_id != null:
+				var rid := int(raw_id)
+				var raw_nm: Variant = res_entry.get(name_key)
+				var nm := String(raw_nm) if raw_nm != null else ""
+				target[rid] = nm if not nm.is_empty() else ("#%d" % rid)
+		elif typeof(raw_entry) == TYPE_DICTIONARY:
+			var entry: Dictionary = raw_entry
+			if entry.has(id_key):
+				target[int(entry[id_key])] = String(entry.get(name_key, "#%d" % int(entry[id_key])))
 
 
 func _rebuild_event_list(force: bool = false) -> void:

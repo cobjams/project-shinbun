@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ClassData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ClassData.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = 1
+physical_index = 0
+name = "Default"
+ability_id = 0
+stat_mods = Array[int]([0, 0, 0, 0, 0, 0, 0])
+s_atk_learns = Array[int]([])
+s_atk_learns_by_lv = Array[int]([])
+req_level = 0
+req_stats = Array[int]([])
+req_item_id = 0
+req_prev_skill_id = 0
+req_switch_id = 0
+eligible_hero_mask = 0
+raw_params = Array[int]([])

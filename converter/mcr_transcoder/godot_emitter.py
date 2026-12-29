@@ -805,6 +805,245 @@ def _compact_conditions(conds: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{k: v for k, v in c.items() if k != "desc"} for c in conds if isinstance(c, dict)]
 
 
+def _to_tres_typed_array(elem_type: str, values: List[Any], raw_items: bool = False) -> str:
+    if raw_items:
+        inner = ", ".join(str(v) for v in values)
+    else:
+        inner = ", ".join(_to_tres_variant(v) for v in values)
+    return f"Array[{elem_type}]([{inner}])"
+
+
+def _emit_hero_data_tres(rec: Dict[str, Any]) -> str:
+    lines = [
+        '[gd_resource type="Resource" script_class="HeroData" load_steps=2 format=3]',
+        "",
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/HeroData.gd" id="1_script"]',
+        "",
+        "[resource]",
+        'script = ExtResource("1_script")',
+        f"id = {int(rec.get('id', 0))}",
+        f"physical_index = {int(rec.get('physical_index', 0))}",
+        f"name = {_to_tres_variant(str(rec.get('name', '')))}",
+        f"sprite_id = {int(rec.get('sprite_id', 0))}",
+        f"sprite_file = {_to_tres_variant(str(rec.get('sprite_file', '')))}",
+        f"palette_var = {int(rec.get('palette_var', 0))}",
+        f"initial_level = {int(rec.get('initial_level', 1))}",
+        f"class_id = {int(rec.get('class_id', 1))}",
+        f"initial_class_name = {_to_tres_variant(str(rec.get('class_name', 'Default')))}",
+        f"base_stats = {_to_tres_variant(dict(rec.get('base_stats', {})))}",
+        f"growth = {_to_tres_typed_array('int', [int(v) for v in rec.get('growth', [])])}",
+        f"initial_equip_ids = {_to_tres_typed_array('int', [int(v) for v in rec.get('initial_equip_ids', [])])}",
+        f"initial_equip_slots = {_to_tres_variant(dict(rec.get('initial_equip_slots', {})))}",
+        f"initial_equip_names = {_to_tres_typed_array('String', [str(v) for v in rec.get('initial_equip_names', [])])}",
+        f"initial_magic_ids = {_to_tres_typed_array('int', [int(v) for v in rec.get('initial_magic_ids', [])])}",
+        f"learn_table = {_to_tres_variant(list(rec.get('learn_table', [])))}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _emit_class_data_tres(rec: Dict[str, Any]) -> str:
+    lines = [
+        '[gd_resource type="Resource" script_class="ClassData" load_steps=2 format=3]',
+        "",
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ClassData.gd" id="1_script"]',
+        "",
+        "[resource]",
+        'script = ExtResource("1_script")',
+        f"id = {int(rec.get('id', 0))}",
+        f"physical_index = {int(rec.get('physical_index', 0))}",
+        f"name = {_to_tres_variant(str(rec.get('name', '')))}",
+        f"ability_id = {int(rec.get('ability_id', 0))}",
+        f"stat_mods = {_to_tres_typed_array('int', [int(v) for v in rec.get('stat_mods', [])])}",
+        f"s_atk_learns = {_to_tres_typed_array('int', [int(v) for v in rec.get('s_atk_learns', [])])}",
+        f"s_atk_learns_by_lv = {_to_tres_typed_array('int', [int(v) for v in rec.get('s_atk_learns_by_lv', [])])}",
+        f"req_level = {int(rec.get('req_level', 0))}",
+        f"req_stats = {_to_tres_typed_array('int', [int(v) for v in rec.get('req_stats', [])])}",
+        f"req_item_id = {int(rec.get('req_item_id', 0))}",
+        f"req_prev_skill_id = {int(rec.get('req_prev_skill_id', 0))}",
+        f"req_switch_id = {int(rec.get('req_switch_id', 0))}",
+        f"eligible_hero_mask = {int(rec.get('eligible_hero_mask', 0))}",
+        f"raw_params = {_to_tres_typed_array('int', [int(v) for v in rec.get('raw_params', [])])}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _emit_item_data_tres(rec: Dict[str, Any]) -> str:
+    raw_type_val = int(rec.get("type", rec.get("item_type", 0)))
+    lines = [
+        '[gd_resource type="Resource" script_class="ItemData" load_steps=2 format=3]',
+        "",
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ItemData.gd" id="1_script"]',
+        "",
+        "[resource]",
+        'script = ExtResource("1_script")',
+        f"id = {int(rec.get('id', 0))}",
+        f"physical_index = {int(rec.get('physical_index', 0))}",
+        f"name = {_to_tres_variant(str(rec.get('name', '')))}",
+        f"slot_kind = {_to_tres_variant(str(rec.get('slot_kind', 'misc')))}",
+        f"price = {int(rec.get('price', 0))}",
+        f"power = {int(rec.get('power', 0))}",
+        f"item_type = {int(rec.get('item_type', raw_type_val & 0x0F))}",
+        f"sub_type = {int(rec.get('sub_type', 0))}",
+        f"raw_type_byte = {raw_type_val}",
+        f"break_rate_idx = {int(rec.get('break_rate_idx', 0))}",
+        f"break_rate_pct = {int(rec.get('break_rate_pct', 0))}",
+        f"equip_mask = {int(rec.get('equip_mask', 0))}",
+        f"can_sell = {_to_tres_variant(bool(rec.get('can_sell', True)))}",
+        f"can_drop = {_to_tres_variant(bool(rec.get('can_drop', True)))}",
+        f"show_stats = {_to_tres_variant(bool(rec.get('show_stats', False)))}",
+        f"cursed = {_to_tres_variant(bool(rec.get('cursed', False)))}",
+        f"attack_hits = {int(rec.get('attack_hits', 1))}",
+        f"attack_range = {int(rec.get('attack_range', 0))}",
+        f"magic_class = {int(rec.get('magic_class', 0))}",
+        f"attached_magic_id = {int(rec.get('attached_magic_id', 0))}",
+        f"raw_params = {_to_tres_typed_array('int', [int(v) for v in rec.get('raw_params', [])])}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _emit_magic_data_tres(rec: Dict[str, Any]) -> str:
+    lines = [
+        '[gd_resource type="Resource" script_class="MagicData" load_steps=2 format=3]',
+        "",
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/MagicData.gd" id="1_script"]',
+        "",
+        "[resource]",
+        'script = ExtResource("1_script")',
+        f"id = {int(rec.get('id', 0))}",
+        f"physical_index = {int(rec.get('physical_index', 0))}",
+        f"name = {_to_tres_variant(str(rec.get('name', '')))}",
+        f"magic_mode = {_to_tres_variant(str(rec.get('magic_mode', 'status')))}",
+        f"mp_cost = {int(rec.get('mp_cost', 0))}",
+        f"power = {int(rec.get('power', 0))}",
+        f"effect_id = {int(rec.get('effect_id', 0))}",
+        f"effect_name = {_to_tres_variant(str(rec.get('effect_name', '')))}",
+        f"effect_type = {int(rec.get('effect_type', 0))}",
+        f"target_flags = {int(rec.get('target_flags', 0))}",
+        f"target_range = {int(rec.get('range', 0))}",
+        f"magic_class = {int(rec.get('magic_class', 0))}",
+        f"element = {int(rec.get('element', 0))}",
+        f"is_special_attack = {_to_tres_variant(bool(rec.get('is_special_attack', False)))}",
+        f"is_heal = {_to_tres_variant(bool(rec.get('is_heal', False)))}",
+        f"is_satk = {_to_tres_variant(bool(rec.get('is_satk', False)))}",
+        f"verb_id = {int(rec.get('verb_id', 0))}",
+        f"verb_template = {_to_tres_variant(str(rec.get('verb_template', 'Cast %s!')))}",
+        f"anim_stages = {_to_tres_variant(list(rec.get('anim_stages', [])))}",
+        f"anim_stages_hex = {_to_tres_variant(str(rec.get('anim_stages_hex', '')))}",
+        f"raw_params = {_to_tres_typed_array('int', [int(v) for v in rec.get('raw_params', [])])}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _emit_monster_data_tres(rec: Dict[str, Any]) -> str:
+    magic_resist = [int(v) for v in rec.get("magic_resist", [0, 0, 0, 0])]
+    lines = [
+        '[gd_resource type="Resource" script_class="MonsterData" load_steps=2 format=3]',
+        "",
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/MonsterData.gd" id="1_script"]',
+        "",
+        "[resource]",
+        'script = ExtResource("1_script")',
+        f"id = {int(rec.get('id', 0))}",
+        f"physical_index = {int(rec.get('physical_index', 0))}",
+        f"name = {_to_tres_variant(str(rec.get('name', '')))}",
+        f"gfx_id = {int(rec.get('gfx_id', 0))}",
+        f"sprite_file = {_to_tres_variant(str(rec.get('sprite_file', '')))}",
+        f"palette_idx = {int(rec.get('palette_idx', 0))}",
+        f"width = {int(rec.get('width', 72))}",
+        f"height = {int(rec.get('height', 120))}",
+        f"is_extra_large = {_to_tres_variant(bool(rec.get('is_extra_large', False)))}",
+        f"is_custom = {_to_tres_variant(bool(rec.get('is_custom', False)))}",
+        f"is_empty = {_to_tres_variant(bool(rec.get('is_empty', False)))}",
+        f"reverse_180 = {_to_tres_variant(bool(rec.get('reverse_180', False)))}",
+        f"attack_sub_type = {int(rec.get('attack_sub_type', 10))}",
+        f"hp = {int(rec.get('hp', 1))}",
+        f"mp = {int(rec.get('mp', 0))}",
+        f"atk = {int(rec.get('atk', 1))}",
+        f"def = {int(rec.get('def', 0))}",
+        f"agi = {int(rec.get('agi', 1))}",
+        f"mdef = {int(rec.get('mdef', 0))}",
+        f"magic_class = {int(rec.get('magic_class', 0))}",
+        f"magic_resist = {_to_tres_typed_array('int', magic_resist)}",
+        f"exp_reward = {int(rec.get('exp', 0))}",
+        f"gold = {int(rec.get('gold', 0))}",
+        f"drop_item_id = {int(rec.get('drop_item_id', 0))}",
+        f"drop_item_name = {_to_tres_variant(str(rec.get('drop_item_name', 'None')))}",
+        f"drop_rate_idx = {int(rec.get('drop_rate_idx', 0))}",
+        f"drop_rate_pct = {int(rec.get('drop_rate_pct', 0))}",
+        f"abilities_mask = {int(rec.get('abilities_mask', 0))}",
+        f"actions_per_turn = {int(rec.get('actions_per_turn', 1))}",
+        f"no_crit = {_to_tres_variant(bool(rec.get('no_crit', False)))}",
+        f"crit_up = {_to_tres_variant(bool(rec.get('crit_up', False)))}",
+        f"miss_half = {_to_tres_variant(bool(rec.get('miss_half', False)))}",
+        f"magic_2x = {_to_tres_variant(bool(rec.get('magic_2x', False)))}",
+        f"auto_ai = {_to_tres_variant(bool(rec.get('auto_ai', False)))}",
+        f"actions = {_to_tres_typed_array('int', [int(v) for v in rec.get('actions', [])])}",
+        f"action_probs = {_to_tres_typed_array('int', [int(v) for v in rec.get('action_probs', [])])}",
+        f"action_entries = {_to_tres_variant(list(rec.get('action_entries', [])))}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _emit_typed_database_resources(
+    out_dir: Path,
+    system_json: Dict[str, Any],
+) -> Dict[str, List[Tuple[int, str]]]:
+    """Emit individual typed .tres database files under resources/{heroes,classes,items,magics,monsters}/."""
+    specs = [
+        ("heroes", "hero", "Hero", _emit_hero_data_tres),
+        ("classes", "class", "Class", _emit_class_data_tres),
+        ("items", "item", "Item", _emit_item_data_tres),
+        ("magics", "magic", "Magic", _emit_magic_data_tres),
+        ("monsters", "monster", "Monster", _emit_monster_data_tres),
+    ]
+    emitted: Dict[str, List[Tuple[int, str]]] = {}
+    for category, prefix, fallback_name, emitter_fn in specs:
+        cat_dir = out_dir / "resources" / category
+        cat_dir.mkdir(parents=True, exist_ok=True)
+        recs = [
+            r for r in system_json.get(category, [])
+            if isinstance(r, dict) and "id" in r
+        ]
+        recs.sort(key=lambda r: int(r["id"]))
+        entries: List[Tuple[int, str]] = []
+        for rec in recs:
+            rid = int(rec["id"])
+            slug = _safe_slug(str(rec.get("name", "")), f"{fallback_name}_{rid}")
+            fname = f"{prefix}_{rid:03d}_{slug}.tres"
+            _write_text_if_changed(cat_dir / fname, emitter_fn(rec))
+            entries.append((rid, f"res://resources/{category}/{fname}"))
+        emitted[category] = entries
+    return emitted
+
+
+def _extract_map_encounter_zones(map_data: Dict[str, Any]) -> Tuple[int, List[Dict[str, Any]]]:
+    """Normalize a map's encounter_zone dict into (battle_bgm_id, zones_list)."""
+    ez = map_data.get("encounter_zone") or {}
+    if not isinstance(ez, dict) or not ez:
+        return 0, []
+    battle_bgm_id = int(ez.get("battle_bgm_id", 0) or 0)
+    raw_zones = ez.get("zones")
+    if isinstance(raw_zones, list) and len(raw_zones) > 0:
+        return battle_bgm_id, [z for z in raw_zones if isinstance(z, dict)]
+    if "rate" in ez:
+        return battle_bgm_id, [{
+            "x": 0,
+            "y": 0,
+            "w": max(1, int(map_data.get("width", 24))),
+            "h": max(1, int(map_data.get("height", 20))),
+            "is_auto": True,
+            "monster_ids": [int(m) for m in ez.get("monster_ids", [])],
+            "enabled": True,
+            "prob_level": int(ez.get("rate", 0)),
+        }]
+    return battle_bgm_id, []
+
+
 def _emit_map_script(
     map_data: Dict[str, Any],
     id_lookup: Optional[Dict[str, Dict[int, str]]] = None,
@@ -815,7 +1054,6 @@ def _emit_map_script(
     height = int(map_data.get("height", 20))
     bgm_id = int(map_data.get("bgm_id", 0))
     atlas = str(map_data.get("tileset_atlas", ""))
-    enc_zone = map_data.get("encounter_zone") or {}
 
     intro_pages = map_data.get("intro_event", [])
     intro_defs: List[Dict[str, Any]] = []
@@ -877,7 +1115,6 @@ def _emit_map_script(
         f"@export var map_height: int = {height}",
         f"@export var bgm_id: int = {bgm_id}",
         f"@export var tileset_atlas: String = {_gd_str(atlas)}",
-        f"@export var encounter_zone: Dictionary = {_to_tres_variant(enc_zone)}",
         "",
         f"const INTRO_DEFS: Array = {_to_tres_variant(intro_defs)}",
         f"const EVENT_DEFS: Array = {_to_tres_variant(event_defs)}",
@@ -925,6 +1162,7 @@ def _emit_map_scene(
     gl2_anim_rows: Optional[Dict[int, int]] = None,
     sub_anim_rows: Optional[Dict[int, int]] = None,
     sub_dims: Optional[Tuple[int, int]] = None,
+    monster_tres_paths: Optional[Dict[int, str]] = None,
 ) -> str:
     map_id = int(map_data["map_id"])
     slug = _safe_slug(str(map_data.get("name", "")), f"Map_{map_id:02d}")
@@ -1005,14 +1243,36 @@ def _emit_map_scene(
 
     events = map_data.get("events", [])
     has_events = len(events) > 0
-    load_steps = (3 if tileset_res_path else 2) + (1 if has_events else 0)
-    lines: List[str] = [
-        f"[gd_scene load_steps={load_steps} format=3]",
-        "",
+    battle_bgm_id, ez_zones = _extract_map_encounter_zones(map_data)
+    has_ez = len(ez_zones) > 0
+
+    ext_lines: List[str] = [
         f'[ext_resource type="Script" path="{script_res_path}" id="1_mapev"]',
     ]
     if tileset_res_path:
-        lines.append(f'[ext_resource type="TileSet" path="{tileset_res_path}" id="2_tileset"]')
+        ext_lines.append(f'[ext_resource type="TileSet" path="{tileset_res_path}" id="2_tileset"]')
+
+    ez_mon_ext_ids: Dict[int, str] = {}
+    if has_ez:
+        ext_lines.append('[ext_resource type="Script" path="res://addons/shinbun_runtime/nodes/EncounterZone2D.gd" id="3_ezn"]')
+        ext_lines.append('[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/MonsterData.gd" id="4_moncls"]')
+        if monster_tres_paths:
+            referenced_mids = sorted({
+                int(mid)
+                for z in ez_zones
+                for mid in z.get("monster_ids", [])
+                if int(mid) in monster_tres_paths
+            })
+            for mid in referenced_mids:
+                ext_id = f"mon_{mid:03d}"
+                ez_mon_ext_ids[mid] = ext_id
+                ext_lines.append(
+                    f'[ext_resource type="Resource" path="{monster_tres_paths[mid]}" id="{ext_id}"]'
+                )
+
+    load_steps = 1 + len(ext_lines) + (1 if has_events else 0)
+    lines: List[str] = [f"[gd_scene load_steps={load_steps} format=3]", ""]
+    lines.extend(ext_lines)
     if has_events:
         lines.extend([
             "",
@@ -1096,6 +1356,40 @@ def _emit_map_scene(
             "",
         ])
         lines.extend(node_lines)
+
+    if has_ez:
+        lines.extend([
+            '[node name="EncounterZones" type="Node2D" parent="."]',
+            "",
+        ])
+        for z_idx, z in enumerate(ez_zones):
+            is_auto = bool(z.get("is_auto", False))
+            enabled = bool(z.get("enabled", True))
+            zx = 0 if is_auto else int(z.get("x", 0))
+            zy = 0 if is_auto else int(z.get("y", 0))
+            zw = max(1, width if is_auto else int(z.get("w", 1)))
+            zh = max(1, height if is_auto else int(z.get("h", 1)))
+            prob_lv = int(z.get("prob_level", 0))
+            z_mids = [int(m) for m in z.get("monster_ids", [])]
+            mon_refs = [
+                f'ExtResource("{ez_mon_ext_ids[m]}")'
+                for m in z_mids
+                if m in ez_mon_ext_ids
+            ]
+            mon_cls_expr = 'ExtResource("4_moncls")'
+            lines.extend([
+                f'[node name="EncounterZone_{z_idx:02d}" type="Node2D" parent="EncounterZones"]',
+                f"position = Vector2({zx * 24}, {zy * 24})",
+                'script = ExtResource("3_ezn")',
+                f"enabled = {_to_tres_variant(enabled)}",
+                f"is_auto = {_to_tres_variant(is_auto)}",
+                f"zone_tiles = Vector2i({zw}, {zh})",
+                f"prob_level = {prob_lv}",
+                f"battle_bgm_id = {battle_bgm_id}",
+                f"monsters = {_to_tres_typed_array(mon_cls_expr, mon_refs, raw_items=True)}",
+                f"monster_ids = {_to_tres_typed_array('int', z_mids)}",
+                "",
+            ])
     return "\n".join(lines)
 
 
@@ -1209,10 +1503,46 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
         "bgm_loop_offsets": bgm_loop_offsets,
     }
 
-    tres_lines = [
-        '[gd_resource type="Resource" script_class="SystemDatabaseResource" load_steps=2 format=3]',
-        "",
+    # 3. Emit individual typed database resources & SystemDatabaseResource (.tres)
+    typed_db_paths = _emit_typed_database_resources(out_dir, system_json)
+    monster_tres_paths: Dict[int, str] = {
+        mid: mpath for mid, mpath in typed_db_paths.get("monsters", [])
+    }
+
+    ext_resources: List[str] = [
         '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/SystemDatabaseResource.gd" id="1_sysres"]',
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/HeroData.gd" id="2_hero_cls"]',
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ClassData.gd" id="3_class_cls"]',
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ItemData.gd" id="4_item_cls"]',
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/MagicData.gd" id="5_magic_cls"]',
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/MonsterData.gd" id="6_monster_cls"]',
+    ]
+    cat_script_ids = {
+        "heroes": "2_hero_cls",
+        "classes": "3_class_cls",
+        "items": "4_item_cls",
+        "magics": "5_magic_cls",
+        "monsters": "6_monster_cls",
+    }
+    typed_array_exprs: Dict[str, str] = {}
+    ext_seq = 7
+    for category in ("heroes", "classes", "items", "magics", "monsters"):
+        refs: List[str] = []
+        for rid, rpath in typed_db_paths.get(category, []):
+            eid = f"{ext_seq}_{category}_{rid:03d}"
+            ext_seq += 1
+            ext_resources.append(f'[ext_resource type="Resource" path="{rpath}" id="{eid}"]')
+            refs.append(f'ExtResource("{eid}")')
+        script_ref = f'ExtResource("{cat_script_ids[category]}")'
+        typed_array_exprs[category] = _to_tres_typed_array(script_ref, refs, raw_items=True)
+
+    load_steps = 1 + len(ext_resources)
+    tres_lines = [
+        f'[gd_resource type="Resource" script_class="SystemDatabaseResource" load_steps={load_steps} format=3]',
+        "",
+    ]
+    tres_lines.extend(ext_resources)
+    tres_lines.extend([
         "",
         "[resource]",
         'script = ExtResource("1_sysres")',
@@ -1230,15 +1560,15 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
         f"custom_characters = {_to_tres_variant(system_json.get('custom_characters', {}))}",
         f"global_l2_coords = {_to_tres_variant(system_json.get('global_l2_coords', []))}",
         f"map_directory = {_to_tres_variant(enriched_map_dir)}",
-        f"heroes = {_to_tres_variant(system_json.get('heroes', []))}",
-        f"classes = {_to_tres_variant(system_json.get('classes', []))}",
-        f"items = {_to_tres_variant(system_json.get('items', []))}",
-        f"magics = {_to_tres_variant(system_json.get('magics', []))}",
-        f"monsters = {_to_tres_variant(system_json.get('monsters', []))}",
+        f"heroes = {typed_array_exprs['heroes']}",
+        f"classes = {typed_array_exprs['classes']}",
+        f"items = {typed_array_exprs['items']}",
+        f"magics = {typed_array_exprs['magics']}",
+        f"monsters = {typed_array_exprs['monsters']}",
         f"field_maps = {_to_tres_variant(system_json.get('field_maps', []))}",
         f"encounter_zones = {_to_tres_variant(system_json.get('encounter_zones', []))}",
         "",
-    ]
+    ])
     _write_text_if_changed(out_dir / "resources" / "system_database.tres", "\n".join(tres_lines))
 
     # 3b. Run semantic analysis & emit FlagRegistryResource (.tres) and GameIds constants
@@ -1308,5 +1638,6 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
                 gl2_anim_lookup or None,
                 sub_anim_lookup.get(sub_id) if sub_id > 0 else None,
                 sub_dims_lookup.get(sub_id) if sub_id > 0 else None,
+                monster_tres_paths,
             ),
         )

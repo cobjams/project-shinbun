@@ -27,8 +27,8 @@ Detailed design and handoff reference for the `godot-native-architecture` featur
 | Phase | Title | Status |
 | :--- | :--- | :--- |
 | **Phase 1** | Semantic Flag Registry & Named Constants | Completed |
-| **Phase 2** | Typed Database Resources & Visual Map Metadata | Next |
-| **Phase 3** | Decentralized Reusable Event Scenes | Planned |
+| **Phase 2** | Typed Database Resources & Visual Map Metadata | Completed |
+| **Phase 3** | Decentralized Reusable Event Scenes | Next |
 | **Phase 4** | Godot Composition & Escape-Hatch Components | Planned |
 
 ---
@@ -105,11 +105,40 @@ Pure static-analysis pass taking `(system_json, maps_payloads)` returned by `exp
 
 ---
 
-## 5. Handoff Contracts for Phases 2–4
+## 5. Phase 2 Specification — Typed Database Resources & Visual Map Metadata
 
-- **Phase 2 — Typed Database Resources & Visual Map Metadata:**
-  - Replace untyped nested dictionaries in `SystemDatabaseResource` with typed Godot `Resource` classes (`HeroData`, `ItemData`, `MonsterData`, `MagicData`, `ClassData`) emitted as individual `.tres` files under `resources/` for Inspector editing and drag-and-drop.
-  - Replace inline `encounter_zone` script dictionaries with visual `EncounterZone2D` nodes on map scenes (draggable rectangles with `@export` monster lists, probability level, and battle BGM).
+### 5.1 Runtime Resources: `runtime/addons/shinbun_runtime/resources/`
+Five `@tool` typed `Resource` classes replace untyped nested dictionaries inside `SystemDatabaseResource`:
+- `HeroData.gd` (`class_name HeroData`, `initial_class_name` maps to `"class_name"` in `to_dict()`)
+- `ClassData.gd` (`class_name ClassData`)
+- `ItemData.gd` (`class_name ItemData`, `raw_type_byte` maps to `"type"` in `to_dict()`)
+- `MagicData.gd` (`class_name MagicData`, `target_range` maps to `"range"` in `to_dict()`)
+- `MonsterData.gd` (`class_name MonsterData`, `exp_reward` maps to `"exp"` in `to_dict()`)
+
+Each class exposes grouped `@export` properties for Inspector editing and a lossless `to_dict() -> Dictionary` helper. `SystemDatabaseResource.gd` preloads those classes and exports typed arrays (`Array[_HeroData]`, `Array[_ClassData]`, `Array[_ItemData]`, `Array[_MagicData]`, `Array[_MonsterData]`).
+
+### 5.2 Visual Encounter Zones: `runtime/addons/shinbun_runtime/nodes/EncounterZone2D.gd`
+- `@tool class_name EncounterZone2D extends Node2D` with `@export` properties (`enabled`, `is_auto`, `tile_size`, `zone_tiles`, `prob_level`, `battle_bgm_id`, `monsters: Array[_MonsterData]`, `monster_ids: Array[int]`, editor fill/border colors).
+- Draws translucent rectangles and compact labels in the Godot Editor only (`Engine.is_editor_hint()`).
+- Provides `get_origin_tile()`, `contains_tile(tile_pos)`, and `get_resolved_monster_ids()` (resource IDs first, fallback to `monster_ids`).
+- `Main.gd` resolves encounters from `EncounterZones` / `EncounterZone2D` nodes via `_resolve_encounter_at_tile()` without falling back to `GameRegistry.encounter_zones_by_sys` when a scene manages its own zone nodes.
+
+### 5.3 Runtime Consumers & Emitter
+- `GameRegistry.gd` maintains parallel `*_resources_by_id` dictionaries and `get_*_resource(id)` getters while populating lossless `*_by_id` dicts via `to_dict()`.
+- `EventInspectorDock.gd` indexes both `Resource` and `Dictionary` database entries cleanly.
+- `godot_emitter.py` writes deterministic individual `.tres` files under `resources/{heroes,classes,items,magics,monsters}/`, updates `resources/system_database.tres` to reference them as typed `ExtResource(...)` arrays, removes `@export var encounter_zone` from `scripts/maps/map_*_events.gd`, and emits visual `EncounterZones/EncounterZone_*` nodes on `scenes/maps/Map_*.tscn`.
+
+### 5.4 Phase 2 Verification Gate
+1. Unit & headless tests in `tests/unit/test_typed_database_and_zones.py`.
+2. Full test suite:
+   `python3 -m unittest tests/unit/test_no_hardcoded_game.py tests/unit/test_binary_parsers.py tests/unit/test_playtest_debug_mode.py tests/unit/test_runtime_upgrades.py tests/unit/test_semantic_analyzer.py tests/unit/test_typed_database_and_zones.py`
+3. Headless checks on `./runtime` and freshly emitted `build_godot_native/<game>` (both before and after `--import --quit`).
+4. Double transcode determinism check across all non-`.godot` files.
+
+---
+
+## 6. Handoff Contracts for Phases 3–4
+
 - **Phase 3 — Decentralized Reusable Event Scenes:**
   - Pattern-classify common events during emission into reusable Inspector-driven base scenes (`WarpDoor.tscn`, `TreasureChest.tscn`, `SimpleNPC.tscn`, `ShopEvent.tscn`, `InnEvent.tscn`, `SavePoint.tscn`) and self-contained `ShinbunEvent` nodes (preserving `CALL_EVENT` ID lookup and clone linkage).
   - Retire `EVENT_DEFS` bloat and shrink per-map scripts to focused scripts only for complex/cutscene events.

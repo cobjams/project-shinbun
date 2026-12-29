@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="ItemData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ItemData.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = 1
+physical_index = 0
+name = "Potion"
+slot_kind = "consumable"
+price = 10
+power = 25
+item_type = 10
+sub_type = 0
+raw_type_byte = 10
+break_rate_idx = 0
+break_rate_pct = 0
+equip_mask = 0
+can_sell = true
+can_drop = true
+show_stats = false
+cursed = false
+attack_hits = 1
+attack_range = 0
+magic_class = 0
+attached_magic_id = 0
+raw_params = Array[int]([])

@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="MonsterData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/MonsterData.gd" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+id = 1
+physical_index = 0
+name = "Slime"
+gfx_id = 1
+sprite_file = ""
+palette_idx = 0
+width = 48
+height = 48
+is_extra_large = false
+is_custom = false
+is_empty = true
+reverse_180 = false
+attack_sub_type = 10
+hp = 12
+mp = 0
+atk = 4
+def = 2
+agi = 3
+mdef = 2
+magic_class = 0
+magic_resist = Array[int]([0, 0, 0, 0])
+exp_reward = 5
+gold = 5
+drop_item_id = 0
+drop_item_name = "None"
+drop_rate_idx = 0
+drop_rate_pct = 0
+abilities_mask = 0
+actions_per_turn = 1
+no_crit = false
+crit_up = false
+miss_half = false
+magic_2x = false
+auto_ai = false
+actions = Array[int]([])
+action_probs = Array[int]([])
+action_entries = []
