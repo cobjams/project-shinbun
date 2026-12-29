@@ -126,8 +126,6 @@ class _ScreenEffectPlayer extends Control:
 		_instances.clear()
 		_impact_frame = -1
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		position = Vector2.ZERO
-		size = vp_size
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
@@ -144,8 +142,6 @@ class _ScreenEffectPlayer extends Control:
 			_glow_child.draw.connect(_draw_spotlight_glow)
 			add_child(_glow_child)
 			_glow_child.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			_glow_child.position = Vector2.ZERO
-			_glow_child.size = vp_size
 
 		match sub:
 			0:
@@ -1635,7 +1631,11 @@ func animate_psx_title_label(lbl: Label, effect_id: int, target_y: float, vp_siz
 			tw.tween_property(lbl, "position:x", target_x, dur)
 			if _title_converge_twin != null:
 				tw.tween_property(_title_converge_twin, "position:x", target_x, dur)
-			tw.finished.connect(func() -> void: cleanup_title_animation(lbl))
+			var lbl_ref: WeakRef = weakref(lbl)
+			tw.finished.connect(func() -> void:
+				var target := lbl_ref.get_ref() as Label
+				if target != null:
+					cleanup_title_animation(target), CONNECT_ONE_SHOT)
 		6:  # Background (zoom in)
 			lbl.scale = Vector2(0.15, 0.15)
 			lbl.modulate.a = 0.0

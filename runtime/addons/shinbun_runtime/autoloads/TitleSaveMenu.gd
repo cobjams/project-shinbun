@@ -632,7 +632,11 @@ func _animate_submenu_transition(
 			tw.tween_property(_menu_labels[i], "modulate:a", 1.0, MENU_SLIDE_SEC)
 		tw.tween_property(box, "position:y", off_y, MENU_SLIDE_SEC * 0.8)
 		tw.tween_property(box, "modulate:a", 0.0, MENU_SLIDE_SEC * 0.8)
-		tw.finished.connect(func() -> void: box.visible = _title_state != TitleState.MENU)
+		var box_ref: WeakRef = weakref(box)
+		tw.finished.connect(func() -> void:
+			var target := box_ref.get_ref() as Control
+			if target != null:
+				target.visible = _title_state != TitleState.MENU, CONNECT_ONE_SHOT)
 
 
 func _refresh_menu_option_colors() -> void:
