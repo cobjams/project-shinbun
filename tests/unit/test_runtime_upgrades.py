@@ -4218,14 +4218,12 @@ class TestRuntimeUpgrades(unittest.TestCase):
             ],
         }
         gd = _emit_map_script(map_data)
-        self.assertIn('"is_clone": false', gd)
-        self.assertIn('"master_index": -1', gd)
-        self.assertIn('"is_clone": true', gd)
-        self.assertIn('"master_index": 0', gd)
+        self.assertNotIn("EVENT_DEFS", gd)
+        self.assertNotIn("get_event_defs", gd)
 
         tscn = _emit_map_scene(map_data, "res://scripts/maps/map_10_Grind_events.gd")
-        self.assertIn("metadata/is_clone = true", tscn)
-        self.assertIn("metadata/master_index = 0", tscn)
+        self.assertIn("is_clone = true", tscn)
+        self.assertIn("master_index = 0", tscn)
 
 
 if __name__ == "__main__":

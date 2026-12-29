@@ -207,11 +207,14 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 	_ysort_layer = map_node.get_node_or_null("YSortLayer2") as TileMapLayer
 	_overhead_layer = map_node.get_node_or_null("OverheadLayer2") as TileMapLayer
 
+	var scene_entries := _collect_scene_event_entries(map_node)
+	var legacy_defs: Array = []
 	if map_node.has_method("get_event_defs"):
-		_event_defs = map_node.call("get_event_defs")
+		var gd_raw: Variant = map_node.call("get_event_defs")
+		legacy_defs = gd_raw if typeof(gd_raw) == TYPE_ARRAY else []
 	else:
 		var raw_defs: Variant = map_node.get("EVENT_DEFS")
-		_event_defs = raw_defs if typeof(raw_defs) == TYPE_ARRAY else []
+		legacy_defs = raw_defs if typeof(raw_defs) == TYPE_ARRAY else []
 
 	_events_root = map_node.get_node_or_null("Events") as Node2D
 	_floor_events_root = map_node.get_node_or_null("FloorEvents") as Node2D
@@ -231,12 +234,59 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 		_ghost_events_root.y_sort_enabled = false
 		map_node.add_child(_ghost_events_root)
 
-	var events_root := _events_root
+	_event_defs = []
+	var bound_nodes: Array = []
+	if not scene_entries.is_empty():
+		var raw_index_to_dense: Dictionary = {}
+		var covered_names: Dictionary = {}
+		for dense_idx in range(scene_entries.size()):
+			var entry: Dictionary = scene_entries[dense_idx]
+			var ev_node := entry["node"] as Area2D
+			var raw_idx := int(entry["raw_index"])
+			if raw_idx >= 0 and not raw_index_to_dense.has(raw_idx):
+				raw_index_to_dense[raw_idx] = dense_idx
+			var ev_def_raw: Variant = ev_node.call("to_event_def", dense_idx)
+			var ev_def: Dictionary = (ev_def_raw as Dictionary).duplicate(true) if typeof(ev_def_raw) == TYPE_DICTIONARY else {}
+			ev_def["event_index"] = dense_idx
+			_event_defs.append(ev_def)
+			bound_nodes.append(ev_node)
+			covered_names[String(ev_node.name)] = true
+		# Remap clone master_index onto dense indices in case an editor user deleted an event.
+		for ev_d in _event_defs:
+			var ed := ev_d as Dictionary
+			if bool(ed.get("is_clone", false)):
+				var raw_midx := int(ed.get("master_index", -1))
+				ed["master_index"] = int(raw_index_to_dense[raw_midx]) if raw_index_to_dense.has(raw_midx) else -1
+		# Hybrid compatibility: append any legacy EVENT_DEFS not covered by a scene ShinbunEvent node.
+		for leg_idx in range(legacy_defs.size()):
+			var leg_raw: Variant = legacy_defs[leg_idx]
+			if typeof(leg_raw) != TYPE_DICTIONARY:
+				continue
+			var leg_def := (leg_raw as Dictionary).duplicate(true)
+			var leg_eid := int(leg_def.get("event_id", leg_idx))
+			var leg_name := "Ev_%03d_ID%03d" % [leg_idx, leg_eid]
+			if covered_names.has(leg_name):
+				continue
+			var leg_area := _events_root.get_node_or_null(leg_name) as Area2D if _events_root != null else null
+			var new_idx := _event_defs.size()
+			leg_def["event_index"] = new_idx
+			if bool(leg_def.get("is_clone", false)):
+				var lmidx := int(leg_def.get("master_index", -1))
+				leg_def["master_index"] = int(raw_index_to_dense[lmidx]) if raw_index_to_dense.has(lmidx) else lmidx
+			_event_defs.append(leg_def)
+			bound_nodes.append(leg_area)
+	else:
+		for idx in range(legacy_defs.size()):
+			var ev_def_l: Dictionary = legacy_defs[idx]
+			var eid_l := int(ev_def_l.get("event_id", idx))
+			var node_name := "Ev_%03d_ID%03d" % [idx, eid_l]
+			var ev_area_l := _events_root.get_node_or_null(node_name) as Area2D if _events_root != null else null
+			_event_defs.append(ev_def_l)
+			bound_nodes.append(ev_area_l)
+
 	for idx in range(_event_defs.size()):
 		var ev_def: Dictionary = _event_defs[idx]
-		var eid := int(ev_def.get("event_id", idx))
-		var node_name := "Ev_%03d_ID%03d" % [idx, eid]
-		var ev_area := events_root.get_node_or_null(node_name) as Area2D if events_root != null else null
+		var ev_area := bound_nodes[idx] as Area2D
 		var ev_spr := ev_area.get_node_or_null("EventSprite") as Sprite2D if ev_area != null else null
 		if ev_area != null and not ev_area.area_entered.is_connected(_on_event_area_entered):
 			ev_area.area_entered.connect(_on_event_area_entered.bind(idx))
@@ -1108,6 +1158,82 @@ func _mark_treasure_event_opened(ev_idx: int, ev_def: Dictionary) -> void:
 		_mark_pages_dirty()
 
 
+func _collect_scene_event_entries(map_node: Node2D) -> Array[Dictionary]:
+	var indexed: Array[Dictionary] = []
+	var unindexed: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	var containers: Array[Node] = []
+	var ev_root := map_node.get_node_or_null("Events")
+	if ev_root != null:
+		containers.append(ev_root)
+	containers.append(map_node)
+	var order := 0
+	for container in containers:
+		for ch in container.get_children():
+			if ch == null or seen.has(ch.get_instance_id()):
+				continue
+			if ch is Area2D and ch.has_method("to_event_def"):
+				seen[ch.get_instance_id()] = true
+				var raw_idx_val: Variant = ch.get("event_index")
+				var raw_idx := int(raw_idx_val) if raw_idx_val != null else -1
+				var entry := {"node": ch, "raw_index": raw_idx, "order": order}
+				order += 1
+				if raw_idx >= 0:
+					indexed.append(entry)
+				else:
+					unindexed.append(entry)
+	indexed.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ra := int(a["raw_index"])
+		var rb := int(b["raw_index"])
+		if ra != rb:
+			return ra < rb
+		return int(a["order"]) < int(b["order"])
+	)
+	var out: Array[Dictionary] = []
+	out.append_array(indexed)
+	out.append_array(unindexed)
+	return out
+
+
+func _get_event_node(ev_idx: int) -> Node:
+	if not _event_states.has(ev_idx):
+		return null
+	var n: Variant = _event_states[ev_idx].get("node")
+	return n as Node if (n != null and is_instance_valid(n)) else null
+
+
+func _has_page_executable(ev_idx: int, pg: Dictionary) -> bool:
+	if pg.is_empty():
+		return false
+	var ev_node := _get_event_node(ev_idx)
+	var pidx := int(pg.get("page_index", 0))
+	if ev_node != null and ev_node.has_method("has_custom_page_execution") and bool(ev_node.call("has_custom_page_execution", pidx)):
+		return true
+	var fname := String(pg.get("func_name", ""))
+	if fname.is_empty():
+		return false
+	if ev_node != null and ev_node.has_method(fname):
+		return true
+	return _active_map != null and _active_map.has_method(fname)
+
+
+func _invoke_page_executable(ev_idx: int, pg: Dictionary) -> void:
+	if pg.is_empty():
+		return
+	var ev_node := _get_event_node(ev_idx)
+	var pidx := int(pg.get("page_index", 0))
+	if ev_node != null and ev_node.has_method("has_custom_page_execution") and bool(ev_node.call("has_custom_page_execution", pidx)):
+		await ev_node.call("execute_page", pidx, _active_map)
+		return
+	var fname := String(pg.get("func_name", ""))
+	if fname.is_empty():
+		return
+	if ev_node != null and ev_node.has_method(fname):
+		await ev_node.call(fname)
+	elif _active_map != null and _active_map.has_method(fname):
+		await _active_map.call(fname)
+
+
 func execute_event_index(ev_idx: int, broken_item_name: String = "") -> void:
 	_ensure_pages_synced()
 	if _active_map == null or not _event_states.has(ev_idx):
@@ -1120,17 +1246,17 @@ func execute_event_index(ev_idx: int, broken_item_name: String = "") -> void:
 	if pg.is_empty():
 		return
 	var is_treasure := bool(ev_def.get("is_treasure", false))
-	var fname := String(pg.get("func_name", ""))
-	if fname == "" or not _active_map.has_method(fname):
+	var has_exec := _has_page_executable(ev_idx, pg)
+	if not has_exec and broken_item_name.is_empty():
 		if is_treasure:
 			_mark_treasure_event_opened(ev_idx, ev_def)
 			refresh_event_sprite(ev_idx, true)
 			_rebuild_moving_list()
 		return
-	_run_event_coroutine(ev_idx, int(ev_def.get("event_id", ev_idx)), int(pg.get("page_index", 0)), fname, broken_item_name, is_treasure)
+	_run_event_coroutine(ev_idx, int(ev_def.get("event_id", ev_idx)), int(pg.get("page_index", 0)), pg, broken_item_name, is_treasure)
 
 
-func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: String, broken_item_name: String = "", is_treasure: bool = false) -> void:
+func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, pg: Dictionary, broken_item_name: String = "", is_treasure: bool = false) -> void:
 	var gen := _map_generation
 	_cutscene_depth += 1
 	_active_event_stack.append(ev_idx)
@@ -1139,9 +1265,9 @@ func _run_event_coroutine(ev_idx: int, event_id: int, page_index: int, fname: St
 		_mark_treasure_event_opened(ev_idx, _event_states[ev_idx]["def"])
 	event_started.emit(event_id, page_index)
 	var iter_count := 0
-	while _active_map != null and _active_map.has_method(fname) and gen == _map_generation:
+	while _active_map != null and _has_page_executable(ev_idx, pg) and gen == _map_generation:
 		_page_loop_requested = false
-		await _active_map.call(fname)
+		await _invoke_page_executable(ev_idx, pg)
 		iter_count += 1
 		if not _page_loop_requested or iter_count >= max_page_loops:
 			break
@@ -1236,34 +1362,34 @@ func call_map_event(event_id: int, page_num: int = 1) -> void:
 				continue
 			var p_idx := (tpages.size() - page_num) if tpages.size() >= page_num else 0
 			var tpg: Dictionary = tpages[clampi(p_idx, 0, tpages.size() - 1)]
-			var fname := String(tpg.get("func_name", ""))
-			if fname != "" and _active_map.has_method(fname):
-				var targets := _get_linked_event_indices(idx)
-				for t_idx in targets:
-					if _event_states.has(t_idx):
-						var st: Dictionary = _event_states[t_idx]
-						st["last_page_idx"] = int(tpg.get("page_index", p_idx))
-						st["active_page"] = tpg
-						st["move_type"] = int(tpg.get("move_type", 0))
-						st["sprite_type"] = String(tpg.get("sprite_type", "none"))
-						st["sprite_id"] = int(tpg.get("sprite_id", 0))
-						st["sprite_file"] = String(tpg.get("sprite_file", ""))
-						st["hidden"] = false
-						st["ghost_override"] = bool(tpg.get("is_ghost", false))
-						if tpg.has("initial_facing"):
-							st["facing"] = int(tpg["initial_facing"]) & 3
-				_active_event_stack.append(idx)
-				for t_idx in targets:
-					refresh_event_sprite(t_idx, false)
-				_rebuild_moving_list()
-				if ScreenFX.is_pre_fade_intro():
-					await ScreenFX.finish_pre_fade_intro()
-				await _active_map.call(fname)
-				if not _active_event_stack.is_empty():
-					_active_event_stack.pop_back()
-				_rebuild_moving_list()
-				_on_event_chain_finished()
-				return
+			# PS1 CALL_EVENT applies target page takeover (sprite, move_type, facing) even for 0-command pages.
+			var targets := _get_linked_event_indices(idx)
+			for t_idx in targets:
+				if _event_states.has(t_idx):
+					var st: Dictionary = _event_states[t_idx]
+					st["last_page_idx"] = int(tpg.get("page_index", p_idx))
+					st["active_page"] = tpg
+					st["move_type"] = int(tpg.get("move_type", 0))
+					st["sprite_type"] = String(tpg.get("sprite_type", "none"))
+					st["sprite_id"] = int(tpg.get("sprite_id", 0))
+					st["sprite_file"] = String(tpg.get("sprite_file", ""))
+					st["hidden"] = false
+					st["ghost_override"] = bool(tpg.get("is_ghost", false))
+					if tpg.has("initial_facing"):
+						st["facing"] = int(tpg["initial_facing"]) & 3
+			_active_event_stack.append(idx)
+			for t_idx in targets:
+				refresh_event_sprite(t_idx, false)
+			_rebuild_moving_list()
+			if ScreenFX.is_pre_fade_intro():
+				await ScreenFX.finish_pre_fade_intro()
+			if _has_page_executable(idx, tpg):
+				await _invoke_page_executable(idx, tpg)
+			if not _active_event_stack.is_empty():
+				_active_event_stack.pop_back()
+			_rebuild_moving_list()
+			_on_event_chain_finished()
+			return
 
 
 func disable_current_event() -> void:
@@ -2248,19 +2374,30 @@ func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999,
 		var st: Dictionary = _event_states.get(idx, {})
 		var gpos: Vector2i = st.get("grid_pos", Vector2i(int(ev_def.get("x", 0)), int(ev_def.get("y", 0))))
 		var dist := absi(gpos.x - pt.x) + absi(gpos.y - pt.y)
+		var ev_node_r := _get_event_node(idx)
+		if ev_node_r != null and ev_node_r.has_method("get_referenced_switches"):
+			var node_sw_raw: Variant = ev_node_r.call("get_referenced_switches")
+			if typeof(node_sw_raw) == TYPE_DICTIONARY:
+				var node_sw := node_sw_raw as Dictionary
+				for raw_ns in node_sw.get("switches", []):
+					_record_switch_ref(sw_info, "switch", int(raw_ns), dist, gpos.x, gpos.y, eid, false)
+				for raw_nt in node_sw.get("treasure_switches", []):
+					_record_switch_ref(tr_info, "treasure", int(raw_nt), dist, gpos.x, gpos.y, eid, false)
 		for raw_pg in ev_def.get("pages", []):
 			if typeof(raw_pg) != TYPE_DICTIONARY:
 				continue
 			var pg := raw_pg as Dictionary
 			var fname := String(pg.get("func_name", ""))
 			if not fname.is_empty():
-				func_to_ev[fname] = {
+				if not func_to_ev.has(fname):
+					func_to_ev[fname] = []
+				(func_to_ev[fname] as Array).append({
 					"dist": dist,
 					"x": gpos.x,
 					"y": gpos.y,
 					"eid": eid,
 					"is_treasure": is_tr,
-				}
+				})
 			for raw_c in pg.get("conditions", []):
 				if typeof(raw_c) != TYPE_DICTIONARY:
 					continue
@@ -2311,33 +2448,37 @@ func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999,
 						continue
 					if cur_func.is_empty():
 						continue
-					var ev_meta: Dictionary = func_to_ev.get(cur_func, {})
+					var ev_metas: Array = func_to_ev.get(cur_func, [])
 					var is_intro_fn := cur_func.begins_with("run_intro")
-					if ev_meta.is_empty() and not is_intro_fn:
+					if ev_metas.is_empty() and not is_intro_fn:
 						continue
-					var f_dist := 999999 if is_intro_fn else int(ev_meta.get("dist", 999999))
-					var f_x := 0 if is_intro_fn else int(ev_meta.get("x", 0))
-					var f_y := 0 if is_intro_fn else int(ev_meta.get("y", 0))
-					var f_eid := -1 if is_intro_fn else int(ev_meta.get("eid", -1))
-					for m in rx_sw.search_all(sline):
-						var sw_id := GameRegistry.resolve_id_expr(m.get_string(1), 0)
-						if sw_id > 0:
-							_record_switch_ref(sw_info, "switch", sw_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
-					for m_r in rx_rng.search_all(sline):
-						var s_id := GameRegistry.resolve_id_expr(m_r.get_string(1), 0)
-						var e_id := GameRegistry.resolve_id_expr(m_r.get_string(2), 0)
-						if s_id > 0 and e_id >= s_id and (e_id - s_id) <= 256:
-							for rid in range(s_id, e_id + 1):
-								_record_switch_ref(sw_info, "switch", rid, f_dist, f_x, f_y, f_eid, is_intro_fn)
-						else:
-							if s_id > 0:
-								_record_switch_ref(sw_info, "switch", s_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
-							if e_id > 0:
-								_record_switch_ref(sw_info, "switch", e_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
-					for m_t in rx_tr.search_all(sline):
-						var tr_id := GameRegistry.resolve_id_expr(m_t.get_string(1), 0)
-						if tr_id > 0:
-							_record_switch_ref(tr_info, "treasure", tr_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
+					var targets_meta: Array = ev_metas if not ev_metas.is_empty() else [{"dist": 999999, "x": 0, "y": 0, "eid": -1, "intro": true}]
+					for raw_em in targets_meta:
+						var em := raw_em as Dictionary
+						var f_intro := bool(em.get("intro", is_intro_fn))
+						var f_dist := 999999 if f_intro else int(em.get("dist", 999999))
+						var f_x := 0 if f_intro else int(em.get("x", 0))
+						var f_y := 0 if f_intro else int(em.get("y", 0))
+						var f_eid := -1 if f_intro else int(em.get("eid", -1))
+						for m in rx_sw.search_all(sline):
+							var sw_id := GameRegistry.resolve_id_expr(m.get_string(1), 0)
+							if sw_id > 0:
+								_record_switch_ref(sw_info, "switch", sw_id, f_dist, f_x, f_y, f_eid, f_intro)
+						for m_r in rx_rng.search_all(sline):
+							var s_id := GameRegistry.resolve_id_expr(m_r.get_string(1), 0)
+							var e_id := GameRegistry.resolve_id_expr(m_r.get_string(2), 0)
+							if s_id > 0 and e_id >= s_id and (e_id - s_id) <= 256:
+								for rid in range(s_id, e_id + 1):
+									_record_switch_ref(sw_info, "switch", rid, f_dist, f_x, f_y, f_eid, f_intro)
+							else:
+								if s_id > 0:
+									_record_switch_ref(sw_info, "switch", s_id, f_dist, f_x, f_y, f_eid, f_intro)
+								if e_id > 0:
+									_record_switch_ref(sw_info, "switch", e_id, f_dist, f_x, f_y, f_eid, f_intro)
+						for m_t in rx_tr.search_all(sline):
+							var tr_id := GameRegistry.resolve_id_expr(m_t.get_string(1), 0)
+							if tr_id > 0:
+								_record_switch_ref(tr_info, "treasure", tr_id, f_dist, f_x, f_y, f_eid, f_intro)
 
 	var entries: Array[Dictionary] = []
 	var sw_list: Array[int] = []

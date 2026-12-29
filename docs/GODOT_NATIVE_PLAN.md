@@ -28,8 +28,8 @@ Detailed design and handoff reference for the `godot-native-architecture` featur
 | :--- | :--- | :--- |
 | **Phase 1** | Semantic Flag Registry & Named Constants | Completed |
 | **Phase 2** | Typed Database Resources & Visual Map Metadata | Completed |
-| **Phase 3** | Decentralized Reusable Event Scenes | Next |
-| **Phase 4** | Godot Composition & Escape-Hatch Components | Planned |
+| **Phase 3** | Decentralized Reusable Event Scenes | Completed |
+| **Phase 4** | Godot Composition & Escape-Hatch Components | Next |
 
 ---
 
@@ -137,10 +137,39 @@ Each class exposes grouped `@export` properties for Inspector editing and a loss
 
 ---
 
-## 6. Handoff Contracts for Phases 3–4
+## 6. Phase 3 Specification — Decentralized Reusable Event Scenes
 
-- **Phase 3 — Decentralized Reusable Event Scenes:**
-  - Pattern-classify common events during emission into reusable Inspector-driven base scenes (`WarpDoor.tscn`, `TreasureChest.tscn`, `SimpleNPC.tscn`, `ShopEvent.tscn`, `InnEvent.tscn`, `SavePoint.tscn`) and self-contained `ShinbunEvent` nodes (preserving `CALL_EVENT` ID lookup and clone linkage).
-  - Retire `EVENT_DEFS` bloat and shrink per-map scripts to focused scripts only for complex/cutscene events.
+### 6.1 Runtime Resources, Base Node & Reusable Scenes (`runtime/addons/shinbun_runtime/`)
+- **`resources/ShinbunEventPage.gd`** (`@tool class_name ShinbunEventPage extends Resource`): typed per-page metadata (`page_index`, appearance, trigger, `conditions`, `handler_method`) with `resolve_trigger_byte()` and `to_dict()`.
+- **`nodes/ShinbunEvent.gd`** (`@tool class_name ShinbunEvent extends Area2D`): base scene-tree event node deriving live grid position from `position`, exposing `to_event_def()`, `has_custom_page_execution()`, `execute_page()`, `get_referenced_switches()`, `get_inspector_summary_lines()`, and editor-only badge drawing.
+- **Reusable scenes & scripts under `scenes/events/`:**
+  - `ShinbunEvent.tscn` (generic / multi-page / cutscene event host)
+  - `WarpDoor.tscn` + `WarpDoor.gd` (map/field warp, transition, optional `SET_SWITCH`, `CLEAR_SWITCH`, SFX)
+  - `TreasureChest.tscn` + `TreasureChest.gd` (isolated `treasure_switch_id`, typed `ItemData` reward + gold + switch, SFX before/after messages, opened/closed appearance)
+  - `SimpleNPC.tscn` + `SimpleNPC.gd` (single-page single-style dialogue NPC / sign)
+  - `ShopEvent.tscn` + `ShopEvent.gd` (item/skill/trade shop linked to typed `ItemData`/`ClassData` arrays, optional BGM & greeting/farewell messages)
+  - `InnEvent.tscn` + `InnEvent.gd` (inn cost, optional BGM & greeting/farewell messages)
+  - `SavePoint.tscn` + `SavePoint.gd` (direct or Yes/No save prompt with optional SFX)
+
+### 6.2 Classifier & Emitter (`converter/mcr_transcoder/`)
+- **`event_classifier.py`** (pure, deterministic, Python 3.8+): classifies events into `warp_door`, `treasure_chest`, `simple_npc`, `shop`, `inn`, `save_point`, or `generic`, strips trailing `END`, rejects unhandled opcodes, and plans minimal deduplicated handler methods (omitting 0-command stubs and sharing identical clone handlers).
+- **`godot_emitter.py`**: emits instanced event scenes on `Map_*.tscn` with `ShinbunEventPage` sub-resources for generic events and typed `ItemData`/`ClassData` `ExtResource` links on `TreasureChest`/`ShopEvent`; retires `EVENT_DEFS` and `get_event_defs()` from `scripts/maps/map_*_events.gd`.
+
+### 6.3 Runtime & Editor Integration
+- **`EventDirector.gd`**: binds scene `ShinbunEvent` nodes (with dense index remapping for clones and backward-compatible legacy `EVENT_DEFS` fallback), executes custom node pages / node-local methods / map-script handlers, applies `CALL_EVENT` page takeover even on 0-command pages, and collects switches from both event nodes and deduplicated clone handlers.
+- **`GameRegistry.gd`**: scans `Map_*.tscn` for `WarpDoor` destinations and event switches/treasure switches alongside script regex scans.
+- **`EventInspectorDock.gd` & `plugin.gd`**: discover `ShinbunEvent` nodes, display reusable scene tags and Inspector summary lines, and keep editor focus on reusable nodes when inspecting without a map script handler.
+
+### 6.4 Phase 3 Verification Gate
+1. Unit & headless tests in `tests/unit/test_decentralized_events.py` (plus updated `tests/unit/test_semantic_analyzer.py`).
+2. Full test suite:
+   `python3 -m unittest tests/unit/test_no_hardcoded_game.py tests/unit/test_binary_parsers.py tests/unit/test_playtest_debug_mode.py tests/unit/test_runtime_upgrades.py tests/unit/test_semantic_analyzer.py tests/unit/test_typed_database_and_zones.py tests/unit/test_decentralized_events.py`
+3. Headless checks on `./runtime` and freshly emitted `build_godot_native/<game>` (before and after `--import --quit`, plus binding every `Map_*.tscn`).
+4. Double transcode determinism check across all non-`.godot` files.
+
+---
+
+## 7. Handoff Contracts for Phase 4
+
 - **Phase 4 — Godot Composition & Escape-Hatch Components:**
   - Add opt-in `shinbun_runtime` bridge nodes (`FlagListener`, `AnimationCutsceneHook`, `PhysicsTriggerBridge`) so creators can connect RPG flags and events to native Godot nodes (`AnimationPlayer`, `PointLight2D`, `GPUParticles2D`, `CharacterBody2D`/`RigidBody2D`, `Area2D`, or 3D/HD-2D scenes) without breaking the default PS1 grid movement engine.

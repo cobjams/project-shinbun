@@ -30,6 +30,7 @@ var _map_id: int = 0
 var _map_name: String = ""
 var _intro_defs: Array = []
 var _event_defs: Array = []
+var _event_nodes_by_idx: Dictionary = {}
 var _filtered_entries: Array[Dictionary] = []
 
 var _selected_is_intro: bool = false
@@ -184,6 +185,7 @@ func clear_context() -> void:
 	_map_script = null
 	_intro_defs = []
 	_event_defs = []
+	_event_nodes_by_idx.clear()
 	_filtered_entries.clear()
 	_selected_is_intro = false
 	_selected_event_idx = -1
@@ -217,9 +219,56 @@ func inspect_context(map_root: Node, selected_event_index: int = -1, select_intr
 
 	var consts: Dictionary = scr.get_script_constant_map()
 	var raw_intro: Variant = consts.get("INTRO_DEFS", [])
-	var raw_events: Variant = consts.get("EVENT_DEFS", [])
 	_intro_defs = raw_intro if typeof(raw_intro) == TYPE_ARRAY else []
-	_event_defs = raw_events if typeof(raw_events) == TYPE_ARRAY else []
+
+	_event_defs = []
+	_event_nodes_by_idx.clear()
+	var scene_entries := _collect_scene_event_entries(map_root)
+	var raw_legacy: Variant = consts.get("EVENT_DEFS", [])
+	var legacy_events: Array = raw_legacy if typeof(raw_legacy) == TYPE_ARRAY else []
+	if not scene_entries.is_empty():
+		var raw_to_dense: Dictionary = {}
+		var covered_names: Dictionary = {}
+		for dense_idx in range(scene_entries.size()):
+			var entry: Dictionary = scene_entries[dense_idx]
+			var ev_node := entry["node"] as Node
+			var raw_idx := int(entry["raw_index"])
+			if raw_idx >= 0 and not raw_to_dense.has(raw_idx):
+				raw_to_dense[raw_idx] = dense_idx
+			var ev_def_v: Variant = ev_node.call("to_event_def", dense_idx)
+			var ev_def: Dictionary = (ev_def_v as Dictionary).duplicate(true) if typeof(ev_def_v) == TYPE_DICTIONARY else {}
+			ev_def["event_index"] = dense_idx
+			_event_defs.append(ev_def)
+			_event_nodes_by_idx[dense_idx] = ev_node
+			covered_names[String(ev_node.name)] = true
+		for leg_idx in range(legacy_events.size()):
+			var leg_raw: Variant = legacy_events[leg_idx]
+			if typeof(leg_raw) != TYPE_DICTIONARY:
+				continue
+			var leg_def := (leg_raw as Dictionary).duplicate(true)
+			var leg_eid := int(leg_def.get("event_id", leg_idx))
+			var leg_name := "Ev_%03d_ID%03d" % [leg_idx, leg_eid]
+			if covered_names.has(leg_name):
+				continue
+			var new_idx := _event_defs.size()
+			leg_def["event_index"] = new_idx
+			_event_defs.append(leg_def)
+			var events_node := map_root.get_node_or_null("Events")
+			if events_node != null:
+				var lnode := events_node.get_node_or_null(leg_name)
+				if lnode != null:
+					_event_nodes_by_idx[new_idx] = lnode
+	else:
+		_event_defs = legacy_events
+		var events_node_l := map_root.get_node_or_null("Events")
+		if events_node_l != null:
+			for i in range(_event_defs.size()):
+				var ev_l: Variant = _event_defs[i]
+				if typeof(ev_l) == TYPE_DICTIONARY:
+					var eid_l := int((ev_l as Dictionary).get("event_id", i))
+					var ln := events_node_l.get_node_or_null("Ev_%03d_ID%03d" % [i, eid_l])
+					if ln != null:
+						_event_nodes_by_idx[i] = ln
 
 	_map_id = int(map_root.get("map_id")) if map_root.get("map_id") != null else 0
 	_map_name = String(map_root.get("map_name")) if map_root.get("map_name") != null else map_root.name
@@ -464,8 +513,10 @@ func _rebuild_event_list(force: bool = false) -> void:
 			var base_pg: Dictionary = pages_arr[pages_arr.size() - 1]
 			trigger_tag = _format_trigger_short(base_pg)
 			spr_hint = String(base_pg.get("sprite_file", ""))
-		var treasure_tag := " [Treasure]" if bool(ev.get("is_treasure", false)) else ""
-		var label := "ID %03d (%d,%d) - %s%s" % [eid, ex, ey, trigger_tag, treasure_tag]
+		var tag_str := String(ev.get("event_tag", ""))
+		var kind_tag := (" [%s]" % tag_str) if not tag_str.is_empty() else ""
+		var treasure_tag := " [Treasure]" if (bool(ev.get("is_treasure", false)) and tag_str != "TreasureChest") else ""
+		var label := "ID %03d (%d,%d) - %s%s%s" % [eid, ex, ey, trigger_tag, kind_tag, treasure_tag]
 		if not query.is_empty():
 			var hay := (label + " " + spr_hint).to_lower()
 			if not hay.contains(query):
@@ -527,8 +578,10 @@ func _refresh_page_detail(rebuild_tabs: bool = true) -> void:
 		var eid := int(ev.get("event_id", _selected_event_idx))
 		var ex := int(ev.get("x", 0))
 		var ey := int(ev.get("y", 0))
-		var extra := " [Treasure]" if bool(ev.get("is_treasure", false)) else ""
-		_detail_title_label.text = "Event #%03d (idx %d) @ Tile (%d, %d)%s" % [eid, _selected_event_idx, ex, ey, extra]
+		var ev_tag_d := String(ev.get("event_tag", ""))
+		var kind_suffix := (" [%s]" % ev_tag_d) if not ev_tag_d.is_empty() else ""
+		var extra := " [Treasure]" if (bool(ev.get("is_treasure", false)) and ev_tag_d != "TreasureChest") else ""
+		_detail_title_label.text = "Event #%03d (idx %d) @ Tile (%d, %d)%s%s" % [eid, _selected_event_idx, ex, ey, kind_suffix, extra]
 
 	var n := pages.size()
 	_page_tabs.set_block_signals(true)
@@ -552,7 +605,7 @@ func _refresh_page_detail(rebuild_tabs: bool = true) -> void:
 	var active_pg: Dictionary = pages[_selected_page_tab]
 	_update_sprite_preview(active_pg)
 	_update_page_meta_label(active_pg, _selected_page_tab, n)
-	_populate_command_tree(String(active_pg.get("func_name", "")))
+	_populate_command_tree(String(active_pg.get("func_name", "")), int(active_pg.get("page_index", _selected_page_tab)))
 	_updating_ui = false
 
 
@@ -676,13 +729,36 @@ func _format_conditions_bbcode(conds_val: Variant, tab_idx: int, total_pages: in
 	return " AND ".join(parts)
 
 
-func _populate_command_tree(func_name: String) -> void:
+func _populate_command_tree(func_name: String, page_index: int = 0) -> void:
 	_cmd_tree.clear()
-	_open_script_btn.disabled = (_map_script == null or func_name.is_empty())
-	if _map_script == null or func_name.is_empty():
+	if func_name.is_empty():
+		_open_script_btn.disabled = true
+		_open_script_btn.text = "Open Script"
+		_current_func_line = 1
+		if not _selected_is_intro and _event_nodes_by_idx.has(_selected_event_idx):
+			var ev_node := _event_nodes_by_idx[_selected_event_idx] as Node
+			if ev_node != null and is_instance_valid(ev_node) and ev_node.has_method("get_inspector_summary_lines"):
+				var raw_lines: Variant = ev_node.call("get_inspector_summary_lines", page_index)
+				if typeof(raw_lines) == TYPE_ARRAY and not (raw_lines as Array).is_empty():
+					var sroot := _cmd_tree.create_item()
+					for raw_s in (raw_lines as Array):
+						var sitem := _cmd_tree.create_item(sroot)
+						sitem.set_text(0, "-")
+						sitem.set_text(1, String(raw_s))
+						sitem.set_metadata(0, 1)
+		return
+	var target_script := _map_script
+	if not _selected_is_intro and _event_nodes_by_idx.has(_selected_event_idx):
+		var ev_node_s := _event_nodes_by_idx[_selected_event_idx] as Node
+		if ev_node_s != null and is_instance_valid(ev_node_s) and ev_node_s.has_method(func_name):
+			var nscr := ev_node_s.get_script() as Script
+			if nscr != null and not nscr.source_code.is_empty():
+				target_script = nscr
+	_open_script_btn.disabled = (target_script == null)
+	if target_script == null:
 		return
 
-	var extracted := _extract_func_lines(_map_script.source_code, func_name)
+	var extracted := _extract_func_lines(target_script.source_code, func_name, target_script)
 	_current_func_line = int(extracted.get("start_line", 1))
 	_open_script_btn.text = "Open Script (Line %d)" % _current_func_line
 
@@ -716,9 +792,9 @@ func _populate_command_tree(func_name: String) -> void:
 		stack.append({"indent": indent, "item": item})
 
 
-func _extract_func_lines(source: String, func_name: String) -> Dictionary:
+func _extract_func_lines(source: String, func_name: String, scr_obj: Script = _map_script) -> Dictionary:
 	var header := "func %s(" % func_name
-	var scr_id := _map_script.get_instance_id() if _map_script != null else 0
+	var scr_id := scr_obj.get_instance_id() if scr_obj != null else 0
 	var src_len := source.length()
 	var src_hash := source.hash()
 	if _cached_script_id != scr_id or _cached_source_len != src_len or _cached_source_hash != src_hash:
@@ -1128,6 +1204,43 @@ func _on_refresh_pressed() -> void:
 		inspect_context(_map_root, _selected_event_idx, _selected_is_intro)
 
 
+static func _collect_scene_event_entries(map_root: Node) -> Array[Dictionary]:
+	var indexed: Array[Dictionary] = []
+	var unindexed: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	var containers: Array[Node] = []
+	var ev_root := map_root.get_node_or_null("Events")
+	if ev_root != null:
+		containers.append(ev_root)
+	containers.append(map_root)
+	var order := 0
+	for container in containers:
+		for ch in container.get_children():
+			if ch == null or seen.has(ch.get_instance_id()):
+				continue
+			if ch is Area2D and ch.has_method("to_event_def"):
+				seen[ch.get_instance_id()] = true
+				var raw_idx_val: Variant = ch.get("event_index")
+				var raw_idx := int(raw_idx_val) if raw_idx_val != null else -1
+				var entry := {"node": ch, "raw_index": raw_idx, "order": order}
+				order += 1
+				if raw_idx >= 0:
+					indexed.append(entry)
+				else:
+					unindexed.append(entry)
+	indexed.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ra := int(a["raw_index"])
+		var rb := int(b["raw_index"])
+		if ra != rb:
+			return ra < rb
+		return int(a["order"]) < int(b["order"])
+	)
+	var out: Array[Dictionary] = []
+	out.append_array(indexed)
+	out.append_array(unindexed)
+	return out
+
+
 func _on_event_list_selected(row_idx: int) -> void:
 	if _updating_ui:
 		return
@@ -1139,13 +1252,15 @@ func _on_event_list_selected(row_idx: int) -> void:
 	_selected_page_tab = 0
 	_refresh_page_detail(true)
 	if not _selected_is_intro and _map_root != null and _selected_event_idx >= 0 and _selected_event_idx < _event_defs.size():
-		var ev: Dictionary = _event_defs[_selected_event_idx]
-		var eid := int(ev.get("event_id", _selected_event_idx))
-		var events_node := _map_root.get_node_or_null("Events")
-		if events_node != null:
-			var target_node := events_node.get_node_or_null("Ev_%03d_ID%03d" % [_selected_event_idx, eid])
-			if target_node != null:
-				select_node_requested.emit(target_node)
+		var target_node: Node = _event_nodes_by_idx.get(_selected_event_idx, null) as Node
+		if target_node == null or not is_instance_valid(target_node):
+			var ev: Dictionary = _event_defs[_selected_event_idx]
+			var eid := int(ev.get("event_id", _selected_event_idx))
+			var events_node := _map_root.get_node_or_null("Events")
+			if events_node != null:
+				target_node = events_node.get_node_or_null("Ev_%03d_ID%03d" % [_selected_event_idx, eid])
+		if target_node != null and is_instance_valid(target_node):
+			select_node_requested.emit(target_node)
 
 
 func _on_page_tab_changed(tab_idx: int) -> void:

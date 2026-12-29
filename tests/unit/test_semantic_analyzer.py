@@ -326,13 +326,11 @@ func _run() -> void:
 	_assert(map1_sw.has(12) and map1_sw.has(25) and map1_sw.has(27) and map1_sw.has(60), "get_all_map_switches_index resolved GameIds.Flags.*")
 
 	# Verify EventDirector.get_current_map_referenced_switches resolves GameIds.Flags.*
-	var map1_scr := ResourceLoader.load("res://scripts/maps/map_01_Harbor_Town_events.gd") as Script
-	_assert(map1_scr != null, "map_01 script loaded")
-	var map1_node := Node2D.new()
-	map1_node.set_script(map1_scr)
+	var map1_ps := ResourceLoader.load("res://scenes/maps/Map_01_Harbor_Town.tscn") as PackedScene
+	_assert(map1_ps != null, "Map_01 scene loaded")
+	var map1_node := map1_ps.instantiate() as Node2D
 	add_child(map1_node)
-	EventDirector.set("_active_map", map1_node)
-	EventDirector.set("_event_defs", map1_scr.get_script_constant_map().get("EVENT_DEFS", []))
+	EventDirector.bind_map(map1_node)
 	var refs := EventDirector.get_current_map_referenced_switches(Vector2i(2, 3))
 	var ref_sw: Array = refs.get("switches", [])
 	var ref_tr: Array = refs.get("treasure_switches", [])
@@ -342,10 +340,7 @@ func _run() -> void:
 	# Verify EventInspectorDock displays flag key, scope, description, and resolves GameIds.*
 	var dock_scr := ResourceLoader.load("res://addons/shinbun_runtime/editor/EventInspectorDock.gd") as GDScript
 	var dock: Control = dock_scr.new() as Control
-	dock.call("_ensure_db_loaded", true)
-	dock.set("_event_defs", map1_scr.get_script_constant_map().get("EVENT_DEFS", []))
-	dock.set("_selected_event_idx", 0)
-	dock.set("_selected_is_intro", false)
+	dock.call("inspect_context", map1_node, 0, false)
 	var cond_bb := String(dock.call("_format_conditions_bbcode", [{"type": "switch_off", "switch_id": 12}], 0, 1))
 	_assert(cond_bb.contains(ev_key) and cond_bb.contains("event_local") and cond_bb.contains("Iron Key"), "EventInspectorDock condition BBCode includes key, scope, description: " + cond_bb)
 	var h_sw := String(dock.call("_humanize_line", "GameRegistry.set_switch(GameIds.Flags.MAP_01_EV_001_SW_012, true)"))

@@ -126,13 +126,22 @@ func _sync_from_editor() -> void:
 			if n == null:
 				continue
 			var ev_node := _find_event_ancestor(n)
-			if ev_node != null and ev_node.has_meta("event_index"):
-				picked_ev_idx = int(ev_node.get_meta("event_index"))
-				selected_event_node = true
+			if ev_node != null:
 				var owner_map := _find_map_root(ev_node)
 				if owner_map != null:
 					map_root = owner_map
-				break
+				if ev_node.has_method("to_event_def"):
+					var raw_ev_idx: Variant = ev_node.get("event_index")
+					if raw_ev_idx != null and int(raw_ev_idx) >= 0:
+						picked_ev_idx = int(raw_ev_idx)
+					elif map_root != null:
+						picked_ev_idx = _resolve_scene_event_dense_index(map_root, ev_node)
+					selected_event_node = picked_ev_idx >= 0
+					break
+				elif ev_node.has_meta("event_index"):
+					picked_ev_idx = int(ev_node.get_meta("event_index"))
+					selected_event_node = true
+					break
 			var anc_map := _find_map_root(n)
 			if anc_map != null:
 				map_root = anc_map
@@ -153,6 +162,8 @@ func _find_map_root(start_node: Node) -> Node:
 			var consts: Dictionary = scr.get_script_constant_map()
 			if consts.has("EVENT_DEFS") or consts.has("INTRO_DEFS"):
 				return cur
+		if cur.get("map_id") != null and cur.get_node_or_null("Events") != null:
+			return cur
 		cur = cur.get_parent()
 	return null
 
@@ -160,10 +171,48 @@ func _find_map_root(start_node: Node) -> Node:
 func _find_event_ancestor(start_node: Node) -> Node:
 	var cur := start_node
 	while cur != null:
-		if cur.has_meta("event_index"):
+		if cur.has_method("to_event_def") or cur.has_meta("event_index"):
 			return cur
 		cur = cur.get_parent()
 	return null
+
+
+func _resolve_scene_event_dense_index(map_root: Node, target_node: Node) -> int:
+	var ev_root := map_root.get_node_or_null("Events")
+	var containers: Array[Node] = []
+	if ev_root != null:
+		containers.append(ev_root)
+	containers.append(map_root)
+	var seen: Dictionary = {}
+	var indexed: Array[Dictionary] = []
+	var unindexed: Array[Dictionary] = []
+	var order := 0
+	for c in containers:
+		for ch in c.get_children():
+			if ch == null or seen.has(ch.get_instance_id()):
+				continue
+			if ch is Area2D and ch.has_method("to_event_def"):
+				seen[ch.get_instance_id()] = true
+				var rval: Variant = ch.get("event_index")
+				var ridx := int(rval) if rval != null else -1
+				var entry := {"node": ch, "raw_index": ridx, "order": order}
+				order += 1
+				if ridx >= 0:
+					indexed.append(entry)
+				else:
+					unindexed.append(entry)
+	indexed.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["raw_index"]) != int(b["raw_index"]):
+			return int(a["raw_index"]) < int(b["raw_index"])
+		return int(a["order"]) < int(b["order"])
+	)
+	var all_entries: Array[Dictionary] = []
+	all_entries.append_array(indexed)
+	all_entries.append_array(unindexed)
+	for i in range(all_entries.size()):
+		if all_entries[i]["node"] == target_node:
+			return i
+	return -1
 
 
 func _on_open_script_requested(script: Script, line_number: int) -> void:
@@ -260,7 +309,7 @@ func _process_pending_inspect() -> void:
 				script_path = mscr.resource_path
 
 	var fallback_line := int(_dock.call("get_current_func_line")) if _dock != null else 1
-	if not script_path.is_empty() and ResourceLoader.exists(script_path):
+	if not func_name.is_empty() and not script_path.is_empty() and ResourceLoader.exists(script_path):
 		_open_script_by_func(script_path, func_name, fallback_line)
 
 	if _dock != null:
@@ -274,6 +323,8 @@ func _find_event_node_by_index(root: Node, event_index: int) -> Node:
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
+		if cur.has_method("to_event_def") and cur.get("event_index") != null and int(cur.get("event_index")) == event_index:
+			return cur
 		if cur.has_meta("event_index") and int(cur.get_meta("event_index")) == event_index:
 			return cur
 		if String(cur.name).begins_with(prefix):

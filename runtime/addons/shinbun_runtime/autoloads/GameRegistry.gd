@@ -2802,8 +2802,87 @@ func _ensure_map_entries_index() -> void:
 					var dx := int(m.get_string(2))
 					var dy := int(m.get_string(3))
 					add_entry.call(dst_mid, dx, dy, -1, "From %s" % src_name)
+		var sc_path := String(info.get("scene_path", ""))
+		if not sc_path.is_empty() and FileAccess.file_exists(sc_path):
+			_scan_scene_warp_entries(sc_path, src_name, add_entry)
 
 	_map_entries_cache = by_map
+
+
+func _flush_warp_entry(in_node: bool, is_warp_node: bool, is_field_warp: bool, target_map_id: int, target_tile: Vector2i, has_target_tile: bool, src_name: String, add_entry: Callable) -> void:
+	if in_node and is_warp_node and not is_field_warp and target_map_id > 0:
+		add_entry.call(target_map_id, target_tile.x if has_target_tile else 0, target_tile.y if has_target_tile else 0, -1, "From %s" % src_name)
+
+
+func _scan_scene_warp_entries(scene_path: String, src_name: String, add_entry: Callable) -> void:
+	var sf := FileAccess.open(scene_path, FileAccess.READ)
+	if sf == null:
+		return
+	var txt := sf.get_as_text()
+	sf.close()
+	var warp_ext_ids: Dictionary = {}
+	var rx_ext := RegEx.new()
+	rx_ext.compile("^\\[ext_resource\\s+.*?path=\"([^\"]+)\".*?id=\"([^\"]+)\"")
+	var rx_inst := RegEx.new()
+	rx_inst.compile("instance=ExtResource\\(\"([^\"]+)\"\\)")
+	var rx_scr := RegEx.new()
+	rx_scr.compile("^script\\s*=\\s*ExtResource\\(\"([^\"]+)\"\\)")
+	var rx_tmid := RegEx.new()
+	rx_tmid.compile("^target_map_id\\s*=\\s*(-?\\d+)")
+	var rx_ttile := RegEx.new()
+	rx_ttile.compile("^target_tile\\s*=\\s*Vector2i\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)")
+
+	var in_node := false
+	var is_warp_node := false
+	var is_field_warp := false
+	var target_map_id := -1
+	var target_tile := Vector2i.ZERO
+	var has_target_tile := false
+
+	for raw_line in txt.split("\n"):
+		var sline := raw_line.strip_edges()
+		if sline.begins_with("[ext_resource"):
+			var me := rx_ext.search(sline)
+			if me != null:
+				var p := me.get_string(1)
+				if p.ends_with("/WarpDoor.tscn") or p.ends_with("/WarpDoor.gd"):
+					warp_ext_ids[me.get_string(2)] = true
+			continue
+		if sline.begins_with("[node "):
+			_flush_warp_entry(in_node, is_warp_node, is_field_warp, target_map_id, target_tile, has_target_tile, src_name, add_entry)
+			in_node = true
+			is_warp_node = false
+			is_field_warp = false
+			target_map_id = -1
+			target_tile = Vector2i.ZERO
+			has_target_tile = false
+			var mi := rx_inst.search(sline)
+			if mi != null and warp_ext_ids.has(mi.get_string(1)):
+				is_warp_node = true
+			continue
+		if sline.begins_with("["):
+			_flush_warp_entry(in_node, is_warp_node, is_field_warp, target_map_id, target_tile, has_target_tile, src_name, add_entry)
+			in_node = false
+			is_warp_node = false
+			continue
+		if not in_node:
+			continue
+		var ms := rx_scr.search(sline)
+		if ms != null and warp_ext_ids.has(ms.get_string(1)):
+			is_warp_node = true
+		elif is_warp_node:
+			if sline.begins_with("is_field_warp") and sline.ends_with("true"):
+				is_field_warp = true
+			else:
+				var mt := rx_tmid.search(sline)
+				if mt != null:
+					target_map_id = int(mt.get_string(1))
+				else:
+					var mp := rx_ttile.search(sline)
+					if mp != null:
+						target_tile = Vector2i(int(mp.get_string(1)), int(mp.get_string(2)))
+						has_target_tile = true
+	_flush_warp_entry(in_node, is_warp_node, is_field_warp, target_map_id, target_tile, has_target_tile, src_name, add_entry)
 
 
 func get_map_entry_locations(map_id: int) -> Array[Dictionary]:
@@ -2923,6 +3002,9 @@ func _ensure_map_switches_index() -> void:
 					var tid := resolve_id_expr(mt.get_string(1), 0)
 					if tid > 0:
 						tr_set[tid] = true
+		var sc_path := String(info.get("scene_path", ""))
+		if not sc_path.is_empty() and FileAccess.file_exists(sc_path):
+			_scan_scene_switches(sc_path, sw_set, tr_set)
 		var sw_arr: Array[int] = []
 		for k in sw_set.keys():
 			var ik := int(k)
@@ -2986,3 +3068,155 @@ func _ensure_map_switches_index() -> void:
 func get_all_map_switches_index() -> Dictionary:
 	_ensure_map_switches_index()
 	return _map_switches_cache
+
+
+func _record_cond_array_switches(conds_json: String, is_tr: bool, sw_set: Dictionary, tr_set: Dictionary) -> void:
+	var parsed: Variant = JSON.parse_string(conds_json)
+	if typeof(parsed) != TYPE_ARRAY:
+		return
+	for raw_c in (parsed as Array):
+		if typeof(raw_c) != TYPE_DICTIONARY:
+			continue
+		var c := raw_c as Dictionary
+		var ctype := String(c.get("type", ""))
+		if not (ctype in ["switch_on", "switch_off", "switch", "treasure_switch"]):
+			continue
+		var cid := int(c.get("switch_id", c.get("id", 0)))
+		if cid <= 0:
+			continue
+		if ctype == "treasure_switch" or is_tr:
+			tr_set[cid] = true
+		else:
+			sw_set[cid] = true
+
+
+func _flush_scene_switch_section(
+	section: String,
+	cur_sub_id: String,
+	cur_sub_is_page: bool,
+	cur_sub_conds: Array[String],
+	sub_page_conds: Dictionary,
+	cur_node_is_treasure: bool,
+	cur_node_conds: Array[String],
+	cur_node_page_refs: Array[String],
+	cur_node_sw_ids: Array[int],
+	cur_node_tr_ids: Array[int],
+	sw_set: Dictionary,
+	tr_set: Dictionary
+) -> void:
+	if section == "sub" and cur_sub_is_page and not cur_sub_id.is_empty():
+		sub_page_conds[cur_sub_id] = cur_sub_conds.duplicate()
+	elif section == "node":
+		for tr_id in cur_node_tr_ids:
+			if tr_id > 0:
+				tr_set[tr_id] = true
+		for sw_id in cur_node_sw_ids:
+			if sw_id > 0:
+				sw_set[sw_id] = true
+		for cjson in cur_node_conds:
+			_record_cond_array_switches(cjson, cur_node_is_treasure, sw_set, tr_set)
+		for pref in cur_node_page_refs:
+			var pconds_v: Variant = sub_page_conds.get(pref, [])
+			if typeof(pconds_v) == TYPE_ARRAY:
+				for pcjson in (pconds_v as Array):
+					_record_cond_array_switches(String(pcjson), cur_node_is_treasure, sw_set, tr_set)
+
+
+func _scan_scene_switches(scene_path: String, sw_set: Dictionary, tr_set: Dictionary) -> void:
+	var sf := FileAccess.open(scene_path, FileAccess.READ)
+	if sf == null:
+		return
+	var txt := sf.get_as_text()
+	sf.close()
+	var treasure_ext_ids: Dictionary = {}
+	var page_ext_ids: Dictionary = {}
+	var sub_page_conds: Dictionary = {}
+
+	var rx_ext := RegEx.new()
+	rx_ext.compile("^\\[ext_resource\\s+.*?path=\"([^\"]+)\".*?id=\"([^\"]+)\"")
+	var rx_sub := RegEx.new()
+	rx_sub.compile("^\\[sub_resource\\s+.*?id=\"([^\"]+)\"")
+	var rx_inst := RegEx.new()
+	rx_inst.compile("instance=ExtResource\\(\"([^\"]+)\"\\)")
+	var rx_scr := RegEx.new()
+	rx_scr.compile("^script\\s*=\\s*ExtResource\\(\"([^\"]+)\"\\)")
+	var rx_subref := RegEx.new()
+	rx_subref.compile("SubResource\\(\"([^\"]+)\"\\)")
+	var rx_int_prop := RegEx.new()
+	rx_int_prop.compile("^(treasure_switch_id|set_switch_id|clear_switch_id)\\s*=\\s*(-?\\d+)")
+
+	var section := "" # "" | "sub" | "node"
+	var cur_sub_id := ""
+	var cur_sub_is_page := false
+	var cur_sub_conds: Array[String] = []
+	var cur_node_is_treasure := false
+	var cur_node_conds: Array[String] = []
+	var cur_node_page_refs: Array[String] = []
+	var cur_node_sw_ids: Array[int] = []
+	var cur_node_tr_ids: Array[int] = []
+
+	for raw_line in txt.split("\n"):
+		var sline := raw_line.strip_edges()
+		if sline.begins_with("[ext_resource"):
+			_flush_scene_switch_section(section, cur_sub_id, cur_sub_is_page, cur_sub_conds, sub_page_conds, cur_node_is_treasure, cur_node_conds, cur_node_page_refs, cur_node_sw_ids, cur_node_tr_ids, sw_set, tr_set)
+			section = ""
+			var me := rx_ext.search(sline)
+			if me != null:
+				var p := me.get_string(1)
+				var eid := me.get_string(2)
+				if p.ends_with("/TreasureChest.tscn") or p.ends_with("/TreasureChest.gd"):
+					treasure_ext_ids[eid] = true
+				elif p.ends_with("/ShinbunEventPage.gd"):
+					page_ext_ids[eid] = true
+			continue
+		if sline.begins_with("[sub_resource"):
+			_flush_scene_switch_section(section, cur_sub_id, cur_sub_is_page, cur_sub_conds, sub_page_conds, cur_node_is_treasure, cur_node_conds, cur_node_page_refs, cur_node_sw_ids, cur_node_tr_ids, sw_set, tr_set)
+			section = "sub"
+			cur_sub_is_page = false
+			cur_sub_conds = []
+			var msub := rx_sub.search(sline)
+			cur_sub_id = msub.get_string(1) if msub != null else ""
+			continue
+		if sline.begins_with("[node "):
+			_flush_scene_switch_section(section, cur_sub_id, cur_sub_is_page, cur_sub_conds, sub_page_conds, cur_node_is_treasure, cur_node_conds, cur_node_page_refs, cur_node_sw_ids, cur_node_tr_ids, sw_set, tr_set)
+			section = "node"
+			cur_node_is_treasure = false
+			cur_node_conds = []
+			cur_node_page_refs = []
+			cur_node_sw_ids = []
+			cur_node_tr_ids = []
+			var mi := rx_inst.search(sline)
+			if mi != null and treasure_ext_ids.has(mi.get_string(1)):
+				cur_node_is_treasure = true
+			continue
+		if sline.begins_with("["):
+			_flush_scene_switch_section(section, cur_sub_id, cur_sub_is_page, cur_sub_conds, sub_page_conds, cur_node_is_treasure, cur_node_conds, cur_node_page_refs, cur_node_sw_ids, cur_node_tr_ids, sw_set, tr_set)
+			section = ""
+			continue
+		if section == "sub":
+			var ms := rx_scr.search(sline)
+			if ms != null and page_ext_ids.has(ms.get_string(1)):
+				cur_sub_is_page = true
+			elif sline.begins_with("conditions ="):
+				cur_sub_conds.append(sline.substr(sline.find("=") + 1).strip_edges())
+		elif section == "node":
+			var ms2 := rx_scr.search(sline)
+			if ms2 != null and treasure_ext_ids.has(ms2.get_string(1)):
+				cur_node_is_treasure = true
+			elif sline == "is_treasure = true":
+				cur_node_is_treasure = true
+			elif sline.begins_with("conditions =") or sline.begins_with("closed_conditions =") or sline.begins_with("opened_extra_conditions ="):
+				cur_node_conds.append(sline.substr(sline.find("=") + 1).strip_edges())
+			elif sline.begins_with("pages ="):
+				for mref in rx_subref.search_all(sline):
+					cur_node_page_refs.append(mref.get_string(1))
+			else:
+				var mip := rx_int_prop.search(sline)
+				if mip != null:
+					var prop_name := mip.get_string(1)
+					var pval := int(mip.get_string(2))
+					if prop_name == "treasure_switch_id":
+						cur_node_tr_ids.append(pval)
+					else:
+						cur_node_sw_ids.append(pval)
+	_flush_scene_switch_section(section, cur_sub_id, cur_sub_is_page, cur_sub_conds, sub_page_conds, cur_node_is_treasure, cur_node_conds, cur_node_page_refs, cur_node_sw_ids, cur_node_tr_ids, sw_set, tr_set)
