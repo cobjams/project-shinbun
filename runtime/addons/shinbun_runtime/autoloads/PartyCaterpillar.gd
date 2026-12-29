@@ -206,6 +206,43 @@ func reset_trail(start_tile: Vector2i, facing: int = 2, follower_count: int = -1
 	sync_party_sprites()
 
 
+func sync_external_leader_tile(
+	tile_pos: Vector2i,
+	facing: int = -1,
+	emit_step: bool = false,
+	sync_leader_node_pos: bool = false
+) -> bool:
+	if facing >= 0 and facing <= 3:
+		leader_facing = facing & 3
+		if not breadcrumb_facings.is_empty():
+			breadcrumb_facings[0] = leader_facing
+	var tile_changed := (tile_pos != leader_tile)
+	if tile_changed:
+		leader_tile = tile_pos
+		if breadcrumb_tiles.is_empty():
+			var total := maxi(1, maxi(16, GameRegistry.party.size() + 4) + 1)
+			for _i in range(total):
+				breadcrumb_tiles.append(tile_pos)
+				breadcrumb_facings.append(leader_facing)
+		else:
+			var max_len := breadcrumb_tiles.size()
+			breadcrumb_tiles.push_front(tile_pos)
+			while breadcrumb_tiles.size() > max_len:
+				breadcrumb_tiles.pop_back()
+			if breadcrumb_facings.is_empty():
+				breadcrumb_facings.append(leader_facing)
+			else:
+				var f_len := breadcrumb_facings.size()
+				breadcrumb_facings.push_front(leader_facing)
+				while breadcrumb_facings.size() > f_len:
+					breadcrumb_facings.pop_back()
+	if sync_leader_node_pos and leader_node != null and is_instance_valid(leader_node):
+		leader_node.position = Vector2(leader_tile * tile_size)
+	if tile_changed and emit_step:
+		step_completed.emit(leader_tile, leader_facing)
+	return tile_changed
+
+
 func get_leader_screen_pos() -> Vector2:
 	if leader_node == null or not is_instance_valid(leader_node) or not leader_node.is_inside_tree():
 		return Vector2(-1.0, -1.0)

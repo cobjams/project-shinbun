@@ -70,6 +70,8 @@ var _clone_groups: Dictionary = {}
 var _active_event_stack: Array[int] = []
 var _speaking_event_id: int = -1
 var _cutscene_depth: int = 0
+var _external_cutscene_tokens: Dictionary = {}
+var _next_external_cutscene_token: int = 1
 var _last_touch_step_token: String = ""
 var _map_generation: int = 0
 var _page_loop_requested: bool = false
@@ -86,6 +88,7 @@ var _collision_shape_cache: Dictionary = {}
 func _ready() -> void:
 	GameRegistry.switch_changed.connect(_on_state_changed_2)
 	GameRegistry.treasure_switch_changed.connect(_on_state_changed_2)
+	GameRegistry.flag_changed.connect(_on_state_changed_2)
 	GameRegistry.inventory_changed.connect(_on_state_changed_2)
 	GameRegistry.currency_changed.connect(_on_state_changed_1)
 	GameRegistry.party_changed.connect(_on_state_changed_1)
@@ -156,10 +159,27 @@ func is_busy() -> bool:
 
 func reset_runtime_state() -> void:
 	_cutscene_depth = 0
+	_external_cutscene_tokens.clear()
 	_active_event_stack.clear()
 	_clone_groups.clear()
 	_speaking_event_id = -1
 	_last_touch_step_token = ""
+
+
+func begin_external_cutscene() -> int:
+	var tok := _next_external_cutscene_token
+	_next_external_cutscene_token += 1
+	_external_cutscene_tokens[tok] = true
+	_cutscene_depth += 1
+	return tok
+
+
+func end_external_cutscene(token: int) -> void:
+	if not _external_cutscene_tokens.has(token):
+		return
+	_external_cutscene_tokens.erase(token)
+	_cutscene_depth = maxi(0, _cutscene_depth - 1)
+	_on_event_chain_finished()
 
 
 func get_map_size() -> Vector2i:
@@ -406,6 +426,14 @@ func eval_page_conditions(page: Dictionary, is_treasure: bool = false) -> bool:
 				var sw_id := int(cond.get("switch_id", 0))
 				var sw_val := GameRegistry.get_treasure_switch(sw_id) if is_treasure else GameRegistry.get_switch(sw_id)
 				if sw_val:
+					return false
+			"flag_on":
+				var fkey := String(cond.get("flag_key", ""))
+				if fkey.is_empty() or not GameRegistry.get_flag(fkey):
+					return false
+			"flag_off":
+				var fkey := String(cond.get("flag_key", ""))
+				if fkey.is_empty() or GameRegistry.get_flag(fkey):
 					return false
 			"has_item":
 				if not GameRegistry.has_item_including_equipped(int(cond.get("item_id", 0))):
@@ -1200,6 +1228,66 @@ func _get_event_node(ev_idx: int) -> Node:
 		return null
 	var n: Variant = _event_states[ev_idx].get("node")
 	return n as Node if (n != null and is_instance_valid(n)) else null
+
+
+func find_event_index_for_node(ev_node: Node) -> int:
+	if ev_node == null or not is_instance_valid(ev_node):
+		return -1
+	for k in _event_states.keys():
+		var st: Dictionary = _event_states[k]
+		if st.get("node") == ev_node:
+			return int(k)
+	return -1
+
+
+func execute_event_node(ev_node: Node) -> bool:
+	if ev_node == null or not is_instance_valid(ev_node):
+		return false
+	var ev_idx := find_event_index_for_node(ev_node)
+	if ev_idx >= 0:
+		execute_event_index(ev_idx)
+		return true
+	if ev_node.has_method("has_custom_page_execution") and ev_node.has_method("execute_page"):
+		var target_page := 0
+		if ev_node.has_method("to_event_def"):
+			var raw_def: Variant = ev_node.call("to_event_def", 0)
+			if typeof(raw_def) == TYPE_DICTIONARY:
+				var pg := get_active_page(raw_def as Dictionary)
+				if not pg.is_empty():
+					target_page = int(pg.get("page_index", 0))
+		if bool(ev_node.call("has_custom_page_execution", target_page)):
+			var tok := begin_external_cutscene()
+			await ev_node.call("execute_page", target_page, _active_map)
+			end_external_cutscene(tok)
+			return true
+	return false
+
+
+func find_cutscene_hook(hook_id: String, root_override: Node = null) -> Node:
+	if hook_id.is_empty():
+		return null
+	var root: Node = root_override if root_override != null else _active_map
+	if root == null or not is_instance_valid(root):
+		return null
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur != null and is_instance_valid(cur):
+			if cur.has_method("play_cutscene") and cur.has_method("matches_hook_id"):
+				if bool(cur.call("matches_hook_id", hook_id)):
+					return cur
+			var children := cur.get_children()
+			for i in range(children.size() - 1, -1, -1):
+				stack.append(children[i])
+	return null
+
+
+func play_cutscene_hook(hook_id: String, anim_override: StringName = &"", root_override: Node = null) -> bool:
+	var hook := find_cutscene_hook(hook_id, root_override)
+	if hook == null:
+		return false
+	var res: Variant = await hook.call("play_cutscene", anim_override)
+	return bool(res) if typeof(res) == TYPE_BOOL else true
 
 
 func _has_page_executable(ev_idx: int, pg: Dictionary) -> bool:
@@ -2363,6 +2451,7 @@ func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999,
 	var sw_info: Dictionary = {}
 	var tr_info: Dictionary = {}
 	var func_to_ev: Dictionary = {}
+	var scanned_nodes: Dictionary = {}
 
 	for idx in range(_event_defs.size()):
 		var raw_ev: Variant = _event_defs[idx]
@@ -2375,14 +2464,16 @@ func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999,
 		var gpos: Vector2i = st.get("grid_pos", Vector2i(int(ev_def.get("x", 0)), int(ev_def.get("y", 0))))
 		var dist := absi(gpos.x - pt.x) + absi(gpos.y - pt.y)
 		var ev_node_r := _get_event_node(idx)
-		if ev_node_r != null and ev_node_r.has_method("get_referenced_switches"):
-			var node_sw_raw: Variant = ev_node_r.call("get_referenced_switches")
-			if typeof(node_sw_raw) == TYPE_DICTIONARY:
-				var node_sw := node_sw_raw as Dictionary
-				for raw_ns in node_sw.get("switches", []):
-					_record_switch_ref(sw_info, "switch", int(raw_ns), dist, gpos.x, gpos.y, eid, false)
-				for raw_nt in node_sw.get("treasure_switches", []):
-					_record_switch_ref(tr_info, "treasure", int(raw_nt), dist, gpos.x, gpos.y, eid, false)
+		if ev_node_r != null:
+			scanned_nodes[ev_node_r.get_instance_id()] = true
+			if ev_node_r.has_method("get_referenced_switches"):
+				var node_sw_raw: Variant = ev_node_r.call("get_referenced_switches")
+				if typeof(node_sw_raw) == TYPE_DICTIONARY:
+					var node_sw := node_sw_raw as Dictionary
+					for raw_ns in node_sw.get("switches", []):
+						_record_switch_ref(sw_info, "switch", int(raw_ns), dist, gpos.x, gpos.y, eid, false)
+					for raw_nt in node_sw.get("treasure_switches", []):
+						_record_switch_ref(tr_info, "treasure", int(raw_nt), dist, gpos.x, gpos.y, eid, false)
 		for raw_pg in ev_def.get("pages", []):
 			if typeof(raw_pg) != TYPE_DICTIONARY:
 				continue
@@ -2479,6 +2570,32 @@ func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999,
 							var tr_id := GameRegistry.resolve_id_expr(m_t.get_string(1), 0)
 							if tr_id > 0:
 								_record_switch_ref(tr_info, "treasure", tr_id, f_dist, f_x, f_y, f_eid, f_intro)
+
+		# Also collect switch references from Phase 4 bridge nodes (FlagListener,
+		# AnimationCutsceneHook, PhysicsTriggerBridge) attached under the active map.
+		var bridge_stack: Array[Node] = [_active_map]
+		while not bridge_stack.is_empty():
+			var bnode: Node = bridge_stack.pop_back()
+			if bnode == null or not is_instance_valid(bnode):
+				continue
+			var bid := bnode.get_instance_id()
+			if not scanned_nodes.has(bid) and bnode.has_method("get_referenced_switches"):
+				scanned_nodes[bid] = true
+				var b_sw_raw: Variant = bnode.call("get_referenced_switches")
+				if typeof(b_sw_raw) == TYPE_DICTIONARY:
+					var b_sw := b_sw_raw as Dictionary
+					var b_pos := Vector2i.ZERO
+					if bnode is Node2D:
+						var ts := float(maxi(1, PartyCaterpillar.tile_size))
+						var p2 := (bnode as Node2D).position
+						b_pos = Vector2i(int(floor(p2.x / ts)), int(floor(p2.y / ts)))
+					var b_dist := absi(b_pos.x - pt.x) + absi(b_pos.y - pt.y)
+					for raw_bs in b_sw.get("switches", []):
+						_record_switch_ref(sw_info, "switch", int(raw_bs), b_dist, b_pos.x, b_pos.y, -1, false)
+					for raw_bt in b_sw.get("treasure_switches", []):
+						_record_switch_ref(tr_info, "treasure", int(raw_bt), b_dist, b_pos.x, b_pos.y, -1, false)
+			for ch in bnode.get_children():
+				bridge_stack.append(ch)
 
 	var entries: Array[Dictionary] = []
 	var sw_list: Array[int] = []

@@ -11,6 +11,19 @@ signal title_exited()
 var _host: Node = null
 var _open_pause_on_cancel_override: Variant = null
 var _use_custom_title_screen_override: Variant = null
+var _grid_movement_enabled_override: Variant = null
+
+var grid_movement_enabled: bool = true:
+	get:
+		if _host != null:
+			return bool(_host.get("grid_movement_enabled"))
+		if _grid_movement_enabled_override != null:
+			return bool(_grid_movement_enabled_override)
+		return true
+	set(val):
+		_grid_movement_enabled_override = val
+		if _host != null:
+			_host.set("grid_movement_enabled", val)
 
 var open_pause_on_cancel: bool = true:
 	get:
@@ -44,6 +57,8 @@ func register_host(host: Node) -> void:
 			_host.set("open_pause_on_cancel", bool(_open_pause_on_cancel_override))
 		if _use_custom_title_screen_override != null:
 			_host.set("use_custom_title_screen", bool(_use_custom_title_screen_override))
+		if _grid_movement_enabled_override != null:
+			_host.set("grid_movement_enabled", bool(_grid_movement_enabled_override))
 
 
 func get_current_map_node() -> Node2D:

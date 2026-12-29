@@ -29,7 +29,7 @@ Detailed design and handoff reference for the `godot-native-architecture` featur
 | **Phase 1** | Semantic Flag Registry & Named Constants | Completed |
 | **Phase 2** | Typed Database Resources & Visual Map Metadata | Completed |
 | **Phase 3** | Decentralized Reusable Event Scenes | Completed |
-| **Phase 4** | Godot Composition & Escape-Hatch Components | Next |
+| **Phase 4** | Godot Composition & Escape-Hatch Components | Completed |
 
 ---
 
@@ -169,7 +169,32 @@ Each class exposes grouped `@export` properties for Inspector editing and a loss
 
 ---
 
-## 7. Handoff Contracts for Phase 4
+## 7. Phase 4 Specification — Godot Composition & Escape-Hatch Components
 
-- **Phase 4 — Godot Composition & Escape-Hatch Components:**
-  - Add opt-in `shinbun_runtime` bridge nodes (`FlagListener`, `AnimationCutsceneHook`, `PhysicsTriggerBridge`) so creators can connect RPG flags and events to native Godot nodes (`AnimationPlayer`, `PointLight2D`, `GPUParticles2D`, `CharacterBody2D`/`RigidBody2D`, `Area2D`, or 3D/HD-2D scenes) without breaking the default PS1 grid movement engine.
+### 7.1 Opt-in Bridge Nodes (`runtime/addons/shinbun_runtime/nodes/`)
+All three components are `@tool` scripts extending `Node` (compatible with 2D, 3D/HD-2D, and Control scene trees), guard runtime autoload connections with `Engine.is_editor_hint()`, resolve autoloads safely via `get_node_or_null("/root/...")`, expose Inspector configuration warnings, and report switch references via `get_referenced_switches()`.
+
+- **`FlagListener.gd` (`@tool class_name FlagListener extends Node`):**
+  - Connects `GameRegistry` flags (`flag_key`), integer `switch_id`, or isolated `treasure_switch_id` (with optional `invert`) to native Godot nodes (`PointLight2D`, `GPUParticles2D`, `Area2D`, `CollisionShape2D`, `OmniLight3D`, shaders, or custom scripts).
+  - Supports `SIGNALS_ONLY`, `TOGGLE_VISIBLE`, `TOGGLE_ENABLED` (`emitting` -> `enabled` -> `monitoring` -> inverted `disabled` -> `visible`), `TOGGLE_PROCESS_MODE`, `SET_PROPERTY` (`str_to_var()` string expression with raw-string fallback), `CALL_METHODS`, and `PLAY_ANIMATION` across `target_node` and `additional_targets`.
+  - Deduplicates state transitions so simultaneous `switch_changed` and `flag_changed` signals never double-fire actions or signals, and re-syncs automatically on `game_loaded` / `system_loaded`.
+- **`AnimationCutsceneHook.gd` (`@tool class_name AnimationCutsceneHook extends Node`):**
+  - Connects Godot `AnimationPlayer` timelines to RPG Maker events, flags, and runtime lifecycle controls (`lock_player_input`, `wait_for_completion`, `hide_party_during_cutscene`, `release_camera_clamp_during_cutscene`, `play_once`, `skip_if_flag_key`/`skip_if_switch_id`, `seek_end_when_skipped`).
+  - Supports manual calls (`play_cutscene()` / `EventDirector.play_cutscene_hook(hook_id)`) and auto-triggers (`ON_EVENT_STARTED`, `ON_EVENT_FINISHED`, `ON_FLAG_MATCH` with `seek_end_if_already_triggered_on_ready`, `ON_MAP_READY`).
+  - Cleans up tokens, signals, party visibility, and camera clamp on completion, cancellation (`cancel_cutscene()`), or `_exit_tree()`.
+  - Exposes Call Method track helpers (`set_flag`, `set_switch`, `play_sfx`, `play_bgm`, `flash_screen`, `swing_screen`, `show_message` with pause/resume, `call_map_event`, `change_map`).
+- **`PhysicsTriggerBridge.gd` (`@tool class_name PhysicsTriggerBridge extends Node`):**
+  - Connects `Area2D`/`Area3D` `body_entered`/`body_exited`/`area_entered`/`area_exited` signals dynamically to `SET_FLAG`, `TOGGLE_FLAG`, `EXECUTE_EVENT_NODE`, `CALL_MAP_EVENT`, `PLAY_CUTSCENE_HOOK`, or `CHANGE_MAP` actions with `required_group`, `one_shot`, `cooldown_sec`, `required_flag_key`/`required_switch_id`, multi-occupant pressure-plate `reset_flag_on_exit`, `ON_INTERACT_INSIDE`, and runtime guards (`ignore_when_event_busy`, `ignore_when_menu_open`, `ignore_when_noclip`).
+  - Optional `sync_party_grid_from_body` mode mirrors `Node2D`/`CharacterBody2D` (X/Y) or `Node3D`/`CharacterBody3D` (X/Z) position & velocity into `PartyCaterpillar.sync_external_leader_tile(...)` and can temporarily disable/restore `MapDirector.grid_movement_enabled`.
+
+### 7.2 Supporting Runtime Hooks
+- **`EventDirector.gd`:** connects `GameRegistry.flag_changed`, adds token-based `begin_external_cutscene()` / `end_external_cutscene()`, supports `flag_on`/`flag_off` page conditions, adds `find_event_index_for_node()`, `execute_event_node()`, `find_cutscene_hook()`, and `play_cutscene_hook()`, and scans bridge nodes in `get_current_map_referenced_switches()`.
+- **`PartyCaterpillar.gd`:** adds `sync_external_leader_tile(tile_pos, facing, emit_step, sync_leader_node_pos)` to keep breadcrumb history and optional `step_completed` touch triggers synchronized with external physics controllers.
+- **`Main.gd` & `MapDirector.gd`:** adds `grid_movement_enabled` (default `true`) so 2D/3D physics controllers can opt out of the built-in tile-walk loop while keeping events, menus, battles, and saves intact.
+
+### 7.3 Phase 4 Verification Gate
+1. Unit & headless tests in `tests/unit/test_composition_bridges.py`.
+2. Full test suite:
+   `python3 -m unittest tests/unit/test_no_hardcoded_game.py tests/unit/test_binary_parsers.py tests/unit/test_playtest_debug_mode.py tests/unit/test_runtime_upgrades.py tests/unit/test_semantic_analyzer.py tests/unit/test_typed_database_and_zones.py tests/unit/test_decentralized_events.py tests/unit/test_composition_bridges.py`
+3. Headless checks on `./runtime` and synced `build_godot_native/<game>` (before and after `--import --quit`).
+4. Double transcode determinism check across all non-`.godot` files.

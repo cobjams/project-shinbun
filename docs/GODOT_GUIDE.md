@@ -148,9 +148,15 @@ Because `shinbun_runtime` registers its 10 autoloads in `project.godot`, you can
 - Renders the looping Title Screen attract cycle (`black_hold_sec`, `title_hold_sec`, 2x PS1 fade curves), blurred/dimmed Start Menu (`blur_enabled`, `blur_target_amount`, `blur_target_dim`), 3-slot `Select File` / in-game Save/Load cards with `104×68` screenshot thumbnails and right-side `DEBUG` badges (`ui/SaveSlotHelper.gd`), and Title Options (`Music Vol`, `SFX Vol`, `Audio`, `Battle Msg`, `Window Skin`, `Touch Controls`), plus editor-only **Debug** submenu access.
 
 ### `PartyCaterpillar`, `EventDirector`, & `AudioDirector`
-- **`PartyCaterpillar.gd`:** `tile_size` (`24`), `hero_step_duration_sec` (`0.2`), `fast_step_duration_sec` (`0.125`), `hero_repeat_interval_ms` (`125`).
-- **`EventDirector.gd`:** `allow_npc_turn_to_face` (`true`), `npc_step_duration_sec` (`0.2`), `npc_fast_step_duration_sec` (`0.125`), `max_page_loops` (`64`).
+- **`PartyCaterpillar.gd`:** `tile_size` (`24`), `hero_step_duration_sec` (`0.2`), `fast_step_duration_sec` (`0.125`), `hero_repeat_interval_ms` (`125`), plus `sync_external_leader_tile()` for external physics controllers.
+- **`EventDirector.gd`:** `allow_npc_turn_to_face` (`true`), `npc_step_duration_sec` (`0.2`), `npc_fast_step_duration_sec` (`0.125`), `max_page_loops` (`64`), plus `begin_external_cutscene()`/`end_external_cutscene()`, `execute_event_node()`, `play_cutscene_hook()`, and `flag_on`/`flag_off` page conditions.
 - **`AudioDirector.gd`:** `audio_enabled` (`true`), `sfx_pool_size` (`8`), `base_bgm_volume_db` (`-4.0`), `pitch_table_semitones`, `bgm_loop_offsets`.
+
+### Opt-in Composition Bridge Nodes (`addons/shinbun_runtime/nodes/`)
+These `@tool` nodes are completely opt-in and preserve the default PS1 tile-grid engine unless attached to a scene:
+- **`FlagListener`:** Binds a `FlagRegistry` `flag_key`, `switch_id`, or `treasure_switch_id` to native Godot nodes (`PointLight2D`, `GPUParticles2D`, `Area2D`, `CollisionShape2D`, `OmniLight3D`, `AnimationPlayer`, shaders, or custom scripts) via signals, visibility/enable/process toggles, `str_to_var()` property expressions, method calls, or animation playback.
+- **`AnimationCutsceneHook`:** Wraps an `AnimationPlayer` timeline with `EventDirector` input locking, optional party hiding and camera clamp release, `play_once`/skip-flag end-pose seeking, auto-triggers (`ON_EVENT_STARTED`, `ON_EVENT_FINISHED`, `ON_FLAG_MATCH`, `ON_MAP_READY`), and Call Method track helpers (`set_flag`, `set_switch`, `play_sfx`, `play_bgm`, `flash_screen`, `swing_screen`, `show_message`, `call_map_event`, `change_map`).
+- **`PhysicsTriggerBridge`:** Connects `Area2D`/`Area3D` overlaps (bodies or areas) to flags (including multi-occupant pressure-plate `reset_flag_on_exit`), `ShinbunEvent` nodes, `CALL_MAP_EVENT`, cutscene hooks, or map warps, with optional `sync_party_grid_from_body` mode to mirror a `CharacterBody2D`/`CharacterBody3D` into `PartyCaterpillar` and toggle `MapDirector.grid_movement_enabled`.
 
 ---
 

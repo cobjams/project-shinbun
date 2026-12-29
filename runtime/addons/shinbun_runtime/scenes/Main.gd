@@ -29,6 +29,7 @@ signal title_exited()
 @export var camera_smoothing: bool = false
 
 @export_group("UI & Input Settings")
+@export var grid_movement_enabled: bool = true
 @export var open_pause_on_cancel: bool = true:
 	set(val):
 		open_pause_on_cancel = val
@@ -790,7 +791,7 @@ func _get_held_move_dir() -> int:
 
 
 func _can_player_walk() -> bool:
-	return not (on_title or in_field_map or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or BattleSystem.is_active() or PartyCaterpillar.is_stepping)
+	return grid_movement_enabled and not (on_title or in_field_map or current_map_node == null or EventDirector.is_busy() or MenuStack.has_active_menu() or BattleSystem.is_active() or PartyCaterpillar.is_stepping)
 
 
 func _process(_delta: float) -> void:
