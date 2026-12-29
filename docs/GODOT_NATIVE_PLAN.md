@@ -31,6 +31,8 @@ Detailed design and handoff reference for the `godot-native-architecture` featur
 | **Phase 3** | Decentralized Reusable Event Scenes | Completed |
 | **Phase 4** | Godot Composition & Escape-Hatch Components | Completed |
 
+> **Status:** All four phases of the Godot-native architecture are implemented and verified, and core project docs (`README.md`, `docs/GODOT_GUIDE.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`) have been updated accordingly.
+
 ---
 
 ## 4. Phase 1 Detailed Specification — Semantic Flag Registry & Named Constants

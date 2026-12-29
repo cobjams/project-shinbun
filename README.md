@@ -20,15 +20,15 @@ Supply your own legal PlayStation 1 RPG Maker disc image and `.mcr` memory card 
 
 ---
 
-## Emulate the Feel, Not the Cage
+## Free Your Game
 
 Project Shinbun aims to preserve how your RPG felt on original PlayStation 1 hardware while removing the console's memory, slot, and editing ceilings.
 
 | Authentic PS1 Feel (Preserved) | Open Godot 4 Freedom (Unlocked) |
 | :--- | :--- |
-| All **92 event commands** (`0x00..0x5B`) mapped cleanly to readable `await`-based GDScript 2.0 | Standard Godot 4.3+ `.tscn` map scenes (`TileMapLayer`) and editable `.gd` scripts |
-| **312×224** native playfield with stepped fades, 6 teleport transitions, screen flashes/shakes, and 12 screen effects | Built-in **Shinbun Events** Godot Editor dock and **Playtest Debug Mode** (`F9` menu, map warp, battle test, noclip, live event inspection) |
-| **CLUT-animated tiles**, multi-layer map rendering (including Y-sorted and overhead tiles), and **381-tile Field/World maps** | Inspector switches to toggle PSX window skins, bitmap fonts, stepped fades, party caps, and battle backdrops |
+| All **92 event commands** (`0x00..0x5B`) mapped cleanly to readable `await`-based GDScript 2.0 | Standard Godot 4.3+ `.tscn` map scenes (`TileMapLayer`), reusable Inspector-driven event scenes (`WarpDoor`, `TreasureChest`, `SimpleNPC`, `ShopEvent`, `InnEvent`, `SavePoint`), and focused `GameIds`-named GDScript scripts |
+| **312×224** native playfield with stepped fades, 6 teleport transitions, screen flashes/shakes, and 12 screen effects | Built-in **Shinbun Events** Godot Editor dock, **Playtest Debug Mode** (`F9`/`F10`/`F8`), and opt-in composition bridge nodes (`FlagListener`, `AnimationCutsceneHook`, `PhysicsTriggerBridge`) for Godot lighting, particles, `AnimationPlayer`, physics, or 3D/HD-2D extensions |
+| **CLUT-animated tiles**, multi-layer map rendering (including Y-sorted and overhead tiles), and **381-tile Field/World maps** | Typed `.tres` database resources (`HeroData`, `ClassData`, `ItemData`, `MagicData`, `MonsterData`), semantic `FlagRegistry`, and visual `EncounterZone2D` nodes editable directly in the Inspector |
 | Custom **Anime Maker** characters, monsters, backgrounds, and palettes paired automatically across `.mcr` cards | No fixed party cap, stat cap, or PS1 memory card limits (optional PS1 limits remain toggleable) |
 | Authentic **SPU ADPCM `.wav` SFX**, **`.mid` sequences**, and synthesized **`.ogg` BGM** with PSX pitch/loop tables | Ships with **GL Compatibility** renderer by default for Desktop, Web (HTML5), and Mobile exports |
 
@@ -117,7 +117,7 @@ Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
    - **Confirm / Talk / Interact:** `Enter` or `Space` (Left Mouse Click works on menus, dialogue, choices, and battle prompts)
    - **Pause Menu / Cancel / Back:** `Esc` or `M`
    - **Editor Playtest Debug Tools:** `F9` (Debug Menu), `F10` (HUD overlay), `F8` (Inspect Event in Editor), hold `Ctrl` / `L1` (Noclip)
-3. Want to customize your game? Open any map under `scenes/maps/` and use the **Shinbun Events** bottom dock, or inspect `resources/system_database.tres` and the `shinbun_runtime` autoloads. See the [Godot Editing Guide](docs/GODOT_GUIDE.md).
+3. Want to customize your game? Open any map under `scenes/maps/` to edit reusable event scenes and `EncounterZone2D` nodes, use the **Shinbun Events** bottom dock, or inspect `resources/system_database.tres`, `resources/flag_registry.tres`, and individual typed `.tres` database files. See the [Godot Editing Guide](docs/GODOT_GUIDE.md).
 
 ---
 
@@ -126,6 +126,7 @@ Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
 ### Supported Today
 - Full deterministic transcoding for **RPG Maker (USA)** (`SLUS-00640`)
 - All **92/92** event opcodes, Anime Maker assets (`C_*`, `M_*`, `B_*`, `P_*`), 381-tile Field/World maps, CLUT-animated tiles, SPU audio + `.ogg` BGM synthesis, the **Shinbun Events** Godot Editor dock, and **Playtest Debug Mode**
+- **Godot-native architecture:** semantic `FlagRegistry` & `GameIds` named constants, typed `.tres` database resources (`HeroData`, `ClassData`, `ItemData`, `MagicData`, `MonsterData`), visual `EncounterZone2D` nodes, decentralized reusable event scenes (`WarpDoor`, `TreasureChest`, `SimpleNPC`, `ShopEvent`, `InnEvent`, `SavePoint`), and opt-in composition bridge nodes (`FlagListener`, `AnimationCutsceneHook`, `PhysicsTriggerBridge`)
 
 ### Planned & Exploring
 - **Built-in Sample Game Mode (`--sample-game`):** Transcode the disc's built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing a `.mcr` memory card.

@@ -12,17 +12,28 @@ build/<game_title>/
 ├── icon.svg
 ├── addons/shinbun_runtime/         # Self-contained Godot 4 plugin & runtime framework
 │   ├── plugin.cfg / plugin.gd      # Registers the "Shinbun Events" dock & EditorDebugBridge
+│   ├── audio/SpuBgmPlayer.gd       # Real-time PS1 SPU wavetable BGM sequencer
 │   ├── debug/PlaytestDebugUI.gd    # Editor Playtest Debug Menu & compact HUD overlay
 │   ├── editor/                     # EventInspectorDock.gd, EditorDebugBridge.gd
 │   ├── autoloads/                  # GameRegistry, ScreenFX, AudioDirector, PartyCaterpillar,
 │   │                               # BattleSystem, MenuStack, EventDirector, MapDirector, TouchControls, TitleSaveMenu
+│   ├── nodes/                      # ShinbunEvent.gd, EncounterZone2D.gd, FlagListener.gd,
+│   │                               # AnimationCutsceneHook.gd, PhysicsTriggerBridge.gd
+│   ├── resources/                  # SystemDatabaseResource.gd, HeroData.gd, ClassData.gd, ItemData.gd,
+│   │                               # MagicData.gd, MonsterData.gd, FlagRegistryResource.gd, FlagDefinition.gd,
+│   │                               # ShinbunEventPage.gd, SpuBgmBank.gd
 │   ├── ui/                         # SaveSlotHelper.gd (thumbnail save-slot card helpers)
-│   ├── resources/SystemDatabaseResource.gd
 │   └── scenes/                     # Main.tscn, Main.gd, BattleScene.tscn
-├── scenes/maps/                    # Map_<id>_<name>.tscn (TileMapLayer + Area2D event nodes)
-├── scripts/maps/                   # map_<id>_<name>_events.gd (EVENT_DEFS, INTRO_DEFS, async handlers)
+│       └── events/                 # ShinbunEvent.tscn, WarpDoor.tscn, TreasureChest.tscn,
+│                                   # SimpleNPC.tscn, ShopEvent.tscn, InnEvent.tscn, SavePoint.tscn
+├── scenes/maps/                    # Map_<id>_<name>.tscn (TileMapLayer, EncounterZones, instanced event scenes)
+├── scripts/
+│   ├── game_ids.gd                 # class_name GameIds (Items, Heroes, Monsters, Magics, Classes, Maps, Flags...)
+│   └── maps/                       # map_<id>_<name>_events.gd (INTRO_DEFS & deduplicated async cutscene handlers)
 ├── resources/
-│   ├── system_database.tres        # Editable SystemDatabaseResource loaded at startup
+│   ├── system_database.tres        # Editable SystemDatabaseResource referencing typed .tres arrays
+│   ├── flag_registry.tres          # Editable FlagRegistryResource (scopes, keys, descriptions)
+│   ├── heroes/ classes/ items/ magics/ monsters/   # Individual typed .tres database resources
 │   └── tilesets/                   # Native Godot TileSet .tres files (collision + animated CLUT tiles)
 ├── assets/                         # Extracted RTP + Anime Maker PNGs (tilesets, sprites, UI, titles, effects)
 ├── audio/                          # SPU ADPCM .wav SFX, .mid sequences, synthesized .ogg BGM, manifest.json
@@ -35,10 +46,10 @@ build/<game_title>/
 
 Project Shinbun enables its editor plugin (`res://addons/shinbun_runtime/plugin.cfg`) automatically in every generated project. When you open any map scene (`scenes/maps/Map_*.tscn`) in the Godot Editor, look at the bottom panel for **Shinbun Events**:
 
-- **Live Scene & Selection Sync:** Selecting any `Ev_*` node in the Scene tree automatically selects that event in the dock and opens the **Shinbun Events** panel.
-- **Filter & Browse:** Search events by ID, grid coordinates `(x, y)`, trigger type, or sprite name; map intro scripts appear right alongside placed events.
-- **Multi-Page Inspection:** Switch between event pages (`Page 1`, `Page 2`, ...) to inspect page conditions (switches, party members, items, gold, system flags), sprite previews, movement type, and facing.
-- **Readable vs. Raw Script View:** Toggle between a human-friendly decoded summary of commands and the generated GDScript lines, or click the script button to jump directly to that exact function line in Godot's Script editor.
+- **Live Scene & Selection Sync:** Selecting any `ShinbunEvent` or reusable event node (`WarpDoor`, `TreasureChest`, `SimpleNPC`, `ShopEvent`, `InnEvent`, `SavePoint`) in the Scene tree automatically selects that event in the dock and opens the **Shinbun Events** panel.
+- **Filter & Browse:** Search events by ID, grid coordinates `(x, y)`, trigger type, event tag, or sprite name; map intro scripts appear right alongside placed events.
+- **Multi-Page & Semantic Inspection:** Switch between event pages (`Page 1`, `Page 2`, ...) to inspect page conditions (with semantic flag `key`, `scope`, and `description` from `res://resources/flag_registry.tres`), sprite previews, movement type, facing, reusable event type tags, and Inspector summary lines.
+- **Readable vs. Raw Script View:** Toggle between a human-friendly decoded summary of commands and the generated GDScript lines, or click the script button to jump directly to that exact function line in Godot's Script editor. Reusable event scenes without a map script handler keep Inspector focus on the node itself so you can edit their properties directly.
 
 ---
 
@@ -57,7 +68,7 @@ When you launch a project from the Godot Editor (`OS.has_feature("editor")` or `
 - **Encounters (Session Override):** Toggle random encounters ON/OFF for the current session without modifying the underlying saved `encounters_enabled` flag.
 - **Party, Level & Skills:** Add/remove roster heroes, change party leader, full heal/revive, set any hero's level (`1..99`, recalculating stats/EXP/spells up or down), adjust Skill Levels, and learn Skills—checking hero eligibility, level, previous skill, and stat requirements while automatically adding any required weapon/item and activating any required switch.
 - **Items & Currency:** Add/remove any database item (with `All / Weapon / Armor / Med / Key` category filters and `±1` / `+10` steps) and adjust currency using the game's configured currency term.
-- **Switches & Variables:** Inspect and toggle **Near SW** (current map switches & treasure switches sorted by proximity to the player), **By Map** (switches grouped by map with the current map first), **All SW** (all Event Switches), **Treasures** (all Treasure Switches), **Vars** (Variables), and **Disabled** (per-map Disabled Events).
+- **Switches & Variables:** Inspect and toggle **Near SW** (current map switches & treasure switches sorted by proximity to the player), **By Map** (switches grouped by map with the current map first), **All SW** (all Event Switches), **Treasures** (all Treasure Switches), **Vars** (Variables), and **Disabled** (per-map Disabled Events). When `res://resources/flag_registry.tres` is present, switch lists display each flag's semantic `key`, `scope`, and `description` alongside its numeric ID.
 - **Battle Test & Battle Debug:** Build a 1–6 monster formation (respecting extra-large monsters) and BGM to run a non-destructive battle test (`BattleSystem.run_battle_test()`). Party HP/MP/status, inventory, and currency are restored afterward, and defeat never triggers Game Over. **Battle God Mode** and **Battle One-Hit KO** can be toggled from either the Debug Menu or mid-battle via **Battle → Config**.
 - **Walk Speed:** Cycle `1x`, `2x`, and `4x` overworld walking speed.
 - **`[DEBUG]` Save Slot Tagging:** Save files track `"debug_tainted": true` **only** once a gameplay-altering debug action/cheat is used during the run (read-only tools like the Debug HUD, Inspect Event, and non-destructive Battle Tests do not taint saves). Tainted slots display a clear `DEBUG` badge on the right side of the slot card in the Save/Load slot picker, and loading a tainted save preserves the flag until a clean New Game is started.
@@ -73,21 +84,34 @@ Each map scene contains dedicated `TileMapLayer` nodes matching PS1 RPG Maker's 
 - `ObjectLayer2` — Standard Layer 2 object tiles.
 - `YSortLayer2` — Layer 2 tiles that depth-sort dynamically with actors (`z_index = 2`, `y_sort_enabled = true`).
 - `OverheadLayer2` — Layer 2 roof/canopy tiles drawn above actors (`z_index = 10`).
-- `Events` — Y-sorted `Node2D` container holding `Ev_XXX_IDYYY` `Area2D` nodes (`24×24` collision shapes + `EventSprite`).
+- `EncounterZones` — Optional container holding visual `EncounterZone2D` nodes drawn directly in the Godot Editor with translucent rectangles and compact labels. Edit `enabled`, `is_auto`, `zone_tiles`, `prob_level`, `battle_bgm_id`, and drag-and-drop `monsters: Array[MonsterData]` directly in the Inspector.
+- `Events` — Y-sorted `Node2D` container holding instanced event scenes:
+  - **Reusable Inspector-driven scenes** (`addons/shinbun_runtime/scenes/events/`): `WarpDoor`, `TreasureChest`, `SimpleNPC`, `ShopEvent`, `InnEvent`, and `SavePoint` — configure destinations, rewards, linked `ItemData`/`ClassData` resources, dialogue, prices, SFX, and switches right in the Inspector without touching GDScript.
+  - **Generic `ShinbunEvent` nodes:** Used for multi-page, cutscene, or custom events, carrying editable `ShinbunEventPage` sub-resources and optional handler method references.
 
 Tilesets under `resources/tilesets/` are standard Godot `TileSet` resources with physics collision polygons and multi-frame animated atlas tiles for PS1 CLUT-cycling water, torches, and effects. You can paint new tiles directly in Godot's TileMap editor or expand maps beyond original PS1 dimensions.
 
-### Event Scripts (`scripts/maps/map_*_events.gd`)
-Each map script exports `INTRO_DEFS` and `EVENT_DEFS` metadata plus clean `async`/`await` GDScript handlers (`_intro_<page>`, `_ev_<idx>_page_<page>`). You can edit dialogue, add custom Godot node logic, or branch into new quests directly in GDScript.
+### Event Scripts (`scripts/maps/map_*_events.gd`) & `scripts/game_ids.gd`
+Common events (`WarpDoor`, `TreasureChest`, `SimpleNPC`, `ShopEvent`, `InnEvent`, `SavePoint`) execute directly from their Inspector properties with no script boilerplate. Per-map scripts (`scripts/maps/map_*_events.gd`) are now compact and focused, holding only `INTRO_DEFS` and deduplicated `async`/`await` handlers for complex or cutscene events (reusing identical handlers across clones and retiring legacy `EVENT_DEFS` bloat).
 
-### Game Database (`resources/system_database.tres`)
-Open `res://resources/system_database.tres` in Godot's **Inspector** to edit:
-- `heroes`, `classes`, `items`, `magics`, `monsters`
-- `terminology` (stat names, Gold label, menu terms)
-- `title_edit`, `gameplay_edit`, `startup`, `credits`, `config`
-- `field_maps`, `encounter_zones`, `map_directory`, `engine_formulas`
+Generated handlers reference readable named constants from `scripts/game_ids.gd` (`class_name GameIds`):
+- `GameIds.Items`, `GameIds.Heroes`, `GameIds.Monsters`, `GameIds.Magics`, `GameIds.Classes`
+- `GameIds.Maps`, `GameIds.FieldMaps`, `GameIds.Flags`, `GameIds.TreasureFlags`
 
-*(Note: `GameRegistry.load_system_database("res://resources/system_database.tres")` loads this `.tres` at runtime, so Inspector edits take effect immediately when you press F5.)*
+### Semantic Flag Registry (`resources/flag_registry.tres`)
+Every switch referenced across maps, intro pages, classes, and field maps is statically classified into `event_local`, `map_local`, `global`, or isolated `treasure` scope inside `res://resources/flag_registry.tres` (`FlagRegistryResource` of `FlagDefinition` entries). Each entry stores its numeric `id`, `flag_namespace` (`"switch"` or `"treasure"`), human-readable `key`, `scope`, owner IDs, auto-generated `description`, and `references`.
+
+In GDScript, use `GameRegistry.get_flag(key)` / `GameRegistry.set_flag(key, value)` and connect to `GameRegistry.flag_changed(flag_key, value)`—unknown keys are stored automatically in `GameRegistry.custom_flags` and persisted in save files, so you can invent new named quest flags without reserving PS1 integer switch IDs.
+
+### Typed Game Database (`resources/system_database.tres` & `resources/*/*.tres`)
+Each database entry is emitted as its own typed Godot `Resource` file for direct Inspector editing and drag-and-drop reuse:
+- `resources/heroes/*.tres` (`HeroData`)
+- `resources/classes/*.tres` (`ClassData`)
+- `resources/items/*.tres` (`ItemData`)
+- `resources/magics/*.tres` (`MagicData`)
+- `resources/monsters/*.tres` (`MonsterData`)
+
+Open `res://resources/system_database.tres` in Godot's **Inspector** to browse or reorder those typed arrays alongside `terminology`, `title_edit`, `gameplay_edit`, `startup`, `credits`, `config`, `field_maps`, `encounter_zones`, `map_directory`, and `engine_formulas`. `GameRegistry.load_system_database("res://resources/system_database.tres")` loads the resource and populates typed `get_*_resource(id)` lookups at startup, so Inspector edits take effect immediately when you press **F5**.
 
 ---
 
@@ -101,6 +125,7 @@ Because `shinbun_runtime` registers its 10 autoloads in `project.godot`, you can
 - `respect_game_system_flags` (`bool`, default `true`) — Honors in-game switches that disable Menu, Save, or Run.
 - `enforce_ps1_snapshot_cap` (`bool`, default `false`) / `max_snapshots` (`int`, default `20`)
 - `save_slot_count` (`int`, default `3`) & `active_save_slot` (`int`) — Multi-slot save helpers (`get_slot_summary()`, `has_any_save()`, `find_most_recent_slot()`, `delete_save_slot()`) and thumbnail helpers (`save_slot_thumbnail()`, `load_slot_thumbnail()`, `capture_viewport_thumbnail()`), plus `debug_tainted` tracking.
+- Semantic flags & typed resources: `get_flag(key)` / `set_flag(key, value)`, `signal flag_changed(flag_key, value)`, `custom_flags` (saved in `save_slot_*.json` with backward compatibility), and `get_hero_resource(id)` / `get_class_resource(id)` / `get_item_resource(id)` / `get_magic_resource(id)` / `get_monster_resource(id)`.
 - `force_playtest_debug_mode` (`bool`, default `false`) — Forces Playtest Debug Mode on even in exported builds (`is_playtest_debug_available()`).
 - InputMap actions `shinbun_menu` (default `M` / Start / Joypad Y), `shinbun_drop` (default `X` / `Delete` / Joypad X), `shinbun_l1`/`shinbun_r1`, and Playtest Debug actions `shinbun_debug_menu` (`F9`), `shinbun_debug_noclip` (`Ctrl` / Joypad `R1`), `shinbun_debug_hud` (`F10`), and `shinbun_debug_inspect` (`F8`).
 
@@ -157,6 +182,11 @@ These `@tool` nodes are completely opt-in and preserve the default PS1 tile-grid
 - **`FlagListener`:** Binds a `FlagRegistry` `flag_key`, `switch_id`, or `treasure_switch_id` to native Godot nodes (`PointLight2D`, `GPUParticles2D`, `Area2D`, `CollisionShape2D`, `OmniLight3D`, `AnimationPlayer`, shaders, or custom scripts) via signals, visibility/enable/process toggles, `str_to_var()` property expressions, method calls, or animation playback.
 - **`AnimationCutsceneHook`:** Wraps an `AnimationPlayer` timeline with `EventDirector` input locking, optional party hiding and camera clamp release, `play_once`/skip-flag end-pose seeking, auto-triggers (`ON_EVENT_STARTED`, `ON_EVENT_FINISHED`, `ON_FLAG_MATCH`, `ON_MAP_READY`), and Call Method track helpers (`set_flag`, `set_switch`, `play_sfx`, `play_bgm`, `flash_screen`, `swing_screen`, `show_message`, `call_map_event`, `change_map`).
 - **`PhysicsTriggerBridge`:** Connects `Area2D`/`Area3D` overlaps (bodies or areas) to flags (including multi-occupant pressure-plate `reset_flag_on_exit`), `ShinbunEvent` nodes, `CALL_MAP_EVENT`, cutscene hooks, or map warps, with optional `sync_party_grid_from_body` mode to mirror a `CharacterBody2D`/`CharacterBody3D` into `PartyCaterpillar` and toggle `MapDirector.grid_movement_enabled`.
+
+**Quick Recipes:**
+- *Dynamic torch/door lighting:* Add a `FlagListener` child to a `PointLight2D` or `GPUParticles2D`, set `flag_key` (or `switch_id`), choose `TOGGLE_ENABLED`, and assign the parent as `target_node`.
+- *Timeline cutscene:* Attach an `AnimationCutsceneHook` pointing to an `AnimationPlayer`, set `auto_trigger` to `ON_EVENT_FINISHED` or `ON_FLAG_MATCH`, and call `show_message`/`set_flag`/`play_sfx` directly from an Animation Call Method track.
+- *Pressure plate or physics zone:* Add a `PhysicsTriggerBridge` next to an `Area2D`/`Area3D`, set action `SET_FLAG` with `reset_flag_on_exit = true` (supports multiple occupants), or enable `sync_party_grid_from_body` when driving movement with a custom `CharacterBody2D`/`CharacterBody3D`.
 
 ---
 

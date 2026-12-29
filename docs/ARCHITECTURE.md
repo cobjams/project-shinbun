@@ -22,7 +22,10 @@ flowchart LR
     COM --> EMIT["godot_emitter.py"]
     AUD --> EMIT
     ANIME --> EMIT
-    EXP --> EMIT
+    EXP --> SEM["semantic_analyzer.py<br/>Flag Scopes & GameIds"]
+    EXP --> CLS["event_classifier.py<br/>Reusable Event Scenes"]
+    SEM --> EMIT
+    CLS --> EMIT
     RT["runtime/addons/shinbun_runtime"] --> EMIT
 
     EMIT --> OUT["Standalone Godot 4.3+ Project<br/>build/<game_title>/"]
@@ -80,7 +83,9 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
   - `mcr_reader.py` — Parses 128 KB `.mcr` cards, pairs `RMSYS*`/`RMSCE*` blocks, and decompresses the 16-bit word-aligned LZ/RLE stream.
   - `anime_extractor.py` — Extracts Anime Maker `C_*`/`M_*`/`B_*`/`P_*` assets (including Okumura LZSS `／Ｐ` streams).
   - `data_exporter.py` & `text_formatter.py` — Decodes databases, Field/World maps, dungeon maps, encounter zones, event pages/conditions, and all 92 event opcodes, logging any unmapped opcodes to `unhandled_opcodes_audit.md`.
-  - `godot_emitter.py` — Emits `project.godot`, `resources/system_database.tres`, `resources/tilesets/*.tres` (with physics collision and animated atlas rows), `scenes/maps/Map_*.tscn`, `scripts/maps/map_*_events.gd`, and copies `addons/shinbun_runtime/`.
+  - `semantic_analyzer.py` — Statically analyzes switches across map intros, events, classes, and field maps to classify scopes (`event_local`, `map_local`, `global`, `treasure`) with usage context, and builds deterministic `GameIds` constant names.
+  - `event_classifier.py` — Pattern-classifies events into reusable Inspector-driven scenes (`warp_door`, `treasure_chest`, `simple_npc`, `shop`, `inn`, `save_point`, or `generic`) and plans minimal deduplicated handler methods for complex/clone events.
+  - `godot_emitter.py` — Emits `project.godot`, `resources/flag_registry.tres`, `scripts/game_ids.gd`, individual typed database `.tres` files under `resources/{heroes,classes,items,magics,monsters}/`, `resources/system_database.tres`, `resources/tilesets/*.tres` (with physics collision and animated atlas rows), `scenes/maps/Map_*.tscn` (with `EncounterZone2D` nodes and instanced reusable event scenes), focused `scripts/maps/map_*_events.gd` handlers, and copies `addons/shinbun_runtime/`.
 - `converter/inspect/render_maps.py` — Offline Pillow composite map renderer.
 
 ### `/runtime` (Godot 4.3+ Plugin & Reference Project)
@@ -88,17 +93,20 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 
 | Component | Role |
 | :--- | :--- |
-| `GameRegistry` | Loads `system_database.tres`, tracks party, inventory, switches, gold, system flags, default `shinbun_*` InputMap actions, `active_save_slot`, multi-slot `user://save_slot_*.json` + `_thumb.png` helpers, and Playtest Debug session state (`debug_tainted`, session encounter override, level/skill/map-entry/battle-snapshot helpers) |
+| `GameRegistry` | Loads `system_database.tres` and optional `flag_registry.tres`, exposes typed `get_*_resource(id)` lookups, semantic `get_flag()`/`set_flag()` + `flag_changed` signal + `custom_flags`, tracks party, inventory, switches, gold, system flags, default `shinbun_*` InputMap actions, `active_save_slot`, multi-slot `user://save_slot_*.json` + `_thumb.png` helpers, and Playtest Debug session state (`debug_tainted`, session encounter override, level/skill/map-entry/battle-snapshot helpers) |
 | `ScreenFX` | Native `312×224` transitions (6 teleport fade/melt/shimmer modes), stepped fades, tinting, flash, screen shake, Message 2 banners, 12 `SCREEN_EFFECT` modes, `DISPLAY_TITLE` animations, and `is_title_overlay_active()` |
 | `AudioDirector` | Looping BGM playback (`bgm_loop_offsets`), volume/tempo ramps, save/recall/restore BGM state, and 8-voice SPU pitch-scaled SFX pool |
-| `PartyCaterpillar` | 24 px grid movement, ping-pong 4-step walk cycle, caterpillar follower trail, ghost/disappear states, debug walk-speed scaling, and translucent Noclip visuals |
+| `PartyCaterpillar` | 24 px grid movement, ping-pong 4-step walk cycle, caterpillar follower trail, ghost/disappear states, debug walk-speed scaling, translucent Noclip visuals, and `sync_external_leader_tile()` for external physics controllers |
 | `BattleSystem` | `BattleScene.tscn`, dimmed-map `OVL[15]` backdrop, MIPS-derived AGI turn order, physical/magic/skill formulas, drops/breaks, victory/flee/game-over flows, non-destructive `run_battle_test()`, and debug God Mode / One-Hit KO |
-| `MenuStack` / `PlaytestDebugUI.gd` | PSX 9-slice window skins & bitmap fonts, speech balloons, scrolling/banner messages, choices, Inn, Item/Skill/Trade shops, built-in 3-slot Save/Load/Overwrite/Erase UI (with `[DEBUG]` badges), Pause menu, custom Save/Load delegation hooks, and the editor-gated Playtest Debug Menu + compact HUD overlay |
-| `EventDirector` | Page condition evaluator (`0..N-1` highest-to-lowest), pre-fade intro execution, `CALL_EVENT` takeover, NPC autonomous movement, touch/check triggers (bypassed during Noclip), and live event-inspection helpers |
-| `MapDirector` | Coordinates map scene transitions (`Main.tscn` / `Main.gd`), Field/World Map navigation, save reloads, `title_entered`/`title_exited` signals, `use_custom_title_screen`, `open_pause_on_cancel`, and camera-clamp APIs |
+| `MenuStack` / `PlaytestDebugUI.gd` | PSX 9-slice window skins & bitmap fonts, speech balloons, scrolling/banner messages, choices, Inn, Item/Skill/Trade shops, built-in 3-slot Save/Load/Overwrite/Erase UI (with `[DEBUG]` badges), Pause menu, custom Save/Load delegation hooks, and the editor-gated Playtest Debug Menu (displaying `flag_registry.tres` keys/scopes/descriptions) + compact HUD overlay |
+| `EventDirector` | Binds scene `ShinbunEvent` nodes (plus legacy `EVENT_DEFS` fallback), evaluates page conditions (`0..N-1` highest-to-lowest including `flag_on`/`flag_off`), runs pre-fade intros, `CALL_EVENT` takeover, NPC autonomous movement, touch/check triggers (bypassed during Noclip), token-based external cutscene hooks (`begin_external_cutscene()`/`end_external_cutscene()`, `play_cutscene_hook()`), and live event-inspection helpers |
+| `MapDirector` | Coordinates map scene transitions (`Main.tscn` / `Main.gd`), Field/World Map navigation, save reloads, `title_entered`/`title_exited` signals, `use_custom_title_screen`, `open_pause_on_cancel`, `grid_movement_enabled` toggle, and camera-clamp APIs |
 | `TouchControls` | Auto-enabled on mobile/emulate-touch (with `Auto`/`On`/`Off` modes and auto-hide on controller/keyboard), frames runtime layers and registered custom overlays inside a centered `SubViewport`, and renders a safe-area multi-touch D-pad + 4-button diamond + `L1`/`R1` |
 | `TitleSaveMenu` / `SaveSlotHelper.gd` | Built-in looping Title Screen attract cycle, Start Menu (`Continue`/`Select File`/`Options`/`Debug` or `New Game`/`Options`/`Debug`), Options (`Music Vol`, `SFX Vol`, `Audio`, `Battle Msg`, `Window Skin`, `Touch Controls`), and thumbnail 3-slot Save/Load UI with right-side `DEBUG` badges (`enabled` toggleable back to stock `Main`/`MenuStack`) |
-| `plugin.gd` / `EventInspectorDock.gd` / `EditorDebugBridge.gd` | `@tool` EditorPlugin adding the **Shinbun Events** bottom dock synced to the active map scene and selected `Ev_*` node, plus an `EditorDebuggerPlugin` receiving `shinbun:inspect_event` requests from live playtest sessions |
+| `Typed Resources` | `@tool` Inspector-editable data classes under `resources/`: `HeroData.gd`, `ClassData.gd`, `ItemData.gd`, `MagicData.gd`, `MonsterData.gd`, `SystemDatabaseResource.gd`, `FlagDefinition.gd`, `FlagRegistryResource.gd`, `ShinbunEventPage.gd`, and `SpuBgmBank.gd` |
+| `Reusable Event & Map Nodes` | `@tool` base node `nodes/ShinbunEvent.gd`, visual `nodes/EncounterZone2D.gd`, and Inspector-driven scenes under `scenes/events/` (`ShinbunEvent.tscn`, `WarpDoor.tscn`, `TreasureChest.tscn`, `SimpleNPC.tscn`, `ShopEvent.tscn`, `InnEvent.tscn`, `SavePoint.tscn`) |
+| `Composition Bridge Nodes` | Opt-in `@tool` escape-hatch nodes under `nodes/`: `FlagListener.gd`, `AnimationCutsceneHook.gd`, and `PhysicsTriggerBridge.gd` for wiring RPG flags/events to native Godot lighting, particles, `AnimationPlayer`, physics bodies/areas, or 3D/HD-2D scenes |
+| `plugin.gd` / `EventInspectorDock.gd` / `EditorDebugBridge.gd` | `@tool` EditorPlugin adding the **Shinbun Events** bottom dock synced to the active map scene and selected `ShinbunEvent`/reusable event node (with semantic flag labels and Inspector summaries), plus an `EditorDebuggerPlugin` receiving `shinbun:inspect_event` requests from live playtest sessions |
 
 ---
 

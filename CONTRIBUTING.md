@@ -35,7 +35,7 @@ Also install **Godot 4.3+** (and ensure `godot` is on your `PATH` for headless v
 ## Coding & Architectural Standards
 
 Before making code changes, read:
-- [`AGENTS.md`](AGENTS.md) — Core design principles ("Emulate the Feel, Not the Cage") and non-negotiable rules
+- [`AGENTS.md`](AGENTS.md) — Core design principles ("Free Your Game") and non-negotiable rules
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Module layout and CLI reference
 - [`converter/SPEC.md`](converter/SPEC.md) — Verified PS1 binary formats and MIPS tables
 
