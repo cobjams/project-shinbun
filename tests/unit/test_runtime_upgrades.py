@@ -3940,6 +3940,15 @@ func run_tr2_before() -> void:
 	await MapDirector.change_map(1, Vector2i(1, 1), -1, 2, false)
 	await get_tree().process_frame
 
+	# Verify _ScreenEffectPlayer.setup() does not trigger non-equal anchor size warnings
+	var fx_container := ScreenFX.get("_fx_container") as Control
+	_assert(fx_container != null, "ScreenFX._fx_container exists")
+	var fx_player: Control = ScreenFX._ScreenEffectPlayer.new()
+	fx_container.add_child(fx_player)
+	fx_player.setup(5, 0, Vector2(100.0, 100.0), Vector2.ZERO, Vector2(312.0, 204.0), {})
+	fx_container.remove_child(fx_player)
+	fx_player.free()
+
 	print("VERIFY_ALL_PASSED")
 	get_tree().quit(0)
 '''
@@ -4064,6 +4073,18 @@ class TestRuntimeUpgrades(unittest.TestCase):
 
         battle_text = (ADDON_DIR / "autoloads" / "BattleSystem.gd").read_text(encoding="utf-8")
         self.assertIn("func _handle_turn_limit_interrupt(", battle_text)
+        for sym in (
+            "hb.create_tween()",
+            "lbl.create_tween()",
+            "flash.create_tween()",
+            "sd_flash.create_tween()",
+            "tween_callback(hb.queue_free)",
+            "tween_callback(lbl.queue_free)",
+            "tween_callback(flash.hide)",
+            "tween_callback(sd_flash.hide)",
+        ):
+            self.assertIn(sym, battle_text)
+        self.assertNotIn("size = vp_size", sfx_text)
 
         ev_text = (ADDON_DIR / "autoloads" / "EventDirector.gd").read_text(encoding="utf-8")
         self.assertIn("func _can_event_step_to(", ev_text)
@@ -4152,6 +4173,8 @@ class TestRuntimeUpgrades(unittest.TestCase):
             self.assertNotIn("SCRIPT ERROR:", proc.stdout)
             self.assertNotIn("Parse Error:", proc.stdout)
             self.assertNotIn("STATIC_CALLED_ON_INSTANCE", proc.stdout)
+            self.assertNotIn("non-equal opposite anchors", proc.stdout)
+            self.assertNotIn("Lambda capture at index 0 was freed", proc.stdout)
             self.assertNotIn("VERIFY_FAIL:", proc.stdout)
         finally:
             if sandbox_dir.exists():

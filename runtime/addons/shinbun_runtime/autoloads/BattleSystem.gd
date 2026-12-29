@@ -398,19 +398,21 @@ func _attach_psx_card_bevel(card: PanelContainer, highlighted: bool) -> void:
 		return
 	if MenuStack.use_psx_window_skin and MenuStack.psx_window_skin_style != 0:
 		return
+	var card_ref: WeakRef = weakref(card)
 	card.draw.connect(func() -> void:
-		if not is_instance_valid(card):
+		var c := card_ref.get_ref() as PanelContainer
+		if c == null:
 			return
-		var w := card.size.x
-		var h := card.size.y
+		var w := c.size.x
+		var h := c.size.y
 		if w < 3.0 or h < 3.0:
 			return
 		var light_col := MenuStack.highlight_color if highlighted else Color(0.75, 0.75, 0.78, 1.0)
 		var dark_col := MenuStack.highlight_color.darkened(0.42) if highlighted else Color(0.34, 0.34, 0.38, 1.0)
-		card.draw_rect(Rect2(0.0, 0.0, w, 1.0), light_col)
-		card.draw_rect(Rect2(0.0, 0.0, 1.0, h), light_col)
-		card.draw_rect(Rect2(1.0, h - 1.0, maxf(0.0, w - 1.0), 1.0), dark_col)
-		card.draw_rect(Rect2(w - 1.0, 1.0, 1.0, maxf(0.0, h - 1.0)), dark_col))
+		c.draw_rect(Rect2(0.0, 0.0, w, 1.0), light_col)
+		c.draw_rect(Rect2(0.0, 0.0, 1.0, h), light_col)
+		c.draw_rect(Rect2(1.0, h - 1.0, maxf(0.0, w - 1.0), 1.0), dark_col)
+		c.draw_rect(Rect2(w - 1.0, 1.0, 1.0, maxf(0.0, h - 1.0)), dark_col))
 
 
 func _apply_battle_panel_style(panel: PanelContainer, pad_x: float = 5.0, pad_y: float = 3.0) -> void:
@@ -2978,14 +2980,12 @@ func _spawn_damage_popup(pos: Vector2, text: String, col: Color) -> void:
 		hb.position = Vector2(clamped_x, clamped_y)
 		hb.size = Vector2(tot_w, 16.0)
 		target_parent.add_child(hb)
-		var tw := create_tween()
+		var tw := hb.create_tween()
 		tw.tween_property(hb, "position:y", clamped_y - 7.0, dur * 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		tw.tween_property(hb, "position:y", clamped_y, dur * 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 		tw.tween_interval(dur * 0.36)
 		tw.tween_property(hb, "modulate:a", 0.0, dur * 0.20)
-		tw.finished.connect(func() -> void:
-			if is_instance_valid(hb):
-				hb.queue_free(), CONNECT_ONE_SHOT)
+		tw.tween_callback(hb.queue_free)
 		return
 
 	var lbl := _make_battle_label(text, 11, col, HORIZONTAL_ALIGNMENT_CENTER)
@@ -2997,12 +2997,10 @@ func _spawn_damage_popup(pos: Vector2, text: String, col: Color) -> void:
 	lbl.size = Vector2(48.0, 18.0)
 	lbl.z_index = 20
 	target_parent.add_child(lbl)
-	var ltw := create_tween().set_parallel(true)
+	var ltw := lbl.create_tween().set_parallel(true)
 	ltw.tween_property(lbl, "position:y", lbl.position.y - 10.0, dur)
 	ltw.tween_property(lbl, "modulate:a", 0.0, dur * 0.45).set_delay(dur * 0.55)
-	ltw.finished.connect(func() -> void:
-		if is_instance_valid(lbl):
-			lbl.queue_free(), CONNECT_ONE_SHOT)
+	ltw.chain().tween_callback(lbl.queue_free)
 
 
 func _flash_enemy(en_idx: int, is_crit: bool = false) -> void:
@@ -3025,7 +3023,7 @@ func _flash_enemy(en_idx: int, is_crit: bool = false) -> void:
 	var down_sec := _speed_dt(0.16 if is_crit else 0.075)
 	tr.position.y = rest_y
 	tr.modulate = Color(2.0, 1.85, 1.15, 1.0) if is_crit else Color(1.75, 0.72, 0.72, 1.0)
-	var tw := create_tween()
+	var tw := tr.create_tween()
 	tw.tween_property(tr, "position:y", rest_y - recoil_px, up_sec).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(tr, "position:y", rest_y, down_sec).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	tw.parallel().tween_property(tr, "modulate", Color.WHITE, _speed_dt(0.20))
@@ -3235,11 +3233,9 @@ func _play_hero_hit_fx(hero_idx: int, dmg: int, is_magic: bool = false, slash_su
 			if flash != null:
 				flash.color = Color(0.88, 0.12, 0.10, 0.32 if is_crit else 0.24)
 				flash.visible = true
-				var tw_f := create_tween()
+				var tw_f := flash.create_tween()
 				tw_f.tween_property(flash, "color:a", 0.0, 0.22)
-				tw_f.finished.connect(func() -> void:
-					if is_instance_valid(flash):
-						flash.visible = false, CONNECT_ONE_SHOT)
+				tw_f.tween_callback(flash.hide)
 		if hero_hit_screen_shake:
 			_shake_battle_ui(3.5, 0.20)
 		await _shake_party_card(hero_idx, is_crit)
@@ -3841,11 +3837,9 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 				if sd_flash != null:
 					sd_flash.color = Color(0.88, 0.12, 0.10, 0.30)
 					sd_flash.visible = true
-					var tw_sdf := create_tween()
+					var tw_sdf := sd_flash.create_tween()
 					tw_sdf.tween_property(sd_flash, "color:a", 0.0, 0.24)
-					tw_sdf.finished.connect(func() -> void:
-						if is_instance_valid(sd_flash):
-							sd_flash.visible = false, CONNECT_ONE_SHOT)
+					tw_sdf.tween_callback(sd_flash.hide)
 			if hero_hit_screen_shake:
 				_shake_battle_ui(6.0, 0.28)
 		var fallen_heroes: Array[int] = []
