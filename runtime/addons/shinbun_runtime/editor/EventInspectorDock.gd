@@ -53,6 +53,8 @@ var _magics_by_id: Dictionary = {}
 var _classes_by_id: Dictionary = {}
 var _maps_by_id: Dictionary = {}
 var _currency_term: String = "Gold"
+var _flag_registry: Resource = null
+var _game_ids_const_map: Dictionary = {}
 
 var _header_label: Label
 var _filter_edit: LineEdit
@@ -284,28 +286,120 @@ func _ensure_db_loaded(force_reload: bool) -> void:
 	_classes_by_id.clear()
 	_maps_by_id.clear()
 	_currency_term = "Gold"
+	_flag_registry = null
+	_game_ids_const_map.clear()
 
-	var db_path := "res://resources/system_database.tres"
-	if not ResourceLoader.exists(db_path):
-		return
 	var mode := ResourceLoader.CACHE_MODE_IGNORE if force_reload else ResourceLoader.CACHE_MODE_REUSE
-	var res := ResourceLoader.load(db_path, "", mode)
-	if res == null:
-		return
-	_db_loaded = true
+	var db_path := "res://resources/system_database.tres"
+	if ResourceLoader.exists(db_path):
+		var res := ResourceLoader.load(db_path, "", mode)
+		if res != null:
+			_db_loaded = true
+			var terms: Variant = res.get("terminology")
+			if typeof(terms) == TYPE_DICTIONARY and (terms as Dictionary).has("currency"):
+				var cur_str := String((terms as Dictionary)["currency"]).strip_edges()
+				if not cur_str.is_empty():
+					_currency_term = cur_str
 
-	var terms: Variant = res.get("terminology")
-	if typeof(terms) == TYPE_DICTIONARY and (terms as Dictionary).has("currency"):
-		var cur_str := String((terms as Dictionary)["currency"]).strip_edges()
-		if not cur_str.is_empty():
-			_currency_term = cur_str
+			_index_db_array(res.get("items"), _items_by_id, "id", "name")
+			_index_db_array(res.get("heroes"), _heroes_by_id, "id", "name")
+			_index_db_array(res.get("monsters"), _monsters_by_id, "id", "name")
+			_index_db_array(res.get("magics"), _magics_by_id, "id", "name")
+			_index_db_array(res.get("classes"), _classes_by_id, "id", "name")
+			_index_db_array(res.get("map_directory"), _maps_by_id, "map_id", "name")
 
-	_index_db_array(res.get("items"), _items_by_id, "id", "name")
-	_index_db_array(res.get("heroes"), _heroes_by_id, "id", "name")
-	_index_db_array(res.get("monsters"), _monsters_by_id, "id", "name")
-	_index_db_array(res.get("magics"), _magics_by_id, "id", "name")
-	_index_db_array(res.get("classes"), _classes_by_id, "id", "name")
-	_index_db_array(res.get("map_directory"), _maps_by_id, "map_id", "name")
+	var flag_path := "res://resources/flag_registry.tres"
+	if ResourceLoader.exists(flag_path):
+		var freg := ResourceLoader.load(flag_path, "", mode)
+		if freg != null:
+			_flag_registry = freg
+			if _flag_registry.has_method("invalidate_cache"):
+				_flag_registry.call("invalidate_cache")
+			_db_loaded = true
+
+	_load_game_ids_const_map(force_reload)
+
+
+func _load_game_ids_const_map(force_reload: bool = false) -> void:
+	_game_ids_const_map.clear()
+	var ids_path := "res://scripts/game_ids.gd"
+	var mode := ResourceLoader.CACHE_MODE_IGNORE if force_reload else ResourceLoader.CACHE_MODE_REUSE
+	if ResourceLoader.exists(ids_path):
+		var loaded := ResourceLoader.load(ids_path, "", mode) as Script
+		if loaded != null:
+			var cmap: Dictionary = loaded.get_script_constant_map()
+			for group_key in cmap.keys():
+				var sub: Variant = cmap[group_key]
+				if sub is Script:
+					var sub_map: Dictionary = (sub as Script).get_script_constant_map()
+					var bucket: Dictionary = {}
+					for cname in sub_map.keys():
+						var cval: Variant = sub_map[cname]
+						if typeof(cval) == TYPE_INT:
+							bucket[String(cname)] = int(cval)
+					_game_ids_const_map[String(group_key)] = bucket
+	if _game_ids_const_map.is_empty() and FileAccess.file_exists(ids_path):
+		var sf := FileAccess.open(ids_path, FileAccess.READ)
+		if sf != null:
+			var txt := sf.get_as_text()
+			sf.close()
+			var cur_group := ""
+			var rx_cls := RegEx.new()
+			rx_cls.compile("^class\\s+([A-Za-z0-9_]+)\\s*:")
+			var rx_const := RegEx.new()
+			rx_const.compile("^const\\s+([A-Za-z0-9_]+)(?:\\s*:\\s*int)?\\s*=\\s*(-?\\d+)")
+			for raw_line in txt.split("\n"):
+				var sline := raw_line.strip_edges()
+				var mc := rx_cls.search(sline)
+				if mc != null:
+					cur_group = mc.get_string(1)
+					if not _game_ids_const_map.has(cur_group):
+						_game_ids_const_map[cur_group] = {}
+					continue
+				if not cur_group.is_empty():
+					var mk := rx_const.search(sline)
+					if mk != null:
+						(_game_ids_const_map[cur_group] as Dictionary)[mk.get_string(1)] = int(mk.get_string(2))
+
+
+func _resolve_id_arg(expr: String, fallback: int = 0) -> int:
+	var s := expr.strip_edges()
+	if s.is_valid_int():
+		return int(s)
+	if s.begins_with("GameIds."):
+		var parts := s.split(".")
+		if parts.size() == 3:
+			var bucket: Variant = _game_ids_const_map.get(parts[1], null)
+			if typeof(bucket) == TYPE_DICTIONARY and (bucket as Dictionary).has(parts[2]):
+				return int((bucket as Dictionary)[parts[2]])
+	return fallback
+
+
+func _escape_bbcode(text: String) -> String:
+	return text.replace("[", "[lb]")
+
+
+func _format_flag_info(flag_id: int, is_treasure: bool, include_desc: bool = true, bbcode_safe: bool = false) -> String:
+	if _flag_registry == null or not _flag_registry.has_method("get_by_id"):
+		return ""
+	var def := _flag_registry.call("get_by_id", flag_id, is_treasure) as Resource
+	if def == null:
+		return ""
+	var fkey := String(def.get("key"))
+	var fscope := String(def.get("scope"))
+	var fdesc := String(def.get("description")).strip_edges()
+	var out := ""
+	if not fkey.is_empty():
+		out = "%s [%s]" % [fkey, fscope]
+	elif not fscope.is_empty():
+		out = "[%s]" % fscope
+	if include_desc and not fdesc.is_empty():
+		if fdesc.length() > 160:
+			fdesc = fdesc.substr(0, 157) + "..."
+		out = (out + " — " + fdesc) if not out.is_empty() else fdesc
+	if bbcode_safe:
+		out = _escape_bbcode(out)
+	return out
 
 
 func _index_db_array(arr_val: Variant, target: Dictionary, id_key: String, name_key: String) -> void:
@@ -522,6 +616,7 @@ func _format_conditions_bbcode(conds_val: Variant, tab_idx: int, total_pages: in
 		if tab_idx < total_pages - 1:
 			return "[color=#ffcb6b]0 conditions (CALL_EVENT subroutine only)[/color]"
 		return "[color=#9ccc65]Always active (Base Page)[/color]"
+	var ev_is_tr := (not _selected_is_intro and _selected_event_idx >= 0 and _selected_event_idx < _event_defs.size() and bool((_event_defs[_selected_event_idx] as Dictionary).get("is_treasure", false)))
 	var parts := PackedStringArray()
 	for raw_c in conds:
 		if typeof(raw_c) != TYPE_DICTIONARY:
@@ -530,9 +625,15 @@ func _format_conditions_bbcode(conds_val: Variant, tab_idx: int, total_pages: in
 		var ct := String(c.get("type", ""))
 		match ct:
 			"switch_on":
-				parts.append("Switch #%d == ON" % int(c.get("switch_id", 0)))
+				var sw_on_id := int(c.get("switch_id", 0))
+				var sw_on_info := _format_flag_info(sw_on_id, ev_is_tr, true, true)
+				var sw_on_lbl := "Treasure" if ev_is_tr else "Switch"
+				parts.append("%s #%d == ON%s" % [sw_on_lbl, sw_on_id, (" (" + sw_on_info + ")") if not sw_on_info.is_empty() else ""])
 			"switch_off":
-				parts.append("Switch #%d == OFF" % int(c.get("switch_id", 0)))
+				var sw_off_id := int(c.get("switch_id", 0))
+				var sw_off_info := _format_flag_info(sw_off_id, ev_is_tr, true, true)
+				var sw_off_lbl := "Treasure" if ev_is_tr else "Switch"
+				parts.append("%s #%d == OFF%s" % [sw_off_lbl, sw_off_id, (" (" + sw_off_info + ")") if not sw_off_info.is_empty() else ""])
 			"has_item":
 				var iid := int(c.get("item_id", 0))
 				parts.append("Has %s (#%d)" % [String(_items_by_id.get(iid, "Item#%d" % iid)), iid])
@@ -597,6 +698,9 @@ func _populate_command_tree(func_name: String) -> void:
 		item.set_text(0, str(line_num))
 		item.set_text(1, display_text)
 		item.set_metadata(0, line_num)
+		var tip := _build_flag_tooltip_for_line(code_text)
+		if not tip.is_empty():
+			item.set_tooltip_text(1, tip)
 		if code_text.begins_with("# TODO"):
 			item.set_custom_color(1, Color(1.0, 0.45, 0.45, 1.0))
 		elif code_text.ends_with(":"):
@@ -694,33 +798,54 @@ func _humanize_line(line: String) -> String:
 		"MenuStack.show_credits":
 			return "Ending Credits (BGM %s)" % (args[0] if args.size() >= 1 else "255")
 		"MapDirector.change_map":
-			var mid := int(args[0]) if args.size() >= 1 else 1
+			var mid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
 			var mname := String(_maps_by_id.get(mid, "Map#%02d" % mid))
 			var pos_str := args[1] if args.size() >= 2 else ""
 			return "Teleport -> %s (#%02d) %s" % [mname, mid, pos_str]
 		"MapDirector.enter_field_map":
-			return "Enter World Map #%s (Location #%s)" % [args[0] if args.size() >= 1 else "1", args[1] if args.size() >= 2 else "0"]
+			var fid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
+			return "Enter World Map #%d (Location #%s)" % [fid, args[1] if args.size() >= 2 else "0"]
 		"GameRegistry.set_switch":
-			return "Switch #%s = %s" % [args[0] if args.size() >= 1 else "0", "ON" if (args.size() >= 2 and args[1] == "true") else "OFF"]
+			var sw_id := _resolve_id_arg(args[0], 0) if args.size() >= 1 else 0
+			var sw_val := "ON" if (args.size() >= 2 and args[1] == "true") else "OFF"
+			var sw_info := _format_flag_info(sw_id, false, true, false)
+			return "Switch #%d = %s%s" % [sw_id, sw_val, (" — " + sw_info) if not sw_info.is_empty() else ""]
 		"GameRegistry.set_switch_range":
-			return "Switches #%s..#%s = %s" % [args[0] if args.size() >= 1 else "0", args[1] if args.size() >= 2 else "0", "ON" if (args.size() >= 3 and args[2] == "true") else "OFF"]
+			var sr_start := _resolve_id_arg(args[0], 0) if args.size() >= 1 else 0
+			var sr_end := _resolve_id_arg(args[1], 0) if args.size() >= 2 else 0
+			var sr_val := "ON" if (args.size() >= 3 and args[2] == "true") else "OFF"
+			var sr_info := _format_flag_info(sr_start, false, false, false)
+			var sr_suffix := (" — " + sr_info) if not sr_info.is_empty() else ""
+			return "Switches #%d..#%d = %s%s" % [sr_start, sr_end, sr_val, sr_suffix]
+		"GameRegistry.set_flag":
+			var fk := _unquote_gd(args[0]) if args.size() >= 1 else ""
+			var fv := "ON" if (args.size() >= 2 and args[1] == "true") else "OFF"
+			var fextra := ""
+			if _flag_registry != null and _flag_registry.has_method("get_by_key"):
+				var fdef := _flag_registry.call("get_by_key", fk) as Resource
+				if fdef != null:
+					fextra = " [%s]" % String(fdef.get("scope"))
+					var fd := String(fdef.get("description")).strip_edges()
+					if not fd.is_empty():
+						fextra += " — " + fd
+			return "Flag %s%s = %s" % [fk, fextra, fv]
 		"GameRegistry.add_item":
-			var iid := int(args[0]) if args.size() >= 1 else 0
+			var iid := _resolve_id_arg(args[0], 0) if args.size() >= 1 else 0
 			var delta := int(args[1]) if args.size() >= 2 else 1
 			var verb := "Give" if delta >= 0 else "Take"
 			return "%s Item: %s (#%d) x%d" % [verb, String(_items_by_id.get(iid, "Item#%d" % iid)), iid, absi(delta)]
 		"GameRegistry.take_item":
-			var iid := int(args[0]) if args.size() >= 1 else 0
+			var iid := _resolve_id_arg(args[0], 0) if args.size() >= 1 else 0
 			var qty := int(args[1]) if args.size() >= 2 else 1
 			return "Take Item: %s (#%d) x%d" % [String(_items_by_id.get(iid, "Item#%d" % iid)), iid, absi(qty)]
 		"GameRegistry.remove_item":
-			var iid := int(args[0]) if args.size() >= 1 else 0
+			var iid := _resolve_id_arg(args[0], 0) if args.size() >= 1 else 0
 			var qty := int(args[1]) if args.size() >= 2 else 1
 			return "Remove Item: %s (#%d) x%d" % [String(_items_by_id.get(iid, "Item#%d" % iid)), iid, absi(qty)]
 		"GameRegistry.change_currency":
 			return "Change %s: %+d" % [_currency_term, int(args[0]) if args.size() >= 1 else 0]
 		"GameRegistry.change_hero_stat":
-			var hid := int(args[0]) if args.size() >= 1 else 1
+			var hid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
 			var stat := _unquote_gd(args[1]).to_upper() if args.size() >= 2 else "STAT"
 			var amt := int(args[2]) if args.size() >= 3 else 0
 			return "Change %s %s: %+d" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), stat, amt]
@@ -735,27 +860,27 @@ func _humanize_line(line: String) -> String:
 		"GameRegistry.cure_party_status":
 			return "Restore Party Status"
 		"GameRegistry.learn_magic":
-			var hid := int(args[0]) if args.size() >= 1 else 1
-			var mgid := int(args[1]) if args.size() >= 2 else 0
+			var hid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
+			var mgid := _resolve_id_arg(args[1], 0) if args.size() >= 2 else 0
 			return "Learn Magic: %s learns %s (#%d)" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), String(_magics_by_id.get(mgid, "Magic#%d" % mgid)), mgid]
 		"GameRegistry.change_hero_skill":
-			var hid := int(args[0]) if args.size() >= 1 else 1
-			var cid := int(args[1]) if args.size() >= 2 else 1
+			var hid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
+			var cid := _resolve_id_arg(args[1], 1) if args.size() >= 2 else 1
 			return "Change Class: %s -> %s (#%d)" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), String(_classes_by_id.get(cid, "Skill#%d" % cid)), cid]
 		"GameRegistry.add_hero_by_id":
-			var hid := int(args[0]) if args.size() >= 1 else 1
+			var hid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
 			return "Add Party Member: %s (#%d)" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), hid]
 		"GameRegistry.remove_party_member":
-			var hid := int(args[0]) if args.size() >= 1 else 1
+			var hid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
 			return "Remove Party Member: %s (#%d)" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), hid]
 		"GameRegistry.set_party_by_ids":
 			var ids := _parse_int_array(args[0]) if args.size() >= 1 else PackedInt32Array()
 			return "Set Party: [%s]" % _join_id_names(ids, _heroes_by_id, "Hero#")
 		"GameRegistry.set_leader":
-			var hid := int(args[0]) if args.size() >= 1 else 1
+			var hid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
 			return "Set Leader: %s (#%d)" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), hid]
 		"GameRegistry.remove_hero_equip":
-			var hid := int(args[0]) if args.size() >= 1 else 1
+			var hid := _resolve_id_arg(args[0], 1) if args.size() >= 1 else 1
 			return "Remove Equipment: %s (#%d)" % [String(_heroes_by_id.get(hid, "Hero#%d" % hid)), hid]
 		"GameRegistry.set_game_system_flag":
 			var sf_idx := int(args[0]) if args.size() >= 1 else 0
@@ -885,6 +1010,26 @@ func _humanize_line(line: String) -> String:
 		"AudioDirector.set_bgm_reverb":
 			return "Set BGM Reverb type=%s depth=%s" % [args[0] if args.size() >= 1 else "0", args[1] if args.size() >= 2 else "0"]
 	return line
+
+
+func _build_flag_tooltip_for_line(code_text: String) -> String:
+	if _flag_registry == null:
+		return ""
+	var lp := code_text.find("(")
+	var rp := code_text.rfind(")")
+	if lp < 0 or rp <= lp:
+		return ""
+	var callee := code_text.substr(0, lp).strip_edges()
+	var args := _split_top_level_args(code_text.substr(lp + 1, rp - lp - 1))
+	if args.is_empty():
+		return ""
+	if callee == "GameRegistry.set_switch" or callee == "GameRegistry.set_switch_range":
+		var sid := _resolve_id_arg(args[0], -1)
+		return _format_flag_info(sid, false, true, false) if sid > 0 else ""
+	if callee == "GameRegistry.set_treasure_switch":
+		var tid := _resolve_id_arg(args[0], -1)
+		return _format_flag_info(tid, true, true, false) if tid > 0 else ""
+	return ""
 
 
 func _split_top_level_args(args_str: String) -> Array[String]:

@@ -5,6 +5,7 @@ extends Node
 
 signal switch_changed(switch_id: int, value: bool)
 signal treasure_switch_changed(switch_id: int, value: bool)
+signal flag_changed(flag_key: String, value: bool)
 signal party_changed(party: Array[Dictionary])
 signal inventory_changed(item_id: int, count: int)
 signal currency_changed(amount: int)
@@ -217,8 +218,10 @@ func format_status_flags(flags: int) -> String:
 @export var encounter_zones_by_sys: Dictionary = {}
 
 var system_db: Resource = null
+var flag_registry: Resource = null
 var switches: Dictionary = {}
 var treasure_switches: Dictionary = {}
+var custom_flags: Dictionary = {}
 var variables: Dictionary = {}
 var party: Array[Dictionary] = []
 var hero_roster: Dictionary = {}
@@ -253,10 +256,13 @@ var _exported_build_override: Variant = null
 var _debug_noclip_hold_override: bool = false
 var _map_entries_cache: Dictionary = {}
 var _map_switches_cache: Dictionary = {}
+var _game_ids_const_cache: Dictionary = {}
+var _game_ids_cache_loaded: bool = false
 
 
 func _ready() -> void:
 	ensure_default_input_actions()
+	load_flag_registry()
 
 
 func _exit_tree() -> void:
@@ -380,6 +386,7 @@ func load_system_database(res_path: String = "res://resources/system_database.tr
 			_index_map_directory(_array_or_empty(loaded.get("map_directory")))
 			_map_entries_cache.clear()
 			_map_switches_cache.clear()
+			load_flag_registry()
 			system_loaded.emit()
 			return true
 	return load_system_json()
@@ -417,6 +424,7 @@ func load_system_json(res_path: String = "res://data/system.json") -> bool:
 	_index_map_directory(data.get("map_directory", []))
 	_map_entries_cache.clear()
 	_map_switches_cache.clear()
+	load_flag_registry()
 	system_loaded.emit()
 	return true
 
@@ -528,6 +536,7 @@ func set_switch(switch_id: int, value: bool) -> void:
 		return
 	switches[switch_id] = value
 	switch_changed.emit(switch_id, value)
+	_emit_registered_flag_changed(switch_id, false, value)
 
 
 func get_treasure_switch(switch_id: int) -> bool:
@@ -539,6 +548,7 @@ func set_treasure_switch(switch_id: int, value: bool) -> void:
 		return
 	treasure_switches[switch_id] = value
 	treasure_switch_changed.emit(switch_id, value)
+	_emit_registered_flag_changed(switch_id, true, value)
 
 
 func set_switch_range(start_id: int, end_id: int, value: bool) -> void:
@@ -547,6 +557,122 @@ func set_switch_range(start_id: int, end_id: int, value: bool) -> void:
 			continue
 		switches[sid] = value
 		switch_changed.emit(sid, value)
+		_emit_registered_flag_changed(sid, false, value)
+
+
+func load_flag_registry(res_path: String = "res://resources/flag_registry.tres") -> bool:
+	if not ResourceLoader.exists(res_path):
+		return false
+	var loaded := ResourceLoader.load(res_path)
+	if loaded == null:
+		return false
+	flag_registry = loaded
+	if flag_registry.has_method("invalidate_cache"):
+		flag_registry.call("invalidate_cache")
+	return true
+
+
+func get_flag_definition(flag_id: int, is_treasure: bool = false) -> Resource:
+	if flag_registry == null or not flag_registry.has_method("get_by_id"):
+		return null
+	return flag_registry.call("get_by_id", flag_id, is_treasure) as Resource
+
+
+func get_flag_definition_by_key(key: String) -> Resource:
+	if flag_registry == null or not flag_registry.has_method("get_by_key"):
+		return null
+	return flag_registry.call("get_by_key", key) as Resource
+
+
+func _emit_registered_flag_changed(flag_id: int, is_treasure: bool, value: bool) -> void:
+	if flag_registry == null or not flag_registry.has_method("get_key_for_id"):
+		return
+	var fkey := String(flag_registry.call("get_key_for_id", flag_id, is_treasure))
+	if not fkey.is_empty():
+		flag_changed.emit(fkey, value)
+
+
+func get_flag(key: String) -> bool:
+	var def := get_flag_definition_by_key(key)
+	if def != null:
+		var fid := int(def.get("id"))
+		if String(def.get("flag_namespace")) == "treasure":
+			return get_treasure_switch(fid)
+		return get_switch(fid)
+	return bool(custom_flags.get(key, false))
+
+
+func set_flag(key: String, value: bool) -> void:
+	var def := get_flag_definition_by_key(key)
+	if def != null:
+		var fid := int(def.get("id"))
+		if String(def.get("flag_namespace")) == "treasure":
+			set_treasure_switch(fid, value)
+		else:
+			set_switch(fid, value)
+		return
+	if custom_flags.has(key) and bool(custom_flags[key]) == value:
+		return
+	custom_flags[key] = value
+	flag_changed.emit(key, value)
+
+
+func _ensure_game_ids_cache(force_reload: bool = false) -> void:
+	if _game_ids_cache_loaded and not force_reload:
+		return
+	_game_ids_cache_loaded = true
+	_game_ids_const_cache.clear()
+	var ids_path := "res://scripts/game_ids.gd"
+	if ResourceLoader.exists(ids_path):
+		var loaded := ResourceLoader.load(ids_path) as Script
+		if loaded != null:
+			var cmap: Dictionary = loaded.get_script_constant_map()
+			for group_key in cmap.keys():
+				var sub: Variant = cmap[group_key]
+				if sub is Script:
+					var sub_map: Dictionary = (sub as Script).get_script_constant_map()
+					var bucket: Dictionary = {}
+					for cname in sub_map.keys():
+						var cval: Variant = sub_map[cname]
+						if typeof(cval) == TYPE_INT:
+							bucket[String(cname)] = int(cval)
+					_game_ids_const_cache[String(group_key)] = bucket
+	if _game_ids_const_cache.is_empty() and FileAccess.file_exists(ids_path):
+		var sf := FileAccess.open(ids_path, FileAccess.READ)
+		if sf != null:
+			var txt := sf.get_as_text()
+			sf.close()
+			var cur_group := ""
+			var rx_cls := RegEx.new()
+			rx_cls.compile("^class\\s+([A-Za-z0-9_]+)\\s*:")
+			var rx_const := RegEx.new()
+			rx_const.compile("^const\\s+([A-Za-z0-9_]+)(?:\\s*:\\s*int)?\\s*=\\s*(-?\\d+)")
+			for raw_line in txt.split("\n"):
+				var sline := raw_line.strip_edges()
+				var mc := rx_cls.search(sline)
+				if mc != null:
+					cur_group = mc.get_string(1)
+					if not _game_ids_const_cache.has(cur_group):
+						_game_ids_const_cache[cur_group] = {}
+					continue
+				if not cur_group.is_empty():
+					var mk := rx_const.search(sline)
+					if mk != null:
+						(_game_ids_const_cache[cur_group] as Dictionary)[mk.get_string(1)] = int(mk.get_string(2))
+
+
+func resolve_id_expr(expr: String, fallback: int = -1) -> int:
+	var s := expr.strip_edges()
+	if s.is_valid_int():
+		return int(s)
+	if s.begins_with("GameIds."):
+		var parts := s.split(".")
+		if parts.size() == 3:
+			_ensure_game_ids_cache()
+			var bucket: Variant = _game_ids_const_cache.get(parts[1], null)
+			if typeof(bucket) == TYPE_DICTIONARY and (bucket as Dictionary).has(parts[2]):
+				return int((bucket as Dictionary)[parts[2]])
+	return fallback
 
 
 func get_item_count(item_id: int) -> int:
@@ -894,6 +1020,7 @@ func _get_hero_targets(hero_id: int) -> Array[Dictionary]:
 func reset_for_new_game() -> void:
 	switches.clear()
 	treasure_switches.clear()
+	custom_flags.clear()
 	variables.clear()
 	inventory.clear()
 	disabled_events.clear()
@@ -1991,6 +2118,7 @@ func save_game(slot: int = 0, player_tile: Vector2i = Vector2i.ZERO, facing: int
 		"snapshots": snapshots,
 		"switches": switches,
 		"treasure_switches": treasure_switches,
+		"custom_flags": custom_flags,
 		"variables": variables,
 		"inventory": inventory,
 		"disabled_events": disabled_events,
@@ -2039,6 +2167,12 @@ func load_game(slot: int = 0) -> Dictionary:
 	treasure_switches.clear()
 	for k in data.get("treasure_switches", {}).keys():
 		treasure_switches[int(k)] = bool(data["treasure_switches"][k])
+	custom_flags.clear()
+	var saved_custom_flags: Variant = data.get("custom_flags", {})
+	if typeof(saved_custom_flags) == TYPE_DICTIONARY:
+		var cfd := saved_custom_flags as Dictionary
+		for cfk in cfd.keys():
+			custom_flags[String(cfk)] = bool(cfd[cfk])
 	variables.clear()
 	var saved_vars: Variant = data.get("variables", {})
 	if typeof(saved_vars) == TYPE_DICTIONARY:
@@ -2607,7 +2741,7 @@ func _ensure_map_entries_index() -> void:
 				add_entry.call(dmid, int(td.get("dest_x", 0)), int(td.get("dest_y", 0)), 2, "Field: %s" % tname)
 
 	var rx := RegEx.new()
-	rx.compile("change_map\\(\\s*(\\d+)\\s*,\\s*Vector2i\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)")
+	rx.compile("change_map\\(\\s*([A-Za-z0-9_.]+)\\s*,\\s*Vector2i\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)")
 	var dir_ids := map_directory.keys()
 	dir_ids.sort()
 	for raw_mid in dir_ids:
@@ -2625,7 +2759,9 @@ func _ensure_map_entries_index() -> void:
 				var txt := sf.get_as_text()
 				sf.close()
 				for m in rx.search_all(txt):
-					var dst_mid := int(m.get_string(1))
+					var dst_mid := resolve_id_expr(m.get_string(1), -1)
+					if dst_mid <= 0:
+						continue
 					var dx := int(m.get_string(2))
 					var dy := int(m.get_string(3))
 					add_entry.call(dst_mid, dx, dy, -1, "From %s" % src_name)
@@ -2655,11 +2791,11 @@ func _ensure_map_switches_index() -> void:
 	var max_tr := 0
 
 	var rx_sw_call := RegEx.new()
-	rx_sw_call.compile("GameRegistry\\.(?:set_switch|get_switch)\\(\\s*(\\d+)")
+	rx_sw_call.compile("GameRegistry\\.(?:set_switch|get_switch)\\(\\s*([A-Za-z0-9_.]+)")
 	var rx_rng_call := RegEx.new()
-	rx_rng_call.compile("GameRegistry\\.set_switch_range\\(\\s*(\\d+)\\s*,\\s*(\\d+)")
+	rx_rng_call.compile("GameRegistry\\.set_switch_range\\(\\s*([A-Za-z0-9_.]+)\\s*,\\s*([A-Za-z0-9_.]+)")
 	var rx_tr_call := RegEx.new()
-	rx_tr_call.compile("GameRegistry\\.(?:set_treasure_switch|get_treasure_switch)\\(\\s*(\\d+)")
+	rx_tr_call.compile("GameRegistry\\.(?:set_treasure_switch|get_treasure_switch)\\(\\s*([A-Za-z0-9_.]+)")
 	var rx_cond_sw := RegEx.new()
 	rx_cond_sw.compile("\"switch_id\"\\s*:\\s*(\\d+)")
 
@@ -2731,13 +2867,13 @@ func _ensure_map_switches_index() -> void:
 						if cid2 > 0:
 							sw_set[cid2] = true
 				for ms in rx_sw_call.search_all(txt):
-					var sid := int(ms.get_string(1))
+					var sid := resolve_id_expr(ms.get_string(1), 0)
 					if sid > 0:
 						sw_set[sid] = true
 				for mr in rx_rng_call.search_all(txt):
-					var s_id := int(mr.get_string(1))
-					var e_id := int(mr.get_string(2))
-					if e_id >= s_id and (e_id - s_id) <= 256:
+					var s_id := resolve_id_expr(mr.get_string(1), 0)
+					var e_id := resolve_id_expr(mr.get_string(2), 0)
+					if s_id > 0 and e_id >= s_id and (e_id - s_id) <= 256:
 						for rid in range(s_id, e_id + 1):
 							if rid > 0:
 								sw_set[rid] = true
@@ -2747,7 +2883,7 @@ func _ensure_map_switches_index() -> void:
 						if e_id > 0:
 							sw_set[e_id] = true
 				for mt in rx_tr_call.search_all(txt):
-					var tid := int(mt.get_string(1))
+					var tid := resolve_id_expr(mt.get_string(1), 0)
 					if tid > 0:
 						tr_set[tid] = true
 		var sw_arr: Array[int] = []

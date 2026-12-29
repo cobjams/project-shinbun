@@ -2297,11 +2297,11 @@ func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999,
 			var src := scr.source_code
 			if not src.is_empty():
 				var rx_sw := RegEx.new()
-				rx_sw.compile("GameRegistry\\.(?:set_switch|get_switch)\\(\\s*(\\d+)")
+				rx_sw.compile("GameRegistry\\.(?:set_switch|get_switch)\\(\\s*([A-Za-z0-9_.]+)")
 				var rx_rng := RegEx.new()
-				rx_rng.compile("GameRegistry\\.set_switch_range\\(\\s*(\\d+)\\s*,\\s*(\\d+)")
+				rx_rng.compile("GameRegistry\\.set_switch_range\\(\\s*([A-Za-z0-9_.]+)\\s*,\\s*([A-Za-z0-9_.]+)")
 				var rx_tr := RegEx.new()
-				rx_tr.compile("GameRegistry\\.(?:set_treasure_switch|get_treasure_switch)\\(\\s*(\\d+)")
+				rx_tr.compile("GameRegistry\\.(?:set_treasure_switch|get_treasure_switch)\\(\\s*([A-Za-z0-9_.]+)")
 				var cur_func := ""
 				for raw_line in src.split("\n"):
 					var sline := raw_line.strip_edges()
@@ -2320,18 +2320,24 @@ func get_current_map_referenced_switches(player_tile: Vector2i = Vector2i(-9999,
 					var f_y := 0 if is_intro_fn else int(ev_meta.get("y", 0))
 					var f_eid := -1 if is_intro_fn else int(ev_meta.get("eid", -1))
 					for m in rx_sw.search_all(sline):
-						_record_switch_ref(sw_info, "switch", int(m.get_string(1)), f_dist, f_x, f_y, f_eid, is_intro_fn)
+						var sw_id := GameRegistry.resolve_id_expr(m.get_string(1), 0)
+						if sw_id > 0:
+							_record_switch_ref(sw_info, "switch", sw_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
 					for m_r in rx_rng.search_all(sline):
-						var s_id := int(m_r.get_string(1))
-						var e_id := int(m_r.get_string(2))
-						if e_id >= s_id and (e_id - s_id) <= 256:
+						var s_id := GameRegistry.resolve_id_expr(m_r.get_string(1), 0)
+						var e_id := GameRegistry.resolve_id_expr(m_r.get_string(2), 0)
+						if s_id > 0 and e_id >= s_id and (e_id - s_id) <= 256:
 							for rid in range(s_id, e_id + 1):
 								_record_switch_ref(sw_info, "switch", rid, f_dist, f_x, f_y, f_eid, is_intro_fn)
 						else:
-							_record_switch_ref(sw_info, "switch", s_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
-							_record_switch_ref(sw_info, "switch", e_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
+							if s_id > 0:
+								_record_switch_ref(sw_info, "switch", s_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
+							if e_id > 0:
+								_record_switch_ref(sw_info, "switch", e_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
 					for m_t in rx_tr.search_all(sline):
-						_record_switch_ref(tr_info, "treasure", int(m_t.get_string(1)), f_dist, f_x, f_y, f_eid, is_intro_fn)
+						var tr_id := GameRegistry.resolve_id_expr(m_t.get_string(1), 0)
+						if tr_id > 0:
+							_record_switch_ref(tr_info, "treasure", tr_id, f_dist, f_x, f_y, f_eid, is_intro_fn)
 
 	var entries: Array[Dictionary] = []
 	var sw_list: Array[int] = []

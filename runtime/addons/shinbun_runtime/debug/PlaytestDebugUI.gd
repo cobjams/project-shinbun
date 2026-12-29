@@ -321,6 +321,38 @@ func _get_monster_ids_sorted() -> Array[int]:
 	return ids
 
 
+func _get_flag_meta(flag_id: int, is_treasure: bool) -> Dictionary:
+	if GameRegistry.flag_registry == null:
+		return {}
+	var def := GameRegistry.get_flag_definition(flag_id, is_treasure)
+	if def == null:
+		return {}
+	return {
+		"key": String(def.get("key")),
+		"scope": String(def.get("scope")),
+		"desc": String(def.get("description")).strip_edges(),
+	}
+
+
+func _make_switch_row(kind: String, sid: int, fallback_label: String, val: bool) -> Dictionary:
+	var is_tr := (kind == "treasure")
+	var meta := _get_flag_meta(sid, is_tr)
+	var label := fallback_label
+	if not meta.is_empty() and not String(meta["key"]).is_empty():
+		var fkey := String(meta["key"])
+		var fscope := String(meta["scope"])
+		label = "%s [%s]" % [fkey, fscope] if not fscope.is_empty() else fkey
+	return {
+		"kind": kind,
+		"id": sid,
+		"label": label,
+		"val": val,
+		"flag_key": String(meta.get("key", "")),
+		"flag_scope": String(meta.get("scope", "")),
+		"flag_desc": String(meta.get("desc", "")),
+	}
+
+
 func _get_switch_tab_rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	match _switch_tab_idx:
@@ -335,9 +367,9 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 					int(e.get("min_dist", 0)), int(e.get("nearest_x", 0)), int(e.get("nearest_y", 0))
 				]
 				if kind == "treasure":
-					rows.append({"kind": "treasure", "id": sid, "label": "TR #%03d%s" % [sid, loc_tag], "val": GameRegistry.get_treasure_switch(sid)})
+					rows.append(_make_switch_row("treasure", sid, "TR #%03d%s" % [sid, loc_tag], GameRegistry.get_treasure_switch(sid)))
 				else:
-					rows.append({"kind": "switch", "id": sid, "label": "SW #%03d%s" % [sid, loc_tag], "val": GameRegistry.get_switch(sid)})
+					rows.append(_make_switch_row("switch", sid, "SW #%03d%s" % [sid, loc_tag], GameRegistry.get_switch(sid)))
 		1: # By Map (current map first sorted by proximity, then all other maps, then fields)
 			var idx_data := GameRegistry.get_all_map_switches_index()
 			var maps_list: Array = idx_data.get("maps", [])
@@ -351,9 +383,9 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 					var is_intro := bool(e.get("is_intro", false))
 					var tag := "[Intro]" if is_intro else "(%dt)" % int(e.get("min_dist", 0))
 					if kind == "treasure":
-						rows.append({"kind": "treasure", "id": sid, "label": "M%02d TR#%03d %s" % [cur_mid, sid, tag], "val": GameRegistry.get_treasure_switch(sid)})
+						rows.append(_make_switch_row("treasure", sid, "M%02d TR#%03d %s" % [cur_mid, sid, tag], GameRegistry.get_treasure_switch(sid)))
 					else:
-						rows.append({"kind": "switch", "id": sid, "label": "M%02d SW#%03d %s" % [cur_mid, sid, tag], "val": GameRegistry.get_switch(sid)})
+						rows.append(_make_switch_row("switch", sid, "M%02d SW#%03d %s" % [cur_mid, sid, tag], GameRegistry.get_switch(sid)))
 			for raw_m in maps_list:
 				var m := raw_m as Dictionary
 				var mid := int(m.get("map_id", 0))
@@ -364,10 +396,10 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 					mname = mname.substr(0, 11)
 				for raw_sid in m.get("switches", []):
 					var sid := int(raw_sid)
-					rows.append({"kind": "switch", "id": sid, "label": "M%02d SW#%03d %s" % [mid, sid, mname], "val": GameRegistry.get_switch(sid)})
+					rows.append(_make_switch_row("switch", sid, "M%02d SW#%03d %s" % [mid, sid, mname], GameRegistry.get_switch(sid)))
 				for raw_tid in m.get("treasure_switches", []):
 					var tid := int(raw_tid)
-					rows.append({"kind": "treasure", "id": tid, "label": "M%02d TR#%03d %s" % [mid, tid, mname], "val": GameRegistry.get_treasure_switch(tid)})
+					rows.append(_make_switch_row("treasure", tid, "M%02d TR#%03d %s" % [mid, tid, mname], GameRegistry.get_treasure_switch(tid)))
 			for raw_f in idx_data.get("fields", []):
 				var fm := raw_f as Dictionary
 				var fid := int(fm.get("field_id", 0))
@@ -376,7 +408,7 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 					fname = fname.substr(0, 11)
 				for raw_fsid in fm.get("switches", []):
 					var fsid := int(raw_fsid)
-					rows.append({"kind": "switch", "id": fsid, "label": "F%02d SW#%03d %s" % [fid, fsid, fname], "val": GameRegistry.get_switch(fsid)})
+					rows.append(_make_switch_row("switch", fsid, "F%02d SW#%03d %s" % [fid, fsid, fname], GameRegistry.get_switch(fsid)))
 		2: # All Switches
 			var idx_data2 := GameRegistry.get_all_map_switches_index()
 			var max_sw := maxi(128, int(idx_data2.get("max_switch_id", 0)))
@@ -386,7 +418,7 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 			for sid in refs2.get("switches", []):
 				max_sw = maxi(max_sw, int(sid))
 			for sid in range(1, max_sw + 1):
-				rows.append({"kind": "switch", "id": sid, "label": "SW #%03d" % sid, "val": GameRegistry.get_switch(sid)})
+				rows.append(_make_switch_row("switch", sid, "SW #%03d" % sid, GameRegistry.get_switch(sid)))
 		3: # Treasure Switches
 			var idx_data3 := GameRegistry.get_all_map_switches_index()
 			var max_tr := maxi(64, int(idx_data3.get("max_treasure_switch_id", 0)))
@@ -396,7 +428,7 @@ func _get_switch_tab_rows() -> Array[Dictionary]:
 			for tid in refs3.get("treasure_switches", []):
 				max_tr = maxi(max_tr, int(tid))
 			for tid in range(1, max_tr + 1):
-				rows.append({"kind": "treasure", "id": tid, "label": "TR #%03d" % tid, "val": GameRegistry.get_treasure_switch(tid)})
+				rows.append(_make_switch_row("treasure", tid, "TR #%03d" % tid, GameRegistry.get_treasure_switch(tid)))
 		4: # Variables
 			var vkeys := GameRegistry.variables.keys()
 			vkeys.sort()
@@ -692,7 +724,13 @@ func render() -> void:
 			if srows.is_empty():
 				bvb.add_child(_menu.call("_make_menu_label", "(None in %s)" % SWITCH_TAB_NAMES[_switch_tab_idx], 9, muted_col))
 			else:
-				var sl: Vector2i = _menu.call("_windowed_slice_bounds", srows.size(), _cursor, max_rows)
+				var sel_sr: Dictionary = srows[clampi(_cursor, 0, srows.size() - 1)]
+				var show_detail := (
+					GameRegistry.flag_registry != null
+					and (not String(sel_sr.get("flag_key", "")).is_empty() or not String(sel_sr.get("flag_desc", "")).is_empty())
+				)
+				var sw_max_rows := 6 if show_detail else max_rows
+				var sl: Vector2i = _menu.call("_windowed_slice_bounds", srows.size(), _cursor, sw_max_rows)
 				for i in range(sl.x, sl.y):
 					var sr := srows[i]
 					var row_ctl: Control = _menu.call("_create_selectable_row", i == _cursor, 14.0)
@@ -717,6 +755,17 @@ func render() -> void:
 						vcol = ok_col if on else muted_col
 					hb.add_child(_menu.call("_make_menu_label", v_str, 8, vcol, HORIZONTAL_ALIGNMENT_RIGHT))
 					bvb.add_child(row_ctl)
+				if show_detail:
+					var dkey := String(sel_sr.get("flag_key", ""))
+					var dscope := String(sel_sr.get("flag_scope", ""))
+					var ddesc := String(sel_sr.get("flag_desc", ""))
+					var hdr_line := "%s [%s]" % [dkey, dscope] if not dscope.is_empty() else dkey
+					var dlbl_top: Label = _menu.call("_make_menu_label", hdr_line, 8, hi_col)
+					dlbl_top.clip_text = true
+					bvb.add_child(dlbl_top)
+					var dlbl_bot: Label = _menu.call("_make_menu_label", ddesc if not ddesc.is_empty() else "(No description)", 8, muted_col)
+					dlbl_bot.clip_text = true
+					bvb.add_child(dlbl_bot)
 
 		"battle_test":
 			var mids := _get_monster_ids_sorted()

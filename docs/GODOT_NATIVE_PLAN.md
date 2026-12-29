@@ -26,8 +26,8 @@ Detailed design and handoff reference for the `godot-native-architecture` featur
 
 | Phase | Title | Status |
 | :--- | :--- | :--- |
-| **Phase 1** | Semantic Flag Registry & Named Constants | Next |
-| **Phase 2** | Typed Database Resources & Visual Map Metadata | Planned |
+| **Phase 1** | Semantic Flag Registry & Named Constants | Completed |
+| **Phase 2** | Typed Database Resources & Visual Map Metadata | Next |
 | **Phase 3** | Decentralized Reusable Event Scenes | Planned |
 | **Phase 4** | Godot Composition & Escape-Hatch Components | Planned |
 
@@ -57,7 +57,7 @@ Pure static-analysis pass taking `(system_json, maps_payloads)` returned by `exp
 ### 4.2 Runtime: `runtime/addons/shinbun_runtime/`
 - **New resource `resources/FlagDefinition.gd`** (`@tool class_name FlagDefinition extends Resource`):
   - `@export var id: int = -1`
-  - `@export_enum("switch", "treasure") var namespace: String = "switch"`
+  - `@export_enum("switch", "treasure") var flag_namespace: String = "switch"` (`namespace` is reserved in GDScript 4.3)
   - `@export var key: String = ""`
   - `@export_enum("event_local", "map_local", "global", "treasure") var scope: String = "global"`
   - `@export var owner_map_id: int = -1`

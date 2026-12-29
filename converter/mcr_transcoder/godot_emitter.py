@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from converter.binary_structs import copy_if_changed as _copy_if_changed, write_text_if_changed as _write_text_if_changed
+from converter.mcr_transcoder.semantic_analyzer import CONSTANT_GROUP_ORDER, analyze_semantics
 from converter.mcr_transcoder.text_formatter import (
     format_banner_text,
     format_dialogue_windows,
@@ -375,7 +376,82 @@ def _emit_all_tileset_resources(
     return tileset_paths
 
 
-def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
+def _fmt_id(
+    id_lookup: Optional[Dict[str, Dict[int, str]]],
+    category: str,
+    value: int,
+) -> str:
+    """Return a qualified GameIds.* constant when available, otherwise the integer literal."""
+    if id_lookup is not None:
+        cat_map = id_lookup.get(category)
+        if cat_map and value in cat_map:
+            return cat_map[value]
+    return str(value)
+
+
+def _emit_flag_registry_tres(flags: List[Dict[str, Any]]) -> str:
+    """Emit a deterministic Godot 4.3 FlagRegistryResource .tres file."""
+    load_steps = 3 + len(flags)
+    lines: List[str] = [
+        f'[gd_resource type="Resource" script_class="FlagRegistryResource" load_steps={load_steps} format=3]',
+        "",
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/FlagRegistryResource.gd" id="1_flagreg"]',
+        '[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/FlagDefinition.gd" id="2_flagdef"]',
+        "",
+    ]
+    sub_refs: List[str] = []
+    for flag in flags:
+        ns = str(flag.get("namespace", "switch"))
+        fid = int(flag.get("id", -1))
+        sub_id = f"FlagDefinition_{ns}_{fid:03d}"
+        sub_refs.append(f'SubResource("{sub_id}")')
+        lines.extend([
+            f'[sub_resource type="Resource" id="{sub_id}"]',
+            'script = ExtResource("2_flagdef")',
+            f"id = {fid}",
+            f"flag_namespace = {_to_tres_variant(ns)}",
+            f"key = {_to_tres_variant(str(flag.get('key', '')))}",
+            f"scope = {_to_tres_variant(str(flag.get('scope', 'global')))}",
+            f"owner_map_id = {int(flag.get('owner_map_id', -1))}",
+            f"owner_event_id = {int(flag.get('owner_event_id', -1))}",
+            f"description = {_to_tres_variant(str(flag.get('description', '')))}",
+            f"references = {_to_tres_variant(list(flag.get('references', [])))}",
+            "",
+        ])
+    lines.extend([
+        "[resource]",
+        'script = ExtResource("1_flagreg")',
+        'flags = Array[ExtResource("2_flagdef")]([' + ", ".join(sub_refs) + "])",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def _emit_game_ids_gd(constants: Dict[str, List[Tuple[str, int]]]) -> str:
+    """Emit typed GDScript 2.0 GameIds constants for databases and semantic flags."""
+    lines: List[str] = [
+        "class_name GameIds",
+        "extends RefCounted",
+        "## Generated named constants for PS1 RPG Maker database and flag IDs.",
+        "",
+    ]
+    for group in CONSTANT_GROUP_ORDER:
+        lines.append(f"class {group}:")
+        pairs = constants.get(group, [])
+        if not pairs:
+            lines.append("\tpass")
+        else:
+            for const_name, const_val in pairs:
+                lines.append(f"\tconst {const_name}: int = {int(const_val)}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _emit_cmd_gdscript(
+    cmd: Dict[str, Any],
+    indent: str = "\t",
+    id_lookup: Optional[Dict[str, Dict[int, str]]] = None,
+) -> List[str]:
     op = str(cmd.get("op", ""))
     opcode = int(cmd.get("opcode", -1))
     if cmd.get("unhandled") or op.startswith("OP_0x"):
@@ -407,39 +483,45 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
         if bool(cmd.get("is_field", False)):
             fid = int(cmd.get("field_id", 1))
             tidx = int(cmd.get("town_idx", 0))
+            fid_expr = _fmt_id(id_lookup, "FieldMaps", fid)
             return [
-                f"{indent}await MapDirector.enter_field_map({fid}, {tidx}, {trans})",
+                f"{indent}await MapDirector.enter_field_map({fid_expr}, {tidx}, {trans})",
                 f"{indent}return",
             ]
         map_id = int(cmd.get("map_id", 1))
         tx = int(cmd.get("x", 0))
         ty = int(cmd.get("y", 0))
+        map_expr = _fmt_id(id_lookup, "Maps", map_id)
         return [
-            f"{indent}await MapDirector.change_map({map_id}, Vector2i({tx}, {ty}), {trans})",
+            f"{indent}await MapDirector.change_map({map_expr}, Vector2i({tx}, {ty}), {trans})",
             f"{indent}return",
         ]
     if op == "WAIT":
         return [f"{indent}await ScreenFX.wait_psx_frames({int(cmd.get('frames', 0))})"]
     if op == "SET_SWITCH":
-        return [f"{indent}GameRegistry.set_switch({int(cmd.get('switch_id', 0))}, true)"]
+        sw_expr = _fmt_id(id_lookup, "Flags", int(cmd.get("switch_id", 0)))
+        return [f"{indent}GameRegistry.set_switch({sw_expr}, true)"]
     if op == "CLEAR_SWITCH":
-        return [f"{indent}GameRegistry.set_switch({int(cmd.get('switch_id', 0))}, false)"]
+        sw_expr = _fmt_id(id_lookup, "Flags", int(cmd.get("switch_id", 0)))
+        return [f"{indent}GameRegistry.set_switch({sw_expr}, false)"]
     if op == "SET_SWITCH_RANGE":
-        return [
-            f"{indent}GameRegistry.set_switch_range({int(cmd.get('start_id', 0))}, {int(cmd.get('end_id', 0))}, true)"
-        ]
+        s_expr = _fmt_id(id_lookup, "Flags", int(cmd.get("start_id", 0)))
+        e_expr = _fmt_id(id_lookup, "Flags", int(cmd.get("end_id", 0)))
+        return [f"{indent}GameRegistry.set_switch_range({s_expr}, {e_expr}, true)"]
     if op == "CLEAR_SWITCH_RANGE":
-        return [
-            f"{indent}GameRegistry.set_switch_range({int(cmd.get('start_id', 0))}, {int(cmd.get('end_id', 0))}, false)"
-        ]
+        s_expr = _fmt_id(id_lookup, "Flags", int(cmd.get("start_id", 0)))
+        e_expr = _fmt_id(id_lookup, "Flags", int(cmd.get("end_id", 0)))
+        return [f"{indent}GameRegistry.set_switch_range({s_expr}, {e_expr}, false)"]
     if op == "GAME_SYSTEM_ON":
         return [f"{indent}GameRegistry.set_game_system_flag({int(cmd.get('flag', 0))}, true)"]
     if op == "GAME_SYSTEM_OFF":
         return [f"{indent}GameRegistry.set_game_system_flag({int(cmd.get('flag', 0))}, false)"]
     if op == "GIVE_ITEM":
-        return [f"{indent}GameRegistry.add_item({int(cmd.get('item_id', 0))}, 1)"]
+        item_expr = _fmt_id(id_lookup, "Items", int(cmd.get("item_id", 0)))
+        return [f"{indent}GameRegistry.add_item({item_expr}, 1)"]
     if op == "TAKE_ITEM":
-        return [f"{indent}GameRegistry.take_item({int(cmd.get('item_id', 0))}, 1)"]
+        item_expr = _fmt_id(id_lookup, "Items", int(cmd.get("item_id", 0)))
+        return [f"{indent}GameRegistry.take_item({item_expr}, 1)"]
     if op == "CHANGE_GOLD":
         return [f"{indent}GameRegistry.change_currency({int(cmd.get('amount', 0))})"]
     if op == "CHANGE_STAT":
@@ -462,13 +544,19 @@ def _emit_cmd_gdscript(cmd: Dict[str, Any], indent: str = "\t") -> List[str]:
     if op == "RESTORE_STATUS":
         return [f"{indent}GameRegistry.cure_party_status()"]
     if op == "LEARN_MAGIC":
-        return [f"{indent}GameRegistry.learn_magic({int(cmd.get('hero_id', 1))}, {int(cmd.get('magic_id', 0))})"]
+        h_expr = _fmt_id(id_lookup, "Heroes", int(cmd.get("hero_id", 1)))
+        m_expr = _fmt_id(id_lookup, "Magics", int(cmd.get("magic_id", 0)))
+        return [f"{indent}GameRegistry.learn_magic({h_expr}, {m_expr})"]
     if op == "CHANGE_SKILL":
-        return [f"{indent}GameRegistry.change_hero_skill({int(cmd.get('hero_id', 1))}, {int(cmd.get('skill_id', 1))})"]
+        h_expr = _fmt_id(id_lookup, "Heroes", int(cmd.get("hero_id", 1)))
+        c_expr = _fmt_id(id_lookup, "Classes", int(cmd.get("skill_id", 1)))
+        return [f"{indent}GameRegistry.change_hero_skill({h_expr}, {c_expr})"]
     if op == "ADD_PARTY":
-        return [f"{indent}GameRegistry.add_hero_by_id({int(cmd.get('hero_id', 1))})"]
+        h_expr = _fmt_id(id_lookup, "Heroes", int(cmd.get("hero_id", 1)))
+        return [f"{indent}GameRegistry.add_hero_by_id({h_expr})"]
     if op == "REMOVE_PARTY":
-        return [f"{indent}GameRegistry.remove_party_member({int(cmd.get('hero_id', 1))})"]
+        h_expr = _fmt_id(id_lookup, "Heroes", int(cmd.get("hero_id", 1)))
+        return [f"{indent}GameRegistry.remove_party_member({h_expr})"]
     if op == "SET_PARTY":
         hids = ", ".join(str(int(h)) for h in cmd.get("hero_ids", []))
         return [f"{indent}GameRegistry.set_party_by_ids([{hids}])"]
@@ -636,6 +724,7 @@ def _emit_cmd_range(
     end: int,
     indent: str,
     branch_seq: List[int],
+    id_lookup: Optional[Dict[str, Dict[int, str]]] = None,
 ) -> List[str]:
     lines: List[str] = []
     idx = start
@@ -675,7 +764,7 @@ def _emit_cmd_range(
                 arm_end = int(bi[k + 1]) if k + 1 < len(bi) else end
                 arm_label = f"{k}:" if k + 1 < len(bi) else "_:"
                 lines.append(f"{indent}\t{arm_label}")
-                arm_lines = _emit_cmd_range(cmds, arm_start, arm_end, indent + "\t\t", branch_seq)
+                arm_lines = _emit_cmd_range(cmds, arm_start, arm_end, indent + "\t\t", branch_seq, id_lookup)
                 if not any(ln.strip() and not ln.strip().startswith("#") for ln in arm_lines):
                     arm_lines.append(f"{indent}\t\tpass")
                 lines.extend(arm_lines)
@@ -695,15 +784,18 @@ def _emit_cmd_range(
             idx += 1
             continue
 
-        lines.extend(_emit_cmd_gdscript(cmd, indent))
+        lines.extend(_emit_cmd_gdscript(cmd, indent, id_lookup))
         if op in ("END", "END_BRANCH", "ELSE_BRANCH", "UNABLE_TO_EXECUTE", "LOOP_EVENT", "GAME_OVER", "TELEPORT", "CALL_EVENT"):
             return lines
         idx += 1
     return lines
 
 
-def _emit_command_body(cmds: List[Dict[str, Any]]) -> List[str]:
-    body_lines = _emit_cmd_range(cmds, 0, len(cmds), "\t", [0])
+def _emit_command_body(
+    cmds: List[Dict[str, Any]],
+    id_lookup: Optional[Dict[str, Dict[int, str]]] = None,
+) -> List[str]:
+    body_lines = _emit_cmd_range(cmds, 0, len(cmds), "\t", [0], id_lookup)
     if not any(ln.strip() and not ln.strip().startswith("#") for ln in body_lines):
         body_lines.append("\tpass")
     return body_lines
@@ -713,7 +805,10 @@ def _compact_conditions(conds: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{k: v for k, v in c.items() if k != "desc"} for c in conds if isinstance(c, dict)]
 
 
-def _emit_map_script(map_data: Dict[str, Any]) -> str:
+def _emit_map_script(
+    map_data: Dict[str, Any],
+    id_lookup: Optional[Dict[str, Dict[int, str]]] = None,
+) -> str:
     map_id = int(map_data["map_id"])
     map_name = str(map_data.get("name", f"Map_{map_id}"))
     width = int(map_data.get("width", 24))
@@ -810,12 +905,12 @@ def _emit_map_script(map_data: Dict[str, Any]) -> str:
     for pg in intro_pages:
         pidx = int(pg.get("page_index", 0))
         lines.append(f"func run_intro_p{pidx}() -> void:")
-        lines.extend(_emit_command_body(pg.get("commands", [])))
+        lines.extend(_emit_command_body(pg.get("commands", []), id_lookup))
         lines.append("")
 
     for fname, cmds in event_funcs:
         lines.append(f"func {fname}() -> void:")
-        lines.extend(_emit_command_body(cmds))
+        lines.extend(_emit_command_body(cmds, id_lookup))
         lines.append("")
 
     return "\n".join(lines)
@@ -1146,6 +1241,18 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
     ]
     _write_text_if_changed(out_dir / "resources" / "system_database.tres", "\n".join(tres_lines))
 
+    # 3b. Run semantic analysis & emit FlagRegistryResource (.tres) and GameIds constants
+    semantics = analyze_semantics(system_json, maps_payloads)
+    id_lookup = semantics["id_to_const"]
+    _write_text_if_changed(
+        out_dir / "resources" / "flag_registry.tres",
+        _emit_flag_registry_tres(semantics["flags"]),
+    )
+    _write_text_if_changed(
+        out_dir / "scripts" / "game_ids.gd",
+        _emit_game_ids_gd(semantics["constants"]),
+    )
+
     # 4b. Write TileSet .tres resources under res://resources/tilesets/
     ts_assets_dir = out_dir / "assets" / "tilesets"
     ts_manifest_path = ts_assets_dir / "manifest.json"
@@ -1189,7 +1296,7 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
         rec_id = int(map_data.get("tileset_rec_id", 0))
         sub_id = int(map_data.get("sub_id", 0)) if int(map_data.get("sub_mode", 0)) == 1 else 0
         tileset_res_path = tileset_paths.get((rec_id, sub_id)) or tileset_paths.get((rec_id, 0))
-        _write_text_if_changed(out_dir / "scripts" / "maps" / script_name, _emit_map_script(map_data))
+        _write_text_if_changed(out_dir / "scripts" / "maps" / script_name, _emit_map_script(map_data, id_lookup))
         _write_text_if_changed(
             out_dir / "scenes" / "maps" / scene_name,
             _emit_map_scene(
