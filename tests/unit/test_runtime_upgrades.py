@@ -2409,6 +2409,121 @@ func run_tr2_before() -> void:
 	await BattleSystem.call("_apply_cure_item_to_hero", {"id": 986, "name": "Ether", "item_type": 7, "sub_type": 1, "power": 15}, 0, logs_25)
 	_assert(banners_25.size() == 2 and String(banners_25[0]).begins_with("Used Potion!") and String(banners_25[1]).begins_with("Used Ether!"), "HP/MP medicine shows concise Used <Item>! banners (got %s)" % str(banners_25))
 
+	# 25f. Reflect Attack (OVL[15] 0x2000): 0 damage taken, 100% reflected on normal attack, suppressed on Charge (232)/Paralyze, mutual reflect = 0
+	var prev_party_25f: Array = GameRegistry.party.duplicate(true)
+	var prev_hstates_25f: Array = (b_state_25.get("hero_states", []) as Array).duplicate(true)
+	var prev_en0_25f: Dictionary = en0_25.duplicate(true)
+	GameRegistry.classes_by_id[995] = {"id": 995, "name": "ReflectClass", "ability_id": GameRegistry.ABILITY_REFLECT_ATTACK}
+	var refl_hero: Dictionary = {
+		"id": 950, "name": "MirrorHero", "hp": 200, "maxHp": 200, "mp": 20, "maxMp": 20,
+		"str": 100, "def": 0, "agi": 100, "luck": 0, "mdef": 0,
+		"status_flags": 0, "class_id": 995,
+		"equip": {"rhand": 0, "lhand": 0, "head": 0, "body": 0, "acc1": 0, "acc2": 0},
+	}
+	var norm_hero: Dictionary = {
+		"id": 951, "name": "SwingHero", "hp": 200, "maxHp": 200, "mp": 20, "maxMp": 20,
+		"str": 100, "def": 0, "agi": 100, "luck": 0, "mdef": 0,
+		"status_flags": 0, "class_id": 0,
+		"equip": {"rhand": 0, "lhand": 0, "head": 0, "body": 0, "acc1": 0, "acc2": 0},
+	}
+	GameRegistry.party.clear()
+	GameRegistry.party.append(refl_hero)
+	b_state_25["hero_states"] = [{"guarding": false, "atk_mod": 0, "def_mod": 0, "shield": 0, "random_ability_id": 0}]
+	en0_25["hp"] = 500
+	en0_25["maxHp"] = 500
+	en0_25["status_flags"] = 0
+	en0_25["fled"] = false
+	en0_25["hidden"] = false
+	en0_25["guarding"] = false
+	en0_25["charge"] = false
+	en0_25["atk_mod"] = 0
+	en0_25["def_mod"] = 0
+	en0_25["mon"] = {
+		"id": 902, "name": "ReflectDummy", "hp": 500, "atk": 100, "def": 0, "agi": 100,
+		"magic_class": 3, "abilities_mask": 0, "gfx_id": 0, "attack_sub_type": 3,
+	}
+	BattleSystem.call("_sync_enemy_slots_visuals")
+
+	# Normal attack (231): retry if 5% base miss occurs
+	var saw_refl_hit := false
+	for _r_i in range(16):
+		refl_hero["hp"] = 200
+		refl_hero["status_flags"] = 0
+		en0_25["hp"] = 500
+		banners_25.clear()
+		logs_25.clear()
+		await BattleSystem.call("_run_single_enemy_action", 0, logs_25, 231)
+		if int(en0_25["hp"]) < 500 or ("MirrorHero Reflects Attack!" in banners_25):
+			saw_refl_hit = true
+			break
+	_assert(saw_refl_hit, "Reflect Attack (231) triggers on hit within 16 tries")
+	_assert(int(refl_hero["hp"]) == 200, "Reflect Attack negates 100% of incoming physical damage (hp=%d)" % int(refl_hero["hp"]))
+	_assert(500 - int(en0_25["hp"]) >= 45, "Reflect Attack deals 100% of rolled damage back (reflected=%d)" % (500 - int(en0_25["hp"])))
+	_assert("MirrorHero Reflects Attack!" in banners_25, "Reflect Attack displays Reflects Attack! banner (got %s)" % str(banners_25))
+
+	# Charge Attack (232): still negates incoming damage, but does NOT reflect
+	refl_hero["hp"] = 200
+	en0_25["hp"] = 500
+	banners_25.clear()
+	logs_25.clear()
+	await BattleSystem.call("_run_single_enemy_action", 0, logs_25, 232)
+	_assert(int(refl_hero["hp"]) == 200, "Reflect Attack negates Charge Attack (232) damage (hp=%d)" % int(refl_hero["hp"]))
+	_assert(int(en0_25["hp"]) == 500, "Reflect Attack does not reflect Charge Attack (232) (enemy hp=%d)" % int(en0_25["hp"]))
+	_assert(not ("MirrorHero Reflects Attack!" in banners_25), "Charge Attack (232) emits no Reflects Attack! banner (got %s)" % str(banners_25))
+
+	# Paralyzed defender (0x02): auto-hits, still negates incoming damage, does NOT reflect
+	refl_hero["hp"] = 200
+	refl_hero["status_flags"] = 0x02
+	en0_25["hp"] = 500
+	banners_25.clear()
+	logs_25.clear()
+	await BattleSystem.call("_run_single_enemy_action", 0, logs_25, 231)
+	_assert(int(refl_hero["hp"]) == 200, "Paralyzed Reflect defender still takes 0 physical damage (hp=%d)" % int(refl_hero["hp"]))
+	_assert(int(en0_25["hp"]) == 500, "Paralyzed Reflect defender does not reflect (enemy hp=%d)" % int(en0_25["hp"]))
+	_assert(not ("MirrorHero Reflects Attack!" in banners_25), "Paralyzed Reflect defender emits no Reflects Attack! banner (got %s)" % str(banners_25))
+
+	# Confused hero-vs-ally attack: non-reflect attacker vs Reflect ally
+	refl_hero["status_flags"] = 0
+	GameRegistry.party.clear()
+	GameRegistry.party.append(norm_hero)
+	GameRegistry.party.append(refl_hero)
+	b_state_25["hero_states"] = [
+		{"guarding": false, "atk_mod": 0, "def_mod": 0, "shield": 0, "random_ability_id": 0},
+		{"guarding": false, "atk_mod": 0, "def_mod": 0, "shield": 0, "random_ability_id": 0},
+	]
+	var saw_ally_refl := false
+	for _c_i in range(16):
+		norm_hero["hp"] = 200
+		refl_hero["hp"] = 200
+		banners_25.clear()
+		logs_25.clear()
+		await BattleSystem.call("_run_confused_ally_attack", 0, 1, logs_25)
+		if int(norm_hero["hp"]) < 200 or ("MirrorHero Reflects Attack!" in banners_25):
+			saw_ally_refl = true
+			break
+	_assert(saw_ally_refl, "Confused ally attack triggers Reflect Attack within 16 tries")
+	_assert(int(refl_hero["hp"]) == 200, "Confused ally attack deals 0 damage to Reflect ally (hp=%d)" % int(refl_hero["hp"]))
+	_assert(200 - int(norm_hero["hp"]) >= 45, "Confused ally Reflect deals 100% damage back to attacker (reflected=%d)" % (200 - int(norm_hero["hp"])))
+	_assert("MirrorHero Reflects Attack!" in banners_25, "Confused ally Reflect displays Reflects Attack! banner (got %s)" % str(banners_25))
+
+	# Mutual Reflect (both attacker and defender have Reflect Attack): both take 0 damage
+	norm_hero["class_id"] = 995
+	norm_hero["hp"] = 200
+	refl_hero["hp"] = 200
+	banners_25.clear()
+	logs_25.clear()
+	await BattleSystem.call("_run_confused_ally_attack", 0, 1, logs_25)
+	_assert(int(norm_hero["hp"]) == 200 and int(refl_hero["hp"]) == 200, "Mutual Reflect Attack deals 0 damage to both heroes")
+
+	# Clean up Test 25f state
+	GameRegistry.classes_by_id.erase(995)
+	GameRegistry.party.clear()
+	for ph_25f in prev_party_25f:
+		GameRegistry.party.append(ph_25f)
+	b_state_25["hero_states"] = prev_hstates_25f
+	en0_25.clear()
+	en0_25.merge(prev_en0_25f)
+
 	BattleSystem.battle_message_speed = prev_msg_spd_25
 	BattleSystem.set("_battle_finished_won", true)
 	BattleSystem.set("_battle_ended_cleanly", true)
