@@ -1,0 +1,891 @@
+"""Zero-dependency desktop GUI launcher for Project Shinbun (`shinbun gui`).
+
+Uses Python's built-in `tkinter` / `ttk` widgets and delegates all discovery,
+validation, persistence, and transcoding orchestration to `converter.gui_core`.
+`tkinter` is imported lazily so this module can be imported safely in headless
+environments without Tcl/Tk installed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import queue
+import sys
+import threading
+import traceback
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
+
+from converter.gui_core import (
+    RENDERER_CHOICES,
+    RENDERER_LABELS,
+    DetectedGameEntry,
+    EnvironmentStatus,
+    LauncherSettings,
+    McrScanResult,
+    RomValidationResult,
+    TranscodeRequest,
+    default_output_dir_for_game,
+    detect_environment,
+    discover_default_rom,
+    launch_in_godot,
+    load_launcher_settings,
+    open_in_file_manager,
+    run_transcode_job,
+    save_launcher_settings,
+    scan_mcr_source,
+    validate_rom_path,
+)
+from converter.transcode import DEFAULT_MCR_DIR, DEFAULT_ROM_DIR
+
+
+class TkinterUnavailableError(RuntimeError):
+    """Raised when Python's `tkinter` GUI toolkit is not installed."""
+
+
+def get_tkinter_install_hint(platform_name: Optional[str] = None) -> str:
+    """Return concise OS-specific instructions for installing `tkinter`."""
+    plat = platform_name if platform_name is not None else sys.platform
+    if plat == "darwin":
+        hint = "Install Tcl/Tk support (for Homebrew Python: `brew install python-tk`)."
+    elif plat == "win32":
+        hint = "Re-run the Python installer and enable the 'tcl/tk and IDLE' optional feature."
+    else:
+        hint = (
+            "Install the system Tk package (for Debian/Ubuntu: `sudo apt install python3-tk`, "
+            "Fedora: `sudo dnf install python3-tkinter`, Arch: `sudo pacman -S tk`)."
+        )
+    return f"tkinter is not available in this Python environment.\n{hint}"
+
+
+def _import_tk() -> Tuple[Any, Any, Any, Any]:
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox, ttk
+    except ImportError as exc:
+        raise TkinterUnavailableError(get_tkinter_install_hint()) from exc
+    return tk, ttk, filedialog, messagebox
+
+
+class ShinbunLauncherApp:
+    """Main Tkinter desktop window for selecting inputs and converting games to Godot 4."""
+
+    _POLL_INTERVAL_MS = 60
+
+    def __init__(
+        self,
+        root: Any,
+        tk_mod: Any,
+        ttk_mod: Any,
+        filedialog_mod: Any,
+        messagebox_mod: Any,
+        initial_rom: Optional[Path] = None,
+        initial_mcr_dir: Optional[Path] = None,
+        initial_out_dir: Optional[Path] = None,
+    ) -> None:
+        self.root = root
+        self.tk = tk_mod
+        self.ttk = ttk_mod
+        self.filedialog = filedialog_mod
+        self.messagebox = messagebox_mod
+
+        self._settings: LauncherSettings = load_launcher_settings()
+        self._env: EnvironmentStatus = detect_environment(self._settings.godot_path or None)
+        self._rom_result: Optional[RomValidationResult] = None
+        self._mcr_result: Optional[McrScanResult] = None
+        self._selected_game: Optional[DetectedGameEntry] = None
+        self._explicit_mcr_files: Optional[List[Path]] = None
+        self._mcr_dir_path: Optional[Path] = None
+        self._last_output_dir: Optional[Path] = None
+
+        self._busy = False
+        self._updating_out_var = False
+        self._out_dir_manual = False
+        self._poll_after_id: Optional[str] = None
+        self._queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+
+        self._label_to_renderer = {RENDERER_LABELS[k]: k for k in RENDERER_CHOICES}
+        self._renderer_to_label = {k: RENDERER_LABELS[k] for k in RENDERER_CHOICES}
+
+        self._configure_window()
+        self._init_vars()
+        self._build_ui()
+        self._apply_initial_inputs(initial_rom, initial_mcr_dir, initial_out_dir)
+        self._refresh_env_badges()
+        self._update_action_states()
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._schedule_poll()
+
+    def _configure_window(self) -> None:
+        self.root.title("Project Shinbun \u2014 PS1 RPG Maker to Godot 4 Launcher")
+        self.root.geometry("820x720")
+        self.root.minsize(760, 680)
+
+        style = self.ttk.Style(self.root)
+        try:
+            current = style.theme_use()
+            if sys.platform != "win32" and sys.platform != "darwin" and current in ("default", "alt"):
+                if "clam" in style.theme_names():
+                    style.theme_use("clam")
+        except Exception:
+            pass
+
+        style.configure("Title.TLabel", font=("TkDefaultFont", 14, "bold"))
+        style.configure("Subtitle.TLabel", font=("TkDefaultFont", 9))
+        style.configure("StatusOk.TLabel", foreground="#1b7f37")
+        style.configure("StatusWarn.TLabel", foreground="#9a6700")
+        style.configure("StatusErr.TLabel", foreground="#cf222e")
+        style.configure("Primary.TButton", font=("TkDefaultFont", 10, "bold"))
+
+    def _init_vars(self) -> None:
+        self.rom_var = self.tk.StringVar(value="")
+        self.rom_status_var = self.tk.StringVar(value="Select your RPG Maker (USA) disc image (.bin or .iso).")
+
+        self.mcr_var = self.tk.StringVar(value="")
+        self.mcr_summary_var = self.tk.StringVar(value="No memory cards scanned yet.")
+        self.include_deleted_var = self.tk.BooleanVar(value=self._settings.include_deleted)
+
+        self.out_var = self.tk.StringVar(value="")
+        self.out_var.trace_add("write", self._on_out_var_changed)
+
+        default_synth = self._settings.synthesize_bgm if self._env.bgm_synth_ok else False
+        self.synth_bgm_var = self.tk.BooleanVar(value=default_synth)
+        self.render_maps_var = self.tk.BooleanVar(value=self._settings.render_maps)
+
+        renderer_key = self._settings.renderer if self._settings.renderer in RENDERER_CHOICES else "compatibility"
+        self.renderer_label_var = self.tk.StringVar(value=self._renderer_to_label[renderer_key])
+
+        self.ffmpeg_badge_var = self.tk.StringVar(value="")
+        self.godot_badge_var = self.tk.StringVar(value="")
+        self.progress_var = self.tk.DoubleVar(value=0.0)
+        self.progress_text_var = self.tk.StringVar(value="Ready")
+
+    def _build_ui(self) -> None:
+        main = self.ttk.Frame(self.root, padding=12)
+        main.pack(fill=self.tk.BOTH, expand=True)
+        main.columnconfigure(0, weight=1)
+        main.rowconfigure(4, weight=1)
+
+        # Header & Environment bar
+        hdr = self.ttk.Frame(main)
+        hdr.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        hdr.columnconfigure(0, weight=1)
+
+        self.ttk.Label(hdr, text="Project Shinbun", style="Title.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        self.ttk.Label(
+            hdr,
+            text="Free Your Game \u2014 Convert PS1 RPG Maker (SLUS-00640) saves into standalone Godot 4 projects",
+            style="Subtitle.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(1, 4))
+
+        env_bar = self.ttk.Frame(hdr)
+        env_bar.grid(row=2, column=0, sticky="ew")
+        env_bar.columnconfigure(1, weight=1)
+
+        self.ffmpeg_badge = self.ttk.Label(env_bar, textvariable=self.ffmpeg_badge_var)
+        self.ffmpeg_badge.grid(row=0, column=0, sticky="w", padx=(0, 16))
+
+        self.godot_badge = self.ttk.Label(env_bar, textvariable=self.godot_badge_var)
+        self.godot_badge.grid(row=0, column=1, sticky="w")
+
+        self.set_godot_btn = self.ttk.Button(env_bar, text="Set Godot...", command=self._browse_godot)
+        self.set_godot_btn.grid(row=0, column=2, sticky="e")
+
+        # Section 1: Disc Image (ROM)
+        rom_frame = self.ttk.LabelFrame(main, text="1. PS1 RPG Maker Disc Image (ROM)", padding=8)
+        rom_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        rom_frame.columnconfigure(0, weight=1)
+
+        self.rom_entry = self.ttk.Entry(rom_frame, textvariable=self.rom_var)
+        self.rom_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        self.browse_rom_btn = self.ttk.Button(rom_frame, text="Browse ROM...", command=self._browse_rom)
+        self.browse_rom_btn.grid(row=0, column=1, padx=(0, 6))
+
+        self.validate_rom_btn = self.ttk.Button(rom_frame, text="Validate", command=self._validate_current_rom)
+        self.validate_rom_btn.grid(row=0, column=2)
+
+        self.rom_status_label = self.ttk.Label(rom_frame, textvariable=self.rom_status_var, wraplength=740)
+        self.rom_status_label.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+        # Section 2: Memory Cards (.mcr) & Game Selection
+        mcr_frame = self.ttk.LabelFrame(main, text="2. Memory Cards (.mcr) & Game Selection", padding=8)
+        mcr_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        mcr_frame.columnconfigure(0, weight=1)
+
+        mcr_top = self.ttk.Frame(mcr_frame)
+        mcr_top.grid(row=0, column=0, sticky="ew")
+        mcr_top.columnconfigure(0, weight=1)
+
+        self.mcr_entry = self.ttk.Entry(mcr_top, textvariable=self.mcr_var)
+        self.mcr_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        self.browse_mcr_dir_btn = self.ttk.Button(
+            mcr_top, text="Browse Folder...", command=self._browse_mcr_folder
+        )
+        self.browse_mcr_dir_btn.grid(row=0, column=1, padx=(0, 6))
+
+        self.pick_mcr_files_btn = self.ttk.Button(
+            mcr_top, text="Pick .mcr Files...", command=self._pick_mcr_files
+        )
+        self.pick_mcr_files_btn.grid(row=0, column=2, padx=(0, 6))
+
+        self.rescan_mcr_btn = self.ttk.Button(mcr_top, text="Rescan", command=self._scan_current_mcr)
+        self.rescan_mcr_btn.grid(row=0, column=3, padx=(0, 8))
+
+        self.include_deleted_chk = self.ttk.Checkbutton(
+            mcr_top,
+            text="Include deleted",
+            variable=self.include_deleted_var,
+            command=self._scan_current_mcr,
+        )
+        self.include_deleted_chk.grid(row=0, column=4)
+
+        tree_wrap = self.ttk.Frame(mcr_frame)
+        tree_wrap.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        tree_wrap.columnconfigure(0, weight=1)
+
+        cols = ("slot", "title", "producer", "cards")
+        self.games_tree = self.ttk.Treeview(
+            tree_wrap, columns=cols, show="headings", selectmode="browse", height=5
+        )
+        self.games_tree.heading("slot", text="Slot")
+        self.games_tree.heading("title", text="Game Title")
+        self.games_tree.heading("producer", text="Producer")
+        self.games_tree.heading("cards", text="Save Locations (RMSYS / RMSCE)")
+        self.games_tree.column("slot", width=55, anchor="center", stretch=False)
+        self.games_tree.column("title", width=220, anchor="w")
+        self.games_tree.column("producer", width=140, anchor="w")
+        self.games_tree.column("cards", width=310, anchor="w")
+        self.games_tree.grid(row=0, column=0, sticky="ew")
+
+        tree_scroll = self.ttk.Scrollbar(tree_wrap, orient="vertical", command=self.games_tree.yview)
+        tree_scroll.grid(row=0, column=1, sticky="ns")
+        self.games_tree.configure(yscrollcommand=tree_scroll.set)
+        self.games_tree.bind("<<TreeviewSelect>>", self._on_game_selected)
+
+        self.mcr_summary_label = self.ttk.Label(mcr_frame, textvariable=self.mcr_summary_var, wraplength=740)
+        self.mcr_summary_label.grid(row=2, column=0, sticky="w", pady=(6, 0))
+
+        # Section 3: Output & Conversion Options
+        opt_frame = self.ttk.LabelFrame(main, text="3. Output & Conversion Options", padding=8)
+        opt_frame.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        opt_frame.columnconfigure(0, weight=1)
+
+        out_row = self.ttk.Frame(opt_frame)
+        out_row.grid(row=0, column=0, sticky="ew")
+        out_row.columnconfigure(1, weight=1)
+
+        self.ttk.Label(out_row, text="Output Folder:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self.out_entry = self.ttk.Entry(out_row, textvariable=self.out_var)
+        self.out_entry.grid(row=0, column=1, sticky="ew", padx=(0, 6))
+        self.browse_out_btn = self.ttk.Button(out_row, text="Browse...", command=self._browse_output_dir)
+        self.browse_out_btn.grid(row=0, column=2)
+
+        opts_row = self.ttk.Frame(opt_frame)
+        opts_row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        opts_row.columnconfigure(1, weight=1)
+
+        self.synth_bgm_chk = self.ttk.Checkbutton(
+            opts_row,
+            text="Synthesize looping .ogg BGM (FFmpeg + NumPy)",
+            variable=self.synth_bgm_var,
+        )
+        self.synth_bgm_chk.grid(row=0, column=0, sticky="w")
+
+        self.render_maps_chk = self.ttk.Checkbutton(
+            opts_row,
+            text="Render composite map PNG previews (--render-maps)",
+            variable=self.render_maps_var,
+        )
+        self.render_maps_chk.grid(row=1, column=0, sticky="w", pady=(4, 0))
+
+        renderer_box = self.ttk.Frame(opts_row)
+        renderer_box.grid(row=0, column=1, rowspan=2, sticky="e")
+        self.ttk.Label(renderer_box, text="Godot Renderer:").grid(row=0, column=0, padx=(0, 6))
+        self.renderer_combo = self.ttk.Combobox(
+            renderer_box,
+            textvariable=self.renderer_label_var,
+            values=[self._renderer_to_label[k] for k in RENDERER_CHOICES],
+            state="readonly",
+            width=32,
+        )
+        self.renderer_combo.grid(row=0, column=1)
+
+        # Section 4: Convert Controls, Progress & Live Log
+        run_frame = self.ttk.LabelFrame(main, text="4. Convert & Progress", padding=8)
+        run_frame.grid(row=4, column=0, sticky="nsew")
+        run_frame.columnconfigure(0, weight=1)
+        run_frame.rowconfigure(2, weight=1)
+
+        btn_row = self.ttk.Frame(run_frame)
+        btn_row.grid(row=0, column=0, sticky="ew")
+
+        self.convert_btn = self.ttk.Button(
+            btn_row,
+            text="Convert to Godot 4",
+            style="Primary.TButton",
+            command=self._start_conversion,
+        )
+        self.convert_btn.pack(side=self.tk.LEFT, padx=(0, 8))
+
+        self.open_folder_btn = self.ttk.Button(
+            btn_row,
+            text="Open Output Folder",
+            command=self._open_output_folder,
+        )
+        self.open_folder_btn.pack(side=self.tk.LEFT, padx=(0, 6))
+
+        self.open_godot_btn = self.ttk.Button(
+            btn_row,
+            text="Open in Godot Editor",
+            command=lambda: self._open_in_godot(run_game=False),
+        )
+        self.open_godot_btn.pack(side=self.tk.LEFT, padx=(0, 6))
+
+        self.play_godot_btn = self.ttk.Button(
+            btn_row,
+            text="Play in Godot",
+            command=lambda: self._open_in_godot(run_game=True),
+        )
+        self.play_godot_btn.pack(side=self.tk.LEFT)
+
+        prog_row = self.ttk.Frame(run_frame)
+        prog_row.grid(row=1, column=0, sticky="ew", pady=(8, 6))
+        prog_row.columnconfigure(0, weight=1)
+
+        self.progressbar = self.ttk.Progressbar(
+            prog_row, variable=self.progress_var, maximum=100.0, mode="determinate"
+        )
+        self.progressbar.grid(row=0, column=0, sticky="ew")
+
+        self.progress_label = self.ttk.Label(prog_row, textvariable=self.progress_text_var, wraplength=740)
+        self.progress_label.grid(row=1, column=0, sticky="w", pady=(3, 0))
+
+        log_wrap = self.ttk.Frame(run_frame)
+        log_wrap.grid(row=2, column=0, sticky="nsew")
+        log_wrap.columnconfigure(0, weight=1)
+        log_wrap.rowconfigure(0, weight=1)
+
+        self.log_text = self.tk.Text(
+            log_wrap,
+            height=10,
+            wrap="word",
+            state="disabled",
+            font=("TkFixedFont", 9),
+        )
+        self.log_text.grid(row=0, column=0, sticky="nsew")
+
+        log_scroll = self.ttk.Scrollbar(log_wrap, orient="vertical", command=self.log_text.yview)
+        log_scroll.grid(row=0, column=1, sticky="ns")
+        self.log_text.configure(yscrollcommand=log_scroll.set)
+
+        log_actions = self.ttk.Frame(run_frame)
+        log_actions.grid(row=3, column=0, sticky="e", pady=(4, 0))
+        self.ttk.Button(log_actions, text="Copy Log", command=self._copy_log).pack(side=self.tk.LEFT, padx=(0, 6))
+        self.ttk.Button(log_actions, text="Clear Log", command=self._clear_log).pack(side=self.tk.LEFT)
+
+    def _apply_initial_inputs(
+        self,
+        initial_rom: Optional[Path],
+        initial_mcr_dir: Optional[Path],
+        initial_out_dir: Optional[Path],
+    ) -> None:
+        # ROM
+        rom_candidate: Optional[Path] = None
+        if initial_rom is not None:
+            rom_candidate = Path(initial_rom).expanduser()
+        elif self._settings.rom_path:
+            saved_rom = Path(self._settings.rom_path).expanduser()
+            if saved_rom.exists():
+                rom_candidate = saved_rom
+        if rom_candidate is None:
+            rom_candidate = discover_default_rom(DEFAULT_ROM_DIR)
+        if rom_candidate is not None:
+            self.rom_var.set(str(rom_candidate))
+            self._validate_current_rom()
+
+        # Output dir (if explicitly provided via CLI or saved settings)
+        if initial_out_dir is not None:
+            self._set_out_var_auto(str(Path(initial_out_dir).expanduser()))
+            self._out_dir_manual = True
+        elif self._settings.out_dir:
+            self._set_out_var_auto(self._settings.out_dir)
+            self._out_dir_manual = True
+
+        # MCR folder
+        mcr_candidate: Optional[Path] = None
+        if initial_mcr_dir is not None:
+            mcr_candidate = Path(initial_mcr_dir).expanduser()
+        elif self._settings.mcr_dir:
+            saved_mcr = Path(self._settings.mcr_dir).expanduser()
+            if saved_mcr.is_dir():
+                mcr_candidate = saved_mcr
+        if mcr_candidate is None and DEFAULT_MCR_DIR.is_dir():
+            if any(DEFAULT_MCR_DIR.glob("*.mcr")):
+                mcr_candidate = DEFAULT_MCR_DIR
+
+        if mcr_candidate is not None:
+            self._mcr_dir_path = mcr_candidate
+            self._explicit_mcr_files = None
+            self.mcr_var.set(str(mcr_candidate))
+            self._scan_current_mcr()
+
+    def _set_out_var_auto(self, value: str) -> None:
+        self._updating_out_var = True
+        try:
+            self.out_var.set(value)
+        finally:
+            self._updating_out_var = False
+
+    def _on_out_var_changed(self, *_args: Any) -> None:
+        if not self._updating_out_var:
+            self._out_dir_manual = bool(self.out_var.get().strip())
+        self._update_action_states()
+
+    def _refresh_env_badges(self) -> None:
+        self._env = detect_environment(self._settings.godot_path or None)
+        if self._env.bgm_synth_ok:
+            self.ffmpeg_badge_var.set("\u2713 Audio: FFmpeg + NumPy ready (.ogg BGM synthesis)")
+            self.ffmpeg_badge.configure(style="StatusOk.TLabel")
+        else:
+            reason = self._env.bgm_synth_reason or "unavailable"
+            self.ffmpeg_badge_var.set(f"\u26a0 Audio: .ogg BGM disabled ({reason}; .wav + .mid still work)")
+            self.ffmpeg_badge.configure(style="StatusWarn.TLabel")
+
+        if self._env.godot_path is not None:
+            self.godot_badge_var.set(f"\u2713 Godot: {self._env.godot_path.name}")
+            self.godot_badge.configure(style="StatusOk.TLabel")
+        else:
+            self.godot_badge_var.set("\u26a0 Godot: not found on PATH (optional)")
+            self.godot_badge.configure(style="StatusWarn.TLabel")
+
+    def _current_renderer_key(self) -> str:
+        return self._label_to_renderer.get(self.renderer_label_var.get(), "compatibility")
+
+    def _collect_settings(self) -> LauncherSettings:
+        mcr_dir_str = str(self._mcr_dir_path) if self._mcr_dir_path is not None else self._settings.mcr_dir
+        return LauncherSettings(
+            rom_path=self.rom_var.get().strip(),
+            mcr_dir=mcr_dir_str,
+            out_dir=self.out_var.get().strip() if self._out_dir_manual else "",
+            godot_path=self._settings.godot_path,
+            renderer=self._current_renderer_key(),
+            synthesize_bgm=bool(self.synth_bgm_var.get()),
+            render_maps=bool(self.render_maps_var.get()),
+            include_deleted=bool(self.include_deleted_var.get()),
+        )
+
+    def _browse_godot(self) -> None:
+        if self._busy:
+            return
+        filetypes = [("Godot executable", "*.exe *.app *"), ("All files", "*.*")]
+        selected = self.filedialog.askopenfilename(title="Select Godot 4 Executable", filetypes=filetypes)
+        if not selected:
+            return
+        self._settings.godot_path = selected
+        save_launcher_settings(self._collect_settings())
+        self._refresh_env_badges()
+        self._update_action_states()
+
+    def _browse_rom(self) -> None:
+        if self._busy:
+            return
+        initial_dir = str(DEFAULT_ROM_DIR) if DEFAULT_ROM_DIR.is_dir() else str(Path.home())
+        current = self.rom_var.get().strip()
+        if current:
+            p = Path(current).expanduser()
+            if p.parent.is_dir():
+                initial_dir = str(p.parent)
+        selected = self.filedialog.askopenfilename(
+            title="Select PS1 RPG Maker Disc Image",
+            initialdir=initial_dir,
+            filetypes=[("PlayStation Disc Image", "*.bin *.iso"), ("All files", "*.*")],
+        )
+        if selected:
+            self.rom_var.set(selected)
+            self._validate_current_rom()
+
+    def _validate_current_rom(self) -> None:
+        raw = self.rom_var.get().strip()
+        if not raw:
+            self._rom_result = None
+            self.rom_status_var.set("Select your RPG Maker (USA) disc image (.bin or .iso).")
+            self.rom_status_label.configure(style="TLabel")
+            self._update_action_states()
+            return
+
+        res = validate_rom_path(Path(raw))
+        self._rom_result = res
+        if res.ok:
+            hash_note = "SHA-256 verified" if res.exe_hash_matched else "serial matched (custom hash)"
+            self.rom_status_var.set(f"\u2713 {res.title} ({res.serial}) \u2014 {res.disc_format} \u2014 {hash_note}")
+            self.rom_status_label.configure(style="StatusOk.TLabel")
+        else:
+            self.rom_status_var.set(f"\u2717 {res.error}")
+            self.rom_status_label.configure(style="StatusErr.TLabel")
+        self._update_action_states()
+
+    def _browse_mcr_folder(self) -> None:
+        if self._busy:
+            return
+        initial_dir = str(DEFAULT_MCR_DIR) if DEFAULT_MCR_DIR.is_dir() else str(Path.home())
+        if self._mcr_dir_path is not None and self._mcr_dir_path.is_dir():
+            initial_dir = str(self._mcr_dir_path)
+        selected = self.filedialog.askdirectory(
+            title="Select Folder Containing .mcr Memory Cards",
+            initialdir=initial_dir,
+        )
+        if selected:
+            self._explicit_mcr_files = None
+            self._mcr_dir_path = Path(selected)
+            self.mcr_var.set(selected)
+            self._scan_current_mcr()
+
+    def _pick_mcr_files(self) -> None:
+        if self._busy:
+            return
+        initial_dir = str(DEFAULT_MCR_DIR) if DEFAULT_MCR_DIR.is_dir() else str(Path.home())
+        selected = self.filedialog.askopenfilenames(
+            title="Select One or More .mcr Memory Card Files",
+            initialdir=initial_dir,
+            filetypes=[("PlayStation Memory Card", "*.mcr"), ("All files", "*.*")],
+        )
+        if selected:
+            paths = sorted(Path(p) for p in selected)
+            self._explicit_mcr_files = paths
+            self._mcr_dir_path = paths[0].parent
+            self.mcr_var.set(f"<{len(paths)} selected .mcr file(s)>")
+            self._scan_current_mcr()
+
+    def _scan_current_mcr(self) -> None:
+        include_del = bool(self.include_deleted_var.get())
+        if self._explicit_mcr_files:
+            res = scan_mcr_source(explicit_files=self._explicit_mcr_files, include_deleted=include_del)
+        else:
+            raw = self.mcr_var.get().strip()
+            if not raw or raw.startswith("<"):
+                self._mcr_result = None
+                self._populate_games_tree([])
+                self.mcr_summary_var.set("Select a folder containing .mcr memory cards or pick .mcr files directly.")
+                self.mcr_summary_label.configure(style="TLabel")
+                self._update_action_states()
+                return
+            self._mcr_dir_path = Path(raw).expanduser()
+            res = scan_mcr_source(mcr_dir=self._mcr_dir_path, include_deleted=include_del)
+
+        self._mcr_result = res
+        if not res.ok:
+            self._populate_games_tree([])
+            self.mcr_summary_var.set(f"\u2717 {res.error}")
+            self.mcr_summary_label.configure(style="StatusErr.TLabel")
+            self._update_action_states()
+            return
+
+        self._populate_games_tree(res.games)
+        summary = (
+            f"Found {len(res.games)} paired game(s), {res.anime_count} Anime Maker asset(s) "
+            f"across {len(res.mcr_paths)} .mcr card(s)."
+        )
+        if res.unpaired_count > 0:
+            summary += f" ({res.unpaired_count} unpaired save slot(s)"
+            if res.deleted_unpaired_count > 0:
+                summary += f", {res.deleted_unpaired_count} deleted"
+            summary += ")"
+        self.mcr_summary_var.set(summary)
+        self.mcr_summary_label.configure(style="StatusOk.TLabel" if res.games else "StatusWarn.TLabel")
+        self._update_action_states()
+
+    def _populate_games_tree(self, games: List[DetectedGameEntry]) -> None:
+        for item_id in self.games_tree.get_children():
+            self.games_tree.delete(item_id)
+        self._selected_game = None
+
+        for game in games:
+            slot_disp = game.slot_letter or f"#{game.index}"
+            cards_disp = f"{game.sys_card} (b{game.sys_block}) / {game.sce_card} (b{game.sce_block})"
+            self.games_tree.insert(
+                "",
+                "end",
+                iid=str(game.index),
+                values=(slot_disp, game.game_title or "(Untitled)", game.producer or "\u2014", cards_disp),
+            )
+
+        if games:
+            first_iid = str(games[0].index)
+            self.games_tree.selection_set(first_iid)
+            self.games_tree.focus(first_iid)
+            self._set_selected_game(games[0])
+
+    def _on_game_selected(self, _event: Any = None) -> None:
+        if self._mcr_result is None or not self._mcr_result.games:
+            return
+        sel = self.games_tree.selection()
+        if not sel:
+            self._selected_game = None
+            self._update_action_states()
+            return
+        try:
+            idx = int(sel[0])
+        except ValueError:
+            return
+        for game in self._mcr_result.games:
+            if game.index == idx:
+                self._set_selected_game(game)
+                break
+
+    def _set_selected_game(self, game: DetectedGameEntry) -> None:
+        self._selected_game = game
+        if not self._out_dir_manual:
+            self._set_out_var_auto(str(default_output_dir_for_game(game)))
+        self._update_action_states()
+
+    def _browse_output_dir(self) -> None:
+        if self._busy:
+            return
+        current = self.out_var.get().strip()
+        initial_dir = str(Path(current).parent) if current and Path(current).parent.is_dir() else str(Path.home())
+        selected = self.filedialog.askdirectory(
+            title="Select Output Godot 4 Project Folder",
+            initialdir=initial_dir,
+        )
+        if selected:
+            self._set_out_var_auto(selected)
+            self._out_dir_manual = True
+            self._update_action_states()
+
+    def _effective_output_dir(self) -> Optional[Path]:
+        raw = self.out_var.get().strip()
+        if raw:
+            return Path(raw).expanduser()
+        if self._last_output_dir is not None:
+            return self._last_output_dir
+        return None
+
+    def _update_action_states(self) -> None:
+        widget_state = "disabled" if self._busy else "normal"
+        for btn in (
+            self.browse_rom_btn,
+            self.validate_rom_btn,
+            self.browse_mcr_dir_btn,
+            self.pick_mcr_files_btn,
+            self.rescan_mcr_btn,
+            self.include_deleted_chk,
+            self.browse_out_btn,
+            self.synth_bgm_chk,
+            self.render_maps_chk,
+            self.set_godot_btn,
+            self.rom_entry,
+            self.mcr_entry,
+            self.out_entry,
+        ):
+            btn.configure(state=widget_state)
+        self.renderer_combo.configure(state="disabled" if self._busy else "readonly")
+
+        can_convert = (
+            not self._busy
+            and self._rom_result is not None
+            and self._rom_result.ok
+            and self._selected_game is not None
+        )
+        self.convert_btn.configure(state="normal" if can_convert else "disabled")
+
+        out_dir = self._effective_output_dir()
+        has_folder = not self._busy and out_dir is not None and out_dir.exists()
+        has_project = not self._busy and out_dir is not None and (out_dir / "project.godot").is_file()
+        self.open_folder_btn.configure(state="normal" if has_folder else "disabled")
+        self.open_godot_btn.configure(state="normal" if has_project else "disabled")
+        self.play_godot_btn.configure(state="normal" if has_project else "disabled")
+
+    def _append_log(self, line: str) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", line + "\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def _clear_log(self) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        self.log_text.configure(state="disabled")
+
+    def _copy_log(self) -> None:
+        content = self.log_text.get("1.0", "end").strip()
+        if not content:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(content)
+        self.progress_text_var.set("Log copied to clipboard.")
+
+    def _start_conversion(self) -> None:
+        if self._busy:
+            return
+        if self._rom_result is None or not self._rom_result.ok or self._rom_result.path is None:
+            self.messagebox.showerror("Invalid ROM", "Please select a valid RPG Maker (USA) disc image first.")
+            return
+        if self._selected_game is None:
+            self.messagebox.showerror("No Game Selected", "Please select a paired RPG Maker game to convert.")
+            return
+
+        out_str = self.out_var.get().strip()
+        out_dir = Path(out_str).expanduser() if out_str else default_output_dir_for_game(self._selected_game)
+        self._set_out_var_auto(str(out_dir))
+
+        if self._explicit_mcr_files:
+            mcr_dir = self._explicit_mcr_files[0].parent
+            mcr_paths: Optional[List[Path]] = list(self._explicit_mcr_files)
+        else:
+            mcr_dir = self._mcr_dir_path if self._mcr_dir_path is not None else DEFAULT_MCR_DIR
+            mcr_paths = None
+
+        request = TranscodeRequest(
+            rom_path=self._rom_result.path,
+            mcr_dir=mcr_dir,
+            mcr_paths=mcr_paths,
+            out_dir=out_dir,
+            slot=str(self._selected_game.index),
+            game_name=None,
+            synthesize_bgm=bool(self.synth_bgm_var.get()),
+            render_map_pngs=bool(self.render_maps_var.get()),
+            renderer=self._current_renderer_key(),
+        )
+
+        save_launcher_settings(self._collect_settings())
+
+        self._busy = True
+        self._last_output_dir = None
+        self.progress_var.set(0.0)
+        self.progress_text_var.set("Starting conversion...")
+        self._clear_log()
+        self._append_log(f"Starting transcode for '{self._selected_game.game_title}' -> {out_dir}")
+        self._update_action_states()
+
+        worker = threading.Thread(target=self._run_worker, args=(request,), daemon=True)
+        worker.start()
+
+    def _run_worker(self, request: TranscodeRequest) -> None:
+        try:
+            out_path = run_transcode_job(
+                request,
+                on_progress=lambda step, total, msg: self._queue.put(("progress", (step, total, msg))),
+                on_log=lambda line: self._queue.put(("log", line)),
+            )
+            self._queue.put(("done", out_path))
+        except Exception as exc:
+            self._queue.put(("log", traceback.format_exc().rstrip()))
+            self._queue.put(("error", str(exc)))
+
+    def _schedule_poll(self) -> None:
+        try:
+            self._poll_after_id = self.root.after(self._POLL_INTERVAL_MS, self._poll_queue)
+        except Exception:
+            self._poll_after_id = None
+
+    def _poll_queue(self) -> None:
+        while True:
+            try:
+                kind, payload = self._queue.get_nowait()
+            except queue.Empty:
+                break
+
+            if kind == "log":
+                self._append_log(str(payload))
+            elif kind == "progress":
+                step, total, msg = payload
+                pct = (float(step) / float(max(1, total))) * 100.0
+                self.progress_var.set(min(100.0, max(0.0, pct)))
+                self.progress_text_var.set(str(msg))
+            elif kind == "done":
+                self._busy = False
+                self._last_output_dir = Path(payload)
+                self.progress_var.set(100.0)
+                self.progress_text_var.set(f"Conversion complete! Project ready at {self._last_output_dir}")
+                self._update_action_states()
+            elif kind == "error":
+                self._busy = False
+                self.progress_text_var.set(f"Conversion failed: {payload}")
+                self._update_action_states()
+                self.messagebox.showerror("Conversion Failed", str(payload))
+
+        self._schedule_poll()
+
+    def _open_output_folder(self) -> None:
+        out_dir = self._effective_output_dir()
+        if out_dir is None:
+            return
+        ok, err = open_in_file_manager(out_dir)
+        if not ok:
+            self.messagebox.showerror("Open Folder Failed", err)
+
+    def _open_in_godot(self, run_game: bool = False) -> None:
+        out_dir = self._effective_output_dir()
+        if out_dir is None or not (out_dir / "project.godot").is_file():
+            self.messagebox.showerror("Project Not Found", "Convert a game first so project.godot exists.")
+            return
+        godot_bin = self._env.godot_path
+        if godot_bin is None:
+            self._browse_godot()
+            godot_bin = self._env.godot_path
+        if godot_bin is None:
+            return
+        ok, err = launch_in_godot(godot_bin, out_dir, run_game=run_game)
+        if not ok:
+            self.messagebox.showerror("Launch Godot Failed", err)
+
+    def _on_close(self) -> None:
+        save_launcher_settings(self._collect_settings())
+        if self._poll_after_id is not None:
+            try:
+                self.root.after_cancel(self._poll_after_id)
+            except Exception:
+                pass
+            self._poll_after_id = None
+        self.root.destroy()
+
+
+def launch_gui(
+    rom_path: Optional[Path] = None,
+    mcr_dir: Optional[Path] = None,
+    out_dir: Optional[Path] = None,
+) -> int:
+    """Create and run the Project Shinbun desktop GUI window."""
+    tk, ttk, filedialog, messagebox = _import_tk()
+    root = tk.Tk()
+    ShinbunLauncherApp(
+        root=root,
+        tk_mod=tk,
+        ttk_mod=ttk,
+        filedialog_mod=filedialog,
+        messagebox_mod=messagebox,
+        initial_rom=rom_path,
+        initial_mcr_dir=mcr_dir,
+        initial_out_dir=out_dir,
+    )
+    root.mainloop()
+    return 0
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="shinbun-gui",
+        description="Launch the Project Shinbun desktop GUI wizard.",
+    )
+    parser.add_argument("--rom", type=Path, default=None, help="Pre-populate ROM disc image path")
+    parser.add_argument("--mcr-dir", type=Path, default=None, help="Pre-populate .mcr memory card directory")
+    parser.add_argument("--out", type=Path, default=None, help="Pre-populate output Godot project directory")
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = _build_parser().parse_args(argv)
+    try:
+        return launch_gui(rom_path=args.rom, mcr_dir=args.mcr_dir, out_dir=args.out)
+    except TkinterUnavailableError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

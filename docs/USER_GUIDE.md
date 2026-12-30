@@ -66,6 +66,22 @@ Inside the repository's [`input/`](../input/README.md) folder (which is gitignor
 
 ---
 
+## Optional: Use the Desktop GUI Launcher
+
+If you prefer clicking through menus instead of typing terminal commands, launch the built-in desktop wizard after installing:
+
+```bash
+shinbun gui
+# or:
+python3 -m converter gui
+```
+
+The launcher lets you browse for your ROM, pick a `.mcr` folder or individual memory card files, choose a detected game slot, toggle BGM `.ogg` synthesis or map PNG previews, watch live progress logs, and jump straight into **Open Output Folder**, **Open in Godot Editor**, or **Play in Godot**.
+
+> **Linux note:** If `shinbun gui` reports that `tkinter` is missing, install your distribution's Tk package (for example, `sudo apt install python3-tk` on Debian/Ubuntu).
+
+---
+
 ## Step 3: Check What's on Your Memory Cards
 
 Before converting, inspect your memory cards to see which games and custom assets were found:

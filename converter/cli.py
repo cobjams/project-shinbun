@@ -50,6 +50,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_maps.add_argument("--project-dir", type=Path, required=True, help="Path to generated Godot project directory")
     p_maps.add_argument("--out", type=Path, default=None, help="Output directory for PNGs (default: <project>/maps_rendered)")
 
+    p_gui = sub.add_parser(
+        "gui",
+        help="Launch the Desktop GUI wizard for selecting ROM, .mcr cards, and converting",
+    )
+    p_gui.add_argument("--rom", type=Path, default=None, help="Pre-populate ROM disc image path")
+    p_gui.add_argument("--mcr-dir", type=Path, default=None, help="Pre-populate .mcr memory card directory")
+    p_gui.add_argument("--out", type=Path, default=None, help="Pre-populate output Godot project directory")
+
     return parser
 
 
@@ -94,6 +102,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         out_dir = args.out if args.out is not None else (args.project_dir / "maps_rendered")
         print(f"Rendered {len(rendered)} composite map PNG(s) to {out_dir}")
         return 0
+
+    if args.command == "gui":
+        from converter.gui import TkinterUnavailableError, launch_gui
+
+        try:
+            return launch_gui(rom_path=args.rom, mcr_dir=args.mcr_dir, out_dir=args.out)
+        except TkinterUnavailableError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     parser.print_help()
     return 2

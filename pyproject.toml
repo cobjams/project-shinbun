@@ -40,5 +40,8 @@ Issues = "https://github.com/cobjams/project-shinbun/issues"
 [project.scripts]
 shinbun = "converter.cli:main"
 
+[project.gui-scripts]
+shinbun-gui = "converter.gui:main"
+
 [tool.setuptools.packages.find]
 include = ["converter*"]

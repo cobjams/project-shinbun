@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -39,11 +39,15 @@ DEFAULT_RUNTIME = ROOT / "runtime"
 DEFAULT_AUDIT = ROOT / "converter" / "unhandled_opcodes_audit.md"
 
 
-def _safe_slug(name: str, fallback: str = "rpg_maker_game") -> str:
+def safe_slug_for_game(name: str, fallback: str = "rpg_maker_game") -> str:
     cleaned = "".join(c if c.isalnum() else "_" for c in name).strip("_")
     while "__" in cleaned:
         cleaned = cleaned.replace("__", "_")
     return cleaned or fallback
+
+
+def _safe_slug(name: str, fallback: str = "rpg_maker_game") -> str:
+    return safe_slug_for_game(name, fallback=fallback)
 
 
 def run_transcode(
@@ -56,18 +60,36 @@ def run_transcode(
     synthesize_bgm: bool = True,
     render_map_pngs: bool = False,
     renderer: str = "compatibility",
+    mcr_paths: Optional[Sequence[Path]] = None,
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
+    log_callback: Optional[Callable[[str], None]] = None,
 ) -> Path:
-    mcr_paths: List[Path] = sorted(mcr_dir.glob("*.mcr"))
-    if not mcr_paths:
+    def _log(msg: str) -> None:
+        if log_callback is not None:
+            log_callback(msg)
+        else:
+            print(msg)
+
+    def _progress(step: int, total: int, msg: str) -> None:
+        _log(msg)
+        if progress_callback is not None:
+            progress_callback(step, total, msg)
+
+    total_steps = 7 if render_map_pngs else 6
+    if mcr_paths is not None and len(mcr_paths) > 0:
+        resolved_mcr_paths: List[Path] = sorted(Path(p) for p in mcr_paths)
+    else:
+        resolved_mcr_paths = sorted(mcr_dir.glob("*.mcr"))
+    if not resolved_mcr_paths:
         raise FileNotFoundError(
             f"No .mcr files found in {mcr_dir}. Place your PlayStation memory card images in input/memory_cards/."
         )
 
-    print(f"[1/6] Reading and validating ROM image: {rom_path}")
+    _progress(1, total_steps, f"[1/{total_steps}] Reading and validating ROM image: {rom_path}")
     with DiscImageReader(rom_path) as reader:
         disc_info = validate_rom_disc(reader)
         if not disc_info["exe_hash_matched"]:
-            print(
+            _log(
                 f"Warning: RPG3.EXE SHA-256 ({disc_info['exe_sha256']}) differs from reference; "
                 "continuing because disc serial matched."
             )
@@ -76,26 +98,30 @@ def run_transcode(
         com_data = reader.read_file(by_path["/RPG3/COMDATA.BIN"])
         snd_data = reader.read_file(by_path["/RPG3/SOUND0.BIN"])
 
-    print(f"[2/6] Discovering and pairing .mcr saves ({len(mcr_paths)} cards)...")
-    catalog = catalog_mcr_cards(mcr_paths)
+    _progress(2, total_steps, f"[2/{total_steps}] Discovering and pairing .mcr saves ({len(resolved_mcr_paths)} cards)...")
+    catalog = catalog_mcr_cards(resolved_mcr_paths)
     pair = select_game_pair(catalog["pairs"], game_name=game_name, slot=slot)
     sys_data = decompress_save_slot(pair.sys_info)
     sce_data = decompress_save_slot(pair.sce_info)
     layout = parse_rmsys_layout(sys_data)
-    target_out = out_dir if out_dir is not None else (DEFAULT_BUILD_DIR / _safe_slug(layout.game_title))
+    target_out = out_dir if out_dir is not None else (DEFAULT_BUILD_DIR / safe_slug_for_game(layout.game_title))
 
-    print(
+    _log(
         f"Selected game {layout.game_title!r} (slot={pair.slot_letter or '?'}, "
         f"sig={pair.signature_hex[:8]}...) -> {target_out}"
     )
 
-    print("[3/6] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...")
+    _progress(3, total_steps, f"[3/{total_steps}] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...")
     engine_tables = extract_exe_tables(exe_data, out_json=target_out / "data" / "engine_tables.json")
 
-    print("[4/6] Extracting Anime Maker assets and COMDATA.BIN graphics "
-          f"({len(layout.used_tileset_rec_ids)} referenced tilesets)...")
+    _progress(
+        4,
+        total_steps,
+        f"[4/{total_steps}] Extracting Anime Maker assets and COMDATA.BIN graphics "
+        f"({len(layout.used_tileset_rec_ids)} referenced tilesets)...",
+    )
     anime_dir = target_out / "assets" / "anime_maker"
-    extract_anime_maker_from_mcrs(mcr_paths, anime_dir)
+    extract_anime_maker_from_mcrs(resolved_mcr_paths, anime_dir)
     extract_all_comdata_assets(
         exe_data=exe_data,
         com_data=com_data,
@@ -105,7 +131,7 @@ def run_transcode(
         layout=layout,
     )
 
-    print("[5/6] Extracting SOUND0.BIN SPU ADPCM SFX & pQES MIDI/BGM audio...")
+    _progress(5, total_steps, f"[5/{total_steps}] Extracting SOUND0.BIN SPU ADPCM SFX & pQES MIDI/BGM audio...")
     audio_manifest = extract_all_audio(
         exe_data=exe_data,
         snd_data=snd_data,
@@ -113,7 +139,7 @@ def run_transcode(
         synthesize_bgm=synthesize_bgm,
     )
 
-    print("[6/6] Exporting databases/maps/opcodes & emitting Godot 4 project...")
+    _progress(6, total_steps, f"[6/{total_steps}] Exporting databases/maps/opcodes & emitting Godot 4 project...")
     exported = export_game_data(
         exe_data=exe_data,
         com_data=com_data,
@@ -134,13 +160,17 @@ def run_transcode(
     )
 
     if render_map_pngs:
+        _progress(7, total_steps, f"[7/{total_steps}] Rendering composite map PNG previews...")
         rendered = render_maps(target_out)
-        print(f"Rendered {len(rendered)} composite map PNG(s) to {target_out / 'maps_rendered'}")
+        _log(f"Rendered {len(rendered)} composite map PNG(s) to {target_out / 'maps_rendered'}")
 
-    print(
+    done_msg = (
         f"Done! Transcoded {len(exported['maps'])} maps, {len(exported['system']['heroes'])} heroes, "
         f"{len(exported['system']['monsters'])} monsters -> {target_out / 'project.godot'}"
     )
+    _log(done_msg)
+    if progress_callback is not None:
+        progress_callback(total_steps, total_steps, done_msg)
     return target_out
 
 

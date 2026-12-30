@@ -65,6 +65,12 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 - `--project-dir <dir>` *(required)* — Path to a generated Godot project directory.
 - `--out <dir>` — Output directory for PNGs (default: `<project-dir>/maps_rendered/`).
 
+### `shinbun gui` (or `shinbun-gui`)
+Launches the zero-dependency `tkinter` desktop wizard for picking inputs, selecting a game pair, running `run_transcode()` in a background thread with live progress/logs, and opening/playing the output in Godot 4.
+- `--rom <path>` — Optional pre-populated `.bin`/`.iso` disc image path.
+- `--mcr-dir <dir>` — Optional pre-populated `.mcr` memory card folder.
+- `--out <dir>` — Optional pre-populated output Godot project directory.
+
 *(You can also invoke `python3 converter/transcode.py` directly with matching flags.)*
 
 ---
@@ -72,7 +78,8 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 ## 3. Repository & Module Structure
 
 ### `/converter` (Python Transcoder)
-- `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline.
+- `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline (with optional progress/log callbacks and explicit `.mcr` file list support).
+- `converter/gui_core.py` & `converter/gui.py` — Pure-Python desktop launcher backend (environment detection, ROM validation, `.mcr` scanning, JSON settings persistence, external launcher commands, stdout-capturing job runner) and thin lazy-imported `tkinter`/`ttk` UI.
 - `converter/binary_structs.py` — Little-endian struct definitions, `RMSYS` dynamic layout parser, Shift-JIS/custom RPG Maker text decoding, and deterministic PNG writer (`save_png_if_changed`).
 - `converter/rom_extractor/`
   - `iso_reader.py` — Raw 2352-byte CD-ROM (Mode 2 / Form 1 & Form 2) and 2048-byte ISO-9660 reader + `RPG3.EXE` SHA-256 validation.
