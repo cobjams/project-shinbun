@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "project-shinbun"
-version = "0.2.0"
+version = "0.3.0"
 description = "Deterministic PS1 RPG Maker (SLUS-00640) ROM + .mcr to Godot 4 transcoder and runtime framework"
 readme = "README.md"
 license = {file = "LICENSE"}
