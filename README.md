@@ -149,7 +149,9 @@ Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
 - **Zero-Dependency Desktop GUI Launcher (`shinbun gui` / `shinbun-gui`):** A lightweight `tkinter` wizard to pick your ROM, `.mcr` folder or individual card files, or built-in ROM sample game, watch live conversion logs, and open or play the generated project in Godot 4.
 
 ### Planned & Exploring
-- **Standalone Packaged Installer (`.exe` / `.app`):** PyInstaller-built desktop releases on GitHub Releases so end users don't need Python installed at all.
+- **Standalone Packaged Installer (`.exe` / `.app`) & Release Updates:** PyInstaller-built desktop releases on GitHub Releases so end users don't need Python installed at all, paired with:
+  - **In-app Update Banner/Button:** A lightweight background check against GitHub Releases (`releases/latest`) that surfaces an "Update available" banner and download button when a newer launcher version is out (preserving user settings).
+  - **"Update Runtime in Existing Project..." Button:** Refresh only `addons/shinbun_runtime/` inside an already-converted Godot project when runtime bug fixes or new editor features ship, without overwriting edited maps, scripts, or `.tres` resources.
 - **Godot 4 HD-2D Conversion Pipeline:** An experimental 3D diorama mode projecting transcoded tile layers and pixel sprites into Godot 3D scenes (`Sprite3D` billboards, extruded wall/floor geometry, tilted camera, depth-of-field, and dynamic lighting).
 - **Additional Regional Releases:** Investigating support for Japanese *RPG Tsukūru 3* (`SLPS-01110`).
 
