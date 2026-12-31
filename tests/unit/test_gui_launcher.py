@@ -565,6 +565,31 @@ class TestGuiLauncher(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, f"bash -n failed for {script}:\n{proc.stdout}")
 
+    def test_bgm_synth_suppresses_console_window_on_windows(self) -> None:
+        from converter.rom_extractor import bgm_synth
+
+        if not bgm_synth.HAS_NUMPY:
+            self.skipTest("numpy is not installed")
+
+        captured_kwargs = {}
+
+        def _fake_run(*_args, **kwargs):
+            captured_kwargs.update(kwargs)
+            return mock.Mock(stdout=b"OggS", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_ogg = Path(tmp) / "test.ogg"
+            vab_info = {"programs": {}, "tones_by_prog": {}}
+            seq_info = {"duration_sec": 0.5, "voices": []}
+            with mock.patch.object(bgm_synth, "can_synthesize_bgm", return_value=(True, "")):
+                with mock.patch.object(bgm_synth.sys, "platform", "win32"):
+                    with mock.patch.object(bgm_synth.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True):
+                        with mock.patch.object(bgm_synth.subprocess, "run", side_effect=_fake_run):
+                            bgm_synth.synthesize_bgm_ogg(vab_info, {}, seq_info, out_ogg)
+
+            self.assertEqual(captured_kwargs.get("creationflags"), 0x08000000)
+            self.assertEqual(captured_kwargs.get("stderr"), subprocess.PIPE)
+
 
 if __name__ == "__main__":
     unittest.main()
