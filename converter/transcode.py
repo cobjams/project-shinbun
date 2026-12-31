@@ -28,7 +28,7 @@ from converter.mcr_transcoder.mcr_reader import (
     select_game_pair,
 )
 from converter.rom_extractor.audio_extractor import extract_all_audio
-from converter.rom_extractor.comdata_extractor import extract_all_comdata_assets
+from converter.rom_extractor.comdata_extractor import extract_all_comdata_assets, extract_sample_game_payloads
 from converter.rom_extractor.exe_tables import extract_exe_tables
 from converter.rom_extractor.iso_reader import DiscImageReader, validate_rom_disc
 
@@ -52,7 +52,7 @@ def _safe_slug(name: str, fallback: str = "rpg_maker_game") -> str:
 
 def run_transcode(
     rom_path: Path,
-    mcr_dir: Path,
+    mcr_dir: Optional[Path] = DEFAULT_MCR_DIR,
     out_dir: Optional[Path] = None,
     game_name: Optional[str] = None,
     slot: Optional[str] = None,
@@ -63,6 +63,7 @@ def run_transcode(
     mcr_paths: Optional[Sequence[Path]] = None,
     progress_callback: Optional[Callable[[float, float, str], None]] = None,
     log_callback: Optional[Callable[[str], None]] = None,
+    sample_game: bool = False,
 ) -> Path:
     def _log(msg: str) -> None:
         if log_callback is not None:
@@ -76,14 +77,18 @@ def run_transcode(
             progress_callback(step, total, msg)
 
     total_steps = 7 if render_map_pngs else 6
-    if mcr_paths is not None and len(mcr_paths) > 0:
-        resolved_mcr_paths: List[Path] = sorted(Path(p) for p in mcr_paths)
-    else:
-        resolved_mcr_paths = sorted(mcr_dir.glob("*.mcr"))
-    if not resolved_mcr_paths:
-        raise FileNotFoundError(
-            f"No .mcr files found in {mcr_dir}. Place your PlayStation memory card images in input/memory_cards/."
-        )
+    resolved_mcr_paths: List[Path] = []
+    if not sample_game:
+        effective_mcr_dir = mcr_dir if mcr_dir is not None else DEFAULT_MCR_DIR
+        if mcr_paths is not None and len(mcr_paths) > 0:
+            resolved_mcr_paths = sorted(Path(p) for p in mcr_paths)
+        else:
+            resolved_mcr_paths = sorted(effective_mcr_dir.glob("*.mcr"))
+        if not resolved_mcr_paths:
+            raise FileNotFoundError(
+                f"No .mcr files found in {effective_mcr_dir}. Place your PlayStation memory card images in input/memory_cards/ "
+                "or pass --sample-game to transcode the built-in ROM sample RPG."
+            )
 
     _progress(0.15, float(total_steps), f"[1/{total_steps}] Reading and validating ROM image: {rom_path}")
     with DiscImageReader(rom_path) as reader:
@@ -98,30 +103,51 @@ def run_transcode(
         com_data = reader.read_file(by_path["/RPG3/COMDATA.BIN"])
         snd_data = reader.read_file(by_path["/RPG3/SOUND0.BIN"])
 
-    _progress(1.0, float(total_steps), f"[2/{total_steps}] Discovering and pairing .mcr saves ({len(resolved_mcr_paths)} cards)...")
-    catalog = catalog_mcr_cards(resolved_mcr_paths)
-    pair = select_game_pair(catalog["pairs"], game_name=game_name, slot=slot)
-    sys_data = decompress_save_slot(pair.sys_info)
-    sce_data = decompress_save_slot(pair.sce_info)
-    layout = parse_rmsys_layout(sys_data)
-    target_out = out_dir if out_dir is not None else (DEFAULT_BUILD_DIR / safe_slug_for_game(layout.game_title))
+    if sample_game:
+        _progress(1.0, float(total_steps), f"[2/{total_steps}] Extracting built-in ROM sample game (COMDATA[800..801])...")
+        sample = extract_sample_game_payloads(exe_data, com_data)
+        sys_data = sample["sys_data"]
+        sce_data = sample["sce_data"]
+        layout = sample["layout"]
+        display_title = str(sample["display_title"])
+        target_out = out_dir if out_dir is not None else (DEFAULT_BUILD_DIR / safe_slug_for_game(display_title))
+        _log(
+            f"Selected built-in sample game {display_title!r} "
+            f"(COMDATA[800..801], {sample['active_maps']} maps) -> {target_out}"
+        )
+    else:
+        _progress(1.0, float(total_steps), f"[2/{total_steps}] Discovering and pairing .mcr saves ({len(resolved_mcr_paths)} cards)...")
+        catalog = catalog_mcr_cards(resolved_mcr_paths)
+        pair = select_game_pair(catalog["pairs"], game_name=game_name, slot=slot)
+        sys_data = decompress_save_slot(pair.sys_info)
+        sce_data = decompress_save_slot(pair.sce_info)
+        layout = parse_rmsys_layout(sys_data)
+        target_out = out_dir if out_dir is not None else (DEFAULT_BUILD_DIR / safe_slug_for_game(layout.game_title))
 
-    _log(
-        f"Selected game {layout.game_title!r} (slot={pair.slot_letter or '?'}, "
-        f"sig={pair.signature_hex[:8]}...) -> {target_out}"
-    )
+        _log(
+            f"Selected game {layout.game_title!r} (slot={pair.slot_letter or '?'}, "
+            f"sig={pair.signature_hex[:8]}...) -> {target_out}"
+        )
 
     _progress(2.0, float(total_steps), f"[3/{total_steps}] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...")
     engine_tables = extract_exe_tables(exe_data, out_json=target_out / "data" / "engine_tables.json")
 
-    _progress(
-        3.0,
-        float(total_steps),
-        f"[4/{total_steps}] Extracting Anime Maker assets and COMDATA.BIN graphics "
-        f"({len(layout.used_tileset_rec_ids)} referenced tilesets)...",
-    )
-    anime_dir = target_out / "assets" / "anime_maker"
-    extract_anime_maker_from_mcrs(resolved_mcr_paths, anime_dir)
+    if sample_game:
+        _progress(
+            3.0,
+            float(total_steps),
+            f"[4/{total_steps}] Extracting COMDATA.BIN graphics ({len(layout.used_tileset_rec_ids)} referenced tilesets)...",
+        )
+        anime_dir: Optional[Path] = None
+    else:
+        _progress(
+            3.0,
+            float(total_steps),
+            f"[4/{total_steps}] Extracting Anime Maker assets and COMDATA.BIN graphics "
+            f"({len(layout.used_tileset_rec_ids)} referenced tilesets)...",
+        )
+        anime_dir = target_out / "assets" / "anime_maker"
+        extract_anime_maker_from_mcrs(resolved_mcr_paths, anime_dir)
     extract_all_comdata_assets(
         exe_data=exe_data,
         com_data=com_data,
@@ -193,6 +219,11 @@ def main() -> None:
     parser.add_argument("--no-bgm-synth", action="store_true", help="Skip BGM .ogg synthesis and emit .mid only")
     parser.add_argument("--render-maps", action="store_true", help="Render composite map PNGs into <out>/maps_rendered/")
     parser.add_argument(
+        "--sample-game",
+        action="store_true",
+        help="Transcode the built-in ROM sample RPG (COMDATA[800..801]) without needing .mcr memory cards",
+    )
+    parser.add_argument(
         "--renderer",
         choices=("compatibility", "mobile", "forward_plus"),
         default="compatibility",
@@ -210,6 +241,7 @@ def main() -> None:
         synthesize_bgm=not args.no_bgm_synth,
         render_map_pngs=args.render_maps,
         renderer=args.renderer,
+        sample_game=args.sample_game,
     )
 
 

@@ -82,7 +82,7 @@ shinbun gui
 python3 -m converter gui
 ```
 
-The compact tabbed launcher lets you browse for your ROM, pick a `.mcr` folder or individual memory card files, choose a detected game slot, toggle BGM `.ogg` synthesis or map PNG previews, watch live track-by-track progress and logs, and jump straight into **Open Output Folder**, **Open in Godot Editor**, or **Play in Godot** (which automatically runs a one-time headless asset import if the project hasn't been imported yet).
+The compact tabbed launcher lets you browse for your ROM, pick a `.mcr` folder, select individual memory card files, or switch to **Built-in ROM Sample Game (no .mcr needed)**, choose a detected game slot, toggle BGM `.ogg` synthesis or map PNG previews, watch live track-by-track progress and logs, and jump straight into **Open Output Folder**, **Open in Godot Editor**, or **Play in Godot** (which automatically runs a one-time headless asset import if the project hasn't been imported yet).
 
 > **Linux note:** If `shinbun gui` reports that `tkinter` is missing, install your distribution's Tk package (for example, `sudo apt install python3-tk` on Debian/Ubuntu).
 
@@ -134,6 +134,7 @@ shinbun convert --game "MyRPG"
 | Flag | What It Does |
 | :--- | :--- |
 | `--out build/CustomFolder` | Write the Godot project to a custom folder instead of `build/<game_title>/` |
+| `--sample-game` | Transcode the built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing `.mcr` memory cards |
 | `--render-maps` | Also export full-resolution composite PNG images of every map into `<project>/maps_rendered/` |
 | `--no-bgm-synth` | Skip `.ogg` music synthesis and emit `.mid` sequences only (useful if you don't have `ffmpeg`) |
 | `--renderer <name>` | Choose Godot renderer: `compatibility` (default, best for Desktop/Web/Mobile), `mobile`, or `forward_plus` |

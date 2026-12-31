@@ -32,18 +32,23 @@ from converter.gui_core import (
     build_open_folder_command,
     build_open_godot_command,
     default_output_dir_for_game,
+    default_output_dir_for_sample_game,
     detect_environment,
     find_godot_binary,
     load_launcher_settings,
     needs_godot_import,
+    run_godot_headless_import,
     run_transcode_job,
     save_launcher_settings,
     scan_mcr_source,
+    strip_ansi,
     validate_rom_path,
 )
 from converter.inspect_rom import find_rom_image
 from converter.mcr_transcoder.mcr_reader import xor_checksum
 from converter.rom_extractor.audio_extractor import export_sfx_wavs, extract_all_audio
+from converter.rom_extractor.comdata_extractor import extract_sample_game_payloads
+from converter.rom_extractor.iso_reader import DiscImageReader, validate_rom_disc
 from converter.transcode import DEFAULT_ROM_DIR
 
 
@@ -359,8 +364,11 @@ class TestGuiLauncher(unittest.TestCase):
             app._on_close()
 
     def test_godot_import_helpers(self) -> None:
+        self.assertEqual(strip_ansi("\x1b[92m[ DONE ]\x1b[39m\x1b[0m reimport"), "[ DONE ] reimport")
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp)
+            fake_godot = proj / "godot"
+            fake_godot.write_text("#!/bin/sh\n", encoding="utf-8")
             self.assertFalse(needs_godot_import(proj))
 
             (proj / "project.godot").write_text("; dummy\n", encoding="utf-8")
@@ -368,13 +376,99 @@ class TestGuiLauncher(unittest.TestCase):
 
             imported_dir = proj / ".godot" / "imported"
             imported_dir.mkdir(parents=True)
+            # Empty .godot/imported directory still needs import.
+            self.assertTrue(needs_godot_import(proj))
+
+            # Non-zero exit with clean output AND populated cache is treated as success.
+            def _fake_run_success_after_nonzero(*_args, **_kwargs):
+                (imported_dir / "asset.ctex").write_bytes(b"ok")
+                return mock.Mock(
+                    returncode=1,
+                    stdout="\x1b[92m[ DONE ]\x1b[39m reimport\n\x1b[92m[ DONE ]\x1b[39m loading_editor_layout\n",
+                )
+
+            with mock.patch("converter.gui_core.subprocess.run", side_effect=_fake_run_success_after_nonzero):
+                ok, err = run_godot_headless_import(fake_godot, proj)
+                self.assertTrue(ok, err)
+                self.assertEqual(err, "")
+
             self.assertFalse(needs_godot_import(proj))
+
+            # Non-zero exit with SCRIPT ERROR fails and strips ANSI codes.
+            def _fake_run_script_err(*_args, **_kwargs):
+                return mock.Mock(
+                    returncode=1,
+                    stdout="\x1b[91mSCRIPT ERROR:\x1b[0m bad syntax\n",
+                )
+
+            with mock.patch("converter.gui_core.subprocess.run", side_effect=_fake_run_script_err):
+                ok, err = run_godot_headless_import(fake_godot, proj)
+                self.assertFalse(ok)
+                self.assertIn("SCRIPT ERROR:", err)
+                self.assertNotIn("\x1b[", err)
 
             godot_bin = Path("/usr/local/bin/godot")
             self.assertEqual(
                 build_godot_import_command(godot_bin, proj),
-                [str(godot_bin), "--headless", "--path", str(proj), "--import"],
+                [str(godot_bin), "--headless", "--path", str(proj), "--import", "--quit"],
             )
+
+    def test_sample_game_rom_validation_and_extraction(self) -> None:
+        try:
+            rom_path = find_rom_image(None, DEFAULT_ROM_DIR)
+        except FileNotFoundError:
+            self.skipTest(f"No ROM present in {DEFAULT_ROM_DIR}")
+
+        res = validate_rom_path(rom_path)
+        self.assertTrue(res.ok, res.error)
+        self.assertTrue(res.sample_game_available)
+        self.assertTrue(res.sample_game_title)
+        self.assertGreater(res.sample_game_maps, 0)
+        self.assertEqual(
+            default_output_dir_for_sample_game(res, build_root=Path("/tmp/out")),
+            Path("/tmp/out") / res.sample_game_slug,
+        )
+
+        with DiscImageReader(rom_path) as reader:
+            disc_info = validate_rom_disc(reader)
+            by_path = disc_info["entries_by_path"]
+            exe_data = reader.read_file(by_path["/RPG3/RPG3.EXE"])
+            com_data = reader.read_file(by_path["/RPG3/COMDATA.BIN"])
+        sample = extract_sample_game_payloads(exe_data, com_data)
+        self.assertEqual(sample["display_title"], res.sample_game_title)
+        self.assertEqual(sample["active_maps"], res.sample_game_maps)
+        self.assertGreater(sample["layout"].num_sys_blocks, 0)
+        self.assertGreater(sample["sce_hdr"]["num_sce_blocks"], 0)
+
+    def test_cli_sample_game_flags_and_request(self) -> None:
+        parser = cli._build_parser()
+        conv_args = parser.parse_args(["convert", "--sample-game", "--no-bgm-synth"])
+        self.assertEqual(conv_args.command, "convert")
+        self.assertTrue(conv_args.sample_game)
+        self.assertTrue(conv_args.no_bgm_synth)
+
+        gui_args = parser.parse_args(["gui", "--sample-game"])
+        self.assertEqual(gui_args.command, "gui")
+        self.assertTrue(gui_args.sample_game)
+
+        captured = {}
+
+        def _fake_run(**kwargs):
+            captured.update(kwargs)
+            return Path("/tmp/sample_out")
+
+        req = TranscodeRequest(
+            rom_path=Path("/roms/disc.bin"),
+            mcr_dir=None,
+            out_dir=Path("/tmp/sample_out"),
+            sample_game=True,
+            synthesize_bgm=False,
+        )
+        with mock.patch("converter.gui_core.run_transcode", side_effect=_fake_run):
+            out = run_transcode_job(req)
+        self.assertEqual(out, Path("/tmp/sample_out"))
+        self.assertTrue(captured["sample_game"])
+        self.assertIsNone(captured["mcr_dir"])
 
     def test_audio_extractor_progress_callback_and_determinism(self) -> None:
         # Build minimal synthetic SOUND0 + EXE tables with 1 VAB, 1 VAG, 1 SEQ.

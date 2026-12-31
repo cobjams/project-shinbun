@@ -12,16 +12,24 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from converter.binary_structs import (
+    RPG3_COMDATA_TABLE_OFFSET,
+    RPG3_SAMPLE_SCE_COMDATA_IDX,
+    RPG3_SAMPLE_SYS_COMDATA_IDX,
+)
 from converter.inspect_rom import find_rom_image
 from converter.mcr_transcoder.mcr_reader import catalog_mcr_cards
 from converter.rom_extractor.bgm_synth import HAS_NUMPY, can_synthesize_bgm
+from converter.rom_extractor.comdata_extractor import parse_sample_game_metadata
 from converter.rom_extractor.iso_reader import DiscImageReader, UnsupportedRomError, validate_rom_disc
 from converter.transcode import DEFAULT_BUILD_DIR, DEFAULT_ROM_DIR, run_transcode, safe_slug_for_game
 
@@ -35,6 +43,12 @@ RENDERER_LABELS: Dict[str, str] = {
 
 _ARCHIVE_SUFFIXES: Tuple[str, ...] = (".7z", ".zip", ".rar")
 _MACOS_GODOT_PATHS: Tuple[Path, ...] = (Path("/Applications/Godot.app/Contents/MacOS/Godot"),)
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def strip_ansi(text: str) -> str:
+    """Remove ANSI terminal color/control escape sequences from subprocess output."""
+    return _ANSI_ESCAPE_RE.sub("", text)
 
 
 @dataclass(frozen=True)
@@ -46,6 +60,11 @@ class RomValidationResult:
     exe_hash_matched: bool = False
     disc_format: str = ""
     error: str = ""
+    sample_game_available: bool = False
+    sample_game_title: str = ""
+    sample_game_producer: str = ""
+    sample_game_maps: int = 0
+    sample_game_slug: str = "sample_game"
 
 
 @dataclass(frozen=True)
@@ -93,12 +112,13 @@ class LauncherSettings:
     synthesize_bgm: bool = True
     render_maps: bool = False
     include_deleted: bool = False
+    use_sample_game: bool = False
 
 
 @dataclass
 class TranscodeRequest:
     rom_path: Path
-    mcr_dir: Path
+    mcr_dir: Optional[Path] = None
     mcr_paths: Optional[List[Path]] = None
     out_dir: Optional[Path] = None
     slot: Optional[str] = None
@@ -106,6 +126,7 @@ class TranscodeRequest:
     synthesize_bgm: bool = True
     render_map_pngs: bool = False
     renderer: str = "compatibility"
+    sample_game: bool = False
 
 
 def find_godot_binary(custom_path: Optional[str] = None) -> Optional[Path]:
@@ -178,6 +199,33 @@ def validate_rom_path(rom_path: Path) -> RomValidationResult:
     try:
         with DiscImageReader(candidate) as reader:
             disc_info = validate_rom_disc(reader)
+            sample_available = False
+            sample_title = ""
+            sample_producer = ""
+            sample_maps = 0
+            sample_slug = "sample_game"
+            try:
+                by_path = disc_info["entries_by_path"]
+                exe_entry = by_path["/RPG3/RPG3.EXE"]
+                com_entry = by_path["/RPG3/COMDATA.BIN"]
+                tbl_bytes = reader.read_file_slice(
+                    exe_entry,
+                    RPG3_COMDATA_TABLE_OFFSET + RPG3_SAMPLE_SCE_COMDATA_IDX * 8,
+                    16,
+                )
+                sce_off, sce_sz, sys_off, sys_sz = struct.unpack_from("<4I", tbl_bytes, 0)
+                if RPG3_SAMPLE_SYS_COMDATA_IDX == RPG3_SAMPLE_SCE_COMDATA_IDX + 1 and sce_sz > 0 and sys_sz > 0:
+                    sce_raw = reader.read_file_slice(com_entry, sce_off, sce_sz)
+                    sys_raw = reader.read_file_slice(com_entry, sys_off, sys_sz)
+                    meta = parse_sample_game_metadata(sys_raw, sce_raw)
+                    sample_available = True
+                    sample_title = str(meta["display_title"])
+                    sample_producer = str(meta["producer"])
+                    sample_maps = int(meta["active_maps"])
+                    sample_slug = safe_slug_for_game(sample_title, fallback="sample_game")
+            except (KeyError, ValueError, OSError, struct.error):
+                sample_available = False
+
             return RomValidationResult(
                 ok=True,
                 path=candidate,
@@ -185,6 +233,11 @@ def validate_rom_path(rom_path: Path) -> RomValidationResult:
                 title=str(disc_info["title"]),
                 exe_hash_matched=bool(disc_info["exe_hash_matched"]),
                 disc_format=str(reader.disc_format),
+                sample_game_available=sample_available,
+                sample_game_title=sample_title,
+                sample_game_producer=sample_producer,
+                sample_game_maps=sample_maps,
+                sample_game_slug=sample_slug,
             )
     except (UnsupportedRomError, ValueError, OSError) as exc:
         return RomValidationResult(ok=False, path=candidate, error=str(exc))
@@ -268,6 +321,15 @@ def default_output_dir_for_game(
     return Path(build_root) / slug
 
 
+def default_output_dir_for_sample_game(
+    rom_res: Optional[RomValidationResult],
+    build_root: Path = DEFAULT_BUILD_DIR,
+) -> Path:
+    """Compute the default Godot output folder for the built-in ROM sample game."""
+    slug = rom_res.sample_game_slug if (rom_res is not None and rom_res.sample_game_slug) else "sample_game"
+    return Path(build_root) / slug
+
+
 def default_config_path() -> Path:
     """Return the platform-appropriate JSON config path for launcher preferences."""
     if sys.platform == "win32":
@@ -304,6 +366,7 @@ def load_launcher_settings(config_path: Optional[Path] = None) -> LauncherSettin
         synthesize_bgm=bool(raw.get("synthesize_bgm", True)),
         render_maps=bool(raw.get("render_maps", False)),
         include_deleted=bool(raw.get("include_deleted", False)),
+        use_sample_game=bool(raw.get("use_sample_game", False)),
     )
 
 
@@ -349,15 +412,25 @@ def open_in_file_manager(path: Path) -> Tuple[bool, str]:
         return False, str(exc)
 
 
+def _has_imported_assets(project_dir: Path) -> bool:
+    imported = Path(project_dir).expanduser() / ".godot" / "imported"
+    if not imported.is_dir():
+        return False
+    try:
+        return any(imported.iterdir())
+    except OSError:
+        return False
+
+
 def needs_godot_import(project_dir: Path) -> bool:
     """Return True if a generated Godot project has not been imported yet."""
     proj = Path(project_dir).expanduser()
-    return (proj / "project.godot").is_file() and not (proj / ".godot" / "imported").is_dir()
+    return (proj / "project.godot").is_file() and not _has_imported_assets(proj)
 
 
 def build_godot_import_command(godot_bin: Path, project_dir: Path) -> List[str]:
     """Build the headless Godot command that primes `.godot/imported` cache."""
-    return [str(godot_bin), "--headless", "--path", str(project_dir), "--import"]
+    return [str(godot_bin), "--headless", "--path", str(project_dir), "--import", "--quit"]
 
 
 def run_godot_headless_import(
@@ -374,24 +447,42 @@ def run_godot_headless_import(
         return False, f"Generated project not found: {proj / 'project.godot'}"
 
     cmd = build_godot_import_command(exe, proj)
+    kwargs: Dict[str, object] = {}
+    if sys.platform == "win32":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if flags:
+            kwargs["creationflags"] = flags
     try:
         proc = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_sec,
             check=False,
+            **kwargs,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)
 
-    if proc.returncode != 0:
-        detail = (proc.stdout or "").strip()
-        if len(detail) > 600:
-            detail = detail[-600:]
-        return False, detail or f"Godot import exited with code {proc.returncode}"
-    return True, ""
+    clean_out = strip_ansi(proc.stdout or "").strip()
+    if proc.returncode == 0:
+        return True, ""
+
+    # Godot 4.3 headless editor can return non-zero on Windows after completing reimport cleanly.
+    if (
+        _has_imported_assets(proj)
+        and "SCRIPT ERROR:" not in clean_out
+        and "Parse Error:" not in clean_out
+    ):
+        return True, ""
+
+    detail = clean_out
+    if len(detail) > 600:
+        detail = detail[-600:]
+    return False, detail or f"Godot import exited with code {proc.returncode}"
 
 
 def build_open_godot_command(
@@ -474,6 +565,7 @@ def run_transcode_job(
         renderer=request.renderer,
         progress_callback=on_progress,
         log_callback=on_log,
+        sample_game=request.sample_game,
     )
     if on_log is None:
         return run_transcode(**kwargs)

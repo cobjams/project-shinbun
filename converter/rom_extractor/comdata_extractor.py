@@ -11,12 +11,16 @@ from PIL import Image
 
 from converter.binary_structs import (
     PSX_EXE_HEADER,
+    RMSYS_OFFSETS,
     RPG3_COMDATA_ENTRY_COUNT,
     RPG3_COMDATA_TABLE_OFFSET,
     RPG3_GLOBAL_L2_PASS_COUNT,
     RPG3_GLOBAL_L2_PASS_RAM,
     RPG3_MONSTER_GFX_TABLE_OFFSET,
     RPG3_PRIMARY_TILESET_TABLE_OFFSET,
+    RPG3_SAMPLE_PAYLOAD_OFFSET,
+    RPG3_SAMPLE_SCE_COMDATA_IDX,
+    RPG3_SAMPLE_SYS_COMDATA_IDX,
     RPG3_SUB_TILESET_TABLE_OFFSET,
     TIM_BLOCK_HEADER,
     TIM_HEADER,
@@ -24,6 +28,7 @@ from converter.binary_structs import (
     clean_ascii,
     copy_if_changed,
     normalize_anime_name,
+    parse_rmsce_header,
     parse_rmsys_layout,
     save_png_if_changed,
     write_text_if_changed,
@@ -53,6 +58,40 @@ def get_comdata_entry(exe: bytes, com: bytes, idx: int) -> bytes:
         return b""
     off, sz = struct.unpack_from("<II", exe, RPG3_COMDATA_TABLE_OFFSET + idx * 8)
     return com[off : off + sz]
+
+
+def parse_sample_game_metadata(sys_raw: bytes, sce_raw: bytes) -> Dict[str, Any]:
+    """Parse built-in ROM sample game payloads (`COMDATA[801]` RMSYS, `COMDATA[800]` RMSCE)."""
+    if len(sys_raw) <= RPG3_SAMPLE_PAYLOAD_OFFSET or len(sce_raw) <= RPG3_SAMPLE_PAYLOAD_OFFSET:
+        raise ValueError(
+            "Built-in ROM sample game entries are missing or truncated "
+            f"(COMDATA[{RPG3_SAMPLE_SCE_COMDATA_IDX}]={len(sce_raw)}B, "
+            f"COMDATA[{RPG3_SAMPLE_SYS_COMDATA_IDX}]={len(sys_raw)}B)."
+        )
+    sys_data = sys_raw[RPG3_SAMPLE_PAYLOAD_OFFSET:]
+    sce_data = sce_raw[RPG3_SAMPLE_PAYLOAD_OFFSET:]
+    layout = parse_rmsys_layout(sys_data)
+    sce_hdr = parse_rmsce_header(sce_data)
+    display_title = str(sce_hdr.get("game_title", "")).strip() or layout.game_title
+    producer = clean_ascii(sys_data[0x01A5:0x01B7])
+    map_to_sys = struct.unpack_from("<100H", sys_data, RMSYS_OFFSETS["map_to_sys"][0])
+    active_maps = sum(1 for m in map_to_sys if m > 0)
+    return {
+        "display_title": display_title,
+        "producer": producer,
+        "active_maps": active_maps,
+        "sys_data": sys_data,
+        "sce_data": sce_data,
+        "layout": layout,
+        "sce_hdr": sce_hdr,
+    }
+
+
+def extract_sample_game_payloads(exe_data: bytes, com_data: bytes) -> Dict[str, Any]:
+    """Extract and parse the built-in ROM sample RPG from `COMDATA[800..801]`."""
+    sce_raw = get_comdata_entry(exe_data, com_data, RPG3_SAMPLE_SCE_COMDATA_IDX)
+    sys_raw = get_comdata_entry(exe_data, com_data, RPG3_SAMPLE_SYS_COMDATA_IDX)
+    return parse_sample_game_metadata(sys_raw, sce_raw)
 
 
 def parse_tim_at(data: bytes, offset: int = 0) -> Tuple[Dict[str, Any], int]:

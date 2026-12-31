@@ -34,6 +34,8 @@ This specification documents all verified PlayStation 1 RPG Maker (`SLUS-00640` 
 
 ### B. Discovered `RPG3.EXE` Tables (`SLUS-00640`)
 - **`0x089C`**: `COMDATA.BIN` directory (`899` entries of `<II` `offset, size`)
+  - `COMDATA[800]` (`57,344` B): Built-in sample game scenario (`RMSCE`), uncompressed payload starting at `+0x200` (`56,832` B, `game_title` @ `+0x14`, `75` `SCE` blocks).
+  - `COMDATA[801]` (`57,344` B): Built-in sample game system (`RMSYS`), uncompressed payload starting at `+0x200` (`56,832` B, `3` field map slots, `75` `SYS` blocks, `35` encounter zones).
 - **`0x2538`**: `SOUND0.BIN` directory (`110` entries of `<II` `offset, size`)
 - **`0x28A8` / `0x292C`**: `OVERLAY.BIN` header (`entry_count=25`, CD path `\RPG3\OVERLAY.BIN;1`, source path `C:\PTCL\GAME\OVERLAY\OVERLAY.BIN`) and `25`-entry `<II` `(offset, size)` directory at `0x292C`
 - **`0x37F8`**: Primary/Template Tileset Table (`249` entries of `<10H` `dims, c1, c2, tim_p0, tim_p1, tim_p2, pal_meta_idx, l1_comdata, l2_comdata, pass_meta_idx`)

@@ -27,6 +27,7 @@ from converter.gui_core import (
     RomValidationResult,
     TranscodeRequest,
     default_output_dir_for_game,
+    default_output_dir_for_sample_game,
     detect_environment,
     discover_default_rom,
     launch_in_godot,
@@ -92,6 +93,7 @@ class ShinbunLauncherApp:
         initial_rom: Optional[Path] = None,
         initial_mcr_dir: Optional[Path] = None,
         initial_out_dir: Optional[Path] = None,
+        initial_sample_game: bool = False,
     ) -> None:
         self.root = root
         self.tk = tk_mod
@@ -100,6 +102,7 @@ class ShinbunLauncherApp:
         self.messagebox = messagebox_mod
 
         self._settings: LauncherSettings = load_launcher_settings()
+        self._initial_sample_game = bool(initial_sample_game)
         self._env: EnvironmentStatus = detect_environment(self._settings.godot_path or None)
         self._rom_result: Optional[RomValidationResult] = None
         self._mcr_result: Optional[McrScanResult] = None
@@ -158,6 +161,8 @@ class ShinbunLauncherApp:
         self.mcr_var = self.tk.StringVar(value="")
         self.mcr_summary_var = self.tk.StringVar(value="No memory cards scanned yet.")
         self.include_deleted_var = self.tk.BooleanVar(value=self._settings.include_deleted)
+        start_sample = self._initial_sample_game or self._settings.use_sample_game
+        self.source_mode_var = self.tk.StringVar(value="sample" if start_sample else "mcr")
 
         self.out_var = self.tk.StringVar(value="")
         self.out_var.trace_add("write", self._on_out_var_changed)
@@ -242,13 +247,32 @@ class ShinbunLauncherApp:
         self.rom_status_label = self.ttk.Label(rom_frame, textvariable=self.rom_status_var, wraplength=760)
         self.rom_status_label.grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        mcr_frame = self.ttk.LabelFrame(setup_tab, text="2. Memory Cards (.mcr) & Game Selection", padding=6)
+        mcr_frame = self.ttk.LabelFrame(setup_tab, text="2. Game Source & Selection", padding=6)
         mcr_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 6))
         mcr_frame.columnconfigure(0, weight=1)
-        mcr_frame.rowconfigure(1, weight=1)
+        mcr_frame.rowconfigure(2, weight=1)
+
+        src_row = self.ttk.Frame(mcr_frame)
+        src_row.grid(row=0, column=0, sticky="ew", pady=(0, 5))
+        self.src_mcr_radio = self.ttk.Radiobutton(
+            src_row,
+            text="Memory Cards (.mcr)",
+            value="mcr",
+            variable=self.source_mode_var,
+            command=self._on_source_mode_changed,
+        )
+        self.src_mcr_radio.pack(side=self.tk.LEFT, padx=(0, 14))
+        self.src_sample_radio = self.ttk.Radiobutton(
+            src_row,
+            text="Built-in ROM Sample Game (no .mcr needed)",
+            value="sample",
+            variable=self.source_mode_var,
+            command=self._on_source_mode_changed,
+        )
+        self.src_sample_radio.pack(side=self.tk.LEFT)
 
         mcr_top = self.ttk.Frame(mcr_frame)
-        mcr_top.grid(row=0, column=0, sticky="ew")
+        mcr_top.grid(row=1, column=0, sticky="ew")
         mcr_top.columnconfigure(0, weight=1)
 
         self.mcr_entry = self.ttk.Entry(mcr_top, textvariable=self.mcr_var)
@@ -276,7 +300,7 @@ class ShinbunLauncherApp:
         self.include_deleted_chk.grid(row=0, column=4)
 
         tree_wrap = self.ttk.Frame(mcr_frame)
-        tree_wrap.grid(row=1, column=0, sticky="nsew", pady=(5, 0))
+        tree_wrap.grid(row=2, column=0, sticky="nsew", pady=(5, 0))
         tree_wrap.columnconfigure(0, weight=1)
         tree_wrap.rowconfigure(0, weight=1)
 
@@ -300,7 +324,7 @@ class ShinbunLauncherApp:
         self.games_tree.bind("<<TreeviewSelect>>", self._on_game_selected)
 
         self.mcr_summary_label = self.ttk.Label(mcr_frame, textvariable=self.mcr_summary_var, wraplength=760)
-        self.mcr_summary_label.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self.mcr_summary_label.grid(row=3, column=0, sticky="w", pady=(4, 0))
 
         opt_frame = self.ttk.LabelFrame(setup_tab, text="3. Output & Conversion Options", padding=6)
         opt_frame.grid(row=2, column=0, sticky="ew")
@@ -524,7 +548,16 @@ class ShinbunLauncherApp:
             self._mcr_dir_path = mcr_candidate
             self._explicit_mcr_files = None
             self.mcr_var.set(str(mcr_candidate))
-            self._scan_current_mcr()
+            if self.source_mode_var.get() == "mcr":
+                self._scan_current_mcr()
+
+        if self.source_mode_var.get() == "sample":
+            self._populate_sample_game_view()
+        elif self._mcr_result is None and self._rom_result is not None and self._rom_result.sample_game_available:
+            self.mcr_summary_var.set(
+                "No .mcr files found \u2014 pick a folder or switch to Built-in ROM Sample Game."
+            )
+            self.mcr_summary_label.configure(style="TLabel")
 
     def _set_out_var_auto(self, value: str) -> None:
         self._updating_out_var = True
@@ -558,6 +591,51 @@ class ShinbunLauncherApp:
     def _current_renderer_key(self) -> str:
         return self._label_to_renderer.get(self.renderer_label_var.get(), "compatibility")
 
+    def _is_sample_mode(self) -> bool:
+        return self.source_mode_var.get() == "sample"
+
+    def _on_source_mode_changed(self) -> None:
+        if self._is_sample_mode():
+            self._populate_sample_game_view()
+        else:
+            self._scan_current_mcr()
+        self._update_action_states()
+
+    def _populate_sample_game_view(self) -> None:
+        for item_id in self.games_tree.get_children():
+            self.games_tree.delete(item_id)
+        self._selected_game = None
+
+        if self._rom_result is None or not self._rom_result.ok:
+            self.mcr_summary_var.set(
+                "Select a valid RPG Maker (USA) ROM above to use the built-in sample game."
+            )
+            self.mcr_summary_label.configure(style="StatusWarn.TLabel")
+            self._update_action_states()
+            return
+
+        if not self._rom_result.sample_game_available:
+            self.mcr_summary_var.set(
+                "\u2717 Built-in ROM sample game (COMDATA[800..801]) was not detected in this disc image."
+            )
+            self.mcr_summary_label.configure(style="StatusErr.TLabel")
+            self._update_action_states()
+            return
+
+        title = self._rom_result.sample_game_title or "Sample Game"
+        producer = self._rom_result.sample_game_producer or "\u2014"
+        loc = f"Built-in ROM (COMDATA[800..801], {self._rom_result.sample_game_maps} maps)"
+        self.games_tree.insert("", "end", iid="rom_sample", values=("ROM", title, producer, loc))
+        self.games_tree.selection_set("rom_sample")
+        self.games_tree.focus("rom_sample")
+        if not self._out_dir_manual:
+            self._set_out_var_auto(str(default_output_dir_for_sample_game(self._rom_result)))
+        self.mcr_summary_var.set(
+            f"\u2713 Built-in ROM sample game ready: '{title}' \u2014 no .mcr memory card files required."
+        )
+        self.mcr_summary_label.configure(style="StatusOk.TLabel")
+        self._update_action_states()
+
     def _collect_settings(self) -> LauncherSettings:
         mcr_dir_str = str(self._mcr_dir_path) if self._mcr_dir_path is not None else self._settings.mcr_dir
         return LauncherSettings(
@@ -569,6 +647,7 @@ class ShinbunLauncherApp:
             synthesize_bgm=bool(self.synth_bgm_var.get()),
             render_maps=bool(self.render_maps_var.get()),
             include_deleted=bool(self.include_deleted_var.get()),
+            use_sample_game=self._is_sample_mode(),
         )
 
     def _browse_godot(self) -> None:
@@ -614,11 +693,16 @@ class ShinbunLauncherApp:
         self._rom_result = res
         if res.ok:
             hash_note = "SHA-256 verified" if res.exe_hash_matched else "serial matched"
-            self.rom_status_var.set(f"\u2713 {res.title} ({res.serial}) \u2014 {res.disc_format} \u2014 {hash_note}")
+            sample_note = f" \u2014 sample game: {res.sample_game_title}" if res.sample_game_available else ""
+            self.rom_status_var.set(
+                f"\u2713 {res.title} ({res.serial}) \u2014 {res.disc_format} \u2014 {hash_note}{sample_note}"
+            )
             self.rom_status_label.configure(style="StatusOk.TLabel")
         else:
             self.rom_status_var.set(f"\u2717 {res.error}")
             self.rom_status_label.configure(style="StatusErr.TLabel")
+        if self._is_sample_mode():
+            self._populate_sample_game_view()
         self._update_action_states()
 
     def _browse_mcr_folder(self) -> None:
@@ -713,6 +797,8 @@ class ShinbunLauncherApp:
             self._set_selected_game(games[0])
 
     def _on_game_selected(self, _event: Any = None) -> None:
+        if self._is_sample_mode():
+            return
         if self._mcr_result is None or not self._mcr_result.games:
             return
         sel = self.games_tree.selection()
@@ -759,30 +845,45 @@ class ShinbunLauncherApp:
 
     def _update_action_states(self) -> None:
         widget_state = "disabled" if self._busy else "normal"
+        sample_mode = self._is_sample_mode()
+        mcr_state = "disabled" if (self._busy or sample_mode) else "normal"
         for btn in (
             self.browse_rom_btn,
             self.validate_rom_btn,
-            self.browse_mcr_dir_btn,
-            self.pick_mcr_files_btn,
-            self.rescan_mcr_btn,
-            self.include_deleted_chk,
+            self.src_mcr_radio,
+            self.src_sample_radio,
             self.browse_out_btn,
             self.synth_bgm_chk,
             self.render_maps_chk,
             self.set_godot_btn,
             self.rom_entry,
-            self.mcr_entry,
             self.out_entry,
         ):
             btn.configure(state=widget_state)
+        for btn in (
+            self.browse_mcr_dir_btn,
+            self.pick_mcr_files_btn,
+            self.rescan_mcr_btn,
+            self.include_deleted_chk,
+            self.mcr_entry,
+        ):
+            btn.configure(state=mcr_state)
         self.renderer_combo.configure(state="disabled" if self._busy else "readonly")
 
-        can_convert = (
-            not self._busy
-            and self._rom_result is not None
-            and self._rom_result.ok
-            and self._selected_game is not None
-        )
+        if sample_mode:
+            can_convert = (
+                not self._busy
+                and self._rom_result is not None
+                and self._rom_result.ok
+                and self._rom_result.sample_game_available
+            )
+        else:
+            can_convert = (
+                not self._busy
+                and self._rom_result is not None
+                and self._rom_result.ok
+                and self._selected_game is not None
+            )
         self.convert_btn.configure(state="normal" if can_convert else "disabled")
 
         out_dir = self._effective_output_dir()
@@ -817,32 +918,62 @@ class ShinbunLauncherApp:
         if self._rom_result is None or not self._rom_result.ok or self._rom_result.path is None:
             self.messagebox.showerror("Invalid ROM", "Please select a valid RPG Maker (USA) disc image first.")
             return
-        if self._selected_game is None:
-            self.messagebox.showerror("No Game Selected", "Please select a paired RPG Maker game to convert.")
-            return
-
-        out_str = self.out_var.get().strip()
-        out_dir = Path(out_str).expanduser() if out_str else default_output_dir_for_game(self._selected_game)
-        self._set_out_var_auto(str(out_dir))
-
-        if self._explicit_mcr_files:
-            mcr_dir = self._explicit_mcr_files[0].parent
-            mcr_paths: Optional[List[Path]] = list(self._explicit_mcr_files)
+        if self._is_sample_mode():
+            if not self._rom_result.sample_game_available:
+                self.messagebox.showerror(
+                    "Sample Game Unavailable",
+                    "The built-in ROM sample game (COMDATA[800..801]) was not detected in this ROM.",
+                )
+                return
+            out_str = self.out_var.get().strip()
+            out_dir = (
+                Path(out_str).expanduser()
+                if out_str
+                else default_output_dir_for_sample_game(self._rom_result)
+            )
+            self._set_out_var_auto(str(out_dir))
+            title_label = self._rom_result.sample_game_title or "ROM Sample Game"
+            request = TranscodeRequest(
+                rom_path=self._rom_result.path,
+                mcr_dir=None,
+                mcr_paths=None,
+                out_dir=out_dir,
+                slot=None,
+                game_name=None,
+                synthesize_bgm=bool(self.synth_bgm_var.get()),
+                render_map_pngs=bool(self.render_maps_var.get()),
+                renderer=self._current_renderer_key(),
+                sample_game=True,
+            )
         else:
-            mcr_dir = self._mcr_dir_path if self._mcr_dir_path is not None else DEFAULT_MCR_DIR
-            mcr_paths = None
+            if self._selected_game is None:
+                self.messagebox.showerror("No Game Selected", "Please select a paired RPG Maker game to convert.")
+                return
 
-        request = TranscodeRequest(
-            rom_path=self._rom_result.path,
-            mcr_dir=mcr_dir,
-            mcr_paths=mcr_paths,
-            out_dir=out_dir,
-            slot=str(self._selected_game.index),
-            game_name=None,
-            synthesize_bgm=bool(self.synth_bgm_var.get()),
-            render_map_pngs=bool(self.render_maps_var.get()),
-            renderer=self._current_renderer_key(),
-        )
+            out_str = self.out_var.get().strip()
+            out_dir = Path(out_str).expanduser() if out_str else default_output_dir_for_game(self._selected_game)
+            self._set_out_var_auto(str(out_dir))
+
+            if self._explicit_mcr_files:
+                mcr_dir = self._explicit_mcr_files[0].parent
+                mcr_paths: Optional[List[Path]] = list(self._explicit_mcr_files)
+            else:
+                mcr_dir = self._mcr_dir_path if self._mcr_dir_path is not None else DEFAULT_MCR_DIR
+                mcr_paths = None
+
+            title_label = self._selected_game.game_title
+            request = TranscodeRequest(
+                rom_path=self._rom_result.path,
+                mcr_dir=mcr_dir,
+                mcr_paths=mcr_paths,
+                out_dir=out_dir,
+                slot=str(self._selected_game.index),
+                game_name=None,
+                synthesize_bgm=bool(self.synth_bgm_var.get()),
+                render_map_pngs=bool(self.render_maps_var.get()),
+                renderer=self._current_renderer_key(),
+                sample_game=False,
+            )
 
         save_launcher_settings(self._collect_settings())
 
@@ -856,7 +987,7 @@ class ShinbunLauncherApp:
         self._set_activity("busy", "Starting conversion...")
         self._update_progress_meta()
         self._clear_log()
-        self._append_log(f"Starting transcode for '{self._selected_game.game_title}' -> {out_dir}")
+        self._append_log(f"Starting transcode for '{title_label}' -> {out_dir}")
         self._update_action_states()
 
         worker = threading.Thread(target=self._run_worker, args=(request,), daemon=True)
@@ -1008,6 +1139,7 @@ def launch_gui(
     rom_path: Optional[Path] = None,
     mcr_dir: Optional[Path] = None,
     out_dir: Optional[Path] = None,
+    sample_game: bool = False,
 ) -> int:
     """Create and run the Project Shinbun desktop GUI window."""
     tk, ttk, filedialog, messagebox = _import_tk()
@@ -1021,6 +1153,7 @@ def launch_gui(
         initial_rom=rom_path,
         initial_mcr_dir=mcr_dir,
         initial_out_dir=out_dir,
+        initial_sample_game=sample_game,
     )
     root.mainloop()
     return 0
@@ -1034,13 +1167,23 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rom", type=Path, default=None, help="Pre-populate ROM disc image path")
     parser.add_argument("--mcr-dir", type=Path, default=None, help="Pre-populate .mcr memory card directory")
     parser.add_argument("--out", type=Path, default=None, help="Pre-populate output Godot project directory")
+    parser.add_argument(
+        "--sample-game",
+        action="store_true",
+        help="Pre-select the built-in ROM sample game source",
+    )
     return parser
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
-        return launch_gui(rom_path=args.rom, mcr_dir=args.mcr_dir, out_dir=args.out)
+        return launch_gui(
+            rom_path=args.rom,
+            mcr_dir=args.mcr_dir,
+            out_dir=args.out,
+            sample_game=args.sample_game,
+        )
     except TkinterUnavailableError as exc:
         print(str(exc), file=sys.stderr)
         return 1
