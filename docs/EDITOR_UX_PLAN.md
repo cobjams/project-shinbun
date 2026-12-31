@@ -31,9 +31,9 @@ For the completed Phases 1–4 specification and verification gates, see [`docs/
 
 | Phase | Title | RPG Maker UX Win | Godot 4 Idiom | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 5** | Event Authoring Ergonomics | Point-and-click conditions, readable quest flags, scannable icons, 24×24 snap | Native Node signals, typed `EventCondition` `Resource`, `@icon` SVGs | Pending |
-| **Phase 6** | Visual 2D Viewport Authoring | See NPCs/chests on the map, drag-resize encounter zones, jump across warps | `@tool` live sprite rendering, `EditorPlugin` canvas handles & UndoRedo | Pending |
-| **Phase 7** | Smart Inspector Pickers & Auditioning | Pick flags, maps, sprites, and SFX/BGM by name/preview—no memorizing IDs | `EditorInspectorPlugin` custom property editors + editor audio preview | Pending |
+| **Phase 5** | Event Authoring Ergonomics | Point-and-click conditions, readable quest flags, scannable icons, 24×24 snap | Native Node signals, typed `EventCondition` `Resource`, `@icon` SVGs | Completed |
+| **Phase 6** | Visual 2D Viewport Authoring | See NPCs/chests on the map, drag-resize encounter zones, jump across warps | `@tool` live sprite rendering, `EditorPlugin` canvas handles & UndoRedo | Completed |
+| **Phase 7** | Smart Inspector Pickers & Auditioning | Pick flags, maps, sprites, and SFX/BGM by name/preview—no memorizing IDs | `EditorInspectorPlugin` custom property editors + editor audio preview | Completed |
 | **Phase 8** | Creator Studio Dock & New-Content Workflows | One-click event palette, project-wide Flag Browser, New Map & DB sync wizards | Non-intrusive dock tabs, `EditorUndoRedoManager`, `.tres` auto-registration | Pending |
 
 ---
@@ -113,6 +113,7 @@ Ensure `godot_emitter.py` copies `icons/` cleanly with `addons/shinbun_runtime/`
 ### 3.5 Default `24×24` 2D Grid Snap on Emitted Map Scenes
 - Verify Godot 4.3's exact scene/editor 2D grid-snap metadata keys (confirm how Godot 4.3 serializes snap settings on `CanvasItem`/`Node2D` scenes or editor settings) and emit `24×24` default snap on generated `Map_*.tscn` scenes so dragging events and encounter zones snaps cleanly to tiles out of the box.
 - Add an optional editor-only snap helper on `ShinbunEvent` / `EncounterZone2D` only if Godot 4.3 does not persist per-scene 2D grid snap directly in `.tscn`.
+- **Verification note (Godot 4.3):** Inspecting `CanvasItemEditor` in the Godot 4.3.stable binary confirms that `grid_snap_active`, `primary_grid_step`, and `grid_offset` live in editor state (not `.tscn` `_edit_*` node metadata). Emitted `Map_*.tscn` root nodes therefore store `metadata/shinbun_grid_step = Vector2i(24, 24)` and `metadata/shinbun_grid_snap = true`, paired with opt-in `Engine.is_editor_hint()`-guarded `snap_position_to_grid()` / `NOTIFICATION_LOCAL_TRANSFORM_CHANGED` snap helpers on `ShinbunEvent` and `EncounterZone2D` (zero runtime overhead).
 
 ### 3.6 Phase 5 Verification Gate
 1. Add `tests/unit/test_event_ergonomics.py` covering:

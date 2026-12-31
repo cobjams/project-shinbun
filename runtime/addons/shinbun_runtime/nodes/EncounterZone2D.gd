@@ -1,4 +1,5 @@
 @tool
+@icon("res://addons/shinbun_runtime/icons/encounter_zone.svg")
 class_name EncounterZone2D
 extends Node2D
 ## Visual map encounter zone node editable directly on Map_*.tscn scenes in the Godot Editor.
@@ -45,12 +46,34 @@ const _MonsterData := preload("res://addons/shinbun_runtime/resources/MonsterDat
 	set(val):
 		editor_border_color = val
 		queue_redraw()
+@export_group("Editor")
+@export var snap_to_grid_in_editor: bool = true
+
+var _snapping_position: bool = false
+
+
+static func snap_position_to_grid(pos: Vector2, step: Vector2i = Vector2i(24, 24)) -> Vector2:
+	var sx := float(maxi(1, step.x))
+	var sy := float(maxi(1, step.y))
+	return Vector2(round(pos.x / sx) * sx, round(pos.y / sy) * sy)
 
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
 		z_index = 20
+		set_notify_local_transform(true)
 		queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED and Engine.is_editor_hint():
+		if snap_to_grid_in_editor and not _snapping_position:
+			var ts := maxi(1, tile_size)
+			var snapped := snap_position_to_grid(position, Vector2i(ts, ts))
+			if snapped != position:
+				_snapping_position = true
+				position = snapped
+				_snapping_position = false
 
 
 func _draw() -> void:

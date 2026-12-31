@@ -1,4 +1,5 @@
 @tool
+@icon("res://addons/shinbun_runtime/icons/cutscene_hook.svg")
 class_name AnimationCutsceneHook
 extends Node
 ## Opt-in composition bridge connecting Godot AnimationPlayer timelines to RPG Maker events,

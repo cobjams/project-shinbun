@@ -6,6 +6,12 @@ extends Control
 
 signal open_script_requested(script: Script, line_number: int)
 signal select_node_requested(node: Node)
+signal open_scene_requested(scene_path: String)
+signal cache_refresh_requested()
+
+const _SpritePreviewHelper := preload("res://addons/shinbun_runtime/editor/SpritePreviewHelper.gd")
+const _ViewportOverlayHelper := preload("res://addons/shinbun_runtime/editor/ViewportOverlayHelper.gd")
+const _EditorCacheScript := preload("res://addons/shinbun_runtime/editor/ShinbunEditorCache.gd")
 
 const FACING_NAMES: Array[String] = ["Up", "Right", "Down", "Left"]
 const MOVE_TYPE_NAMES: Array[String] = [
@@ -53,6 +59,9 @@ var _monsters_by_id: Dictionary = {}
 var _magics_by_id: Dictionary = {}
 var _classes_by_id: Dictionary = {}
 var _maps_by_id: Dictionary = {}
+var _map_entries_by_id: Dictionary = {}
+var _field_maps_by_id: Dictionary = {}
+var _jump_target_scene_path: String = ""
 var _currency_term: String = "Gold"
 var _flag_registry: Resource = null
 var _game_ids_const_map: Dictionary = {}
@@ -64,6 +73,7 @@ var _detail_title_label: Label
 var _page_tabs: TabBar
 var _readable_toggle: CheckButton
 var _open_script_btn: Button
+var _jump_map_btn: Button
 var _sprite_preview: TextureRect
 var _meta_label: RichTextLabel
 var _cmd_tree: Tree
@@ -139,6 +149,13 @@ func _build_ui() -> void:
 	_open_script_btn.disabled = true
 	_open_script_btn.pressed.connect(_on_open_script_pressed)
 	top_bar.add_child(_open_script_btn)
+
+	_jump_map_btn = Button.new()
+	_jump_map_btn.text = "Jump to Target Map"
+	_jump_map_btn.visible = false
+	_jump_map_btn.disabled = true
+	_jump_map_btn.pressed.connect(_on_jump_map_pressed)
+	top_bar.add_child(_jump_map_btn)
 
 	_page_tabs = TabBar.new()
 	_page_tabs.tab_alignment = TabBar.ALIGNMENT_LEFT
@@ -334,9 +351,15 @@ func _ensure_db_loaded(force_reload: bool) -> void:
 	_magics_by_id.clear()
 	_classes_by_id.clear()
 	_maps_by_id.clear()
+	_map_entries_by_id.clear()
+	_field_maps_by_id.clear()
 	_currency_term = "Gold"
 	_flag_registry = null
 	_game_ids_const_map.clear()
+	if force_reload:
+		_SpritePreviewHelper.clear_cache()
+		_ViewportOverlayHelper.clear_cache()
+		_EditorCacheScript.invalidate_shared()
 
 	var mode := ResourceLoader.CACHE_MODE_IGNORE if force_reload else ResourceLoader.CACHE_MODE_REUSE
 	var db_path := "res://resources/system_database.tres"
@@ -355,7 +378,19 @@ func _ensure_db_loaded(force_reload: bool) -> void:
 			_index_db_array(res.get("monsters"), _monsters_by_id, "id", "name")
 			_index_db_array(res.get("magics"), _magics_by_id, "id", "name")
 			_index_db_array(res.get("classes"), _classes_by_id, "id", "name")
-			_index_db_array(res.get("map_directory"), _maps_by_id, "map_id", "name")
+			var raw_map_dir: Variant = res.get("map_directory")
+			_index_db_array(raw_map_dir, _maps_by_id, "map_id", "name")
+			if typeof(raw_map_dir) == TYPE_ARRAY:
+				for raw_m in raw_map_dir as Array:
+					if typeof(raw_m) == TYPE_DICTIONARY and (raw_m as Dictionary).has("map_id"):
+						var md := raw_m as Dictionary
+						_map_entries_by_id[int(md["map_id"])] = md
+			var raw_fields: Variant = res.get("field_maps")
+			if typeof(raw_fields) == TYPE_ARRAY:
+				for raw_f in raw_fields as Array:
+					if typeof(raw_f) == TYPE_DICTIONARY and (raw_f as Dictionary).has("field_id"):
+						var fd := raw_f as Dictionary
+						_field_maps_by_id[int(fd["field_id"])] = fd
 
 	var flag_path := "res://resources/flag_registry.tres"
 	if ResourceLoader.exists(flag_path):
@@ -549,6 +584,11 @@ func _clear_page_detail() -> void:
 	_meta_label.text = ""
 	_cmd_tree.clear()
 	_open_script_btn.disabled = true
+	_jump_target_scene_path = ""
+	if _jump_map_btn != null:
+		_jump_map_btn.visible = false
+		_jump_map_btn.disabled = true
+		_jump_map_btn.tooltip_text = ""
 
 
 func _get_active_pages() -> Array:
@@ -606,38 +646,54 @@ func _refresh_page_detail(rebuild_tabs: bool = true) -> void:
 	_update_sprite_preview(active_pg)
 	_update_page_meta_label(active_pg, _selected_page_tab, n)
 	_populate_command_tree(String(active_pg.get("func_name", "")), int(active_pg.get("page_index", _selected_page_tab)))
+	_update_jump_map_button()
 	_updating_ui = false
 
 
-func _update_sprite_preview(pg: Dictionary) -> void:
-	_sprite_preview.texture = null
-	_sprite_preview.flip_h = false
-	var stype := String(pg.get("sprite_type", "none"))
-	var sfile := String(pg.get("sprite_file", ""))
-	if stype == "none" or sfile.is_empty():
+func _update_jump_map_button() -> void:
+	_jump_target_scene_path = ""
+	if _jump_map_btn == null:
 		return
-	var full_path := sfile if sfile.begins_with("res://") else ("res://assets/sprites/" + sfile)
-	if not ResourceLoader.exists(full_path):
+	_jump_map_btn.visible = false
+	_jump_map_btn.disabled = true
+	_jump_map_btn.tooltip_text = ""
+	if _selected_is_intro or not _event_nodes_by_idx.has(_selected_event_idx):
 		return
-	var tex := ResourceLoader.load(full_path) as Texture2D
-	if tex == null:
+	var ev_node := _event_nodes_by_idx[_selected_event_idx] as Node
+	if ev_node == null or not is_instance_valid(ev_node):
 		return
-	if stype == "builtin_char" or stype == "custom_char":
-		var fdir := int(pg.get("initial_facing", 2)) & 3
-		var sy := 0
-		match fdir:
-			0: sy = 64
-			1:
-				sy = 32
-				_sprite_preview.flip_h = true
-			2: sy = 0
-			3: sy = 32
-		var at := AtlasTexture.new()
-		at.atlas = tex
-		at.region = Rect2(24.0, float(sy), 24.0, 32.0)
-		_sprite_preview.texture = at
+	if not ev_node.has_method("get_event_kind") or String(ev_node.call("get_event_kind")) != "warp_door":
+		return
+	var db_lookup: Dictionary = {}
+	if not _map_entries_by_id.is_empty() or not _field_maps_by_id.is_empty():
+		db_lookup = {"maps": _map_entries_by_id, "field_maps": _field_maps_by_id}
+	var target := _ViewportOverlayHelper.resolve_warp_target(ev_node, db_lookup)
+	_jump_map_btn.visible = true
+	var callout := String(target.get("callout_text", ""))
+	if bool(target.get("can_jump", false)):
+		var sp := String(target.get("scene_path", ""))
+		if not sp.is_empty() and ResourceLoader.exists(sp):
+			_jump_target_scene_path = sp
+			_jump_map_btn.disabled = false
+			_jump_map_btn.tooltip_text = callout + " — " + sp
+		else:
+			_jump_map_btn.disabled = true
+			_jump_map_btn.tooltip_text = "Target scene not found: " + sp
 	else:
-		_sprite_preview.texture = tex
+		_jump_map_btn.disabled = true
+		_jump_map_btn.tooltip_text = callout
+
+
+func _update_sprite_preview(pg: Dictionary) -> void:
+	var preview := _SpritePreviewHelper.resolve_preview_data(
+		String(pg.get("sprite_type", "none")),
+		String(pg.get("sprite_file", "")),
+		int(pg.get("initial_facing", 2)),
+		int(pg.get("sprite_id", 0)),
+		bool(pg.get("is_ghost", false))
+	)
+	_sprite_preview.texture = _SpritePreviewHelper.make_inspector_texture(preview)
+	_sprite_preview.flip_h = bool(preview.get("flip_h", false))
 
 
 func _update_page_meta_label(pg: Dictionary, tab_idx: int, total_pages: int) -> void:
@@ -679,9 +735,15 @@ func _format_conditions_bbcode(conds_val: Variant, tab_idx: int, total_pages: in
 	var ev_is_tr := (not _selected_is_intro and _selected_event_idx >= 0 and _selected_event_idx < _event_defs.size() and bool((_event_defs[_selected_event_idx] as Dictionary).get("is_treasure", false)))
 	var parts := PackedStringArray()
 	for raw_c in conds:
-		if typeof(raw_c) != TYPE_DICTIONARY:
+		var c: Dictionary = {}
+		if typeof(raw_c) == TYPE_DICTIONARY:
+			c = raw_c as Dictionary
+		elif raw_c is Object and (raw_c as Object).has_method("to_dict"):
+			var c_res: Variant = (raw_c as Object).call("to_dict")
+			if typeof(c_res) == TYPE_DICTIONARY:
+				c = c_res as Dictionary
+		if c.is_empty():
 			continue
-		var c: Dictionary = raw_c
 		var ct := String(c.get("type", ""))
 		match ct:
 			"switch_on":
@@ -694,6 +756,10 @@ func _format_conditions_bbcode(conds_val: Variant, tab_idx: int, total_pages: in
 				var sw_off_info := _format_flag_info(sw_off_id, ev_is_tr, true, true)
 				var sw_off_lbl := "Treasure" if ev_is_tr else "Switch"
 				parts.append("%s #%d == OFF%s" % [sw_off_lbl, sw_off_id, (" (" + sw_off_info + ")") if not sw_off_info.is_empty() else ""])
+			"flag_on":
+				parts.append("Flag \"%s\" == ON" % String(c.get("flag_key", "")))
+			"flag_off":
+				parts.append("Flag \"%s\" == OFF" % String(c.get("flag_key", "")))
 			"has_item":
 				var iid := int(c.get("item_id", 0))
 				parts.append("Has %s (#%d)" % [String(_items_by_id.get(iid, "Item#%d" % iid)), iid])
@@ -1195,7 +1261,9 @@ func _on_filter_changed(_new_text: String) -> void:
 
 
 func _on_refresh_pressed() -> void:
+	_EditorCacheScript.invalidate_shared()
 	_ensure_db_loaded(true)
+	cache_refresh_requested.emit()
 	_last_list_map_root = null
 	_cached_source_len = -1
 	if _map_script != null:
@@ -1280,6 +1348,11 @@ func _on_mode_toggled(pressed: bool) -> void:
 func _on_open_script_pressed() -> void:
 	if _map_script != null:
 		open_script_requested.emit(_map_script, _current_func_line)
+
+
+func _on_jump_map_pressed() -> void:
+	if not _jump_target_scene_path.is_empty():
+		open_scene_requested.emit(_jump_target_scene_path)
 
 
 func _on_tree_item_activated() -> void:

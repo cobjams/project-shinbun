@@ -215,6 +215,7 @@ var _pause_confirm_item_id: int = 0
 
 var _inn_cost: int = 0
 var _inn_cursor: int = 0
+var _inn_rested: bool = false
 
 var _shop_items: Array[int] = []
 var _shop_mode: String = "item" # "item" | "skill" | "trade"
@@ -2877,18 +2878,20 @@ func _get_equippable_inventory_ids() -> Array[int]:
 	return res
 
 
-func open_inn(cost: int) -> void:
+func open_inn(cost: int) -> bool:
 	_close_pending_dialogue_containers()
 	push_menu("inn")
 	_mode = "inn"
 	AudioDirector.pause_bgm_for_menu()
 	_inn_cost = 0 if not GameRegistry.is_game_system_enabled(9) else maxi(0, cost)
 	_inn_cursor = 0
+	_inn_rested = false
 	_render_inn()
 	await modal_closed
 	pop_menu()
 	_mode = ""
 	AudioDirector.resume_bgm_from_menu()
+	return _inn_rested
 
 
 func _render_inn() -> void:
@@ -4374,6 +4377,7 @@ func _handle_inn_input(event: InputEvent) -> void:
 			if _inn_cost > 0:
 				GameRegistry.change_currency(-_inn_cost)
 			GameRegistry.revive_and_restore_party()
+			_inn_rested = true
 			if not AudioDirector.play_jingle(5, 0, -1.0, true):
 				AudioDirector.play_sfx(choice_confirm_sfx, 10)
 			_panel_box.visible = false

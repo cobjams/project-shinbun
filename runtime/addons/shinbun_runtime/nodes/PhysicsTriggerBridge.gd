@@ -1,4 +1,5 @@
 @tool
+@icon("res://addons/shinbun_runtime/icons/physics_bridge.svg")
 class_name PhysicsTriggerBridge
 extends Node
 ## Opt-in composition bridge connecting native Godot Area2D/Area3D physics triggers

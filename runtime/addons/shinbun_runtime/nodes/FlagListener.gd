@@ -1,4 +1,5 @@
 @tool
+@icon("res://addons/shinbun_runtime/icons/flag_listener.svg")
 class_name FlagListener
 extends Node
 ## Opt-in composition bridge connecting GameRegistry flags/switches to native Godot nodes

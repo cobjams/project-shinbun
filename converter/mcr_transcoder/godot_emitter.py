@@ -1111,7 +1111,49 @@ EVENT_SCENE_PATHS: Dict[str, Tuple[str, str]] = {
 }
 
 
-def _append_page_props(lines: List[str], pg: Dict[str, Any], prefix: str = "", include_conditions: bool = True) -> None:
+def _build_event_condition_sub_block(
+    sub_id: str,
+    cond: Dict[str, Any],
+    ev_item_ext_ids: Dict[int, str],
+    ev_hero_ext_ids: Dict[int, str],
+) -> str:
+    raw_type = str(cond.get("type", "switch_on"))
+    ctype = "switch_on" if raw_type == "switch" else raw_type
+    blk = [
+        f'[sub_resource type="Resource" id="{sub_id}"]',
+        'script = ExtResource("ev_cond_cls")',
+        f"condition_type = {_to_tres_variant(ctype)}",
+    ]
+    if ctype in ("switch_on", "switch_off", "treasure_switch"):
+        blk.append(f"switch_id = {int(cond.get('switch_id', cond.get('id', 0)))}")
+    elif ctype in ("flag_on", "flag_off"):
+        blk.append(f"flag_key = {_to_tres_variant(str(cond.get('flag_key', '')))}")
+    elif ctype in ("has_item", "not_has_item"):
+        iid = int(cond.get("item_id", 0))
+        if iid in ev_item_ext_ids:
+            blk.append(f'item = ExtResource("{ev_item_ext_ids[iid]}")')
+        blk.append(f"item_id = {iid}")
+    elif ctype in ("hero_in_party", "hero_not_in_party"):
+        hid = int(cond.get("hero_id", 0))
+        if hid in ev_hero_ext_ids:
+            blk.append(f'hero = ExtResource("{ev_hero_ext_ids[hid]}")')
+        blk.append(f"hero_id = {hid}")
+    elif ctype in ("gold_gte", "gold_lt"):
+        blk.append(f"amount = {int(cond.get('amount', 0))}")
+    elif ctype in ("party_size_eq", "party_size_ne"):
+        blk.append(f"amount = {int(cond.get('count', cond.get('amount', 1)))}")
+    elif ctype in ("system_flag_on", "system_flag_off"):
+        blk.append(f"system_flag = {int(cond.get('flag', 0))}")
+    return "\n".join(blk)
+
+
+def _append_page_props(
+    lines: List[str],
+    pg: Dict[str, Any],
+    prefix: str = "",
+    include_conditions: bool = True,
+    cond_sub_ids: Optional[List[str]] = None,
+) -> None:
     lines.append(f"{prefix}page_index = {int(pg.get('page_index', 0))}")
     lines.append(f"{prefix}sprite_type = {_to_tres_variant(str(pg.get('sprite_type', 'none')))}")
     lines.append(f"{prefix}sprite_id = {int(pg.get('sprite_id', 0))}")
@@ -1124,8 +1166,9 @@ def _append_page_props(lines: List[str], pg: Dict[str, Any], prefix: str = "", i
     lines.append(f"{prefix}trigger_byte = {int(pg.get('trigger_byte', 0))}")
     lines.append(f"{prefix}trigger_dir_mask = {int(pg.get('trigger_dir_mask', 0))}")
     lines.append(f"{prefix}required_item_id = {int(pg.get('required_item_id', 0))}")
-    if include_conditions:
-        lines.append(f"{prefix}conditions = {_to_tres_variant(_compact_conditions(pg.get('conditions', [])))}")
+    if include_conditions and cond_sub_ids:
+        c_refs = [f'SubResource("{sid}")' for sid in cond_sub_ids]
+        lines.append(f'{prefix}conditions = Array[ExtResource("ev_cond_cls")]([{", ".join(c_refs)}])')
 
 
 def _emit_map_scene(
@@ -1141,6 +1184,7 @@ def _emit_map_scene(
     item_tres_paths: Optional[Dict[int, str]] = None,
     class_tres_paths: Optional[Dict[int, str]] = None,
     event_plan: Optional[Dict[str, Any]] = None,
+    hero_tres_paths: Optional[Dict[int, str]] = None,
 ) -> str:
     map_id = int(map_data["map_id"])
     slug = _safe_slug(str(map_data.get("name", "")), f"Map_{map_id:02d}")
@@ -1225,25 +1269,50 @@ def _emit_map_scene(
     used_kinds = sorted({str(pe["kind"]) for pe in planned_events})
     has_generic = "generic" in used_kinds
 
-    # Track typed ItemData / ClassData ExtResources referenced by reusable event nodes.
+    # Track typed ItemData / HeroData / ClassData ExtResources and EventCondition usage.
     ref_item_ids = set()
+    ref_hero_ids = set()
     ref_class_ids = set()
+    has_conditions = False
+
+    def _scan_conds(raw_conds: List[Dict[str, Any]]) -> None:
+        nonlocal has_conditions
+        for c in _compact_conditions(raw_conds):
+            has_conditions = True
+            ctype = str(c.get("type", ""))
+            if ctype in ("has_item", "not_has_item"):
+                ciid = int(c.get("item_id", 0))
+                if ciid > 0 and item_tres_paths and ciid in item_tres_paths:
+                    ref_item_ids.add(ciid)
+            elif ctype in ("hero_in_party", "hero_not_in_party"):
+                chid = int(c.get("hero_id", 0))
+                if chid > 0 and hero_tres_paths and chid in hero_tres_paths:
+                    ref_hero_ids.add(chid)
+
     for pe in planned_events:
         kind = str(pe["kind"])
         props = pe["props"]
-        if kind == "treasure_chest":
+        ev = pe["event"]
+        if kind == "generic":
+            for pg in ev.get("pages", []):
+                _scan_conds(pg.get("conditions", []))
+        elif kind == "treasure_chest":
             riid = int(props.get("reward_item_id", 0))
             if riid > 0 and item_tres_paths and riid in item_tres_paths:
                 ref_item_ids.add(riid)
-        elif kind == "shop":
-            if props.get("shop_mode") == "skill":
-                for cid in props.get("stock_ids", []):
-                    if int(cid) > 0 and class_tres_paths and int(cid) in class_tres_paths:
-                        ref_class_ids.add(int(cid))
-            else:
-                for iid in props.get("stock_ids", []):
-                    if int(iid) > 0 and item_tres_paths and int(iid) in item_tres_paths:
-                        ref_item_ids.add(int(iid))
+            _scan_conds(props["closed_page"].get("conditions", []))
+            _scan_conds(props["opened_extra_conditions"])
+        else:
+            if kind == "shop":
+                if props.get("shop_mode") == "skill":
+                    for cid in props.get("stock_ids", []):
+                        if int(cid) > 0 and class_tres_paths and int(cid) in class_tres_paths:
+                            ref_class_ids.add(int(cid))
+                else:
+                    for iid in props.get("stock_ids", []):
+                        if int(iid) > 0 and item_tres_paths and int(iid) in item_tres_paths:
+                            ref_item_ids.add(int(iid))
+            _scan_conds(ev["pages"][0].get("conditions", []))
 
     battle_bgm_id, ez_zones = _extract_map_encounter_zones(map_data)
     has_ez = len(ez_zones) > 0
@@ -1281,6 +1350,9 @@ def _emit_map_scene(
     if has_generic:
         ext_lines.append('[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ShinbunEventPage.gd" id="ev_page_cls"]')
 
+    if has_conditions:
+        ext_lines.append('[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/EventCondition.gd" id="ev_cond_cls"]')
+
     ev_item_ext_ids: Dict[int, str] = {}
     if ref_item_ids and item_tres_paths:
         ext_lines.append('[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ItemData.gd" id="ev_item_cls"]')
@@ -1288,6 +1360,14 @@ def _emit_map_scene(
             eid = f"item_{iid:03d}"
             ev_item_ext_ids[iid] = eid
             ext_lines.append(f'[ext_resource type="Resource" path="{item_tres_paths[iid]}" id="{eid}"]')
+
+    ev_hero_ext_ids: Dict[int, str] = {}
+    if ref_hero_ids and hero_tres_paths:
+        ext_lines.append('[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/HeroData.gd" id="ev_hero_cls"]')
+        for hid in sorted(ref_hero_ids):
+            eid = f"hero_{hid:03d}"
+            ev_hero_ext_ids[hid] = eid
+            ext_lines.append(f'[ext_resource type="Resource" path="{hero_tres_paths[hid]}" id="{eid}"]')
 
     ev_class_ext_ids: Dict[int, str] = {}
     if ref_class_ids and class_tres_paths:
@@ -1297,41 +1377,87 @@ def _emit_map_scene(
             ev_class_ext_ids[cid] = eid
             ext_lines.append(f'[ext_resource type="Resource" path="{class_tres_paths[cid]}" id="{eid}"]')
 
-    # Build ShinbunEventPage sub-resources for generic events
-    sub_blocks: List[str] = []
+    # Build EventCondition sub-resources first (Godot 4.3 requires sub-resources to precede references),
+    # then ShinbunEventPage sub-resources for generic events.
+    cond_sub_blocks: List[str] = []
+    page_sub_blocks: List[str] = []
     generic_page_sub_ids: Dict[int, List[str]] = {}
+    reusable_cond_sub_ids: Dict[int, List[str]] = {}
+    chest_closed_cond_sub_ids: Dict[int, List[str]] = {}
+    chest_opened_cond_sub_ids: Dict[int, List[str]] = {}
+
     for pe in planned_events:
-        if pe["kind"] != "generic":
-            continue
         ev_idx = int(pe["ev_idx"])
+        kind = str(pe["kind"])
         ev = pe["event"]
-        page_methods: Dict[int, str] = pe["page_methods"]
-        sub_ids: List[str] = []
-        for pg in ev.get("pages", []):
-            pidx = int(pg.get("page_index", 0))
-            sub_id = f"EventPage_{ev_idx:03d}_p{pidx}"
-            sub_ids.append(sub_id)
-            handler = str(page_methods.get(pidx, ""))
-            blk = [
-                f'[sub_resource type="Resource" id="{sub_id}"]',
-                'script = ExtResource("ev_page_cls")',
-                f"page_index = {pidx}",
-                f"sprite_type = {_to_tres_variant(str(pg.get('sprite_type', 'none')))}",
-                f"sprite_id = {int(pg.get('sprite_id', 0))}",
-                f"sprite_file = {_to_tres_variant(str(pg.get('sprite_file') or ''))}",
-                f"initial_facing = {int(pg.get('initial_facing', 2))}",
-                f"move_type = {int(pg.get('move_type', 0))}",
-                f"fixed_facing = {_to_tres_variant(bool(pg.get('fixed_facing', False)))}",
-                f"is_ghost = {_to_tres_variant(bool(pg.get('is_ghost', False)))}",
-                f"trigger_kind = {_to_tres_variant(str(pg.get('trigger_kind', 'none')))}",
-                f"trigger_byte = {int(pg.get('trigger_byte', 0))}",
-                f"trigger_dir_mask = {int(pg.get('trigger_dir_mask', 0))}",
-                f"required_item_id = {int(pg.get('required_item_id', 0))}",
-                f"conditions = {_to_tres_variant(_compact_conditions(pg.get('conditions', [])))}",
-                f"handler_method = {_to_tres_variant(handler)}",
-            ]
-            sub_blocks.append("\n".join(blk))
-        generic_page_sub_ids[ev_idx] = sub_ids
+        props = pe["props"]
+        if kind == "generic":
+            page_methods: Dict[int, str] = pe["page_methods"]
+            sub_ids: List[str] = []
+            for pg in ev.get("pages", []):
+                pidx = int(pg.get("page_index", 0))
+                pg_cond_ids: List[str] = []
+                for c_idx, cond in enumerate(_compact_conditions(pg.get("conditions", []))):
+                    c_sub_id = f"EventCond_{ev_idx:03d}_p{pidx}_c{c_idx}"
+                    pg_cond_ids.append(c_sub_id)
+                    cond_sub_blocks.append(
+                        _build_event_condition_sub_block(c_sub_id, cond, ev_item_ext_ids, ev_hero_ext_ids)
+                    )
+                sub_id = f"EventPage_{ev_idx:03d}_p{pidx}"
+                sub_ids.append(sub_id)
+                handler = str(page_methods.get(pidx, ""))
+                blk = [
+                    f'[sub_resource type="Resource" id="{sub_id}"]',
+                    'script = ExtResource("ev_page_cls")',
+                    f"page_index = {pidx}",
+                    f"sprite_type = {_to_tres_variant(str(pg.get('sprite_type', 'none')))}",
+                    f"sprite_id = {int(pg.get('sprite_id', 0))}",
+                    f"sprite_file = {_to_tres_variant(str(pg.get('sprite_file') or ''))}",
+                    f"initial_facing = {int(pg.get('initial_facing', 2))}",
+                    f"move_type = {int(pg.get('move_type', 0))}",
+                    f"fixed_facing = {_to_tres_variant(bool(pg.get('fixed_facing', False)))}",
+                    f"is_ghost = {_to_tres_variant(bool(pg.get('is_ghost', False)))}",
+                    f"trigger_kind = {_to_tres_variant(str(pg.get('trigger_kind', 'none')))}",
+                    f"trigger_byte = {int(pg.get('trigger_byte', 0))}",
+                    f"trigger_dir_mask = {int(pg.get('trigger_dir_mask', 0))}",
+                    f"required_item_id = {int(pg.get('required_item_id', 0))}",
+                ]
+                if pg_cond_ids:
+                    c_refs = [f'SubResource("{cid}")' for cid in pg_cond_ids]
+                    blk.append(f'conditions = Array[ExtResource("ev_cond_cls")]([{", ".join(c_refs)}])')
+                blk.append(f"handler_method = {_to_tres_variant(handler)}")
+                page_sub_blocks.append("\n".join(blk))
+            generic_page_sub_ids[ev_idx] = sub_ids
+        elif kind == "treasure_chest":
+            closed_ids: List[str] = []
+            for c_idx, cond in enumerate(_compact_conditions(props["closed_page"].get("conditions", []))):
+                c_sub_id = f"EventCond_{ev_idx:03d}_closed_c{c_idx}"
+                closed_ids.append(c_sub_id)
+                cond_sub_blocks.append(
+                    _build_event_condition_sub_block(c_sub_id, cond, ev_item_ext_ids, ev_hero_ext_ids)
+                )
+            chest_closed_cond_sub_ids[ev_idx] = closed_ids
+            opened_ids: List[str] = []
+            for c_idx, cond in enumerate(_compact_conditions(props["opened_extra_conditions"])):
+                c_sub_id = f"EventCond_{ev_idx:03d}_opened_c{c_idx}"
+                opened_ids.append(c_sub_id)
+                cond_sub_blocks.append(
+                    _build_event_condition_sub_block(c_sub_id, cond, ev_item_ext_ids, ev_hero_ext_ids)
+                )
+            chest_opened_cond_sub_ids[ev_idx] = opened_ids
+        else:
+            pg0 = ev["pages"][0]
+            pidx = int(pg0.get("page_index", 0))
+            r_ids: List[str] = []
+            for c_idx, cond in enumerate(_compact_conditions(pg0.get("conditions", []))):
+                c_sub_id = f"EventCond_{ev_idx:03d}_p{pidx}_c{c_idx}"
+                r_ids.append(c_sub_id)
+                cond_sub_blocks.append(
+                    _build_event_condition_sub_block(c_sub_id, cond, ev_item_ext_ids, ev_hero_ext_ids)
+                )
+            reusable_cond_sub_ids[ev_idx] = r_ids
+
+    sub_blocks: List[str] = cond_sub_blocks + page_sub_blocks
 
     load_steps = 1 + len(ext_lines) + len(sub_blocks)
     lines: List[str] = [f"[gd_scene load_steps={load_steps} format=3]", ""]
@@ -1345,6 +1471,8 @@ def _emit_map_scene(
         f'[node name="{node_name}" type="Node2D"]',
         "y_sort_enabled = true",
         'script = ExtResource("1_mapev")',
+        "metadata/shinbun_grid_step = Vector2i(24, 24)",
+        "metadata/shinbun_grid_snap = true",
         "",
     ])
 
@@ -1431,7 +1559,7 @@ def _emit_map_scene(
                 node_lines.append(f"set_switch_id = {int(props['set_switch_id'])}")
             if int(props["clear_switch_id"]) > 0:
                 node_lines.append(f"clear_switch_id = {int(props['clear_switch_id'])}")
-            _append_page_props(node_lines, pg0)
+            _append_page_props(node_lines, pg0, cond_sub_ids=reusable_cond_sub_ids.get(idx))
         elif kind == "treasure_chest":
             riid = int(props["reward_item_id"])
             node_lines.append(f"treasure_switch_id = {int(props['treasure_switch_id'])}")
@@ -1449,16 +1577,23 @@ def _emit_map_scene(
             if props["open_messages"]:
                 node_lines.append(f"open_messages = {_to_tres_packed_string_array(props['open_messages'])}")
                 node_lines.append(f"open_message_style = {int(props['open_message_style'])}")
-            _append_page_props(node_lines, props["closed_page"], prefix="closed_", include_conditions=True)
+            _append_page_props(
+                node_lines,
+                props["closed_page"],
+                prefix="closed_",
+                include_conditions=True,
+                cond_sub_ids=chest_closed_cond_sub_ids.get(idx),
+            )
             _append_page_props(node_lines, props["opened_page"], prefix="opened_", include_conditions=False)
-            extra_c = props["opened_extra_conditions"]
-            if extra_c:
-                node_lines.append(f"opened_extra_conditions = {_to_tres_variant(extra_c)}")
+            opened_c_ids = chest_opened_cond_sub_ids.get(idx, [])
+            if opened_c_ids:
+                oc_refs = [f'SubResource("{cid}")' for cid in opened_c_ids]
+                node_lines.append(f'opened_extra_conditions = Array[ExtResource("ev_cond_cls")]([{", ".join(oc_refs)}])')
         elif kind == "simple_npc":
             pg0 = ev["pages"][0]
             node_lines.append(f"dialogue_lines = {_to_tres_packed_string_array(props['dialogue_lines'])}")
             node_lines.append(f"dialogue_style = {int(props['dialogue_style'])}")
-            _append_page_props(node_lines, pg0)
+            _append_page_props(node_lines, pg0, cond_sub_ids=reusable_cond_sub_ids.get(idx))
         elif kind == "shop":
             pg0 = ev["pages"][0]
             smode = str(props["shop_mode"])
@@ -1486,7 +1621,7 @@ def _emit_map_scene(
                 node_lines.append(f"exit_bgm_mode = {_to_tres_variant(str(props['exit_bgm_mode']))}")
                 if props["exit_bgm_mode"] == "play_bgm":
                     node_lines.append(f"exit_bgm_id = {int(props['exit_bgm_id'])}")
-            _append_page_props(node_lines, pg0)
+            _append_page_props(node_lines, pg0, cond_sub_ids=reusable_cond_sub_ids.get(idx))
         elif kind == "inn":
             pg0 = ev["pages"][0]
             node_lines.append(f"inn_cost = {int(props['inn_cost'])}")
@@ -1503,7 +1638,7 @@ def _emit_map_scene(
                 node_lines.append(f"exit_bgm_mode = {_to_tres_variant(str(props['exit_bgm_mode']))}")
                 if props["exit_bgm_mode"] == "play_bgm":
                     node_lines.append(f"exit_bgm_id = {int(props['exit_bgm_id'])}")
-            _append_page_props(node_lines, pg0)
+            _append_page_props(node_lines, pg0, cond_sub_ids=reusable_cond_sub_ids.get(idx))
         elif kind == "save_point":
             pg0 = ev["pages"][0]
             if props["prompt_messages"]:
@@ -1513,7 +1648,7 @@ def _emit_map_scene(
             if int(props["save_sfx_id"]) > 0:
                 node_lines.append(f"save_sfx_id = {int(props['save_sfx_id'])}")
                 node_lines.append(f"save_sfx_pitch = {int(props['save_sfx_pitch'])}")
-            _append_page_props(node_lines, pg0)
+            _append_page_props(node_lines, pg0, cond_sub_ids=reusable_cond_sub_ids.get(idx))
 
         node_lines.append("")
         lines.extend(node_lines)
@@ -1666,6 +1801,9 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 
     # 3. Emit individual typed database resources & SystemDatabaseResource (.tres)
     typed_db_paths = _emit_typed_database_resources(out_dir, system_json)
+    hero_tres_paths: Dict[int, str] = {
+        hid: hpath for hid, hpath in typed_db_paths.get("heroes", [])
+    }
     monster_tres_paths: Dict[int, str] = {
         mid: mpath for mid, mpath in typed_db_paths.get("monsters", [])
     }
@@ -1813,5 +1951,6 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
                 item_tres_paths,
                 class_tres_paths,
                 event_plan,
+                hero_tres_paths,
             ),
         )

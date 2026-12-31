@@ -1,3 +1,4 @@
+@tool
 extends Node
 ## Real-time polyphonic PS1 SPU wavetable BGM sequencer.
 ## Drives pooled AudioStreamPlayer voices directly from SpuBgmBank PCM loops and
