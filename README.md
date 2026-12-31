@@ -71,7 +71,13 @@ Place your unpacked files inside [`input/`](input/README.md) (gitignored so pers
 
 ### 3. Inspect Saves & Convert to Godot 4
 
-Prefer a visual window instead of the terminal? Launch the built-in Desktop GUI wizard:
+Prefer a visual window instead of the terminal? Double-click the launcher for your OS (it checks for Python, `.venv` packages, and optional FFmpeg on first launch):
+
+- **Windows:** `Launch Shinbun.bat`
+- **macOS:** `Launch Shinbun.command`
+- **Linux:** `./scripts/launch_shinbun.sh`
+
+Or launch from an existing terminal:
 
 ```bash
 shinbun gui
@@ -140,6 +146,7 @@ Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
 - **Zero-Dependency Desktop GUI Launcher (`shinbun gui` / `shinbun-gui`):** A lightweight `tkinter` wizard to pick your ROM, `.mcr` folder or individual card files, and game slot, watch live conversion logs, and open or play the generated project in Godot 4.
 
 ### Planned & Exploring
+- **Standalone Packaged Installer (`.exe` / `.app`):** PyInstaller-built desktop releases on GitHub Releases so end users don't need Python installed at all.
 - **Built-in Sample Game Mode (`--sample-game`):** Transcode the disc's built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing a `.mcr` memory card.
 - **Godot 4 HD-2D Conversion Pipeline:** An experimental 3D diorama mode projecting transcoded tile layers and pixel sprites into Godot 3D scenes (`Sprite3D` billboards, extruded wall/floor geometry, tilted camera, depth-of-field, and dynamic lighting).
 - **Additional Regional Releases:** Investigating support for Japanese *RPG Tsukūru 3* (`SLPS-01110`).

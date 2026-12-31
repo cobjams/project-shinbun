@@ -68,7 +68,13 @@ Inside the repository's [`input/`](../input/README.md) folder (which is gitignor
 
 ## Optional: Use the Desktop GUI Launcher
 
-If you prefer clicking through menus instead of typing terminal commands, launch the built-in desktop wizard after installing:
+The easiest way to get started without typing commands is to run the double-clickable launcher script for your operating system (it guides you through setting up `.venv`, Python dependencies, and optional FFmpeg on first launch):
+
+- **Windows:** Double-click **`Launch Shinbun.bat`** in the project folder
+- **macOS:** Double-click **`Launch Shinbun.command`** in the project folder
+- **Linux:** Run **`./scripts/launch_shinbun.sh`**
+
+If your environment is already set up, you can also launch it directly from a terminal:
 
 ```bash
 shinbun gui
@@ -76,7 +82,7 @@ shinbun gui
 python3 -m converter gui
 ```
 
-The launcher lets you browse for your ROM, pick a `.mcr` folder or individual memory card files, choose a detected game slot, toggle BGM `.ogg` synthesis or map PNG previews, watch live progress logs, and jump straight into **Open Output Folder**, **Open in Godot Editor**, or **Play in Godot**.
+The compact tabbed launcher lets you browse for your ROM, pick a `.mcr` folder or individual memory card files, choose a detected game slot, toggle BGM `.ogg` synthesis or map PNG previews, watch live track-by-track progress and logs, and jump straight into **Open Output Folder**, **Open in Godot Editor**, or **Play in Godot** (which automatically runs a one-time headless asset import if the project hasn't been imported yet).
 
 > **Linux note:** If `shinbun gui` reports that `tkinter` is missing, install your distribution's Tk package (for example, `sudo apt install python3-tk` on Debian/Ubuntu).
 
@@ -195,6 +201,9 @@ Run `shinbun list-saves` to see every paired game's title and slot letter, then 
 
 **Text or tiles look blurry in Godot?**
 Generated projects set `default_texture_filter=0` (Nearest-neighbor crisp pixel rendering) and a `312×224` viewport scaled `3×` to `936×672`. If you change project settings manually, keep texture filtering on **Nearest** for authentic pixels.
+
+**`editor/inspector/editor_resource_preview.cpp:283 - Condition "!cache.has(p_path)" is true` on first Godot open**
+This is a harmless Godot 4.3 editor preview-cache message that can appear once while Godot builds its initial `.godot/imported` cache for a newly generated project. Once the import finishes, it goes away on subsequent opens. (Using **Play in Godot** from the launcher also primes `.godot/imported` headlessly before opening the game.)
 
 **Can I customize the game after converting it?**
 Yes! Head over to the [Godot Editing Guide](GODOT_GUIDE.md) to learn how to browse events visually, edit stats and dialogue, adjust PS1-vs-modern UI toggles, and export standalone builds.

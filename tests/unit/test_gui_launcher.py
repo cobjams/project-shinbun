@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import py_compile
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,18 +13,29 @@ from pathlib import Path
 from unittest import mock
 
 from converter import cli
-from converter.binary_structs import MCR_BLOCK_SIZE, MCR_FRAME_SIZE, MCR_TOTAL_SIZE
+from converter.binary_structs import (
+    MCR_BLOCK_SIZE,
+    MCR_FRAME_SIZE,
+    MCR_TOTAL_SIZE,
+    RPG3_BGM_COUNT,
+    RPG3_BGM_TABLE_OFFSET,
+    RPG3_SFX_COUNT,
+    RPG3_SFX_TABLE_OFFSET,
+    RPG3_SOUND0_TABLE_OFFSET,
+)
 from converter.gui import TkinterUnavailableError, get_tkinter_install_hint
 from converter.gui_core import (
     DetectedGameEntry,
     LauncherSettings,
     TranscodeRequest,
+    build_godot_import_command,
     build_open_folder_command,
     build_open_godot_command,
     default_output_dir_for_game,
     detect_environment,
     find_godot_binary,
     load_launcher_settings,
+    needs_godot_import,
     run_transcode_job,
     save_launcher_settings,
     scan_mcr_source,
@@ -31,6 +43,7 @@ from converter.gui_core import (
 )
 from converter.inspect_rom import find_rom_image
 from converter.mcr_transcoder.mcr_reader import xor_checksum
+from converter.rom_extractor.audio_extractor import export_sfx_wavs, extract_all_audio
 from converter.transcode import DEFAULT_ROM_DIR
 
 
@@ -344,6 +357,119 @@ class TestGuiLauncher(unittest.TestCase):
             )
             root.update_idletasks()
             app._on_close()
+
+    def test_godot_import_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            self.assertFalse(needs_godot_import(proj))
+
+            (proj / "project.godot").write_text("; dummy\n", encoding="utf-8")
+            self.assertTrue(needs_godot_import(proj))
+
+            imported_dir = proj / ".godot" / "imported"
+            imported_dir.mkdir(parents=True)
+            self.assertFalse(needs_godot_import(proj))
+
+            godot_bin = Path("/usr/local/bin/godot")
+            self.assertEqual(
+                build_godot_import_command(godot_bin, proj),
+                [str(godot_bin), "--headless", "--path", str(proj), "--import"],
+            )
+
+    def test_audio_extractor_progress_callback_and_determinism(self) -> None:
+        # Build minimal synthetic SOUND0 + EXE tables with 1 VAB, 1 VAG, 1 SEQ.
+        vh = bytearray(2080 + 512 + 512)
+        struct.pack_into("<4sIIIHHHHBBBBI", vh, 0, b"pBAV", 7, 0, 16, 0, 1, 1, 1, 127, 64, 0, 0, 0)
+        vh[32] = 1
+        vh[33] = 127
+        vh[36] = 64
+        t_off = 2080
+        vh[t_off + 2] = 127  # vol
+        vh[t_off + 3] = 64   # pan
+        vh[t_off + 4] = 60   # center
+        vh[t_off + 6] = 0    # min
+        vh[t_off + 7] = 127  # max
+        struct.pack_into("<HH", vh, t_off + 20, 0, 1)  # prog 0, vag 1
+        struct.pack_into("<H", vh, 2080 + 512 + 2, 2)  # vag[1] = 16 bytes
+
+        vb = bytes([0x00, 0x01] + [0x00] * 14)
+        seq = b"pQES\x00\x00\x00\x01\x01\xe0\x07\xa1\x20\x04\x02\x00\xff\x2f\x00"
+
+        snd = bytearray()
+        off_vh = 0
+        snd.extend(vh)
+        off_vb = len(snd)
+        snd.extend(vb)
+        off_seq = len(snd)
+        snd.extend(seq)
+
+        exe = bytearray(max(RPG3_BGM_TABLE_OFFSET + RPG3_BGM_COUNT * 10, RPG3_SFX_TABLE_OFFSET + RPG3_SFX_COUNT * 6) + 64)
+        struct.pack_into("<II", exe, RPG3_SOUND0_TABLE_OFFSET + 0 * 8, off_vh, len(vh))
+        struct.pack_into("<II", exe, RPG3_SOUND0_TABLE_OFFSET + 1 * 8, off_vb, len(vb))
+        struct.pack_into("<II", exe, RPG3_SOUND0_TABLE_OFFSET + 2 * 8, off_seq, len(seq))
+        for i in range(RPG3_BGM_COUNT):
+            struct.pack_into("<5H", exe, RPG3_BGM_TABLE_OFFSET + i * 10, 0, 1, 2, 0, 0)
+        for i in range(RPG3_SFX_COUNT):
+            exe[RPG3_SFX_TABLE_OFFSET + i * 6 : RPG3_SFX_TABLE_OFFSET + (i + 1) * 6] = bytes([0, 0, 60, 0, 100, 60])
+
+        sfx_events = []
+        bgm_events = []
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            out_a = td / "a"
+            out_b = td / "b"
+
+            export_sfx_wavs(
+                bytes(exe),
+                bytes(snd),
+                out_a,
+                update_manifest=False,
+                progress_callback=lambda c, t, m: sfx_events.append((c, t, m)),
+            )
+            self.assertEqual(len(sfx_events), RPG3_SFX_COUNT)
+            self.assertIn("sfx_001.wav", sfx_events[0][2])
+
+            extract_all_audio(
+                bytes(exe),
+                bytes(snd),
+                out_a,
+                synthesize_bgm=False,
+                progress_callback=lambda c, t, m: bgm_events.append((c, t, m)),
+            )
+            extract_all_audio(
+                bytes(exe),
+                bytes(snd),
+                out_b,
+                synthesize_bgm=False,
+            )
+
+            self.assertTrue(bgm_events)
+            self.assertTrue(any("bgm_01.mid" in m for _, _, m in bgm_events))
+            self.assertTrue(any("sfx_001.wav" in m for _, _, m in bgm_events))
+            self.assertEqual((out_a / "manifest.json").read_bytes(), (out_b / "manifest.json").read_bytes())
+
+    def test_launcher_scripts_exist_and_syntax(self) -> None:
+        root = Path(__file__).resolve().parent.parent.parent
+        bat = root / "Launch Shinbun.bat"
+        cmd = root / "Launch Shinbun.command"
+        sh = root / "scripts" / "launch_shinbun.sh"
+        self.assertTrue(bat.is_file())
+        self.assertTrue(cmd.is_file())
+        self.assertTrue(sh.is_file())
+
+        bat_text = bat.read_text(encoding="utf-8")
+        self.assertIn("converter gui", bat_text)
+        self.assertIn("winget", bat_text)
+
+        for script in (cmd, sh):
+            proc = subprocess.run(
+                ["bash", "-n", str(script)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"bash -n failed for {script}:\n{proc.stdout}")
 
 
 if __name__ == "__main__":

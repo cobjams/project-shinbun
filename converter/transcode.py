@@ -61,7 +61,7 @@ def run_transcode(
     render_map_pngs: bool = False,
     renderer: str = "compatibility",
     mcr_paths: Optional[Sequence[Path]] = None,
-    progress_callback: Optional[Callable[[int, int, str], None]] = None,
+    progress_callback: Optional[Callable[[float, float, str], None]] = None,
     log_callback: Optional[Callable[[str], None]] = None,
 ) -> Path:
     def _log(msg: str) -> None:
@@ -70,7 +70,7 @@ def run_transcode(
         else:
             print(msg)
 
-    def _progress(step: int, total: int, msg: str) -> None:
+    def _progress(step: float, total: float, msg: str) -> None:
         _log(msg)
         if progress_callback is not None:
             progress_callback(step, total, msg)
@@ -85,7 +85,7 @@ def run_transcode(
             f"No .mcr files found in {mcr_dir}. Place your PlayStation memory card images in input/memory_cards/."
         )
 
-    _progress(1, total_steps, f"[1/{total_steps}] Reading and validating ROM image: {rom_path}")
+    _progress(0.15, float(total_steps), f"[1/{total_steps}] Reading and validating ROM image: {rom_path}")
     with DiscImageReader(rom_path) as reader:
         disc_info = validate_rom_disc(reader)
         if not disc_info["exe_hash_matched"]:
@@ -98,7 +98,7 @@ def run_transcode(
         com_data = reader.read_file(by_path["/RPG3/COMDATA.BIN"])
         snd_data = reader.read_file(by_path["/RPG3/SOUND0.BIN"])
 
-    _progress(2, total_steps, f"[2/{total_steps}] Discovering and pairing .mcr saves ({len(resolved_mcr_paths)} cards)...")
+    _progress(1.0, float(total_steps), f"[2/{total_steps}] Discovering and pairing .mcr saves ({len(resolved_mcr_paths)} cards)...")
     catalog = catalog_mcr_cards(resolved_mcr_paths)
     pair = select_game_pair(catalog["pairs"], game_name=game_name, slot=slot)
     sys_data = decompress_save_slot(pair.sys_info)
@@ -111,12 +111,12 @@ def run_transcode(
         f"sig={pair.signature_hex[:8]}...) -> {target_out}"
     )
 
-    _progress(3, total_steps, f"[3/{total_steps}] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...")
+    _progress(2.0, float(total_steps), f"[3/{total_steps}] Extracting RPG3.EXE opcode, overlay, audio, and formula tables...")
     engine_tables = extract_exe_tables(exe_data, out_json=target_out / "data" / "engine_tables.json")
 
     _progress(
-        4,
-        total_steps,
+        3.0,
+        float(total_steps),
         f"[4/{total_steps}] Extracting Anime Maker assets and COMDATA.BIN graphics "
         f"({len(layout.used_tileset_rec_ids)} referenced tilesets)...",
     )
@@ -131,15 +131,24 @@ def run_transcode(
         layout=layout,
     )
 
-    _progress(5, total_steps, f"[5/{total_steps}] Extracting SOUND0.BIN SPU ADPCM SFX & pQES MIDI/BGM audio...")
+    _progress(4.0, float(total_steps), f"[5/{total_steps}] Extracting SOUND0.BIN SPU ADPCM SFX & pQES MIDI/BGM audio...")
+
+    def _audio_progress(cur: int, tot: int, msg: str) -> None:
+        frac = min(0.98, max(0.0, float(cur) / float(max(1, tot))))
+        if progress_callback is not None:
+            progress_callback(4.0 + frac, float(total_steps), f"[5/{total_steps}] {msg}")
+        if log_callback is not None and (msg.startswith("Synthesizing ") or msg.startswith("Extracting ")):
+            log_callback(f"  {msg}")
+
     audio_manifest = extract_all_audio(
         exe_data=exe_data,
         snd_data=snd_data,
         out_audio_dir=target_out / "audio",
         synthesize_bgm=synthesize_bgm,
+        progress_callback=_audio_progress if (progress_callback is not None or log_callback is not None) else None,
     )
 
-    _progress(6, total_steps, f"[6/{total_steps}] Exporting databases/maps/opcodes & emitting Godot 4 project...")
+    _progress(5.0, float(total_steps), f"[6/{total_steps}] Exporting databases/maps/opcodes & emitting Godot 4 project...")
     exported = export_game_data(
         exe_data=exe_data,
         com_data=com_data,
@@ -160,7 +169,7 @@ def run_transcode(
     )
 
     if render_map_pngs:
-        _progress(7, total_steps, f"[7/{total_steps}] Rendering composite map PNG previews...")
+        _progress(6.0, float(total_steps), f"[7/{total_steps}] Rendering composite map PNG previews...")
         rendered = render_maps(target_out)
         _log(f"Rendered {len(rendered)} composite map PNG(s) to {target_out / 'maps_rendered'}")
 
@@ -170,7 +179,7 @@ def run_transcode(
     )
     _log(done_msg)
     if progress_callback is not None:
-        progress_callback(total_steps, total_steps, done_msg)
+        progress_callback(float(total_steps), float(total_steps), done_msg)
     return target_out
 
 

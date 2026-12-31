@@ -349,6 +349,51 @@ def open_in_file_manager(path: Path) -> Tuple[bool, str]:
         return False, str(exc)
 
 
+def needs_godot_import(project_dir: Path) -> bool:
+    """Return True if a generated Godot project has not been imported yet."""
+    proj = Path(project_dir).expanduser()
+    return (proj / "project.godot").is_file() and not (proj / ".godot" / "imported").is_dir()
+
+
+def build_godot_import_command(godot_bin: Path, project_dir: Path) -> List[str]:
+    """Build the headless Godot command that primes `.godot/imported` cache."""
+    return [str(godot_bin), "--headless", "--path", str(project_dir), "--import"]
+
+
+def run_godot_headless_import(
+    godot_bin: Path,
+    project_dir: Path,
+    timeout_sec: int = 180,
+) -> Tuple[bool, str]:
+    """Run a headless Godot import pass so first-time Play launches cleanly."""
+    exe = Path(godot_bin).expanduser()
+    proj = Path(project_dir).expanduser()
+    if not exe.is_file():
+        return False, f"Godot executable not found: {exe}"
+    if not (proj / "project.godot").is_file():
+        return False, f"Generated project not found: {proj / 'project.godot'}"
+
+    cmd = build_godot_import_command(exe, proj)
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+
+    if proc.returncode != 0:
+        detail = (proc.stdout or "").strip()
+        if len(detail) > 600:
+            detail = detail[-600:]
+        return False, detail or f"Godot import exited with code {proc.returncode}"
+    return True, ""
+
+
 def build_open_godot_command(
     godot_bin: Path,
     project_dir: Path,
@@ -413,7 +458,7 @@ class _CallbackStream(io.TextIOBase):
 
 def run_transcode_job(
     request: TranscodeRequest,
-    on_progress: Optional[Callable[[int, int, str], None]] = None,
+    on_progress: Optional[Callable[[float, float, str], None]] = None,
     on_log: Optional[Callable[[str], None]] = None,
 ) -> Path:
     """Execute `run_transcode()` while streaming stdout diagnostics and progress events."""

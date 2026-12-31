@@ -78,8 +78,9 @@ Launches the zero-dependency `tkinter` desktop wizard for picking inputs, select
 ## 3. Repository & Module Structure
 
 ### `/converter` (Python Transcoder)
-- `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline (with optional progress/log callbacks and explicit `.mcr` file list support).
-- `converter/gui_core.py` & `converter/gui.py` — Pure-Python desktop launcher backend (environment detection, ROM validation, `.mcr` scanning, JSON settings persistence, external launcher commands, stdout-capturing job runner) and thin lazy-imported `tkinter`/`ttk` UI.
+- `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline (with optional fine-grained progress/log callbacks, including per-track BGM/jingle/SFX updates, and explicit `.mcr` file list support).
+- `converter/gui_core.py` & `converter/gui.py` — Pure-Python desktop launcher backend (environment detection, ROM validation, `.mcr` scanning, JSON settings persistence, external launcher & headless Godot pre-import helpers, stdout-capturing job runner) and compact tabbed `tkinter`/`ttk` UI with a pulsing activity indicator and elapsed timer.
+- `Launch Shinbun.bat`, `Launch Shinbun.command`, & `scripts/launch_shinbun.sh` — Double-clickable OS launcher wrappers with guided first-time `.venv` and optional FFmpeg setup prompts.
 - `converter/binary_structs.py` — Little-endian struct definitions, `RMSYS` dynamic layout parser, Shift-JIS/custom RPG Maker text decoding, and deterministic PNG writer (`save_png_if_changed`).
 - `converter/rom_extractor/`
   - `iso_reader.py` — Raw 2352-byte CD-ROM (Mode 2 / Form 1 & Form 2) and 2048-byte ISO-9660 reader + `RPG3.EXE` SHA-256 validation.
