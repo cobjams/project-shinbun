@@ -42,14 +42,25 @@ build/<game_title>/
 
 ---
 
-## 2. The "Shinbun Events" Editor Dock
+## 2. The "Shinbun Events" Creator Studio Dock & Editor Tools
 
 Project Shinbun enables its editor plugin (`res://addons/shinbun_runtime/plugin.cfg`) automatically in every generated project. When you open any map scene (`scenes/maps/Map_*.tscn`) in the Godot Editor, look at the bottom panel for **Shinbun Events**:
 
 - **Live Scene & Selection Sync:** Selecting any `ShinbunEvent` or reusable event node (`WarpDoor`, `TreasureChest`, `SimpleNPC`, `ShopEvent`, `InnEvent`, `SavePoint`) in the Scene tree automatically selects that event in the dock and opens the **Shinbun Events** panel.
 - **Filter & Browse:** Search events by ID, grid coordinates `(x, y)`, trigger type, event tag, or sprite name; map intro scripts appear right alongside placed events.
-- **Multi-Page & Semantic Inspection:** Switch between event pages (`Page 1`, `Page 2`, ...) to inspect page conditions (with semantic flag `key`, `scope`, and `description` from `res://resources/flag_registry.tres`), sprite previews, movement type, facing, reusable event type tags, and Inspector summary lines.
+- **Multi-Page & Semantic Inspection:** Switch between event pages (`Page 1`, `Page 2`, ...) to inspect typed `EventCondition` resources (with semantic flag `key`, `scope`, and `description` from `res://resources/flag_registry.tres`), sprite previews, movement type, facing, reusable event type tags, and Inspector summary lines.
 - **Readable vs. Raw Script View:** Toggle between a human-friendly decoded summary of commands and the generated GDScript lines, or click the script button to jump directly to that exact function line in Godot's Script editor. Reusable event scenes without a map script handler keep Inspector focus on the node itself so you can edit their properties directly.
+- **Native Event Signals & Named Flags:** All event nodes emit native Godot signals (`event_triggered`/`event_finished`, `warped`, `opened`, `talked`, `shop_opened`/`shop_closed`, `rested`, `save_menu_opened`/`save_menu_closed`) so you can wire lights, particles, or custom scripts directly from Godot's **Node → Signals** tab. Reusable events also expose `set_flag_key` / `clear_flag_key` for human-readable custom flags with no PS1 integer switch ID required.
+- **Visual 2D Viewport Authoring:**
+  - Live `@tool` sprite previews render NPCs, chests, and map objects directly on the 2D canvas, updating as you change sprite or facing properties.
+  - Selecting an `EncounterZone2D` reveals interactive corner/edge drag handles snapped to `24×24` tiles and backed by `EditorUndoRedoManager` (`Ctrl+Z` / `Ctrl+Shift+Z`).
+  - Selecting a `WarpDoor` draws a destination callout (`→ Map XX: Name (x, y)` or field map target) and enables the **Jump to Target Map** button in the dock.
+- **Smart Inspector Pickers & Audio Auditioning:** `ShinbunInspectorPlugin` attaches searchable pickers for flags/switches (including custom flags), maps/field maps (with inline **Open Map**), visual sprite thumbnail selection, and SFX/BGM dropdowns with inline `▶` / `■` editor audio previewing.
+- **Creator Studio Workflows:**
+  - **`Add Event ▾` Palette:** One-click menu to spawn `SimpleNPC`, `TreasureChest`, `WarpDoor`, `ShopEvent`, `InnEvent`, `SavePoint`, `Generic Event (ShinbunEvent)`, `EncounterZone2D`, `FlagListener`, `AnimationCutsceneHook`, or `PhysicsTriggerBridge` snapped to the `24×24` grid near the 2D viewport center with full Undo/Redo support.
+  - **`Flags` Browser Tab:** Project-wide searchable browser grouped by scope (`global`, `map_local`, `event_local`, `treasure`, `custom`). Rename flag keys, edit descriptions, add or delete custom flags (`id = -1`), and double-click any map/event reference (combined from `flag_registry.tres` and live scene/script scanning) to open the target map and select that event.
+  - **`Sync DB` Button:** Available in both the dock toolbar and the `SystemDatabaseResource` Inspector header. Scans `resources/{heroes,classes,items,magics,monsters}/` and `scenes/maps/`, assigns the next free ID to new/colliding `.tres` files without overwriting existing IDs, registers new maps in `map_directory`, and sorts deterministically for idempotency.
+  - **`New Map...` Wizard:** Creates a ready-to-paint `scenes/maps/Map_XX_<Name>.tscn` (with `GroundLayer1`, `ObjectLayer2`, `YSortLayer2`, `OverheadLayer2`, `EncounterZones`, `Events`, and `24×24` snap metadata) plus a starter `scripts/maps/map_xx_<name>_events.gd` and registers it in `system_database.tres`.
 
 ---
 

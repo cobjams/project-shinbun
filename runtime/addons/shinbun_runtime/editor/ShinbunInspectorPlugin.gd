@@ -5,6 +5,7 @@ extends EditorInspectorPlugin
 ## Intentionally has no global class_name so non-editor export builds never register it.
 
 signal open_scene_requested(scene_path: String)
+signal sync_database_requested()
 
 const _ShinbunEvent := preload("res://addons/shinbun_runtime/nodes/ShinbunEvent.gd")
 const _ShinbunEventPage := preload("res://addons/shinbun_runtime/resources/ShinbunEventPage.gd")
@@ -13,6 +14,7 @@ const _EncounterZone2D := preload("res://addons/shinbun_runtime/nodes/EncounterZ
 const _FlagListener := preload("res://addons/shinbun_runtime/nodes/FlagListener.gd")
 const _PhysicsTriggerBridge := preload("res://addons/shinbun_runtime/nodes/PhysicsTriggerBridge.gd")
 const _AnimationCutsceneHook := preload("res://addons/shinbun_runtime/nodes/AnimationCutsceneHook.gd")
+const _SystemDatabaseResource := preload("res://addons/shinbun_runtime/resources/SystemDatabaseResource.gd")
 const _SpritePreviewHelper := preload("res://addons/shinbun_runtime/editor/SpritePreviewHelper.gd")
 const _EditorCacheScript := preload("res://addons/shinbun_runtime/editor/ShinbunEditorCache.gd")
 
@@ -129,7 +131,29 @@ static func classify_property(object: Object, type: Variant.Type, name: String) 
 
 
 func _can_handle(object: Object) -> bool:
-	return is_supported_object(object)
+	return is_supported_object(object) or (object is _SystemDatabaseResource)
+
+
+func _parse_begin(object: Object) -> void:
+	if not (object is _SystemDatabaseResource):
+		return
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 6)
+	margin.add_theme_constant_override("margin_right", 6)
+	margin.add_theme_constant_override("margin_top", 4)
+	margin.add_theme_constant_override("margin_bottom", 4)
+	var hb := HBoxContainer.new()
+	margin.add_child(hb)
+	var lbl := Label.new()
+	lbl.text = "Shinbun Database"
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(lbl)
+	var sync_btn := Button.new()
+	sync_btn.text = "Sync Database Resources"
+	sync_btn.tooltip_text = "Scan resources/{heroes,classes,items,magics,monsters}/ and scenes/maps/ to register new .tres assets and maps."
+	sync_btn.pressed.connect(func(): sync_database_requested.emit())
+	hb.add_child(sync_btn)
+	add_custom_control(margin)
 
 
 func _parse_property(
@@ -244,10 +268,13 @@ class FlagPickerProperty extends EditorProperty:
 		_ns_option.add_item("All", 0)
 		_ns_option.add_item("Switch", 1)
 		_ns_option.add_item("Treasure", 2)
+		_ns_option.add_item("Custom", 3)
 		if _namespace_filter == "treasure":
 			_ns_option.selected = 2
 		elif _namespace_filter == "switch":
 			_ns_option.selected = 1
+		elif _namespace_filter == "custom":
+			_ns_option.selected = 3
 		else:
 			_ns_option.selected = 0
 		_ns_option.item_selected.connect(func(_i: int): _rebuild_list())
@@ -368,6 +395,8 @@ class FlagPickerProperty extends EditorProperty:
 				return "switch"
 			2:
 				return "treasure"
+			3:
+				return "custom"
 		return ""
 
 	func _rebuild_list() -> void:

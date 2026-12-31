@@ -10,9 +10,12 @@ const ViewportOverlayHelperScript := preload("res://addons/shinbun_runtime/edito
 const ShinbunEditorCacheScript := preload("res://addons/shinbun_runtime/editor/ShinbunEditorCache.gd")
 const EditorAudioPreviewerScript := preload("res://addons/shinbun_runtime/editor/EditorAudioPreviewer.gd")
 const ShinbunInspectorPluginScript := preload("res://addons/shinbun_runtime/editor/ShinbunInspectorPlugin.gd")
+const CreatorStudioHelperScript := preload("res://addons/shinbun_runtime/editor/CreatorStudioHelper.gd")
+const NewMapDialogScript := preload("res://addons/shinbun_runtime/editor/NewMapDialog.gd")
 const INSPECT_IPC_PATH: String = "res://.godot/shinbun_inspect_request.json"
 
 var _dock: Control = null
+var _new_map_dialog: ConfirmationDialog = null
 var _debug_bridge: EditorDebuggerPlugin = null
 var _editor_cache: RefCounted = null
 var _audio_previewer: Node = null
@@ -39,21 +42,28 @@ var _drag_start_tiles: Vector2i = Vector2i(1, 1)
 func _enter_tree() -> void:
 	if not Engine.is_editor_hint():
 		return
-	_dock = EventInspectorDockScript.new()
-	_dock.open_script_requested.connect(_on_open_script_requested)
-	_dock.select_node_requested.connect(_on_select_node_requested)
-	_dock.open_scene_requested.connect(_on_open_scene_requested)
-	_dock.cache_refresh_requested.connect(_on_dock_cache_refresh_requested)
-	add_control_to_bottom_panel(_dock, "Shinbun Events")
-
 	_editor_cache = ShinbunEditorCacheScript.get_shared()
 	_audio_previewer = EditorAudioPreviewerScript.new()
 	_audio_previewer.name = "ShinbunEditorAudioPreviewer"
 	add_child(_audio_previewer)
 
+	_dock = EventInspectorDockScript.new()
+	_dock.call("configure_flag_browser", _editor_cache)
+	_dock.open_script_requested.connect(_on_open_script_requested)
+	_dock.select_node_requested.connect(_on_select_node_requested)
+	_dock.open_scene_requested.connect(_on_open_scene_requested)
+	_dock.cache_refresh_requested.connect(_on_dock_cache_refresh_requested)
+	_dock.add_palette_item_requested.connect(_on_add_palette_item_requested)
+	_dock.sync_database_requested.connect(_on_sync_database_requested)
+	_dock.new_map_requested.connect(_on_new_map_requested)
+	_dock.navigate_flag_reference_requested.connect(_on_navigate_flag_reference_requested)
+	_dock.flag_registry_modified.connect(_on_flag_registry_modified)
+	add_control_to_bottom_panel(_dock, "Shinbun Events")
+
 	_inspector_plugin = ShinbunInspectorPluginScript.new()
 	_inspector_plugin.call("configure", _editor_cache, _audio_previewer)
 	_inspector_plugin.connect("open_scene_requested", _on_open_scene_requested)
+	_inspector_plugin.connect("sync_database_requested", _on_sync_database_requested)
 	add_inspector_plugin(_inspector_plugin)
 
 	_debug_bridge = EditorDebugBridgeScript.new()
@@ -97,8 +107,18 @@ func _exit_tree() -> void:
 	if _inspector_plugin != null:
 		if _inspector_plugin.is_connected("open_scene_requested", _on_open_scene_requested):
 			_inspector_plugin.disconnect("open_scene_requested", _on_open_scene_requested)
+		if _inspector_plugin.is_connected("sync_database_requested", _on_sync_database_requested):
+			_inspector_plugin.disconnect("sync_database_requested", _on_sync_database_requested)
 		remove_inspector_plugin(_inspector_plugin)
 		_inspector_plugin = null
+	if _new_map_dialog != null:
+		if is_instance_valid(_new_map_dialog):
+			if _new_map_dialog.is_connected("map_created", _on_new_map_created):
+				_new_map_dialog.disconnect("map_created", _on_new_map_created)
+			if _new_map_dialog.get_parent() == self:
+				remove_child(_new_map_dialog)
+			_new_map_dialog.queue_free()
+		_new_map_dialog = null
 	if _audio_previewer != null:
 		if is_instance_valid(_audio_previewer):
 			_audio_previewer.call("stop")
@@ -116,6 +136,16 @@ func _exit_tree() -> void:
 			_dock.open_scene_requested.disconnect(_on_open_scene_requested)
 		if _dock.cache_refresh_requested.is_connected(_on_dock_cache_refresh_requested):
 			_dock.cache_refresh_requested.disconnect(_on_dock_cache_refresh_requested)
+		if _dock.add_palette_item_requested.is_connected(_on_add_palette_item_requested):
+			_dock.add_palette_item_requested.disconnect(_on_add_palette_item_requested)
+		if _dock.sync_database_requested.is_connected(_on_sync_database_requested):
+			_dock.sync_database_requested.disconnect(_on_sync_database_requested)
+		if _dock.new_map_requested.is_connected(_on_new_map_requested):
+			_dock.new_map_requested.disconnect(_on_new_map_requested)
+		if _dock.navigate_flag_reference_requested.is_connected(_on_navigate_flag_reference_requested):
+			_dock.navigate_flag_reference_requested.disconnect(_on_navigate_flag_reference_requested)
+		if _dock.flag_registry_modified.is_connected(_on_flag_registry_modified):
+			_dock.flag_registry_modified.disconnect(_on_flag_registry_modified)
 		remove_control_from_bottom_panel(_dock)
 		_dock.queue_free()
 		_dock = null
@@ -167,6 +197,142 @@ func _stop_audio_preview() -> void:
 func _on_dock_cache_refresh_requested() -> void:
 	if _editor_cache != null:
 		_editor_cache.invalidate()
+
+
+func _compute_viewport_center_in_map(map_root: Node) -> Vector2:
+	var fallback := Vector2(96.0, 72.0)
+	if not (map_root is Node2D):
+		return fallback
+	var ed := get_editor_interface()
+	if ed == null:
+		return fallback
+	var vp := ed.get_editor_viewport_2d()
+	if vp == null:
+		return fallback
+	var vrect := vp.get_visible_rect()
+	var center_screen := vrect.size * 0.5
+	var xform := vp.get_final_transform() * (map_root as Node2D).get_global_transform()
+	var world_pt := xform.affine_inverse() * center_screen
+	return CreatorStudioHelperScript.snap_to_map_grid(world_pt, map_root)
+
+
+func _on_add_palette_item_requested(item_id: String) -> void:
+	if not Engine.is_editor_hint():
+		return
+	var ed := get_editor_interface()
+	if ed == null:
+		return
+	var scene_root := ed.get_edited_scene_root()
+	var map_root := _find_map_root(scene_root)
+	if map_root == null:
+		if _dock != null:
+			_dock.call("set_status_message", "Open a Map_* scene before adding nodes.", true)
+		return
+	var spawn_pos := _compute_viewport_center_in_map(map_root)
+	var plan := CreatorStudioHelperScript.build_palette_node(item_id, map_root, spawn_pos)
+	if not bool(plan.get("ok", false)):
+		if _dock != null:
+			_dock.call("set_status_message", String(plan.get("error", "Failed to create node.")), true)
+		return
+	var added := CreatorStudioHelperScript.commit_add_node_with_undo_redo(
+		plan,
+		map_root,
+		get_undo_redo(),
+		scene_root
+	)
+	if added == null:
+		return
+	_on_select_node_requested(added)
+	if _dock != null:
+		_dock.call("set_status_message", "Added %s." % String(added.name), false)
+		if int(plan.get("event_index", -1)) >= 0:
+			_dock.call("inspect_context", map_root, int(plan["event_index"]), false)
+	_schedule_sync()
+
+
+func _on_sync_database_requested() -> void:
+	if not Engine.is_editor_hint():
+		return
+	var res := CreatorStudioHelperScript.sync_database_resources({"save": true})
+	if not bool(res.get("ok", false)):
+		if _dock != null:
+			_dock.call("set_status_message", String(res.get("error", "Sync DB failed.")), true)
+		return
+	if _editor_cache != null:
+		_editor_cache.invalidate()
+	if _resource_fs != null:
+		_resource_fs.scan()
+	var added_res_n := (res.get("added_resources", []) as Array).size()
+	var assigned_n := (res.get("assigned_ids", []) as Array).size()
+	var added_maps_n := (res.get("added_maps", []) as Array).size()
+	var msg := "DB already in sync."
+	if bool(res.get("changed", false)):
+		msg = "Synced DB: +%d resources (%d IDs assigned), +%d maps." % [added_res_n, assigned_n, added_maps_n]
+	if _dock != null:
+		_dock.call("set_status_message", msg, false)
+		_dock.call("refresh_flag_browser", false)
+
+
+func _on_new_map_requested() -> void:
+	if not Engine.is_editor_hint():
+		return
+	if _new_map_dialog == null or not is_instance_valid(_new_map_dialog):
+		_new_map_dialog = NewMapDialogScript.new()
+		_new_map_dialog.connect("map_created", _on_new_map_created)
+		add_child(_new_map_dialog)
+	_new_map_dialog.call("prepare_for_open")
+	_new_map_dialog.popup_centered(Vector2i(400, 270))
+
+
+func _on_new_map_created(result: Dictionary) -> void:
+	if _editor_cache != null:
+		_editor_cache.invalidate()
+	if _resource_fs != null:
+		_resource_fs.scan()
+	var scene_path := String(result.get("scene_path", ""))
+	if _dock != null:
+		_dock.call("set_status_message", "Created %s." % scene_path.get_file(), false)
+	if not scene_path.is_empty():
+		_on_open_scene_requested(scene_path)
+
+
+func _on_navigate_flag_reference_requested(
+	scene_path: String,
+	event_index: int,
+	event_id: int,
+	page_index: int
+) -> void:
+	if not Engine.is_editor_hint():
+		return
+	if _dock != null:
+		_dock.call("show_events_tab")
+	var ed := get_editor_interface()
+	if ed == null:
+		return
+	_pending_inspect = {
+		"scene_path": scene_path,
+		"script_path": "",
+		"event_index": event_index,
+		"event_id": event_id,
+		"page_index": page_index,
+		"func_name": "",
+		"retries": 0,
+	}
+	_suppress_sync_until_ms = Time.get_ticks_msec() + 800
+	if not scene_path.is_empty() and ResourceLoader.exists(scene_path):
+		var cur_root := ed.get_edited_scene_root()
+		if cur_root == null or cur_root.scene_file_path != scene_path:
+			ed.set_main_screen_editor("2D")
+			ed.open_scene_from_path(scene_path)
+	call_deferred("_process_pending_inspect")
+
+
+func _on_flag_registry_modified() -> void:
+	if _editor_cache != null:
+		_editor_cache.invalidate()
+	if _resource_fs != null:
+		_resource_fs.scan()
+	_schedule_sync()
 
 
 func _on_resources_reimported(_resources: PackedStringArray) -> void:
@@ -589,17 +755,21 @@ func _process_pending_inspect() -> void:
 
 	var script_path := String(req.get("script_path", ""))
 	var event_index := int(req.get("event_index", -1))
+	var event_id := int(req.get("event_id", -1))
 	var page_index := int(req.get("page_index", 0))
 	var func_name := String(req.get("func_name", ""))
 
 	var map_root := _find_map_root(scene_root)
 	if map_root != null:
-		var ev_node := _find_event_node_by_index(map_root, event_index)
+		var ev_node := _find_event_node_by_index(map_root, event_index, event_id)
+		var resolved_ev_idx := event_index
 		if ev_node != null:
+			if resolved_ev_idx < 0 and ev_node.get("event_index") != null:
+				resolved_ev_idx = int(ev_node.get("event_index"))
 			_on_select_node_requested(ev_node)
 		if _dock != null:
 			_dock.call("clear_filter")
-			_dock.call("inspect_context", map_root, event_index, false)
+			_dock.call("inspect_context", map_root, resolved_ev_idx, false)
 			_dock.call("select_page_by_index", page_index)
 		if script_path.is_empty():
 			var mscr := map_root.get_script() as Script
@@ -614,22 +784,29 @@ func _process_pending_inspect() -> void:
 		make_bottom_panel_item_visible(_dock)
 
 
-func _find_event_node_by_index(root: Node, event_index: int) -> Node:
-	if root == null or event_index < 0:
+func _find_event_node_by_index(root: Node, event_index: int, event_id: int = -1) -> Node:
+	if root == null or (event_index < 0 and event_id < 0):
 		return null
-	var prefix := "Ev_%03d_" % event_index
+	var prefix := ("Ev_%03d_" % event_index) if event_index >= 0 else ""
+	var id_fallback: Node = null
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
-		if cur.has_method("to_event_def") and cur.get("event_index") != null and int(cur.get("event_index")) == event_index:
-			return cur
-		if cur.has_meta("event_index") and int(cur.get_meta("event_index")) == event_index:
-			return cur
-		if String(cur.name).begins_with(prefix):
-			return cur
+		if event_index >= 0:
+			if cur.has_method("to_event_def") and cur.get("event_index") != null and int(cur.get("event_index")) == event_index:
+				return cur
+			if cur.has_meta("event_index") and int(cur.get_meta("event_index")) == event_index:
+				return cur
+			if String(cur.name).begins_with(prefix):
+				return cur
+		if id_fallback == null and event_id >= 0:
+			if cur.has_method("to_event_def") and cur.get("event_id") != null and int(cur.get("event_id")) == event_id:
+				id_fallback = cur
+			elif cur.has_meta("event_id") and int(cur.get_meta("event_id")) == event_id:
+				id_fallback = cur
 		for ch in cur.get_children():
 			stack.append(ch)
-	return null
+	return id_fallback
 
 
 func _open_script_by_func(script_path: String, func_name: String, fallback_line: int = 1) -> void:

@@ -1,12 +1,41 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/maps/map_01_Demo_events.gd" id="1_mapev"]
+[ext_resource type="PackedScene" path="res://addons/shinbun_runtime/scenes/events/ShinbunEvent.tscn" id="2_ev_generic"]
+[ext_resource type="PackedScene" path="res://addons/shinbun_runtime/scenes/events/SimpleNPC.tscn" id="3_ev_npc"]
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/ShinbunEventPage.gd" id="4_page_cls"]
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/EventCondition.gd" id="5_cond_cls"]
+[ext_resource type="Script" path="res://addons/shinbun_runtime/nodes/EncounterZone2D.gd" id="6_ez_cls"]
+[ext_resource type="Script" path="res://addons/shinbun_runtime/nodes/FlagListener.gd" id="7_fl_cls"]
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/MonsterData.gd" id="8_mon_cls"]
+[ext_resource type="Resource" path="res://resources/monsters/monster_001_Slime.tres" id="9_mon_slime"]
 
-[sub_resource type="RectangleShape2D" id="RectangleShape2D_ev24"]
-size = Vector2(16, 16)
+[sub_resource type="Resource" id="EventPage_000_p0"]
+script = ExtResource("4_page_cls")
+page_index = 0
+sprite_type = "none"
+sprite_id = 0
+sprite_file = ""
+initial_facing = 2
+move_type = 0
+fixed_facing = false
+is_ghost = false
+trigger_kind = "check"
+trigger_byte = 2
+trigger_dir_mask = 0
+required_item_id = 0
+handler_method = "run_event_000_id_001_p0"
+
+[sub_resource type="Resource" id="EventCond_002_c0"]
+script = ExtResource("5_cond_cls")
+condition_type = "flag_on"
+flag_key = "demo.talked_to_guide"
 
 [node name="Map_01_Demo" type="Node2D"]
+y_sort_enabled = true
 script = ExtResource("1_mapev")
+metadata/shinbun_grid_step = Vector2i(24, 24)
+metadata/shinbun_grid_snap = true
 
 [node name="GroundLayer1" type="TileMapLayer" parent="."]
 collision_enabled = false
@@ -14,28 +43,56 @@ collision_enabled = false
 [node name="ObjectLayer2" type="TileMapLayer" parent="."]
 collision_enabled = false
 
+[node name="YSortLayer2" type="TileMapLayer" parent="."]
+z_index = 2
+y_sort_enabled = true
+collision_enabled = false
+
 [node name="OverheadLayer2" type="TileMapLayer" parent="."]
 z_index = 10
 collision_enabled = false
+
+[node name="EncounterZones" type="Node2D" parent="."]
+z_index = 15
+
+[node name="EZ_Demo_Zone" type="Node2D" parent="EncounterZones"]
+position = Vector2(24, 24)
+script = ExtResource("6_ez_cls")
+zone_tiles = Vector2i(4, 3)
+prob_level = 0
+battle_bgm_id = 1
+monsters = Array[ExtResource("8_mon_cls")]([ExtResource("9_mon_slime")])
 
 [node name="Events" type="Node2D" parent="."]
 z_index = 2
 y_sort_enabled = true
 
-[node name="Ev_000_ID001" type="Area2D" parent="Events"]
+[node name="Ev_000_ID001" parent="Events" instance=ExtResource("2_ev_generic")]
 position = Vector2(96, 72)
-collision_layer = 2
-collision_mask = 4
-monitoring = false
-monitorable = false
-metadata/event_index = 0
-metadata/event_id = 1
-metadata/grid_pos = Vector2i(4, 3)
-metadata/is_treasure = false
+event_index = 0
+event_id = 1
+pages = Array[ExtResource("4_page_cls")]([SubResource("EventPage_000_p0")])
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Events/Ev_000_ID001"]
-position = Vector2(12, 12)
-shape = SubResource("RectangleShape2D_ev24")
+[node name="Ev_001_GuideNPC" parent="Events" instance=ExtResource("3_ev_npc")]
+position = Vector2(48, 72)
+event_index = 1
+event_id = 2
+dialogue_lines = PackedStringArray("Welcome to the Shinbun Runtime Demo!")
+set_flag_key = "demo.talked_to_guide"
 
-[node name="EventSprite" type="Sprite2D" parent="Events/Ev_000_ID001"]
-centered = false
+[node name="Ev_002_RewardSign" parent="Events" instance=ExtResource("3_ev_npc")]
+position = Vector2(144, 72)
+event_index = 2
+event_id = 3
+dialogue_lines = PackedStringArray("You spoke with the guide!")
+conditions = Array[ExtResource("5_cond_cls")]([SubResource("EventCond_002_c0")])
+
+[node name="DemoLantern" type="Node2D" parent="."]
+position = Vector2(144, 48)
+
+[node name="FlagListener" type="Node" parent="DemoLantern"]
+script = ExtResource("7_fl_cls")
+source_mode = 0
+flag_key = "demo.talked_to_guide"
+target_node = NodePath("..")
+action_mode = 0

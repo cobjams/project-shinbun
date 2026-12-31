@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="FlagRegistryResource" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/FlagRegistryResource.gd" id="1_flagreg"]
+[ext_resource type="Script" path="res://addons/shinbun_runtime/resources/FlagDefinition.gd" id="2_flagdef"]
+
+[sub_resource type="Resource" id="FlagDefinition_switch_001"]
+script = ExtResource("2_flagdef")
+id = 1
+flag_namespace = "switch"
+key = "demo.sample_switch"
+scope = "map_local"
+owner_map_id = 1
+owner_event_id = -1
+description = "Sample numeric switch registered for the standalone runtime demo."
+references = []
+
+[sub_resource type="Resource" id="FlagDefinition_custom_guide"]
+script = ExtResource("2_flagdef")
+id = -1
+flag_namespace = "custom"
+key = "demo.talked_to_guide"
+scope = "custom"
+owner_map_id = -1
+owner_event_id = -1
+description = "Set when the player speaks with the Guide NPC in Map_01_Demo."
+references = []
+
+[resource]
+script = ExtResource("1_flagreg")
+flags = Array[ExtResource("2_flagdef")]([SubResource("FlagDefinition_switch_001"), SubResource("FlagDefinition_custom_guide")])

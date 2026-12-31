@@ -34,7 +34,7 @@ For the completed Phases 1–4 specification and verification gates, see [`docs/
 | **Phase 5** | Event Authoring Ergonomics | Point-and-click conditions, readable quest flags, scannable icons, 24×24 snap | Native Node signals, typed `EventCondition` `Resource`, `@icon` SVGs | Completed |
 | **Phase 6** | Visual 2D Viewport Authoring | See NPCs/chests on the map, drag-resize encounter zones, jump across warps | `@tool` live sprite rendering, `EditorPlugin` canvas handles & UndoRedo | Completed |
 | **Phase 7** | Smart Inspector Pickers & Auditioning | Pick flags, maps, sprites, and SFX/BGM by name/preview—no memorizing IDs | `EditorInspectorPlugin` custom property editors + editor audio preview | Completed |
-| **Phase 8** | Creator Studio Dock & New-Content Workflows | One-click event palette, project-wide Flag Browser, New Map & DB sync wizards | Non-intrusive dock tabs, `EditorUndoRedoManager`, `.tres` auto-registration | Pending |
+| **Phase 8** | Creator Studio Dock & New-Content Workflows | One-click event palette, project-wide Flag Browser, New Map & DB sync wizards | Non-intrusive dock tabs, `EditorUndoRedoManager`, `.tres` auto-registration | Completed |
 
 ---
 

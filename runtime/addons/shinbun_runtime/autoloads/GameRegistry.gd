@@ -633,9 +633,10 @@ func get_flag(key: String) -> bool:
 	var def := get_flag_definition_by_key(key)
 	if def != null:
 		var fid := int(def.get("id"))
-		if String(def.get("flag_namespace")) == "treasure":
-			return get_treasure_switch(fid)
-		return get_switch(fid)
+		if fid >= 0:
+			if String(def.get("flag_namespace")) == "treasure":
+				return get_treasure_switch(fid)
+			return get_switch(fid)
 	return bool(custom_flags.get(key, false))
 
 
@@ -643,11 +644,12 @@ func set_flag(key: String, value: bool) -> void:
 	var def := get_flag_definition_by_key(key)
 	if def != null:
 		var fid := int(def.get("id"))
-		if String(def.get("flag_namespace")) == "treasure":
-			set_treasure_switch(fid, value)
-		else:
-			set_switch(fid, value)
-		return
+		if fid >= 0:
+			if String(def.get("flag_namespace")) == "treasure":
+				set_treasure_switch(fid, value)
+			else:
+				set_switch(fid, value)
+			return
 	if custom_flags.has(key) and bool(custom_flags[key]) == value:
 		return
 	custom_flags[key] = value

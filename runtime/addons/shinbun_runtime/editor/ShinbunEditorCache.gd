@@ -393,16 +393,27 @@ func _ensure_flags_loaded(force_reload: bool = false) -> void:
 				_flags_by_switch_id[fid] = entry
 
 	_flags.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var nsa := String(a["flag_namespace"])
-		var nsb := String(b["flag_namespace"])
-		if nsa != nsb:
-			return nsa < nsb
+		var ra := _flag_namespace_rank(String(a["flag_namespace"]))
+		var rb := _flag_namespace_rank(String(b["flag_namespace"]))
+		if ra != rb:
+			return ra < rb
 		var ida := int(a["id"])
 		var idb := int(b["id"])
 		if ida != idb:
 			return ida < idb
 		return String(a["key"]) < String(b["key"])
 	)
+
+
+static func _flag_namespace_rank(ns: String) -> int:
+	match ns:
+		"switch":
+			return 0
+		"treasure":
+			return 1
+		"custom":
+			return 2
+	return 3
 
 
 func get_flags(force_reload: bool = false) -> Array[Dictionary]:

@@ -8,10 +8,17 @@ signal open_script_requested(script: Script, line_number: int)
 signal select_node_requested(node: Node)
 signal open_scene_requested(scene_path: String)
 signal cache_refresh_requested()
+signal add_palette_item_requested(item_id: String)
+signal sync_database_requested()
+signal new_map_requested()
+signal navigate_flag_reference_requested(scene_path: String, event_index: int, event_id: int, page_index: int)
+signal flag_registry_modified()
 
 const _SpritePreviewHelper := preload("res://addons/shinbun_runtime/editor/SpritePreviewHelper.gd")
 const _ViewportOverlayHelper := preload("res://addons/shinbun_runtime/editor/ViewportOverlayHelper.gd")
 const _EditorCacheScript := preload("res://addons/shinbun_runtime/editor/ShinbunEditorCache.gd")
+const _CreatorHelper := preload("res://addons/shinbun_runtime/editor/CreatorStudioHelper.gd")
+const _FlagBrowserPanelScript := preload("res://addons/shinbun_runtime/editor/FlagBrowserPanel.gd")
 
 const FACING_NAMES: Array[String] = ["Up", "Right", "Down", "Left"]
 const MOVE_TYPE_NAMES: Array[String] = [
@@ -66,6 +73,15 @@ var _currency_term: String = "Gold"
 var _flag_registry: Resource = null
 var _game_ids_const_map: Dictionary = {}
 
+var _studio_tabs: TabBar
+var _add_event_btn: MenuButton
+var _new_map_btn: Button
+var _sync_db_btn: Button
+var _studio_status_label: Label
+var _events_split: HSplitContainer
+var _flag_browser: Control
+var _palette_id_order: Array[String] = []
+
 var _header_label: Label
 var _filter_edit: LineEdit
 var _event_list: ItemList
@@ -88,9 +104,74 @@ func _init() -> void:
 
 
 func _build_ui() -> void:
+	var outer_vb := VBoxContainer.new()
+	outer_vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	outer_vb.add_theme_constant_override("separation", 4)
+	add_child(outer_vb)
+
+	# Studio toolbar: Events / Flags tab switch + palette + New Map + Sync DB
+	var studio_bar := HBoxContainer.new()
+	studio_bar.add_theme_constant_override("separation", 6)
+	outer_vb.add_child(studio_bar)
+
+	_studio_tabs = TabBar.new()
+	_studio_tabs.tab_alignment = TabBar.ALIGNMENT_LEFT
+	_studio_tabs.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_studio_tabs.add_tab("Events")
+	_studio_tabs.add_tab("Flags")
+	_studio_tabs.current_tab = 0
+	_studio_tabs.tab_changed.connect(_on_studio_tab_changed)
+	studio_bar.add_child(_studio_tabs)
+
+	studio_bar.add_child(VSeparator.new())
+
+	_add_event_btn = MenuButton.new()
+	_add_event_btn.text = "Add Event ▾"
+	_add_event_btn.flat = false
+	_add_event_btn.disabled = true
+	_add_event_btn.tooltip_text = "Add a Shinbun event, EncounterZone2D, or composition bridge node to the open map."
+	_populate_add_event_menu(_add_event_btn.get_popup())
+	studio_bar.add_child(_add_event_btn)
+
+	_new_map_btn = Button.new()
+	_new_map_btn.text = "New Map..."
+	_new_map_btn.tooltip_text = "Create a new ready-to-paint Map_*.tscn scene and register it in system_database.tres."
+	_new_map_btn.pressed.connect(func(): new_map_requested.emit())
+	studio_bar.add_child(_new_map_btn)
+
+	_sync_db_btn = Button.new()
+	_sync_db_btn.text = "Sync DB"
+	_sync_db_btn.tooltip_text = "Scan resources/ and scenes/maps/ to register new .tres assets and maps in system_database.tres."
+	_sync_db_btn.pressed.connect(func(): sync_database_requested.emit())
+	studio_bar.add_child(_sync_db_btn)
+
+	_studio_status_label = Label.new()
+	_studio_status_label.text = ""
+	_studio_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_studio_status_label.clip_text = true
+	studio_bar.add_child(_studio_status_label)
+
+	# Content area switching between Events split and Flag Browser
+	var content_area := Control.new()
+	content_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer_vb.add_child(content_area)
+
 	var split := HSplitContainer.new()
 	split.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(split)
+	content_area.add_child(split)
+	_events_split = split
+
+	_flag_browser = _FlagBrowserPanelScript.new()
+	_flag_browser.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flag_browser.visible = false
+	_flag_browser.connect("navigate_to_reference_requested", func(sp: String, eidx: int, eid: int, pidx: int):
+		navigate_flag_reference_requested.emit(sp, eidx, eid, pidx)
+	)
+	_flag_browser.connect("flag_registry_modified", func():
+		flag_registry_modified.emit()
+	)
+	content_area.add_child(_flag_browser)
 
 	# Left pane: map header, filter box, event list
 	var left_vbox := VBoxContainer.new()
@@ -217,7 +298,86 @@ func clear_context() -> void:
 		_header_label.text = "Select a Map_* scene"
 	if _event_list != null:
 		_event_list.clear()
+	if _add_event_btn != null:
+		_add_event_btn.disabled = true
 	_clear_page_detail()
+
+
+func _populate_add_event_menu(popup: PopupMenu) -> void:
+	if popup == null:
+		return
+	popup.clear()
+	_palette_id_order.clear()
+	var last_section := ""
+	for item in _CreatorHelper.PALETTE_ITEMS:
+		var section := String(item.get("section", ""))
+		if section != last_section:
+			if not section.is_empty():
+				popup.add_separator(section)
+			last_section = section
+		var popup_id := _palette_id_order.size()
+		_palette_id_order.append(String(item.get("id", "")))
+		popup.add_item(String(item.get("label", "")), popup_id)
+	if not popup.id_pressed.is_connected(_on_add_event_menu_id_pressed):
+		popup.id_pressed.connect(_on_add_event_menu_id_pressed)
+
+
+func _on_add_event_menu_id_pressed(popup_id: int) -> void:
+	if popup_id < 0 or popup_id >= _palette_id_order.size():
+		return
+	var item_id := _palette_id_order[popup_id]
+	if not item_id.is_empty():
+		add_palette_item_requested.emit(item_id)
+
+
+func _on_studio_tab_changed(tab_idx: int) -> void:
+	var show_flags := (tab_idx == 1)
+	if _events_split != null:
+		_events_split.visible = not show_flags
+	if _flag_browser != null:
+		_flag_browser.visible = show_flags
+		if show_flags:
+			_flag_browser.call("refresh", true)
+
+
+func configure_flag_browser(cache: RefCounted, paths: Dictionary = {}) -> void:
+	if _flag_browser != null:
+		_flag_browser.call("configure", cache, paths)
+
+
+func show_events_tab() -> void:
+	if _studio_tabs != null:
+		_studio_tabs.current_tab = 0
+	_on_studio_tab_changed(0)
+
+
+func show_flags_tab() -> void:
+	if _studio_tabs != null:
+		_studio_tabs.current_tab = 1
+	_on_studio_tab_changed(1)
+
+
+func refresh_flag_browser(force: bool = true) -> void:
+	if _flag_browser != null:
+		_flag_browser.call("refresh", force)
+
+
+func set_status_message(text: String, is_error: bool = false) -> void:
+	if _studio_status_label == null:
+		return
+	_studio_status_label.text = text
+	if is_error:
+		_studio_status_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45, 1.0))
+	else:
+		_studio_status_label.add_theme_color_override("font_color", Color(0.68, 0.90, 0.68, 1.0))
+
+
+func get_flag_browser() -> Control:
+	return _flag_browser
+
+
+func get_add_event_menu_button() -> MenuButton:
+	return _add_event_btn
 
 
 func inspect_context(map_root: Node, selected_event_index: int = -1, select_intro: bool = false) -> void:
@@ -290,6 +450,8 @@ func inspect_context(map_root: Node, selected_event_index: int = -1, select_intr
 	_map_id = int(map_root.get("map_id")) if map_root.get("map_id") != null else 0
 	_map_name = String(map_root.get("map_name")) if map_root.get("map_name") != null else map_root.name
 	_header_label.text = "Map #%02d: %s (%d events)" % [_map_id, _map_name, _event_defs.size()]
+	if _add_event_btn != null:
+		_add_event_btn.disabled = false
 
 	if select_intro and not _intro_defs.is_empty():
 		_selected_is_intro = true
