@@ -66,6 +66,12 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 - `--project-dir <dir>` *(required)* — Path to a generated Godot project directory.
 - `--out <dir>` — Output directory for PNGs (default: `<project-dir>/maps_rendered/`).
 
+### `shinbun update-runtime`
+Refreshes only `addons/shinbun_runtime/` inside an already-converted Godot project without touching edited maps, scripts, `.tres` resources, assets, or synthesized `audio/bgm/*.ogg` files.
+- `--project-dir <dir>` *(required)* — Path to an existing Shinbun Godot project directory.
+- `--dry-run` — List files that would be updated or removed without writing.
+- `--keep-stale` — Do not delete obsolete files under `addons/shinbun_runtime/`.
+
 ### `shinbun gui` (or `shinbun-gui`)
 Launches the zero-dependency `tkinter` desktop wizard for picking inputs, selecting a game pair, running `run_transcode()` in a background thread with live progress/logs, and opening/playing the output in Godot 4.
 - `--rom <path>` — Optional pre-populated `.bin`/`.iso` disc image path.
@@ -81,7 +87,9 @@ Launches the zero-dependency `tkinter` desktop wizard for picking inputs, select
 
 ### `/converter` (Python Transcoder)
 - `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline (with optional fine-grained progress/log callbacks, including per-track BGM/jingle/SFX updates, and explicit `.mcr` file list support).
-- `converter/gui_core.py` & `converter/gui.py` — Pure-Python desktop launcher backend (environment detection, ROM validation with fast `COMDATA[800..801]` sample-game slicing, `.mcr` scanning, JSON settings persistence, external launcher & headless Godot pre-import helpers with ANSI stripping, stdout-capturing job runner) and compact tabbed `tkinter`/`ttk` UI with a pulsing activity indicator and elapsed timer.
+- `converter/app_paths.py` — Shared source/PyInstaller-frozen path helpers (`sys._MEIPASS` bundle root vs. writable user config/output dirs), GitHub Releases URLs, and `plugin.cfg` version reader.
+- `converter/gui_core.py` & `converter/gui.py` — Pure-Python desktop launcher backend (environment detection, ROM validation with fast `COMDATA[800..801]` sample-game slicing, `.mcr` scanning, JSON settings persistence, non-blocking GitHub Releases update checker, runtime-only project updater, external launcher & headless Godot pre-import helpers with ANSI stripping, stdout-capturing job runner) and compact tabbed `tkinter`/`ttk` UI with a dismissible update banner, **Update Runtime...** button, pulsing activity indicator, and elapsed timer.
+- `packaging/shinbun_launcher.py`, `packaging/shinbun.spec`, `scripts/generate_icons.py`, & `.github/workflows/release.yml` — Standalone PyInstaller build spec, generated PNG/ICO/ICNS icons (`packaging/icons/`), and tag-triggered Windows/macOS/Linux GitHub Release workflow.
 - `Launch Shinbun.bat`, `Launch Shinbun.command`, & `scripts/launch_shinbun.sh` — Double-clickable OS launcher wrappers with guided first-time `.venv` and optional FFmpeg setup prompts.
 - `converter/binary_structs.py` — Little-endian struct definitions, `RMSYS` dynamic layout parser, Shift-JIS/custom RPG Maker text decoding, and deterministic PNG writer (`save_png_if_changed`).
 - `converter/rom_extractor/`

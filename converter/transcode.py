@@ -16,6 +16,13 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from converter.app_paths import (
+    get_default_audit_path,
+    get_default_build_dir,
+    get_default_mcr_dir,
+    get_default_rom_dir,
+    get_runtime_dir,
+)
 from converter.binary_structs import parse_rmsys_layout
 from converter.inspect.render_maps import render_maps
 from converter.inspect_rom import find_rom_image
@@ -32,11 +39,11 @@ from converter.rom_extractor.comdata_extractor import extract_all_comdata_assets
 from converter.rom_extractor.exe_tables import extract_exe_tables
 from converter.rom_extractor.iso_reader import DiscImageReader, validate_rom_disc
 
-DEFAULT_ROM_DIR = ROOT / "input" / "rom"
-DEFAULT_MCR_DIR = ROOT / "input" / "memory_cards"
-DEFAULT_BUILD_DIR = ROOT / "build"
-DEFAULT_RUNTIME = ROOT / "runtime"
-DEFAULT_AUDIT = ROOT / "converter" / "unhandled_opcodes_audit.md"
+DEFAULT_ROM_DIR = get_default_rom_dir()
+DEFAULT_MCR_DIR = get_default_mcr_dir()
+DEFAULT_BUILD_DIR = get_default_build_dir()
+DEFAULT_RUNTIME = get_runtime_dir()
+DEFAULT_AUDIT = get_default_audit_path()
 
 
 def safe_slug_for_game(name: str, fallback: str = "rpg_maker_game") -> str:
@@ -64,6 +71,7 @@ def run_transcode(
     progress_callback: Optional[Callable[[float, float, str], None]] = None,
     log_callback: Optional[Callable[[str], None]] = None,
     sample_game: bool = False,
+    runtime_dir: Optional[Path] = None,
 ) -> Path:
     def _log(msg: str) -> None:
         if log_callback is not None:
@@ -175,6 +183,8 @@ def run_transcode(
     )
 
     _progress(5.0, float(total_steps), f"[6/{total_steps}] Exporting databases/maps/opcodes & emitting Godot 4 project...")
+    audit_path = Path(audit_path)
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
     exported = export_game_data(
         exe_data=exe_data,
         com_data=com_data,
@@ -184,9 +194,10 @@ def run_transcode(
         audit_path=audit_path,
         layout=layout,
     )
+    resolved_runtime = Path(runtime_dir) if runtime_dir is not None else get_runtime_dir()
     emit_godot_project(
         out_dir=target_out,
-        runtime_dir=DEFAULT_RUNTIME,
+        runtime_dir=resolved_runtime,
         system_json=exported["system"],
         maps_payloads=exported["maps"],
         engine_tables=engine_tables,

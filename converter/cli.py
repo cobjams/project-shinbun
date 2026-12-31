@@ -68,6 +68,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Pre-select the built-in ROM sample game source",
     )
 
+    p_upd = sub.add_parser(
+        "update-runtime",
+        help="Refresh only addons/shinbun_runtime/ in an existing Godot project",
+    )
+    p_upd.add_argument("--project-dir", type=Path, required=True, help="Path to generated Godot project directory")
+    p_upd.add_argument("--dry-run", action="store_true", help="List files that would be updated without writing")
+    p_upd.add_argument(
+        "--keep-stale",
+        action="store_true",
+        help="Do not delete obsolete files under addons/shinbun_runtime/",
+    )
+
     return parser
 
 
@@ -127,6 +139,28 @@ def main(argv: Optional[List[str]] = None) -> int:
         except TkinterUnavailableError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+
+    if args.command == "update-runtime":
+        from converter.gui_core import update_project_runtime
+
+        res = update_project_runtime(
+            project_dir=args.project_dir,
+            dry_run=args.dry_run,
+            remove_stale=not args.keep_stale,
+            log_callback=print,
+        )
+        if not res.ok:
+            print(f"Error: {res.error}", file=sys.stderr)
+            return 1
+        prev_v = res.previous_version or "unknown"
+        new_v = res.new_version or "unknown"
+        action = "Would update" if args.dry_run else "Updated"
+        print(
+            f"{action} runtime in {res.project_dir} ({prev_v} -> {new_v}): "
+            f"{len(res.copied_files)} file(s) copied, {len(res.removed_files)} stale removed, "
+            f"{res.unchanged_count} unchanged."
+        )
+        return 0
 
     parser.print_help()
     return 2

@@ -31,6 +31,9 @@ binary = [
 dev = [
     "pytest>=7.0",
 ]
+packaging = [
+    "pyinstaller>=6.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/cobjams/project-shinbun"

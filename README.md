@@ -148,11 +148,10 @@ Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
 - **Creator Studio editor ergonomics:** live `@tool` 2D sprite previews, drag-resize handles for `EncounterZone2D`, `WarpDoor` callouts & quick jump, smart Inspector pickers with inline SFX/BGM auditioning, one-click `Add Event ▾` palette with Undo/Redo, project-wide **Flags** browser, `Sync DB` auto-registration, and a **New Map...** wizard
 - **Built-in Sample Game Mode (`--sample-game`):** Transcode the disc's built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing any `.mcr` memory card files (supported in both the CLI and Desktop GUI Launcher).
 - **Zero-Dependency Desktop GUI Launcher (`shinbun gui` / `shinbun-gui`):** A lightweight `tkinter` wizard to pick your ROM, `.mcr` folder or individual card files, or built-in ROM sample game, watch live conversion logs, and open or play the generated project in Godot 4.
+- **In-App Update Checker & Runtime-Only Updater (`shinbun update-runtime`):** Checks GitHub Releases on startup and displays a dismissible update banner when a newer version ships. The **Update Runtime...** button (and `shinbun update-runtime --project-dir <dir>`) refreshes only `addons/shinbun_runtime/` in an existing Godot project without touching edited maps, scripts, `.tres` resources, or synthesized `audio/bgm/*.ogg` files.
+- **Standalone Packaged Release Pipeline:** PyInstaller spec (`packaging/shinbun.spec`), cross-platform icons (`packaging/icons/`), and a GitHub Actions release workflow (`.github/workflows/release.yml`) that builds Windows `.exe`, macOS `.app`, and Linux binaries with SHA-256 checksums on every `v*` tag.
 
 ### Planned & Exploring
-- **Standalone Packaged Installer (`.exe` / `.app`) & Release Updates:** PyInstaller-built desktop releases on GitHub Releases so end users don't need Python installed at all, paired with:
-  - **In-app Update Banner/Button:** A lightweight background check against GitHub Releases (`releases/latest`) that surfaces an "Update available" banner and download button when a newer launcher version is out (preserving user settings).
-  - **"Update Runtime in Existing Project..." Button:** Refresh only `addons/shinbun_runtime/` inside an already-converted Godot project when runtime bug fixes or new editor features ship, without overwriting edited maps, scripts, or `.tres` resources.
 - **Godot 4 HD-2D Conversion Pipeline:** An experimental 3D diorama mode projecting transcoded tile layers and pixel sprites into Godot 3D scenes (`Sprite3D` billboards, extruded wall/floor geometry, tilted camera, depth-of-field, and dynamic lighting).
 - **Additional Regional Releases:** Investigating support for Japanese *RPG Tsukūru 3* (`SLPS-01110`).
 

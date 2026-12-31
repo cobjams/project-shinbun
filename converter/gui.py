@@ -17,6 +17,8 @@ import traceback
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+from converter import __version__
+from converter.app_paths import get_app_icon_png, get_runtime_version
 from converter.gui_core import (
     RENDERER_CHOICES,
     RENDERER_LABELS,
@@ -25,7 +27,10 @@ from converter.gui_core import (
     LauncherSettings,
     McrScanResult,
     RomValidationResult,
+    RuntimeUpdateResult,
     TranscodeRequest,
+    UpdateCheckResult,
+    check_for_updates,
     default_output_dir_for_game,
     default_output_dir_for_sample_game,
     detect_environment,
@@ -34,13 +39,16 @@ from converter.gui_core import (
     load_launcher_settings,
     needs_godot_import,
     open_in_file_manager,
+    open_url_in_browser,
     run_godot_headless_import,
     run_transcode_job,
     save_launcher_settings,
     scan_mcr_source,
+    update_project_runtime,
     validate_rom_path,
+    validate_shinbun_project_dir,
 )
-from converter.transcode import DEFAULT_MCR_DIR, DEFAULT_ROM_DIR
+from converter.transcode import DEFAULT_BUILD_DIR, DEFAULT_MCR_DIR, DEFAULT_ROM_DIR
 
 
 class TkinterUnavailableError(RuntimeError):
@@ -117,6 +125,8 @@ class ShinbunLauncherApp:
         self._poll_after_id: Optional[str] = None
         self._work_start_monotonic: Optional[float] = None
         self._pulse_tick = 0
+        self._update_release_url = ""
+        self._icon_image: Any = None
         self._queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
 
         self._label_to_renderer = {RENDERER_LABELS[k]: k for k in RENDERER_CHOICES}
@@ -131,11 +141,20 @@ class ShinbunLauncherApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._schedule_poll()
+        if self._settings.check_updates_on_startup:
+            self._start_update_check()
 
     def _configure_window(self) -> None:
-        self.root.title("Project Shinbun \u2014 PS1 RPG Maker to Godot 4 Launcher")
+        self.root.title(f"Project Shinbun v{__version__} \u2014 PS1 RPG Maker to Godot 4 Launcher")
         self.root.geometry("860x540")
         self.root.minsize(740, 480)
+        icon_png = get_app_icon_png()
+        if icon_png is not None:
+            try:
+                self._icon_image = self.tk.PhotoImage(file=str(icon_png))
+                self.root.iconphoto(True, self._icon_image)
+            except Exception:
+                self._icon_image = None
 
         style = self.ttk.Style(self.root)
         try:
@@ -153,6 +172,8 @@ class ShinbunLauncherApp:
         style.configure("StatusErr.TLabel", foreground="#cf222e")
         style.configure("Activity.TLabel", font=("TkFixedFont", 9, "bold"), foreground="#0969da")
         style.configure("Primary.TButton", font=("TkDefaultFont", 9, "bold"))
+        style.configure("UpdateBanner.TFrame", background="#dbeafe")
+        style.configure("UpdateBanner.TLabel", background="#dbeafe", foreground="#0a3069", font=("TkDefaultFont", 9, "bold"))
 
     def _init_vars(self) -> None:
         self.rom_var = self.tk.StringVar(value="")
@@ -176,6 +197,7 @@ class ShinbunLauncherApp:
 
         self.ffmpeg_badge_var = self.tk.StringVar(value="")
         self.godot_badge_var = self.tk.StringVar(value="")
+        self.update_banner_var = self.tk.StringVar(value="")
         self.progress_var = self.tk.DoubleVar(value=0.0)
         self.progress_meta_var = self.tk.StringVar(value="0%")
         self.activity_icon_var = self.tk.StringVar(value="")
@@ -186,7 +208,7 @@ class ShinbunLauncherApp:
         main = self.ttk.Frame(self.root, padding=10)
         main.pack(fill=self.tk.BOTH, expand=True)
         main.columnconfigure(0, weight=1)
-        main.rowconfigure(1, weight=1)
+        main.rowconfigure(2, weight=1)
 
         # Compact 1-row header
         hdr = self.ttk.Frame(main)
@@ -198,7 +220,7 @@ class ShinbunLauncherApp:
         self.ttk.Label(title_box, text="Project Shinbun", style="Title.TLabel").pack(side=self.tk.LEFT)
         self.ttk.Label(
             title_box,
-            text="  \u2022  PS1 RPG Maker (SLUS-00640) \u2192 Godot 4",
+            text=f"  v{__version__}  \u2022  PS1 RPG Maker \u2192 Godot 4",
             style="Subtitle.TLabel",
         ).pack(side=self.tk.LEFT, pady=(2, 0))
 
@@ -206,17 +228,47 @@ class ShinbunLauncherApp:
         env_bar.grid(row=0, column=1, sticky="e")
 
         self.ffmpeg_badge = self.ttk.Label(env_bar, textvariable=self.ffmpeg_badge_var)
-        self.ffmpeg_badge.pack(side=self.tk.LEFT, padx=(0, 12))
+        self.ffmpeg_badge.pack(side=self.tk.LEFT, padx=(0, 10))
 
         self.godot_badge = self.ttk.Label(env_bar, textvariable=self.godot_badge_var)
         self.godot_badge.pack(side=self.tk.LEFT, padx=(0, 8))
 
         self.set_godot_btn = self.ttk.Button(env_bar, text="Set Godot...", command=self._browse_godot)
-        self.set_godot_btn.pack(side=self.tk.LEFT)
+        self.set_godot_btn.pack(side=self.tk.LEFT, padx=(0, 6))
+
+        self.update_runtime_btn = self.ttk.Button(
+            env_bar,
+            text="Update Runtime...",
+            command=self._prompt_update_runtime,
+        )
+        self.update_runtime_btn.pack(side=self.tk.LEFT)
+
+        # Dismissible update notification banner (shown only when a newer release exists)
+        self.update_banner = self.ttk.Frame(main, padding=(8, 4), style="UpdateBanner.TFrame")
+        self.update_banner.columnconfigure(0, weight=1)
+        self.update_banner_label = self.ttk.Label(
+            self.update_banner,
+            textvariable=self.update_banner_var,
+            style="UpdateBanner.TLabel",
+        )
+        self.update_banner_label.grid(row=0, column=0, sticky="w")
+        self.update_download_btn = self.ttk.Button(
+            self.update_banner,
+            text="Download Update...",
+            command=self._open_update_url,
+        )
+        self.update_download_btn.grid(row=0, column=1, padx=(8, 4))
+        self.update_dismiss_btn = self.ttk.Button(
+            self.update_banner,
+            text="\u00d7",
+            width=3,
+            command=self._dismiss_update_banner,
+        )
+        self.update_dismiss_btn.grid(row=0, column=2)
 
         # Tabbed center pane
         self.notebook = self.ttk.Notebook(main)
-        self.notebook.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        self.notebook.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
 
         setup_tab = self.ttk.Frame(self.notebook, padding=8)
         setup_tab.columnconfigure(0, weight=1)
@@ -395,7 +447,7 @@ class ShinbunLauncherApp:
 
         # --- Persistent Footer Bar ---
         footer = self.ttk.Frame(main)
-        footer.grid(row=2, column=0, sticky="ew")
+        footer.grid(row=3, column=0, sticky="ew")
         footer.columnconfigure(0, weight=1)
 
         btn_row = self.ttk.Frame(footer)
@@ -648,6 +700,7 @@ class ShinbunLauncherApp:
             render_maps=bool(self.render_maps_var.get()),
             include_deleted=bool(self.include_deleted_var.get()),
             use_sample_game=self._is_sample_mode(),
+            check_updates_on_startup=bool(self._settings.check_updates_on_startup),
         )
 
     def _browse_godot(self) -> None:
@@ -856,6 +909,7 @@ class ShinbunLauncherApp:
             self.synth_bgm_chk,
             self.render_maps_chk,
             self.set_godot_btn,
+            self.update_runtime_btn,
             self.rom_entry,
             self.out_entry,
         ):
@@ -1013,6 +1067,88 @@ class ShinbunLauncherApp:
             self._queue.put(("log", f"Godot import failed:\n{err}"))
             self._queue.put(("error", f"Godot first-launch import failed:\n{err}"))
 
+    def _start_update_check(self) -> None:
+        def _worker() -> None:
+            res = check_for_updates(current_version=__version__)
+            if res.ok and res.update_available:
+                self._queue.put(("update_available", res))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_update_banner(self, res: UpdateCheckResult) -> None:
+        self._update_release_url = res.release_url
+        self.update_banner_var.set(
+            f"Update available: Project Shinbun {res.latest_version} (you have v{res.current_version})"
+        )
+        self.update_banner.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+
+    def _dismiss_update_banner(self) -> None:
+        self.update_banner.grid_forget()
+
+    def _open_update_url(self) -> None:
+        if not self._update_release_url:
+            return
+        ok, err = open_url_in_browser(self._update_release_url)
+        if not ok:
+            self.messagebox.showerror("Open Browser Failed", err)
+
+    def _prompt_update_runtime(self) -> None:
+        if self._busy:
+            return
+        current_out = self._effective_output_dir()
+        if current_out is not None and current_out.is_dir():
+            initial_dir = str(current_out)
+        elif DEFAULT_BUILD_DIR.is_dir():
+            initial_dir = str(DEFAULT_BUILD_DIR)
+        else:
+            initial_dir = str(Path.home())
+
+        selected = self.filedialog.askdirectory(
+            title="Select Existing Shinbun Godot Project to Update Runtime",
+            initialdir=initial_dir,
+        )
+        if not selected:
+            return
+        proj_dir = Path(selected)
+        ok, err = validate_shinbun_project_dir(proj_dir)
+        if not ok:
+            self.messagebox.showerror("Invalid Shinbun Project", err)
+            return
+
+        prev_v = get_runtime_version(proj_dir / "addons" / "shinbun_runtime") or "unknown"
+        new_v = get_runtime_version() or __version__
+        confirmed = self.messagebox.askyesno(
+            "Update Runtime Only",
+            f"Update addons/shinbun_runtime/ in:\n{proj_dir}\n\n"
+            f"Installed runtime: v{prev_v}\n"
+            f"Bundled runtime:   v{new_v}\n\n"
+            "Only addons/shinbun_runtime/ will be modified.\n"
+            "Your maps, scripts, .tres resources, assets, and audio/ will remain untouched.",
+        )
+        if not confirmed:
+            return
+
+        self._busy = True
+        self._work_start_monotonic = time.monotonic()
+        self._pulse_tick = 0
+        self.progressbar.configure(mode="indeterminate")
+        self.progressbar.start(12)
+        self._set_log_tab_state("running")
+        self._set_activity("busy", f"Updating shinbun_runtime in {proj_dir.name}...")
+        self._clear_log()
+        self._append_log(f"Updating addons/shinbun_runtime/ in {proj_dir} ({prev_v} -> {new_v})...")
+        self._update_action_states()
+
+        def _worker() -> None:
+            res = update_project_runtime(
+                project_dir=proj_dir,
+                remove_stale=True,
+                log_callback=lambda line: self._queue.put(("log", line)),
+            )
+            self._queue.put(("runtime_updated", res))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _schedule_poll(self) -> None:
         try:
             self._poll_after_id = self.root.after(self._POLL_INTERVAL_MS, self._poll_queue)
@@ -1043,6 +1179,40 @@ class ShinbunLauncherApp:
                 self._update_progress_meta()
                 self._work_start_monotonic = None
                 self._update_action_states()
+            elif kind == "update_available":
+                self._show_update_banner(payload)
+            elif kind == "runtime_updated":
+                res: RuntimeUpdateResult = payload
+                self._busy = False
+                try:
+                    self.progressbar.stop()
+                except Exception:
+                    pass
+                self.progressbar.configure(mode="determinate")
+                self._work_start_monotonic = None
+                if not res.ok:
+                    self._set_log_tab_state("error")
+                    self._set_activity("error", f"Runtime update failed: {res.error}")
+                    self._update_progress_meta()
+                    self._update_action_states()
+                    self.notebook.select(1)
+                    self.messagebox.showerror("Runtime Update Failed", res.error)
+                else:
+                    self.progress_var.set(100.0)
+                    self._set_log_tab_state("idle")
+                    prev_v = res.previous_version or "unknown"
+                    new_v = res.new_version or __version__
+                    summary = (
+                        f"Runtime updated ({prev_v} \u2192 {new_v}): "
+                        f"{len(res.copied_files)} file(s) updated, "
+                        f"{len(res.removed_files)} stale removed, "
+                        f"{res.unchanged_count} unchanged."
+                    )
+                    self._append_log(summary)
+                    self._set_activity("ok", summary)
+                    self._update_progress_meta()
+                    self._update_action_states()
+                    self.messagebox.showinfo("Runtime Updated", f"{res.project_dir}\n\n{summary}")
             elif kind == "godot_ready":
                 godot_bin, out_dir, run_game = payload
                 self._busy = False

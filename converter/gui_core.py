@@ -17,10 +17,21 @@ import shutil
 import struct
 import subprocess
 import sys
+import urllib.error
+import urllib.request
+import webbrowser
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from converter import __version__
+from converter.app_paths import (
+    GITHUB_RELEASES_API,
+    GITHUB_RELEASES_PAGE,
+    get_runtime_addon_dir,
+    get_runtime_version,
+    get_user_config_dir,
+)
 from converter.binary_structs import (
     RPG3_COMDATA_TABLE_OFFSET,
     RPG3_SAMPLE_SCE_COMDATA_IDX,
@@ -44,6 +55,9 @@ RENDERER_LABELS: Dict[str, str] = {
 _ARCHIVE_SUFFIXES: Tuple[str, ...] = (".7z", ".zip", ".rar")
 _MACOS_GODOT_PATHS: Tuple[Path, ...] = (Path("/Applications/Godot.app/Contents/MacOS/Godot"),)
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_SEMVER_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)")
+_RUNTIME_SKIP_DIRS = {".godot", "__pycache__"}
+_RUNTIME_SKIP_SUFFIXES = {".import", ".pyc", ".pyo"}
 
 
 def strip_ansi(text: str) -> str:
@@ -102,6 +116,29 @@ class EnvironmentStatus:
     numpy_ok: bool
 
 
+@dataclass(frozen=True)
+class UpdateCheckResult:
+    ok: bool
+    current_version: str
+    latest_version: str = ""
+    update_available: bool = False
+    release_url: str = ""
+    release_name: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class RuntimeUpdateResult:
+    ok: bool
+    project_dir: Path
+    previous_version: str = ""
+    new_version: str = ""
+    copied_files: List[str] = field(default_factory=list)
+    removed_files: List[str] = field(default_factory=list)
+    unchanged_count: int = 0
+    error: str = ""
+
+
 @dataclass
 class LauncherSettings:
     rom_path: str = ""
@@ -113,6 +150,7 @@ class LauncherSettings:
     render_maps: bool = False
     include_deleted: bool = False
     use_sample_game: bool = False
+    check_updates_on_startup: bool = True
 
 
 @dataclass
@@ -332,13 +370,246 @@ def default_output_dir_for_sample_game(
 
 def default_config_path() -> Path:
     """Return the platform-appropriate JSON config path for launcher preferences."""
-    if sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA", str(Path.home())))
-        return base / "project-shinbun" / "launcher.json"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "project-shinbun" / "launcher.json"
-    base = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
-    return base / "project-shinbun" / "launcher.json"
+    return get_user_config_dir() / "launcher.json"
+
+
+def parse_semver(version_str: str) -> Tuple[int, ...]:
+    """Parse leading dotted integer version components (e.g. 'v0.4.0-rc1' -> (0, 4, 0))."""
+    cleaned = (version_str or "").strip()
+    match = _SEMVER_RE.match(cleaned)
+    if not match:
+        return ()
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+def is_newer_version(latest: str, current: str) -> bool:
+    """Return True if `latest` represents a strictly newer version than `current`."""
+    latest_parts = parse_semver(latest)
+    current_parts = parse_semver(current)
+    if not latest_parts or not current_parts:
+        return False
+    width = max(len(latest_parts), len(current_parts))
+    padded_latest = latest_parts + (0,) * (width - len(latest_parts))
+    padded_current = current_parts + (0,) * (width - len(current_parts))
+    return padded_latest > padded_current
+
+
+def check_for_updates(
+    current_version: str = __version__,
+    api_url: str = GITHUB_RELEASES_API,
+    timeout_sec: float = 5.0,
+    opener: Optional[Callable[..., Any]] = None,
+) -> UpdateCheckResult:
+    """Check GitHub Releases for a newer version without raising on network/API errors."""
+    req = urllib.request.Request(
+        api_url,
+        headers={
+            "User-Agent": f"project-shinbun/{current_version}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    open_fn = opener if opener is not None else urllib.request.urlopen
+    try:
+        resp = open_fn(req, timeout=timeout_sec)
+        if hasattr(resp, "__enter__"):
+            with resp as handle:
+                raw_bytes = handle.read()
+        else:
+            raw_bytes = resp.read()
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if getattr(exc, "code", None) == 404:
+            return UpdateCheckResult(
+                ok=True,
+                current_version=current_version,
+                update_available=False,
+            )
+        return UpdateCheckResult(
+            ok=False,
+            current_version=current_version,
+            error=f"HTTP {exc.code}: {exc.reason}",
+        )
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, UnicodeDecodeError) as exc:
+        return UpdateCheckResult(
+            ok=False,
+            current_version=current_version,
+            error=str(exc),
+        )
+
+    if not isinstance(payload, dict):
+        return UpdateCheckResult(
+            ok=False,
+            current_version=current_version,
+            error="Unexpected release metadata response.",
+        )
+
+    if payload.get("draft") is True:
+        return UpdateCheckResult(
+            ok=True,
+            current_version=current_version,
+            update_available=False,
+        )
+
+    tag_name = str(payload.get("tag_name") or "").strip()
+    release_name = str(payload.get("name") or tag_name).strip()
+    release_url = str(payload.get("html_url") or GITHUB_RELEASES_PAGE).strip()
+    if not tag_name or not parse_semver(tag_name):
+        return UpdateCheckResult(
+            ok=True,
+            current_version=current_version,
+            update_available=False,
+        )
+
+    return UpdateCheckResult(
+        ok=True,
+        current_version=current_version,
+        latest_version=tag_name,
+        update_available=is_newer_version(tag_name, current_version),
+        release_url=release_url,
+        release_name=release_name,
+    )
+
+
+def open_url_in_browser(url: str) -> Tuple[bool, str]:
+    """Open `url` in the system default web browser."""
+    target = (url or "").strip()
+    if not target:
+        return False, "No URL provided."
+    try:
+        opened = webbrowser.open(target)
+        if not opened:
+            return False, f"Could not open browser for: {target}"
+        return True, ""
+    except Exception as exc:
+        return False, str(exc)
+
+
+def validate_shinbun_project_dir(project_dir: Path) -> Tuple[bool, str]:
+    """Verify `project_dir` is a Godot project using `shinbun_runtime`."""
+    proj = Path(project_dir).expanduser()
+    if not str(proj).strip():
+        return False, "Select a generated Godot project directory."
+    if not proj.exists():
+        return False, f"Directory does not exist: {proj}"
+    if not proj.is_dir():
+        return False, f"Not a directory: {proj}"
+    godot_file = proj / "project.godot"
+    if not godot_file.is_file():
+        return False, f"No project.godot found in {proj}."
+    addon_dir = proj / "addons" / "shinbun_runtime"
+    if addon_dir.is_dir():
+        return True, ""
+    try:
+        text = godot_file.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return False, str(exc)
+    if "shinbun_runtime" in text:
+        return True, ""
+    return False, f"{proj} does not appear to use addons/shinbun_runtime."
+
+
+def update_project_runtime(
+    project_dir: Path,
+    runtime_addon_src: Optional[Path] = None,
+    dry_run: bool = False,
+    remove_stale: bool = True,
+    log_callback: Optional[Callable[[str], None]] = None,
+) -> RuntimeUpdateResult:
+    """Safely refresh ONLY `<project_dir>/addons/shinbun_runtime/` in an existing project.
+
+    Never touches maps, scripts, `.tres` resources, assets, audio, or `project.godot`.
+    """
+    proj = Path(project_dir).expanduser()
+    ok, err = validate_shinbun_project_dir(proj)
+    if not ok:
+        return RuntimeUpdateResult(ok=False, project_dir=proj, error=err)
+
+    src_dir = Path(runtime_addon_src).expanduser() if runtime_addon_src is not None else get_runtime_addon_dir()
+    if not src_dir.is_dir():
+        return RuntimeUpdateResult(
+            ok=False,
+            project_dir=proj,
+            error=f"Bundled runtime addon not found: {src_dir}",
+        )
+
+    dst_dir = proj / "addons" / "shinbun_runtime"
+    previous_version = get_runtime_version(dst_dir)
+    new_version = get_runtime_version(src_dir)
+
+    copied_files: List[str] = []
+    removed_files: List[str] = []
+    unchanged_count = 0
+    expected_rel_paths = set()
+
+    def _emit(msg: str) -> None:
+        if log_callback is not None:
+            log_callback(msg)
+
+    try:
+        for src_file in sorted(src_dir.rglob("*")):
+            if src_file.is_dir():
+                continue
+            rel = src_file.relative_to(src_dir)
+            if any(part in _RUNTIME_SKIP_DIRS for part in rel.parts):
+                continue
+            if src_file.suffix.lower() in _RUNTIME_SKIP_SUFFIXES:
+                continue
+            rel_posix = rel.as_posix()
+            expected_rel_paths.add(rel_posix)
+            dst_file = dst_dir / rel
+            if dst_file.exists() and dst_file.read_bytes() == src_file.read_bytes():
+                unchanged_count += 1
+                continue
+            copied_files.append(rel_posix)
+            if not dry_run:
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+            _emit(f"{'Would update' if dry_run else 'Updated'}: addons/shinbun_runtime/{rel_posix}")
+
+        if remove_stale and dst_dir.is_dir():
+            for dst_file in sorted(dst_dir.rglob("*")):
+                if dst_file.is_dir():
+                    continue
+                rel = dst_file.relative_to(dst_dir)
+                if any(part in _RUNTIME_SKIP_DIRS for part in rel.parts):
+                    continue
+                rel_posix = rel.as_posix()
+                if rel_posix in expected_rel_paths:
+                    continue
+                if dst_file.suffix.lower() == ".import":
+                    base_rel = rel_posix[:-7]
+                    if base_rel in expected_rel_paths:
+                        continue
+                removed_files.append(rel_posix)
+                if not dry_run:
+                    dst_file.unlink()
+                _emit(f"{'Would remove stale' if dry_run else 'Removed stale'}: addons/shinbun_runtime/{rel_posix}")
+
+            if not dry_run:
+                for sub_dir in sorted((p for p in dst_dir.rglob("*") if p.is_dir()), reverse=True):
+                    try:
+                        if not any(sub_dir.iterdir()):
+                            sub_dir.rmdir()
+                    except OSError:
+                        pass
+    except OSError as exc:
+        return RuntimeUpdateResult(
+            ok=False,
+            project_dir=proj,
+            previous_version=previous_version,
+            new_version=new_version,
+            error=str(exc),
+        )
+
+    return RuntimeUpdateResult(
+        ok=True,
+        project_dir=proj,
+        previous_version=previous_version,
+        new_version=new_version,
+        copied_files=copied_files,
+        removed_files=removed_files,
+        unchanged_count=unchanged_count,
+    )
 
 
 def load_launcher_settings(config_path: Optional[Path] = None) -> LauncherSettings:
@@ -367,6 +638,7 @@ def load_launcher_settings(config_path: Optional[Path] = None) -> LauncherSettin
         render_maps=bool(raw.get("render_maps", False)),
         include_deleted=bool(raw.get("include_deleted", False)),
         use_sample_game=bool(raw.get("use_sample_game", False)),
+        check_updates_on_startup=bool(raw.get("check_updates_on_startup", True)),
     )
 
 
