@@ -3443,58 +3443,7 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			var alive_allies := _get_alive_hero_indices()
 			if not alive_allies.is_empty() and (randi() % 2) == 0:
 				var ally_idx := alive_allies[randi() % alive_allies.size()]
-				var ally: Dictionary = GameRegistry.party[ally_idx]
-				var aname := String(ally.get("name", "Hero"))
-				var astats := GameRegistry.get_hero_combat_stats(ally)
-				var h_stats := GameRegistry.get_hero_combat_stats(h)
-				var ahs: Dictionary = hstates[ally_idx]
-				await _step_hero_card(hi, true)
-				await _show_action_banner("%s's Attack!" % hname, 0.38, true)
-				_ensure_hero_card_visible(ally_idx)
-				var res_c := _calc_physical_damage(
-					int(h_stats["atk_r"]) + int(hs.get("atk_mod", 0)),
-					int(h_stats["agi"]),
-					0,
-					3,
-					false,
-					false,
-					false,
-					false,
-					false,
-					int(astats["guard"]) + int(ahs.get("def_mod", 0)),
-					int(astats["agi"]),
-					int(astats["luck"]),
-					3,
-					int(ally.get("status_flags", 0)),
-					bool(ahs.get("guarding", false)),
-					true,
-					false
-				)
-				var cdmg := int(res_c.get("dmg", -1))
-				if _is_debug_god_mode() and cdmg > 0:
-					cdmg = 0
-				if cdmg < 0:
-					AudioDirector.play_sfx(battle_miss_sfx, 10)
-					_spawn_damage_popup(_get_hero_popup_pos(ally_idx), "MISS", Color(0.85, 0.85, 0.90))
-					_append_battle_log("%s misses %s!" % [hname, aname], log_lines)
-					await _battle_visual_beat(0.24)
-				else:
-					var c_crit := bool(res_c.get("crit", false))
-					if c_crit:
-						AudioDirector.play_sfx(battle_crit_sfx, 10)
-						if show_critical_hit_banner:
-							await _show_action_banner("Critical Hit!", 0.34, true, false, false)
-					else:
-						AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
-					ally["hp"] = maxi(0, int(ally["hp"]) - cdmg)
-					_render_battle()
-					await _play_hero_hit_fx(ally_idx, cdmg, false, -1, c_crit)
-					_append_battle_log("%s hits %s for %d!" % [hname, aname, cdmg], log_lines)
-					if not _is_hero_alive(ally):
-						AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
-						_render_battle()
-						await _show_action_banner("%s Has Been Defeated!" % aname, 0.55, true)
-				await _step_hero_card(hi, false)
+				await _run_confused_ally_attack(hi, ally_idx, log_lines)
 				return
 			else:
 				var alive_ens := _resolve_enemy_targets(0, 2)
@@ -3674,6 +3623,85 @@ func _run_hero_turn(hi: int, log_lines: Array[String]) -> void:
 			await get_tree().create_timer(_speed_dt(dual_wield_hand_pause_sec)).timeout
 	await _step_hero_card(hi, false)
 	hs["charge"] = false
+
+
+func _run_confused_ally_attack(hi: int, ally_idx: int, log_lines: Array[String]) -> void:
+	var h: Dictionary = GameRegistry.party[hi]
+	var hname := String(h.get("name", "Hero"))
+	var hstates: Array = _battle_state.get("hero_states", [])
+	var hs: Dictionary = hstates[hi]
+	var ally: Dictionary = GameRegistry.party[ally_idx]
+	var aname := String(ally.get("name", "Hero"))
+	var astats := GameRegistry.get_hero_combat_stats(ally)
+	var h_stats := GameRegistry.get_hero_combat_stats(h)
+	var ahs: Dictionary = hstates[ally_idx]
+	var ally_has_reflect := _hero_has_battle_ability(ally, GameRegistry.ABILITY_REFLECT_ATTACK)
+	await _step_hero_card(hi, true)
+	await _show_action_banner("%s's Attack!" % hname, 0.38, true)
+	_ensure_hero_card_visible(ally_idx)
+	var res_c := _calc_physical_damage(
+		int(h_stats["atk_r"]) + int(hs.get("atk_mod", 0)),
+		int(h_stats["agi"]),
+		0,
+		3,
+		false,
+		false,
+		false,
+		false,
+		false,
+		int(astats["guard"]) + int(ahs.get("def_mod", 0)),
+		int(astats["agi"]),
+		int(astats["luck"]),
+		3,
+		int(ally.get("status_flags", 0)),
+		bool(ahs.get("guarding", false)),
+		true,
+		false
+	)
+	var cdmg := int(res_c.get("dmg", -1))
+	if _is_debug_god_mode() and cdmg > 0:
+		cdmg = 0
+	if cdmg < 0:
+		AudioDirector.play_sfx(battle_miss_sfx, 10)
+		_spawn_damage_popup(_get_hero_popup_pos(ally_idx), "MISS", Color(0.85, 0.85, 0.90))
+		_append_battle_log("%s misses %s!" % [hname, aname], log_lines)
+		await _battle_visual_beat(0.24)
+	else:
+		var rolled_cdmg := cdmg
+		var taken_cdmg := 0 if ally_has_reflect else cdmg
+		var c_crit := bool(res_c.get("crit", false))
+		if c_crit:
+			AudioDirector.play_sfx(battle_crit_sfx, 10)
+			if show_critical_hit_banner:
+				await _show_action_banner("Critical Hit!", 0.34, true, false, false)
+		else:
+			AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
+		ally["hp"] = maxi(0, int(ally["hp"]) - taken_cdmg)
+		_render_battle()
+		await _play_hero_hit_fx(ally_idx, taken_cdmg, false, -1, c_crit)
+		_append_battle_log("%s hits %s for %d!" % [hname, aname, taken_cdmg], log_lines)
+		if not _is_hero_alive(ally):
+			AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
+			_render_battle()
+			await _show_action_banner("%s Has Been Defeated!" % aname, 0.55, true)
+		elif ally_has_reflect and (int(ally.get("status_flags", 0)) & 0x16) == 0 and _is_hero_alive(h):
+			# OVL[15] 0x801268b4..0x80126e24: Reflect Attack negates incoming damage and reflects 100% (0 if attacker also has Reflect)
+			await _show_action_banner("%s Reflects Attack!" % aname, 0.34, true)
+			var rh_c: Dictionary = h_stats["rhand_item"]
+			var c_sub := int(rh_c.get("sub_type", 1)) if (not rh_c.is_empty() and int(rh_c.get("item_type", 0)) == 1) else 3
+			_ensure_hero_card_visible(hi)
+			await _play_battle_slash_anim([_get_hero_fx_pos(hi)], c_sub, false, false)
+			var r_cdmg := 0 if _hero_has_battle_ability(h, GameRegistry.ABILITY_REFLECT_ATTACK) else maxi(0, rolled_cdmg)
+			h["hp"] = maxi(0, int(h["hp"]) - r_cdmg)
+			_render_battle()
+			AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
+			await _play_hero_hit_fx(hi, r_cdmg, false, -1, false)
+			_append_battle_log("%s reflects %d damage to %s!" % [aname, r_cdmg, hname], log_lines)
+			if not _is_hero_alive(h):
+				AudioDirector.play_sfx(battle_ally_defeat_sfx, 10)
+				_render_battle()
+				await _show_action_banner("%s Has Been Defeated!" % hname, 0.55, true)
+	await _step_hero_card(hi, false)
 
 
 func _get_monster_attack_sub_type(mon: Dictionary) -> int:
@@ -3983,22 +4011,26 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 		_append_battle_log("%s misses %s!" % [mname, hname], log_lines)
 		await _battle_visual_beat(0.32)
 	else:
+		# OVL[15] 0x801268b4..0x801268e0: Reflect Attack (0x2000) accumulates full rolled damage then zeroes defender damage
+		var has_reflect := _hero_has_battle_ability(h, GameRegistry.ABILITY_REFLECT_ATTACK)
+		var rolled_dmg := dmg
+		var taken_dmg := 0 if has_reflect else dmg
 		if is_crit_blow:
 			AudioDirector.play_sfx(battle_crit_sfx, 10)
 		elif not is_crit:
 			AudioDirector.play_sfx(battle_hero_hit_sfx, 10)
-		h["hp"] = maxi(0, int(h["hp"]) - dmg)
+		h["hp"] = maxi(0, int(h["hp"]) - taken_dmg)
 		_render_battle()
-		await _play_hero_hit_fx(th, dmg, false, -1, is_crit)
+		await _play_hero_hit_fx(th, taken_dmg, false, -1, is_crit)
 		if is_crit:
-			_append_battle_log("Critical Hit! %s takes %d!" % [hname, dmg], log_lines)
+			_append_battle_log("Critical Hit! %s takes %d!" % [hname, taken_dmg], log_lines)
 		else:
-			_append_battle_log("%s hits %s for %d!" % [mname, hname, dmg], log_lines)
+			_append_battle_log("%s hits %s for %d!" % [mname, hname, taken_dmg], log_lines)
 		await _battle_visual_beat(0.34)
 
-		# OVL[15] 0x801279b0: monster actions 233..237 inflict Poison/Paralyze/Sleep/Petrify/Deadly Blow
+		# OVL[15] 0x8012695c / 0x801279b0: monster actions 233..237 roll whenever hit did not miss (rolled_dmg >= 0), even if Reflect zeroed damage
 		var deadly_blow_announced := false
-		if act_id >= 233 and act_id <= 237 and _is_hero_alive(h) and dmg > 0 and not _is_debug_god_mode() and (randi() % 100) < 35:
+		if act_id >= 233 and act_id <= 237 and _is_hero_alive(h) and rolled_dmg >= 0 and not _is_debug_god_mode() and (randi() % 100) < 35:
 			AudioDirector.play_sfx(battle_status_inflict_sfx, 10)
 			match act_id:
 				233:
@@ -4028,7 +4060,23 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 			_render_battle()
 			if not deadly_blow_announced:
 				await _show_action_banner("%s Has Been Defeated!" % hname, 0.58, true)
-		elif _hero_has_battle_ability(h, GameRegistry.ABILITY_COUNTER_ATTACK) and not is_crit_blow:
+		elif has_reflect and not is_crit_blow and (int(h.get("status_flags", 0)) & 0x16) == 0 and _is_enemy_alive(en):
+			# OVL[15] 0x801271d0..0x80127278 / 0x8012781c..0x8012786c / 0x80126b90..0x80126dd8:
+			# Reflect Attack (0x2000) takes priority over Counter Attack, replays attacker slash, and deals 100% of accumulated damage.
+			await _show_action_banner("%s Reflects Attack!" % hname, 0.34, true)
+			await _play_battle_slash_anim([_get_enemy_fx_pos(ei)], m_sub, true, false)
+			var r_dmg := maxi(0, rolled_dmg)
+			en["hp"] = maxi(0, int(en["hp"]) - r_dmg)
+			if not _is_enemy_alive(en):
+				_pending_defeat_enemy_indices[ei] = true
+			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
+			_flash_enemy(ei)
+			_spawn_damage_popup(_get_enemy_popup_pos(ei), str(r_dmg), Color.WHITE)
+			_append_battle_log("%s reflects %d damage to %s!" % [hname, r_dmg, mname], log_lines)
+			await _battle_visual_beat(0.26)
+			if not _is_enemy_alive(en):
+				await _play_single_enemy_defeat_anim(ei, false, true)
+		elif _hero_has_battle_ability(h, GameRegistry.ABILITY_COUNTER_ATTACK) and not is_crit_blow and (int(h.get("status_flags", 0)) & 0x16) == 0 and _is_enemy_alive(en):
 			await _show_action_banner("Counter Attack by %s!" % hname, 0.34, true)
 			var c_dmg := maxi(1, (int(stats["atk_r"]) - int(mon.get("def", 0))) / 2)
 			en["hp"] = maxi(0, int(en["hp"]) - c_dmg)
@@ -4037,17 +4085,6 @@ func _run_single_enemy_action(ei: int, log_lines: Array[String], forced_act_id: 
 			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
 			_flash_enemy(ei)
 			_spawn_damage_popup(_get_enemy_popup_pos(ei), str(c_dmg), Color.WHITE)
-			await _battle_visual_beat(0.26)
-			if not _is_enemy_alive(en):
-				await _play_single_enemy_defeat_anim(ei, false, true)
-		if _hero_has_battle_ability(h, GameRegistry.ABILITY_REFLECT_ATTACK) and dmg > 0 and not is_crit_blow and _is_enemy_alive(en):
-			var r_dmg := maxi(1, dmg / 2)
-			en["hp"] = maxi(0, int(en["hp"]) - r_dmg)
-			if not _is_enemy_alive(en):
-				_pending_defeat_enemy_indices[ei] = true
-			AudioDirector.play_sfx(battle_enemy_hit_sfx, 10)
-			_flash_enemy(ei)
-			_spawn_damage_popup(_get_enemy_popup_pos(ei), str(r_dmg), Color.WHITE)
 			await _battle_visual_beat(0.26)
 			if not _is_enemy_alive(en):
 				await _play_single_enemy_defeat_anim(ei, false, true)

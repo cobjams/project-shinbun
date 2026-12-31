@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -469,6 +470,17 @@ def synthesize_bgm_ogg(
     stereo[:, 0] = np.clip(mix_l * 32767.0, -32768, 32767).astype(np.int16)
     stereo[:, 1] = np.clip(mix_r * 32767.0, -32768, 32767).astype(np.int16)
 
+    run_kwargs: Dict[str, Any] = {
+        "input": stereo.tobytes(),
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "check": True,
+    }
+    if sys.platform == "win32":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if flags:
+            run_kwargs["creationflags"] = flags
+
     proc = subprocess.run(
         [
             "ffmpeg",
@@ -497,9 +509,7 @@ def synthesize_bgm_ogg(
             "ogg",
             "pipe:1",
         ],
-        input=stereo.tobytes(),
-        stdout=subprocess.PIPE,
-        check=True,
+        **run_kwargs,
     )
     write_bytes_if_changed(out_ogg, proc.stdout)
     return round(total_samples / out_sr, 2)

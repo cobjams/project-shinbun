@@ -71,6 +71,22 @@ Place your unpacked files inside [`input/`](input/README.md) (gitignored so pers
 
 ### 3. Inspect Saves & Convert to Godot 4
 
+Prefer a visual window instead of the terminal? Double-click the launcher for your OS (it checks for Python, `.venv` packages, and optional FFmpeg on first launch):
+
+- **Windows:** `Launch Shinbun.bat`
+- **macOS:** `Launch Shinbun.command`
+- **Linux:** `./scripts/launch_shinbun.sh`
+
+Or launch from an existing terminal:
+
+```bash
+shinbun gui
+# or:
+shinbun-gui
+```
+
+Or use the CLI directly:
+
 ```bash
 # List all games and Anime Maker assets found across your memory cards
 shinbun list-saves
@@ -88,6 +104,8 @@ If your memory cards contain multiple games, pick one by slot letter, index, or 
 shinbun convert --slot A --render-maps
 # or:
 shinbun convert --game "MyRPG" --out build/MyRPG
+# No memory cards handy? Transcode the disc's built-in sample RPG:
+shinbun convert --sample-game
 ```
 
 *(Every `shinbun <command>` can also be run as `python3 -m converter <command>`.)*
@@ -127,10 +145,13 @@ Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
 - Full deterministic transcoding for **RPG Maker (USA)** (`SLUS-00640`)
 - All **92/92** event opcodes, Anime Maker assets (`C_*`, `M_*`, `B_*`, `P_*`), 381-tile Field/World maps, CLUT-animated tiles, SPU audio + `.ogg` BGM synthesis, the **Shinbun Events** Godot Editor dock, and **Playtest Debug Mode**
 - **Godot-native architecture:** semantic `FlagRegistry` & `GameIds` named constants, typed `.tres` database resources (`HeroData`, `ClassData`, `ItemData`, `MagicData`, `MonsterData`), visual `EncounterZone2D` nodes, decentralized reusable event scenes (`WarpDoor`, `TreasureChest`, `SimpleNPC`, `ShopEvent`, `InnEvent`, `SavePoint`), and opt-in composition bridge nodes (`FlagListener`, `AnimationCutsceneHook`, `PhysicsTriggerBridge`)
+- **Built-in Sample Game Mode (`--sample-game`):** Transcode the disc's built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing any `.mcr` memory card files (supported in both the CLI and Desktop GUI Launcher).
+- **Zero-Dependency Desktop GUI Launcher (`shinbun gui` / `shinbun-gui`):** A lightweight `tkinter` wizard to pick your ROM, `.mcr` folder or individual card files, or built-in ROM sample game, watch live conversion logs, and open or play the generated project in Godot 4.
 
 ### Planned & Exploring
-- **Built-in Sample Game Mode (`--sample-game`):** Transcode the disc's built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing a `.mcr` memory card.
-- **Zero-Dependency Desktop GUI Launcher:** A lightweight `tkinter` wizard so non-technical users can pick their ROM, `.mcr` folder, and game slot with a few clicks.
+- **Standalone Packaged Installer (`.exe` / `.app`) & Release Updates:** PyInstaller-built desktop releases on GitHub Releases so end users don't need Python installed at all, paired with:
+  - **In-app Update Banner/Button:** A lightweight background check against GitHub Releases (`releases/latest`) that surfaces an "Update available" banner and download button when a newer launcher version is out (preserving user settings).
+  - **"Update Runtime in Existing Project..." Button:** Refresh only `addons/shinbun_runtime/` inside an already-converted Godot project when runtime bug fixes or new editor features ship, without overwriting edited maps, scripts, or `.tres` resources.
 - **Godot 4 HD-2D Conversion Pipeline:** An experimental 3D diorama mode projecting transcoded tile layers and pixel sprites into Godot 3D scenes (`Sprite3D` billboards, extruded wall/floor geometry, tilted camera, depth-of-field, and dynamic lighting).
 - **Additional Regional Releases:** Investigating support for Japanese *RPG Tsukūru 3* (`SLPS-01110`).
 

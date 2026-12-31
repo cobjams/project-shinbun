@@ -9,7 +9,7 @@ import math
 import struct
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from converter.binary_structs import (
     RPG3_BGM_COUNT,
@@ -537,6 +537,7 @@ def export_sfx_wavs(
     target_sfx_sr: int = SFX_TARGET_SAMPLE_RATE,
     sfx_vab: Optional[Dict[str, Any]] = None,
     sfx_vags: Optional[Dict[int, Dict[str, Any]]] = None,
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> List[Dict[str, Any]]:
     """Export deterministic 44.1 kHz bandlimited Gaussian-smoothed SFX WAVs."""
     sfx_dir = out_audio_dir / "sfx"
@@ -602,6 +603,8 @@ def export_sfx_wavs(
         pcm_bytes = struct.pack(f"<{len(pcm_vals)}h", *pcm_vals)
 
         wav_fname = f"sfx_{sfx_id:03d}.wav"
+        if progress_callback is not None:
+            progress_callback(sfx_id, RPG3_SFX_COUNT, f"Exporting SFX ({sfx_id}/{RPG3_SFX_COUNT}): {wav_fname}")
         wav_buf = io.BytesIO()
         with wave.open(wav_buf, "wb") as wf:
             wf.setnchannels(1)
@@ -808,6 +811,7 @@ def extract_all_audio(
     snd_data: bytes,
     out_audio_dir: Path,
     synthesize_bgm: bool = True,
+    progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
     midi_dir = out_audio_dir / "midi"
     sfx_dir = out_audio_dir / "sfx"
@@ -835,7 +839,20 @@ def extract_all_audio(
     }
     bgm_notes: Dict[str, Any] = {}
 
+    jingle_sep = get_snd_entry(exe_data, snd_data, 2)
+    sep_entries = parse_sep(jingle_sep) if jingle_sep.startswith(b"pQES") else []
+    sfx_buckets = 10
+    total_units = RPG3_BGM_COUNT + len(sep_entries) + sfx_buckets
+
     for bgm_id in range(1, RPG3_BGM_COUNT + 1):
+        if progress_callback is not None:
+            action = "Synthesizing" if can_synth else "Extracting"
+            target_name = f"bgm_{bgm_id:02d}.ogg" if can_synth else f"bgm_{bgm_id:02d}.mid"
+            progress_callback(
+                bgm_id - 1,
+                total_units,
+                f"{action} {target_name} ({bgm_id}/{RPG3_BGM_COUNT})...",
+            )
         off = RPG3_BGM_TABLE_OFFSET + (bgm_id - 1) * 10
         vh_idx, vb_idx, seq_idx, _, _ = struct.unpack_from("<5H", exe_data, off)
         vh_bytes = get_snd_entry(exe_data, snd_data, vh_idx)
@@ -878,6 +895,14 @@ def extract_all_audio(
             "note_count": len(seq_info["voices"]),
             "instruments": vab_info["vags"],
         })
+        if progress_callback is not None:
+            action = "Synthesized" if can_synth else "Extracted"
+            target_name = f"bgm_{bgm_id:02d}.ogg" if can_synth else f"bgm_{bgm_id:02d}.mid"
+            progress_callback(
+                bgm_id,
+                total_units,
+                f"{action} {target_name} ({bgm_id}/{RPG3_BGM_COUNT})",
+            )
 
     sfx_vh = get_snd_entry(exe_data, snd_data, 0)
     sfx_vb = get_snd_entry(exe_data, snd_data, 1)
@@ -887,35 +912,46 @@ def extract_all_audio(
     # Extract & synthesize SEP jingles (SND[2] opened against resident VAB 0 = SND[0]/SND[1],
     # programs 11..14, per RPG3.EXE 0x80019584..0x8001962C):
     # 1=Defeat, 2=Victory, 3=Battle Intro, 4=Event Battle Intro, 5=Inn Rest.
-    jingle_sep = get_snd_entry(exe_data, snd_data, 2)
-    if jingle_sep.startswith(b"pQES"):
-        for idx, (seq_num, midi_bytes, seq_info) in enumerate(parse_sep(jingle_sep)):
-            jingle_id = idx + 1
-            j_midi_fname = f"jingle_{jingle_id:02d}.mid"
-            j_ogg_fname = f"jingle_{jingle_id:02d}.ogg"
-            write_bytes_if_changed(midi_dir / j_midi_fname, midi_bytes)
-            j_dur = seq_info["duration_sec"]
-            j_ogg_synthesized = False
-            if can_synth:
-                j_dur = synthesize_bgm_ogg(
-                    sfx_vab,
-                    sfx_vags,
-                    seq_info,
-                    bgm_dir / j_ogg_fname,
-                    tail_pad_sec=0.5 if jingle_id == 5 else 0.15,
-                )
-                j_ogg_synthesized = True
-            manifest["jingles"].append({
-                "jingle_id": jingle_id,
-                "sep_index": seq_num,
-                "ogg_file": f"bgm/{j_ogg_fname}" if j_ogg_synthesized else None,
-                "ogg_synthesized": j_ogg_synthesized,
-                "midi_file": f"midi/{j_midi_fname}",
-                "bpm": seq_info["bpm"],
-                "ppqn": seq_info["ppqn"],
-                "duration_sec": j_dur,
-                "note_count": len(seq_info["voices"]),
-            })
+    for idx, (seq_num, midi_bytes, seq_info) in enumerate(sep_entries):
+        jingle_id = idx + 1
+        if progress_callback is not None:
+            action = "Synthesizing" if can_synth else "Extracting"
+            target_name = f"jingle_{jingle_id:02d}.ogg" if can_synth else f"jingle_{jingle_id:02d}.mid"
+            progress_callback(
+                RPG3_BGM_COUNT + idx,
+                total_units,
+                f"{action} {target_name} ({jingle_id}/{len(sep_entries)})...",
+            )
+        j_midi_fname = f"jingle_{jingle_id:02d}.mid"
+        j_ogg_fname = f"jingle_{jingle_id:02d}.ogg"
+        write_bytes_if_changed(midi_dir / j_midi_fname, midi_bytes)
+        j_dur = seq_info["duration_sec"]
+        j_ogg_synthesized = False
+        if can_synth:
+            j_dur = synthesize_bgm_ogg(
+                sfx_vab,
+                sfx_vags,
+                seq_info,
+                bgm_dir / j_ogg_fname,
+                tail_pad_sec=0.5 if jingle_id == 5 else 0.15,
+            )
+            j_ogg_synthesized = True
+        manifest["jingles"].append({
+            "jingle_id": jingle_id,
+            "sep_index": seq_num,
+            "ogg_file": f"bgm/{j_ogg_fname}" if j_ogg_synthesized else None,
+            "ogg_synthesized": j_ogg_synthesized,
+            "midi_file": f"midi/{j_midi_fname}",
+            "bpm": seq_info["bpm"],
+            "ppqn": seq_info["ppqn"],
+            "duration_sec": j_dur,
+            "note_count": len(seq_info["voices"]),
+        })
+
+    def _sfx_progress(sfx_id: int, sfx_total: int, msg: str) -> None:
+        if progress_callback is not None:
+            bucket = int((float(sfx_id) / float(max(1, sfx_total))) * sfx_buckets)
+            progress_callback(RPG3_BGM_COUNT + len(sep_entries) + bucket, total_units, msg)
 
     manifest["sfx_samples"] = export_sfx_wavs(
         exe_data,
@@ -924,6 +960,7 @@ def extract_all_audio(
         update_manifest=False,
         sfx_vab=sfx_vab,
         sfx_vags=sfx_vags,
+        progress_callback=_sfx_progress if progress_callback is not None else None,
     )
 
     write_text_if_changed(out_audio_dir / "bgm_notes.json", json.dumps(bgm_notes, separators=(",", ":")))

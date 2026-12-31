@@ -149,6 +149,19 @@ class DiscImageReader:
         sectors = (entry.size + CD_DATA_SECTOR_SIZE - 1) // CD_DATA_SECTOR_SIZE
         return self.read_sectors(entry.lba, sectors)[: entry.size]
 
+    def read_file_slice(self, entry: IsoEntry, offset: int, size: int) -> bytes:
+        if offset < 0:
+            raise ValueError(f"Slice offset must be non-negative: {offset}")
+        if size <= 0 or offset >= entry.size:
+            return b""
+        clamped_size = min(size, entry.size - offset)
+        start_sec = offset // CD_DATA_SECTOR_SIZE
+        end_sec = (offset + clamped_size - 1) // CD_DATA_SECTOR_SIZE
+        count = (end_sec - start_sec) + 1
+        data = self.read_sectors(entry.lba + start_sec, count)
+        local_off = offset - start_sec * CD_DATA_SECTOR_SIZE
+        return data[local_off : local_off + clamped_size]
+
     def walk_iso9660(self) -> Tuple[str, List[IsoEntry]]:
         pvd = self.read_sectors(16, 1)
         if pvd[:7] != ISO_PVD_MAGIC:

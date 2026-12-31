@@ -121,6 +121,77 @@ class TestTranscodeDeterminism(unittest.TestCase):
                 if p.exists():
                     p.unlink()
 
+    def test_sample_game_transcode_determinism_and_godot_headless(self) -> None:
+        try:
+            rom_path = find_rom_image(None, DEFAULT_ROM_DIR)
+        except FileNotFoundError:
+            self.skipTest(f"No .bin/.iso ROM found in {DEFAULT_ROM_DIR}")
+
+        out_a = DEFAULT_BUILD_DIR / "_test_sample_det_a"
+        out_b = DEFAULT_BUILD_DIR / "_test_sample_det_b"
+        audit_a = DEFAULT_BUILD_DIR / "_test_sample_audit_a.md"
+        audit_b = DEFAULT_BUILD_DIR / "_test_sample_audit_b.md"
+        for p in (out_a, out_b):
+            if p.exists():
+                shutil.rmtree(p)
+        for p in (audit_a, audit_b):
+            if p.exists():
+                p.unlink()
+
+        try:
+            run_transcode(
+                rom_path=rom_path,
+                mcr_dir=None,
+                out_dir=out_a,
+                audit_path=audit_a,
+                synthesize_bgm=False,
+                sample_game=True,
+            )
+            run_transcode(
+                rom_path=rom_path,
+                mcr_dir=None,
+                out_dir=out_b,
+                audit_path=audit_b,
+                synthesize_bgm=False,
+                sample_game=True,
+            )
+
+            hashes_a = _hash_tree(out_a)
+            hashes_b = _hash_tree(out_b)
+            self.assertEqual(set(hashes_a.keys()), set(hashes_b.keys()))
+            diffs = [k for k in sorted(hashes_a) if hashes_a[k] != hashes_b[k]]
+            self.assertEqual(diffs, [], f"Non-deterministic sample game files: {diffs}")
+            self.assertEqual(audit_a.read_bytes(), audit_b.read_bytes())
+
+            self.assertTrue((out_a / "project.godot").is_file())
+            map_scenes = sorted((out_a / "scenes" / "maps").glob("Map_*.tscn"))
+            self.assertGreater(len(map_scenes), 0)
+
+            godot_bin = shutil.which("godot")
+            if godot_bin is not None:
+                for cmd in (
+                    [godot_bin, "--headless", "--path", str(out_a), "--quit"],
+                    [godot_bin, "--headless", "--path", str(out_a), "--import", "--quit"],
+                ):
+                    proc = subprocess.run(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        timeout=180,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, f"Godot failed ({cmd}):\n{proc.stdout}")
+                    self.assertNotIn("SCRIPT ERROR:", proc.stdout)
+                    self.assertNotIn("ERROR:", proc.stdout)
+        finally:
+            for p in (out_a, out_b):
+                if p.exists():
+                    shutil.rmtree(p)
+            for p in (audit_a, audit_b):
+                if p.exists():
+                    p.unlink()
+
 
 if __name__ == "__main__":
     unittest.main()

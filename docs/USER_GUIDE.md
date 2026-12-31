@@ -66,6 +66,28 @@ Inside the repository's [`input/`](../input/README.md) folder (which is gitignor
 
 ---
 
+## Optional: Use the Desktop GUI Launcher
+
+The easiest way to get started without typing commands is to run the double-clickable launcher script for your operating system (it guides you through setting up `.venv`, Python dependencies, and optional FFmpeg on first launch):
+
+- **Windows:** Double-click **`Launch Shinbun.bat`** in the project folder
+- **macOS:** Double-click **`Launch Shinbun.command`** in the project folder
+- **Linux:** Run **`./scripts/launch_shinbun.sh`**
+
+If your environment is already set up, you can also launch it directly from a terminal:
+
+```bash
+shinbun gui
+# or:
+python3 -m converter gui
+```
+
+The compact tabbed launcher lets you browse for your ROM, pick a `.mcr` folder, select individual memory card files, or switch to **Built-in ROM Sample Game (no .mcr needed)**, choose a detected game slot, toggle BGM `.ogg` synthesis or map PNG previews, watch live track-by-track progress and logs, and jump straight into **Open Output Folder**, **Open in Godot Editor**, or **Play in Godot** (which automatically runs a one-time headless asset import if the project hasn't been imported yet).
+
+> **Linux note:** If `shinbun gui` reports that `tkinter` is missing, install your distribution's Tk package (for example, `sudo apt install python3-tk` on Debian/Ubuntu).
+
+---
+
 ## Step 3: Check What's on Your Memory Cards
 
 Before converting, inspect your memory cards to see which games and custom assets were found:
@@ -112,6 +134,7 @@ shinbun convert --game "MyRPG"
 | Flag | What It Does |
 | :--- | :--- |
 | `--out build/CustomFolder` | Write the Godot project to a custom folder instead of `build/<game_title>/` |
+| `--sample-game` | Transcode the built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without needing `.mcr` memory cards |
 | `--render-maps` | Also export full-resolution composite PNG images of every map into `<project>/maps_rendered/` |
 | `--no-bgm-synth` | Skip `.ogg` music synthesis and emit `.mid` sequences only (useful if you don't have `ffmpeg`) |
 | `--renderer <name>` | Choose Godot renderer: `compatibility` (default, best for Desktop/Web/Mobile), `mobile`, or `forward_plus` |
@@ -179,6 +202,9 @@ Run `shinbun list-saves` to see every paired game's title and slot letter, then 
 
 **Text or tiles look blurry in Godot?**
 Generated projects set `default_texture_filter=0` (Nearest-neighbor crisp pixel rendering) and a `312×224` viewport scaled `3×` to `936×672`. If you change project settings manually, keep texture filtering on **Nearest** for authentic pixels.
+
+**`editor/inspector/editor_resource_preview.cpp:283 - Condition "!cache.has(p_path)" is true` on first Godot open**
+This is a harmless Godot 4.3 editor preview-cache message that can appear once while Godot builds its initial `.godot/imported` cache for a newly generated project. Once the import finishes, it goes away on subsequent opens. (Using **Play in Godot** from the launcher also primes `.godot/imported` headlessly before opening the game.)
 
 **Can I customize the game after converting it?**
 Yes! Head over to the [Godot Editing Guide](GODOT_GUIDE.md) to learn how to browse events visually, edit stats and dialogue, adjust PS1-vs-modern UI toggles, and export standalone builds.

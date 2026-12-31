@@ -56,6 +56,7 @@ Runs the 6-stage deterministic transcoder pipeline and outputs a standalone Godo
 - `--game <title>` — Filter by game title when cards contain multiple paired games.
 - `--slot <letter_or_index>` — Select by slot letter (e.g., `A`) or 1-based index.
 - `--audit-out <path>` — Path for the opcode coverage log (default: `converter/unhandled_opcodes_audit.md`).
+- `--sample-game` — Transcode the disc's built-in sample RPG (`COMDATA[800..801]`) directly from the ROM without requiring `.mcr` memory cards.
 - `--no-bgm-synth` — Skip SPU wavetable BGM `.ogg` synthesis and emit `.mid` sequences only.
 - `--render-maps` — Render composite full-map PNGs into `<out>/maps_rendered/`.
 - `--renderer {compatibility,mobile,forward_plus}` — Godot 4 rendering backend (default: `compatibility`).
@@ -65,6 +66,13 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 - `--project-dir <dir>` *(required)* — Path to a generated Godot project directory.
 - `--out <dir>` — Output directory for PNGs (default: `<project-dir>/maps_rendered/`).
 
+### `shinbun gui` (or `shinbun-gui`)
+Launches the zero-dependency `tkinter` desktop wizard for picking inputs, selecting a game pair, running `run_transcode()` in a background thread with live progress/logs, and opening/playing the output in Godot 4.
+- `--rom <path>` — Optional pre-populated `.bin`/`.iso` disc image path.
+- `--mcr-dir <dir>` — Optional pre-populated `.mcr` memory card folder.
+- `--out <dir>` — Optional pre-populated output Godot project directory.
+- `--sample-game` — Pre-select the built-in ROM sample game source (`COMDATA[800..801]`).
+
 *(You can also invoke `python3 converter/transcode.py` directly with matching flags.)*
 
 ---
@@ -72,7 +80,9 @@ Renders composite PNGs from an already-transcoded Godot project's `data/` and `a
 ## 3. Repository & Module Structure
 
 ### `/converter` (Python Transcoder)
-- `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline.
+- `converter/cli.py` & `converter/transcode.py` — Unified CLI and 6-step orchestration pipeline (with optional fine-grained progress/log callbacks, including per-track BGM/jingle/SFX updates, and explicit `.mcr` file list support).
+- `converter/gui_core.py` & `converter/gui.py` — Pure-Python desktop launcher backend (environment detection, ROM validation with fast `COMDATA[800..801]` sample-game slicing, `.mcr` scanning, JSON settings persistence, external launcher & headless Godot pre-import helpers with ANSI stripping, stdout-capturing job runner) and compact tabbed `tkinter`/`ttk` UI with a pulsing activity indicator and elapsed timer.
+- `Launch Shinbun.bat`, `Launch Shinbun.command`, & `scripts/launch_shinbun.sh` — Double-clickable OS launcher wrappers with guided first-time `.venv` and optional FFmpeg setup prompts.
 - `converter/binary_structs.py` — Little-endian struct definitions, `RMSYS` dynamic layout parser, Shift-JIS/custom RPG Maker text decoding, and deterministic PNG writer (`save_png_if_changed`).
 - `converter/rom_extractor/`
   - `iso_reader.py` — Raw 2352-byte CD-ROM (Mode 2 / Form 1 & Form 2) and 2048-byte ISO-9660 reader + `RPG3.EXE` SHA-256 validation.
