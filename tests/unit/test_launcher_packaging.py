@@ -309,18 +309,30 @@ class TestPackagingAssets(unittest.TestCase):
 
     def test_release_workflow_structure(self) -> None:
         wf = ROOT / ".github" / "workflows" / "release.yml"
+        ci_wf = ROOT / ".github" / "workflows" / "ci.yml"
         self.assertTrue(wf.is_file())
+        self.assertTrue(ci_wf.is_file())
         text = wf.read_text(encoding="utf-8")
+        ci_text = ci_wf.read_text(encoding="utf-8")
         for token in (
             'tags:',
             'windows-latest',
-            'macos-14',
+            'macos-latest',
             'ubuntu-latest',
             'packaging/shinbun.spec',
             'SHA256SUMS.txt',
-            'softprops/action-gh-release@v2',
+            'softprops/action-gh-release@v3',
         ):
             self.assertIn(token, text, f"release.yml missing {token}")
+        deprecated = (
+            "actions/checkout@v4",
+            "actions/setup-python@v5",
+            "actions/upload-artifact@v4",
+            "actions/download-artifact@v4",
+        )
+        for name, content in (("ci.yml", ci_text), ("release.yml", text)):
+            for pin in deprecated:
+                self.assertNotIn(pin, content, f"{name} still uses deprecated {pin}")
 
 
 if __name__ == "__main__":

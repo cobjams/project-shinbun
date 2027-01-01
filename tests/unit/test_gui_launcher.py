@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import py_compile
+import shutil
 import struct
 import subprocess
 import sys
@@ -352,16 +353,21 @@ class TestGuiLauncher(unittest.TestCase):
         from converter.gui import ShinbunLauncherApp
 
         with tempfile.TemporaryDirectory() as tmp:
-            app = ShinbunLauncherApp(
-                root=root,
-                tk_mod=tk,
-                ttk_mod=ttk,
-                filedialog_mod=filedialog,
-                messagebox_mod=messagebox,
-                initial_mcr_dir=Path(tmp),
-            )
-            root.update_idletasks()
-            app._on_close()
+            with mock.patch(
+                "converter.gui.load_launcher_settings",
+                return_value=LauncherSettings(check_updates_on_startup=False),
+            ):
+                with mock.patch("converter.gui.save_launcher_settings", return_value=True):
+                    app = ShinbunLauncherApp(
+                        root=root,
+                        tk_mod=tk,
+                        ttk_mod=ttk,
+                        filedialog_mod=filedialog,
+                        messagebox_mod=messagebox,
+                        initial_mcr_dir=Path(tmp),
+                    )
+                    root.update_idletasks()
+                    app._on_close()
 
     def test_godot_import_helpers(self) -> None:
         self.assertEqual(strip_ansi("\x1b[92m[ DONE ]\x1b[39m\x1b[0m reimport"), "[ DONE ] reimport")
@@ -556,14 +562,18 @@ class TestGuiLauncher(unittest.TestCase):
         self.assertIn("winget", bat_text)
 
         for script in (cmd, sh):
-            proc = subprocess.run(
-                ["bash", "-n", str(script)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(proc.returncode, 0, f"bash -n failed for {script}:\n{proc.stdout}")
+            script_text = script.read_text(encoding="utf-8")
+            self.assertTrue(script_text.startswith("#!/"), f"Missing shebang in {script}")
+            self.assertIn("converter gui", script_text)
+            if sys.platform != "win32" and shutil.which("bash") is not None:
+                proc = subprocess.run(
+                    ["bash", "-n", str(script)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"bash -n failed for {script}:\n{proc.stdout}")
 
     def test_bgm_synth_suppresses_console_window_on_windows(self) -> None:
         from converter.rom_extractor import bgm_synth

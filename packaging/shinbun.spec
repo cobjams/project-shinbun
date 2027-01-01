@@ -23,7 +23,7 @@ for src_path in sorted(addon_root.rglob("*")):
         continue
     if src_path.suffix.lower() in SKIP_SUFFIXES:
         continue
-    datas.append((str(src_path), str(rel.parent)))
+    datas.append((str(src_path), rel.parent.as_posix()))
 
 icon_png = ROOT / "packaging" / "icons" / "shinbun_icon.png"
 icon_ico = ROOT / "packaging" / "icons" / "shinbun_icon.ico"
