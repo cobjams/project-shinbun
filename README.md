@@ -167,6 +167,7 @@ Done! Transcoded 42 maps, 8 heroes, 60 monsters -> build/MyRPG/project.godot
 | **[Binary Format Specification](converter/SPEC.md)** | Reverse-engineers | PS1 CD-ROM sectors, `RPG3.EXE` / `OVERLAY.BIN` tables, `COMDATA.BIN`, `SOUND0.BIN`, and `.mcr` layouts |
 | **[ROM Inventory](converter/ROM_INVENTORY.md)** | Reference | Catalog of extracted files, executables, TIM dimensions, and audio banks from `SLUS_006.40` |
 | **[Opcode Audit](converter/unhandled_opcodes_audit.md)** | Reference | Complete `0x00..0x5B` (92/92) event opcode mapping table and MIPS handler addresses |
+| **[Code Signing Policy](docs/CODE_SIGNING_POLICY.md)** | Users & auditors | Windows code-signing scope, SignPath build provenance, team roles, and privacy statement |
 
 ---
 
@@ -192,5 +193,7 @@ godot --headless --path build/<game_title> --quit
 Contributions, bug reports, and `.mcr` edge-case findings are very welcome—see [`CONTRIBUTING.md`](CONTRIBUTING.md) to get started.
 
 Built with AI-assisted development using **Google Antigravity** (see [`AGENTS.md`](AGENTS.md) for the project's agent engineering standards).
+
+**Code Signing:** Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See the [Code Signing Policy](docs/CODE_SIGNING_POLICY.md) for scope, build provenance, team roles, and privacy details.
 
 Released under the [MIT License](LICENSE).

@@ -38,6 +38,55 @@ jobs:
           cp dist/Project-Shinbun.exe "dist/Project-Shinbun-${TAG}-windows-x64.exe"
           ls -lh "dist/Project-Shinbun-${TAG}-windows-x64.exe"
 
+      - name: Upload unsigned Windows artifact for SignPath
+        id: upload-unsigned-windows
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && (startsWith(github.ref, 'refs/tags/v') || vars.SIGNPATH_SIGN_DISPATCH == 'true') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-x64
+          path: dist/Project-Shinbun-*-windows-x64.exe
+          retention-days: 1
+
+      - name: Sign Windows executable with SignPath
+        if: ${{ steps.upload-unsigned-windows.outcome == 'success' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'project-shinbun' }}
+          signing-policy-slug: ${{ startsWith(github.ref, 'refs/tags/v') && (vars.SIGNPATH_RELEASE_POLICY_SLUG || 'release-signing') || (vars.SIGNPATH_TEST_POLICY_SLUG || 'test-signing') }}
+          # Optional: add artifact-configuration-slug if using a non-default SignPath configuration.
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-windows
+
+      - name: Verify and stage signed Windows executable
+        if: ${{ steps.upload-unsigned-windows.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $signedExe = Get-ChildItem -Path "dist/signed-windows" -Filter "*.exe" -Recurse | Select-Object -First 1
+          if (-not $signedExe) {
+            throw "No signed executable found under dist/signed-windows"
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $signedExe.FullName
+          Write-Host "Signature status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject)"
+          if (-not $sig.SignerCertificate) {
+            throw "Signed executable is missing a signer certificate."
+          }
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            if ($sig.Status -ne 'Valid') {
+              throw "Release executable signature is not valid: $($sig.Status) ($($sig.StatusMessage))"
+            }
+          } else {
+            if ($sig.Status -notin @('Valid', 'UnknownError')) {
+              throw "Test-signed executable signature check failed: $($sig.Status) ($($sig.StatusMessage))"
+            }
+          }
+          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
+          $target = "dist/Project-Shinbun-$tag-windows-x64.exe"
+          Copy-Item -Path $signedExe.FullName -Destination $target -Force
+          Get-Item $target | Select-Object Name, Length
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v7
         with:
@@ -130,6 +179,7 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: shinbun-*
           path: release-artifacts
           merge-multiple: true
 

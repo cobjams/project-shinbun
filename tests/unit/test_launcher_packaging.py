@@ -301,6 +301,7 @@ class TestPackagingAssets(unittest.TestCase):
             ROOT / "converter" / "gui_core.py",
             ROOT / "packaging" / "shinbun_launcher.py",
             ROOT / "packaging" / "shinbun.spec",
+            ROOT / "packaging" / "win_version_info.py",
             ROOT / "scripts" / "generate_icons.py",
         ]
         for path in targets:

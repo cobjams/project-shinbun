@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for Project Shinbun standalone desktop launcher (.exe / .app / Linux)."""
 
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -87,6 +88,14 @@ if sys.platform == "darwin":
         },
     )
 elif sys.platform == "win32":
+    win_version_script = ROOT / "packaging" / "win_version_info.py"
+    win_version_spec = importlib.util.spec_from_file_location(
+        "shinbun_win_version_info", str(win_version_script)
+    )
+    win_version_mod = importlib.util.module_from_spec(win_version_spec)
+    win_version_spec.loader.exec_module(win_version_mod)
+    win_version_file = Path(workpath) / "win_version_info.txt"
+    win_version_mod.write_version_info_file(win_version_file, APP_VERSION)
     exe = EXE(
         pyz,
         a.scripts,
@@ -101,6 +110,7 @@ elif sys.platform == "win32":
         upx=False,
         console=False,
         icon=str(icon_ico) if icon_ico.is_file() else None,
+        version=str(win_version_file),
     )
 else:
     exe = EXE(
