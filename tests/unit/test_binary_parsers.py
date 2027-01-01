@@ -1399,6 +1399,216 @@ class TestBinaryParsers(unittest.TestCase):
         self.assertEqual({(c[0], c[1]) for c in sub_cells}, {(x, y) for y in range(10) for x in range(13)})
         self.assertEqual(decode_cells("GroundLayer1"), [])
 
+    def test_sub_mode_bg_tile_and_invisible_hero_export(self) -> None:
+        import json
+        from converter.binary_structs import RPG3_BYTECODE_LEN_TABLE_RAM
+        from converter.mcr_transcoder.data_exporter import export_game_data
+
+        def decode_cells(txt: str, layer_name: str, parent_name: str = ".") -> List[Tuple[int, int, int, int, int]]:
+            marker = f'[node name="{layer_name}" type="TileMapLayer" parent="{parent_name}"]'
+            block = txt.split(marker, 1)[1]
+            pba_line = next(ln for ln in block.splitlines() if ln.startswith("tile_map_data = PackedByteArray("))
+            raw = bytes(int(x.strip()) for x in pba_line[len("tile_map_data = PackedByteArray(") : -1].split(","))
+            return [struct.unpack_from("<hhHHH", raw, 2 + i * 12) for i in range((len(raw) - 2) // 12)]
+
+        # 1. _emit_map_scene with sub_mode == 2, sub_id == 152 (non-animated)
+        scene_bg = _emit_map_scene(
+            {
+                "map_id": 2,
+                "name": "BgTileTest",
+                "width": 3,
+                "height": 2,
+                "sub_mode": 2,
+                "sub_id": 152,
+                "layer1": [[0, 6, 0], [0, 0, 3]],
+                "layer2": [[-1] * 3 for _ in range(2)],
+                "layer2_above": [[0] * 3 for _ in range(2)],
+                "events": [],
+            },
+            "res://m2.gd",
+            "res://resources/tilesets/tileset_rec_001.tres",
+        )
+        self.assertNotIn("WallpaperLayer", scene_bg)
+        self.assertIn('[node name="SubGroundLayer0" type="TileMapLayer" parent="."]', scene_bg)
+        bg_cells = decode_cells(scene_bg, "SubGroundLayer0")
+        self.assertEqual(len(bg_cells), 6)
+        self.assertTrue(all(c[2:] == (0, 2, 15) for c in bg_cells))
+        self.assertEqual(decode_cells(scene_bg, "GroundLayer1"), [(1, 0, 0, 6, 0), (2, 1, 0, 3, 0)])
+
+        # 2. _emit_map_scene with sub_mode == 2, sub_id == 12 (animated primary tile)
+        scene_anim_bg = _emit_map_scene(
+            {
+                "map_id": 3,
+                "name": "BgAnimTest",
+                "width": 2,
+                "height": 1,
+                "sub_mode": 2,
+                "sub_id": 12,
+                "layer1": [[0, 5]],
+                "layer2": [[-1, -1]],
+                "layer2_above": [[0, 0]],
+                "events": [],
+            },
+            "res://m3.gd",
+            "res://resources/tilesets/tileset_rec_001.tres",
+            prim_anim_rows={12: 3},
+        )
+        self.assertEqual(decode_cells(scene_anim_bg, "SubGroundLayer0"), [(0, 0, 3, 0, 3), (1, 0, 3, 0, 3)])
+        self.assertEqual(decode_cells(scene_anim_bg, "GroundLayer1"), [(1, 0, 0, 5, 0)])
+
+        # 3. _emit_map_scene with sub_mode == 2, sub_id == 0 (no-op)
+        scene_noop = _emit_map_scene(
+            {
+                "map_id": 4,
+                "name": "BgNoopTest",
+                "width": 2,
+                "height": 1,
+                "sub_mode": 2,
+                "sub_id": 0,
+                "layer1": [[0, 5]],
+                "layer2": [[-1, -1]],
+                "layer2_above": [[0, 0]],
+                "events": [],
+            },
+            "res://m4.gd",
+            "res://resources/tilesets/tileset_rec_001.tres",
+        )
+        self.assertNotIn("SubGroundLayer0", scene_noop)
+        self.assertNotIn("WallpaperLayer", scene_noop)
+        self.assertEqual(decode_cells(scene_noop, "GroundLayer1"), [(0, 0, 0, 0, 0), (1, 0, 0, 5, 0)])
+
+        # 4. export_game_data: hero sprite_id == 0 -> sprite_file == "", and sub_mode == 2 passability
+        t_addr = 0x80010000
+        len_off = (RPG3_BYTECODE_LEN_TABLE_RAM - t_addr) + 0x800
+        exe_buf = bytearray(len_off + 256)
+        exe_buf[0:8] = b"PS-X EXE"
+        struct.pack_into("<I", exe_buf, 0x18, t_addr)
+
+        her_bytes = bytearray(0x7C + 3 * 260)
+        # Slot 1: invisible hero (sprite_id = 0)
+        h1_off = 0x7C + 1 * 260
+        her_bytes[h1_off : h1_off + 6] = b"Hidden"
+        her_bytes[h1_off + 12] = 0
+        her_bytes[h1_off + 251] = 1
+        # Slot 2: visible hero (sprite_id = 1)
+        h2_off = 0x7C + 2 * 260
+        her_bytes[h2_off : h2_off + 5] = b"Actor"
+        her_bytes[h2_off + 12] = 1
+        her_bytes[h2_off + 251] = 1
+
+        # One custom map block (sys_index = 1) with sub_mode = 2, sub_id = 2, 2x1 L1 = [0, 1]
+        # Pad sys_index = 0 with a minimal custom map block so map_id=1 -> sys_index=1
+        blk0 = bytearray(32)
+        blk0[0:4] = b"Pad0"
+        blk0[12] = 1  # custom map
+        blk0[16] = 0  # rec_id=0
+
+        blk1 = bytearray(32 + 2)
+        blk1[0:6] = b"BgPass"
+        blk1[12] = 1  # custom map
+        blk1[16] = 0  # rec_id=0
+        struct.pack_into("<BBBBH", blk1, 17, 0, 0, 2, 1, 0)
+        struct.pack_into("<BBBBH", blk1, 23, 0, 0, 0, 0, 0)
+        blk1[29] = 2  # sub_mode = 2
+        blk1[30] = 2  # sub_id = 2
+        blk1[31] = 0  # raw L1, raw L2
+        blk1[32] = 0  # tile (0,0) = 0 -> inherits pass_meta[2]
+        blk1[33] = 1  # tile (1,0) = 1 -> uses pass_meta[1]
+
+        # Another map block (sys_index = 2) with sub_mode = 2, sub_id = 3 (blocked bg tile)
+        blk2 = bytearray(32 + 2)
+        blk2[0:7] = b"BgBlock"
+        blk2[12] = 1
+        blk2[16] = 0
+        struct.pack_into("<BBBBH", blk2, 17, 0, 0, 2, 1, 0)
+        struct.pack_into("<BBBBH", blk2, 23, 0, 0, 0, 0, 0)
+        blk2[29] = 2
+        blk2[30] = 3  # blocked bg tile
+        blk2[31] = 0
+        blk2[32] = 0
+        blk2[33] = 1
+
+        # Another map block (sys_index = 3) with sub_mode = 1 (wallpaper, t1=0 impassable)
+        blk3 = bytearray(32 + 2)
+        blk3[0:6] = b"WpMap3"
+        blk3[12] = 1
+        blk3[16] = 0
+        struct.pack_into("<BBBBH", blk3, 17, 0, 0, 2, 1, 0)
+        struct.pack_into("<BBBBH", blk3, 23, 0, 0, 0, 0, 0)
+        blk3[29] = 1
+        blk3[30] = 1
+        blk3[31] = 0
+        blk3[32] = 0
+        blk3[33] = 1
+
+        maps_bytes = bytes(blk0 + blk1 + blk2 + blk3)
+        base = 0x15B4
+        field_sz = 0x113
+        sys_buf = bytearray(base + len(her_bytes) + field_sz + len(maps_bytes))
+        sys_buf[0x0006:0x0010] = b"BgHeroTst\x00"
+        struct.pack_into("<I", sys_buf, 0x0420, len(her_bytes))
+        sys_buf[0x0424] = 3  # her_slots
+        sys_buf[0x0426] = 0  # hero_remap[0]
+        sys_buf[0x0427] = 1  # hero_remap[1] -> slot 1 (Hidden)
+        sys_buf[0x0428] = 2  # hero_remap[2] -> slot 2 (Actor)
+        struct.pack_into("<I", sys_buf, 0x0580, len(maps_bytes))
+        struct.pack_into("<H", sys_buf, 0x0584, 4)
+        struct.pack_into("<H", sys_buf, 0x0588 + 1 * 2, 1)  # map 1 -> sys 1
+        struct.pack_into("<H", sys_buf, 0x0588 + 2 * 2, 2)  # map 2 -> sys 2
+        struct.pack_into("<H", sys_buf, 0x0588 + 3 * 2, 3)  # map 3 -> sys 3
+        sys_buf[base : base + len(her_bytes)] = her_bytes
+        sys_buf[base + len(her_bytes) + field_sz :] = maps_bytes
+
+        sce_buf = bytearray(0x82C)
+        struct.pack_into("<H", sce_buf, 0x07F8, 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            assets_dir = out_dir / "assets"
+            (assets_dir / "tilesets").mkdir(parents=True)
+            (assets_dir / "sprites").mkdir(parents=True)
+            (assets_dir / "monsters").mkdir(parents=True)
+            ts_manifest = {
+                "primary_tilesets": {
+                    "0": {
+                        "rec_id": 0,
+                        "default_width": 2,
+                        "default_height": 1,
+                        "c1": 4,
+                        "c2": 4,
+                        "l1_comdata": None,
+                        "l2_comdata": None,
+                        "atlas_file": "tileset_rec_000.png",
+                        "pass_meta": [0x80, 0x00, 0x00, 0x80],
+                    }
+                },
+                "sub_tilesets": {},
+            }
+            spr_manifest = {
+                "map_objects": {},
+                "builtin_characters": {
+                    "1": {"file": "char_builtin_01.png", "variant_files": ["char_builtin_01.png"]}
+                },
+                "custom_characters": {},
+            }
+            (assets_dir / "tilesets" / "manifest.json").write_text(json.dumps(ts_manifest), encoding="utf-8")
+            (assets_dir / "sprites" / "manifest.json").write_text(json.dumps(spr_manifest), encoding="utf-8")
+            (assets_dir / "monsters" / "manifest.json").write_text("[]", encoding="utf-8")
+
+            res = export_game_data(bytes(exe_buf), b"", bytes(sys_buf), bytes(sce_buf), out_dir)
+            heroes = {h["id"]: h for h in res["system"]["heroes"]}
+            self.assertEqual(heroes[1]["sprite_id"], 0)
+            self.assertEqual(heroes[1]["sprite_file"], "")
+            self.assertEqual(heroes[2]["sprite_id"], 1)
+            self.assertEqual(heroes[2]["sprite_file"], "char_builtin_01.png")
+
+            self.assertEqual(res["maps"][1]["passable"][0][0], 1)
+            self.assertEqual(res["maps"][1]["passable"][0][1], 1)
+            self.assertEqual(res["maps"][2]["passable"][0][0], 0)
+            self.assertEqual(res["maps"][2]["passable"][0][1], 1)
+            self.assertEqual(res["maps"][3]["passable"][0][0], 0)
+            self.assertEqual(res["maps"][3]["passable"][0][1], 1)
+
     def test_compose_psx_window_frame(self) -> None:
         from PIL import Image
 

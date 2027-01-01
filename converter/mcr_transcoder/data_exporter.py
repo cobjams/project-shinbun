@@ -843,13 +843,27 @@ def export_game_data(
         off_g = (RPG3_GLOBAL_L2_PASS_RAM - t_addr) + 0x800
         global_l2_pass = list(exe_data[off_g : off_g + RPG3_GLOBAL_L2_PASS_COUNT])
 
-    def compute_passability(g_l1: List[List[int]], g_l2: List[List[int]], g_l2_meta: List[List[int]], p_meta: List[int]) -> List[List[int]]:
+    def compute_passability(
+        g_l1: List[List[int]],
+        g_l2: List[List[int]],
+        g_l2_meta: List[List[int]],
+        p_meta: List[int],
+        sub_mode: int = 0,
+        sub_id: int = 0,
+    ) -> List[List[int]]:
         out: List[List[int]] = []
         for yy in range(len(g_l1)):
             prow: List[int] = []
             for xx in range(len(g_l1[yy])):
                 t1 = g_l1[yy][xx]
-                p1 = p_meta[t1] if 0 <= t1 < len(p_meta) else 0
+                # RPG3.EXE 0x8002AC8C..0x8002AD24: Layer 1 tile 0 falls back to the
+                # sub_mode == 2 background tile passability (or impassable under sub_mode == 1).
+                if t1 == 0 and sub_mode == 2 and 0 < sub_id < len(p_meta):
+                    p1 = p_meta[sub_id]
+                elif t1 == 0 and sub_mode == 1:
+                    p1 = 0x80
+                else:
+                    p1 = p_meta[t1] if 0 <= t1 < len(p_meta) else 0
                 v2 = g_l2[yy][xx]
                 if v2 < 0:
                     prow.append(1 if (p1 & 0x80) == 0 else 0)
@@ -1058,7 +1072,10 @@ def export_game_data(
         init_equip = list(rec[252:258])
         pal_var = rec[258] & 3
         class_id = (rec[258] >> 2) & 0x0F
-        if str(spr_id) in spr_manifest.get("custom_characters", {}):
+        if spr_id == 0:
+            # RPG3.EXE 0x8002227C: sprite_id == 0 hides the hero sprite (invisible actor).
+            spr_file = ""
+        elif str(spr_id) in spr_manifest.get("custom_characters", {}):
             spr_file = spr_manifest["custom_characters"][str(spr_id)]["file"]
         else:
             binfo = spr_manifest.get("builtin_characters", {}).get(str(spr_id), {})
@@ -1066,7 +1083,7 @@ def export_game_data(
             if vfiles and 0 <= pal_var < len(vfiles):
                 spr_file = vfiles[pal_var]
             else:
-                spr_file = binfo.get("file", "char_builtin_01.png")
+                spr_file = binfo.get("file", "")
         max_learn_mid = min(230, len(resolved_layout.magic_remap) - 1)
         learn_table = [
             {"magic_id": mid, "magic_name": magics_by_id[mid]["name"], "level": rec[20 + mid]}
@@ -1220,7 +1237,7 @@ def export_game_data(
                 "width": w, "height": h, "border_tile": 0,
                 "layer1": grid_l1, "layer2": grid_l2,
                 "layer2_above": compute_overhead(grid_l2, grid_l2_meta, pass_meta),
-                "passable": compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta),
+                "passable": compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta, sub_mode, sub_id),
             }
         else:
             rec = sys_data[pos : pos + 32]
@@ -1270,7 +1287,7 @@ def export_game_data(
                 "width": w, "height": h, "border_tile": 0,
                 "layer1": grid_l1, "layer2": grid_l2,
                 "layer2_above": compute_overhead(grid_l2, grid_l2_meta, pass_meta),
-                "passable": compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta),
+                "passable": compute_passability(grid_l1, grid_l2, grid_l2_meta, pass_meta, sub_mode, sub_id),
             }
 
     raw_ez_blocks = parse_encounter_zones_section(

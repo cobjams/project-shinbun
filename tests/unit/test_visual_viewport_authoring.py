@@ -206,7 +206,10 @@ func _ready() -> void:
 	_assert((f_down["src_rect"] as Rect2) == Rect2(24.0, 0.0, 24.0, 32.0) and not bool(f_down["flip_h"]), "Facing Down rect/flip")
 	_assert((f_left["src_rect"] as Rect2) == Rect2(24.0, 32.0, 24.0, 32.0) and not bool(f_left["flip_h"]), "Facing Left rect/flip")
 
-	# 2. SpritePreviewHelper texture loading, offsets, ghost alpha, missing texture, inspector texture
+	# 2. SpritePreviewHelper texture loading, caching, offsets, ghost alpha, missing texture, inspector texture
+	var cached_tex_a: Texture2D = SpriteHelper.load_sprite_texture("test_char.png")
+	var cached_tex_b: Texture2D = SpriteHelper.load_sprite_texture("test_char.png")
+	_assert(cached_tex_a != null and cached_tex_a == cached_tex_b, "SpritePreviewHelper caches loaded Texture2D strongly")
 	var char_prev: Dictionary = SpriteHelper.resolve_preview_data("builtin_char", "test_char.png", 1, 1, false)
 	_assert(bool(char_prev["valid"]), "Char preview valid for test_char.png")
 	_assert((char_prev["src_rect"] as Rect2) == Rect2(24.0, 32.0, 24.0, 32.0), "Char preview src_rect")
@@ -420,12 +423,15 @@ class TestVisualViewportAuthoring(unittest.TestCase):
             "property_edited.disconnect(",
             "open_scene_requested.disconnect(",
             "_cancel_zone_drag()",
+            "func _redraw_open_scene_events()",
         ):
             self.assertIn(token, plugin_src, f"plugin.gd missing {token}")
 
         ev_src = (ADDON_DIR / "nodes" / "ShinbunEvent.gd").read_text(encoding="utf-8")
         m = re.search(r"func _draw\(\) -> void:\n\tif not Engine\.is_editor_hint\(\):\n\t\treturn", ev_src)
         self.assertIsNotNone(m, "ShinbunEvent._draw() must return immediately when not Engine.is_editor_hint()")
+        self.assertIn("var _editor_preview_texture: Texture2D = null", ev_src)
+        self.assertIn("func _enter_tree() -> void:", ev_src)
 
     def test_headless_phase6_viewport_helpers_and_dock(self) -> None:
         godot_bin = shutil.which("godot")

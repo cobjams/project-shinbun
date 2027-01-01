@@ -59,6 +59,7 @@ var _floor_events_root: Node2D = null
 var _ghost_events_root: Node2D = null
 var _map_size: Vector2i = Vector2i(24, 20)
 var _ground_layer: TileMapLayer = null
+var _sub_ground_layer: TileMapLayer = null
 var _object_layer: TileMapLayer = null
 var _ysort_layer: TileMapLayer = null
 var _overhead_layer: TileMapLayer = null
@@ -213,6 +214,7 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 		_floor_events_root = null
 		_ghost_events_root = null
 		_ground_layer = null
+		_sub_ground_layer = null
 		_object_layer = null
 		_ysort_layer = null
 		_overhead_layer = null
@@ -223,6 +225,7 @@ func bind_map(map_node: Node2D, preserve_loaded_state: bool = false) -> void:
 		maxi(1, int(map_node.get("map_height")))
 	)
 	_ground_layer = map_node.get_node_or_null("GroundLayer1") as TileMapLayer
+	_sub_ground_layer = map_node.get_node_or_null("SubGroundLayer0") as TileMapLayer
 	_object_layer = map_node.get_node_or_null("ObjectLayer2") as TileMapLayer
 	_ysort_layer = map_node.get_node_or_null("YSortLayer2") as TileMapLayer
 	_overhead_layer = map_node.get_node_or_null("OverheadLayer2") as TileMapLayer
@@ -1043,6 +1046,8 @@ func is_tile_passable(tile_pos: Vector2i, ignore_event_idx: int = -1, ignore_cha
 		return true
 	if _ground_layer != null:
 		var td1 := _ground_layer.get_cell_tile_data(tile_pos)
+		if td1 == null and _sub_ground_layer != null:
+			td1 = _sub_ground_layer.get_cell_tile_data(tile_pos)
 		var p1_ok := td1 != null and bool(td1.get_custom_data("passable"))
 		var layer2_ok := true
 		var has_bridge := false

@@ -34,6 +34,7 @@ const _SpritePreviewHelper := preload("res://addons/shinbun_runtime/editor/Sprit
 
 var _snapping_position: bool = false
 var _connected_pages: Array[_ShinbunEventPage] = []
+var _editor_preview_texture: Texture2D = null
 
 
 static func snap_position_to_grid(pos: Vector2, step: Vector2i = Vector2i(24, 24)) -> Vector2:
@@ -270,6 +271,11 @@ func _on_page_resource_changed() -> void:
 		queue_redraw()
 
 
+func _enter_tree() -> void:
+	if Engine.is_editor_hint():
+		queue_redraw()
+
+
 func _ready() -> void:
 	if Engine.is_editor_hint():
 		_connect_page_signals()
@@ -278,6 +284,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_editor_preview_texture = null
 	_disconnect_page_signals()
 
 
@@ -328,6 +335,7 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var preview := resolve_editor_sprite_preview()
 	if bool(preview.get("valid", false)):
+		_editor_preview_texture = preview.get("texture", null) as Texture2D
 		_SpritePreviewHelper.draw_preview_on_canvas(self, preview)
 		draw_rect(rect, Color(col.r, col.g, col.b, 0.40), false, 1.0)
 		if font != null and not lbl.is_empty():
@@ -336,6 +344,7 @@ func _draw() -> void:
 			draw_rect(badge_rect, Color(col.r, col.g, col.b, 0.90), false, 1.0)
 			draw_string(font, Vector2(2.0, 8.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 7, Color(1.0, 1.0, 1.0, 0.95))
 		return
+	_editor_preview_texture = null
 	draw_rect(rect, Color(col.r, col.g, col.b, 0.14), true)
 	draw_rect(rect, Color(col.r, col.g, col.b, 0.80), false, 1.0)
 	if font != null and not lbl.is_empty():

@@ -194,9 +194,28 @@ func _stop_audio_preview() -> void:
 		_audio_previewer.call("stop")
 
 
+func _redraw_open_scene_events() -> void:
+	if not Engine.is_editor_hint():
+		return
+	var ed := get_editor_interface()
+	if ed == null:
+		return
+	var scene_root := ed.get_edited_scene_root()
+	if scene_root == null:
+		return
+	var stack: Array[Node] = [scene_root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is CanvasItem and cur.has_method("resolve_editor_sprite_preview"):
+			(cur as CanvasItem).queue_redraw()
+		for ch in cur.get_children():
+			stack.append(ch)
+
+
 func _on_dock_cache_refresh_requested() -> void:
 	if _editor_cache != null:
 		_editor_cache.invalidate()
+	_redraw_open_scene_events()
 
 
 func _compute_viewport_center_in_map(map_root: Node) -> Vector2:
@@ -338,10 +357,12 @@ func _on_flag_registry_modified() -> void:
 func _on_resources_reimported(_resources: PackedStringArray) -> void:
 	if _editor_cache != null:
 		_editor_cache.invalidate()
+	_redraw_open_scene_events()
 
 
 func _on_scene_changed(_root: Node) -> void:
 	_stop_audio_preview()
+	_redraw_open_scene_events()
 	if not _pending_inspect.is_empty():
 		call_deferred("_process_pending_inspect")
 		return

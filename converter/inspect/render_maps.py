@@ -123,6 +123,7 @@ def render_maps(project_dir: Path, out_dir: Optional[Path] = None) -> List[Path]
         h = int(mdata.get("height", 20))
         atlas_fname = mdata.get("tileset_atlas")
         sub_mode = int(mdata.get("sub_mode", 0))
+        sub_id = int(mdata.get("sub_id", 0))
         sub_tileset_file = mdata.get("sub_tileset_file")
         sub_tile_map = mdata.get("sub_tile_map")
 
@@ -173,8 +174,12 @@ def render_maps(project_dir: Path, out_dir: Optional[Path] = None) -> List[Path]
                         st = get_sub_slice(int(sub_tile_map[idx_s]))
                         if st is not None:
                             map_img.paste(st, (rx * 24, ry * 24), st)
+                elif sub_mode == 2 and sub_id > 0:
+                    bt = get_tile_slice(sub_id)
+                    if bt is not None:
+                        map_img.paste(bt, (rx * 24, ry * 24), bt)
                 tid1 = int(row1[rx]) if rx < len(row1) else 0
-                if sub_mode != 1 or tid1 != 0:
+                if (sub_mode not in (1, 2) or (sub_mode == 2 and sub_id <= 0)) or tid1 != 0:
                     t1 = get_tile_slice(tid1)
                     if t1 is not None:
                         map_img.paste(t1, (rx * 24, ry * 24), t1)

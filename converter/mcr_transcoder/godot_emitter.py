@@ -1195,8 +1195,10 @@ def _emit_map_scene(
     l2 = map_data.get("layer2", [])
     l2_above = map_data.get("layer2_above", [])
     sub_mode = int(map_data.get("sub_mode", 0))
+    sub_id = int(map_data.get("sub_id", 0))
     sub_tile_map = map_data.get("sub_tile_map")
     has_sub_layer = sub_mode == 1 and isinstance(sub_tile_map, list) and len(sub_tile_map) > 0
+    has_bg_tile_layer = sub_mode == 2 and sub_id > 0
     if sub_dims is not None:
         sub_w = int(sub_dims[0]) or 13
         sub_h = int(sub_dims[1]) or 10
@@ -1205,6 +1207,7 @@ def _emit_map_scene(
         sub_h = int(map_data.get("sub_height", 10)) or 10
 
     sub_cells: List[Tuple[int, int, int, int, int, int]] = []
+    bg_tile_cells: List[Tuple[int, int, int, int, int, int]] = []
     l1_cells: List[Tuple[int, int, int, int, int, int]] = []
     obj_cells: List[Tuple[int, int, int, int, int, int]] = []
     ysort_cells: List[Tuple[int, int, int, int, int, int]] = []
@@ -1231,14 +1234,21 @@ def _emit_map_scene(
                 stid = int(sub_tile_map[idx_s])
                 sub_cells.append(_sub_cell(sx, sy, stid))
 
+    if has_bg_tile_layer:
+        # RPG3.EXE 0x8001F3B0 / 0x8002856C: sub_mode == 2 fills layer type 4 with repeating
+        # primary tileset tile `sub_id` behind Layer 1.
+        for y in range(height):
+            for x in range(width):
+                bg_tile_cells.append(_prim_cell(x, y, sub_id))
+
     for y in range(height):
         row1 = l1[y] if y < len(l1) else []
         row2 = l2[y] if y < len(l2) else []
         above_row = l2_above[y] if y < len(l2_above) else []
         for x in range(width):
             t1 = int(row1[x]) if x < len(row1) else 0
-            # RPG3.EXE 0x80028B8C..0x80028B94: Layer 1 skips tile ID 0 so the fixed wallpaper shows through.
-            if not (has_sub_layer and t1 == 0):
+            # RPG3.EXE 0x80028B8C..0x80028B94: Layer 1 skips tile ID 0 so the sub_mode background shows through.
+            if not ((has_sub_layer or has_bg_tile_layer) and t1 == 0):
                 l1_cells.append(_prim_cell(x, y, t1))
 
             t2 = int(row2[x]) if x < len(row2) else -1
@@ -1486,6 +1496,13 @@ def _emit_map_scene(
         if tileset_res_path:
             lines.append('tile_set = ExtResource("2_tileset")')
         lines.append(f"metadata/wallpaper_size = Vector2i({sub_w * 24}, {sub_h * 24})")
+        lines.append("")
+    elif has_bg_tile_layer:
+        lines.append('[node name="SubGroundLayer0" type="TileMapLayer" parent="."]')
+        lines.append("collision_enabled = false")
+        lines.append(f"tile_map_data = {_encode_tile_map_data(bg_tile_cells)}")
+        if tileset_res_path:
+            lines.append('tile_set = ExtResource("2_tileset")')
         lines.append("")
 
     for layer_name, layer_cells, extra_props in [

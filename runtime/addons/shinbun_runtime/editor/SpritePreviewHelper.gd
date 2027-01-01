@@ -9,11 +9,11 @@ const CHAR_FRAME_W := 24.0
 const CHAR_FRAME_H := 32.0
 const CHAR_DEFAULT_COL := 1
 
-static var _fallback_tex_cache: Dictionary = {}
+static var _tex_cache: Dictionary = {}
 
 
 static func clear_cache() -> void:
-	_fallback_tex_cache.clear()
+	_tex_cache.clear()
 
 
 static func resolve_sprite_path(sprite_file: String) -> String:
@@ -29,18 +29,22 @@ static func load_sprite_texture(sprite_file: String) -> Texture2D:
 	var full_path := resolve_sprite_path(sprite_file)
 	if full_path.is_empty():
 		return null
+	if _tex_cache.has(full_path):
+		var cached := _tex_cache[full_path] as Texture2D
+		if cached != null and cached.get_width() > 0 and cached.get_height() > 0:
+			return cached
+		_tex_cache.erase(full_path)
 	if ResourceLoader.exists(full_path):
 		var loaded := ResourceLoader.load(full_path) as Texture2D
-		if loaded != null:
+		if loaded != null and loaded.get_width() > 0 and loaded.get_height() > 0:
+			_tex_cache[full_path] = loaded
 			return loaded
 	if FileAccess.file_exists(full_path):
-		if _fallback_tex_cache.has(full_path):
-			return _fallback_tex_cache[full_path] as Texture2D
 		var global_path := ProjectSettings.globalize_path(full_path)
 		var img := Image.load_from_file(global_path)
 		if img != null and not img.is_empty():
 			var tex := ImageTexture.create_from_image(img)
-			_fallback_tex_cache[full_path] = tex
+			_tex_cache[full_path] = tex
 			return tex
 	return null
 
