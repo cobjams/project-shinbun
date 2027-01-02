@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import py_compile
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 WIN_VERSION_PATH = ROOT / "packaging" / "win_version_info.py"
 SPEC_PATH = ROOT / "packaging" / "shinbun.spec"
+INSTALLER_PATH = ROOT / "packaging" / "shinbun_installer.iss"
 RELEASE_WF_PATH = ROOT / ".github" / "workflows" / "release.yml"
 POLICY_PATH = ROOT / "docs" / "CODE_SIGNING_POLICY.md"
 README_PATH = ROOT / "README.md"
@@ -117,35 +119,60 @@ class TestWinVersionInfo(unittest.TestCase):
         self.assertIn("version=str(win_version_file)", spec_text)
         self.assertNotIn("from packaging.win_version_info", spec_text)
 
-    def test_release_workflow_signpath_wiring(self) -> None:
+        win32_start = spec_text.index('elif sys.platform == "win32":')
+        win32_end = spec_text.index("\nelse:", win32_start)
+        win32_block = spec_text[win32_start:win32_end]
+        self.assertIn("exclude_binaries=True", win32_block)
+        self.assertIn("COLLECT(", win32_block)
+
+    def test_inno_setup_script_structure(self) -> None:
+        self.assertTrue(INSTALLER_PATH.is_file())
+        iss_text = INSTALLER_PATH.read_text(encoding="utf-8")
+        for token in (
+            "[Setup]",
+            "[Files]",
+            "[Icons]",
+            "[Run]",
+            "PrivilegesRequired=lowest",
+            "ArchitecturesAllowed=x64compatible",
+            r"..\dist\Project-Shinbun\*",
+            "VersionInfoVersion={#AppVersionQuad}",
+            r"SetupIconFile=icons\shinbun_icon.ico",
+        ):
+            self.assertIn(token, iss_text, f"shinbun_installer.iss missing {token}")
+
+    def test_release_workflow_inno_setup_and_no_signpath(self) -> None:
         wf_text = RELEASE_WF_PATH.read_text(encoding="utf-8")
         for token in (
-            "signpath/github-action-submit-signing-request@v3",
-            "unsigned-windows-x64",
+            "packaging/shinbun_installer.iss",
+            "Project-Shinbun-*-windows-x64-setup.exe",
             "pattern: shinbun-*",
-            "Get-AuthenticodeSignature",
         ):
             self.assertIn(token, wf_text, f"release.yml missing {token}")
-        for line_no, line in enumerate(wf_text.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped.startswith("if:"):
-                self.assertNotIn(
-                    "secrets.",
-                    stripped,
-                    f"release.yml:{line_no} references secrets.* inside an if: expression",
-                )
+        self.assertNotIn("signpath/github-action-submit-signing-request", wf_text)
 
-    def test_code_signing_policy_and_readme_link(self) -> None:
-        self.assertTrue(POLICY_PATH.is_file())
-        policy_text = POLICY_PATH.read_text(encoding="utf-8")
-        attribution = (
-            "Free code signing provided by [SignPath.io](https://signpath.io/), "
-            "certificate by [SignPath Foundation](https://signpath.org/)."
-        )
-        self.assertIn(attribution, policy_text)
+        self.assertFalse(POLICY_PATH.exists())
         readme_text = README_PATH.read_text(encoding="utf-8")
-        self.assertIn("docs/CODE_SIGNING_POLICY.md", readme_text)
-        self.assertIn(attribution, readme_text)
+        self.assertNotIn("SignPath.io", readme_text)
+        self.assertNotIn("docs/CODE_SIGNING_POLICY.md", readme_text)
+
+    def test_version_files_match_without_pil(self) -> None:
+        init_text = (ROOT / "converter" / "__init__.py").read_text(encoding="utf-8")
+        pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        plugin_text = (
+            ROOT / "runtime" / "addons" / "shinbun_runtime" / "plugin.cfg"
+        ).read_text(encoding="utf-8")
+
+        m_init = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, re.MULTILINE)
+        m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
+        m_plugin = re.search(r'^version\s*=\s*"([^"]+)"', plugin_text, re.MULTILINE)
+
+        self.assertIsNotNone(m_init)
+        self.assertIsNotNone(m_py)
+        self.assertIsNotNone(m_plugin)
+        self.assertEqual(m_init.group(1), m_py.group(1))
+        self.assertEqual(m_init.group(1), m_plugin.group(1))
+        self.assertEqual(m_init.group(1), "0.5.2")
 
 
 if __name__ == "__main__":

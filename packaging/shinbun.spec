@@ -99,10 +99,8 @@ elif sys.platform == "win32":
     exe = EXE(
         pyz,
         a.scripts,
-        a.binaries,
-        a.zipfiles,
-        a.datas,
         [],
+        exclude_binaries=True,
         name="Project-Shinbun",
         debug=False,
         bootloader_ignore_signals=False,
@@ -111,6 +109,15 @@ elif sys.platform == "win32":
         console=False,
         icon=str(icon_ico) if icon_ico.is_file() else None,
         version=str(win_version_file),
+    )
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.zipfiles,
+        a.datas,
+        strip=False,
+        upx=False,
+        name="Project-Shinbun",
     )
 else:
     exe = EXE(

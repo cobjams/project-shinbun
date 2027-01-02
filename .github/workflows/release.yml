@@ -30,68 +30,44 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests/unit -v
 
-      - name: Build standalone executable
+      - name: Build standalone Windows bundle
         shell: bash
         run: |
           pyinstaller --clean --noconfirm packaging/shinbun.spec
-          TAG="${GITHUB_REF_NAME:-dev}"
-          cp dist/Project-Shinbun.exe "dist/Project-Shinbun-${TAG}-windows-x64.exe"
-          ls -lh "dist/Project-Shinbun-${TAG}-windows-x64.exe"
+          test -f "dist/Project-Shinbun/Project-Shinbun.exe"
+          test -f "dist/Project-Shinbun/_internal/runtime/addons/shinbun_runtime/plugin.cfg" || \
+            test -f "dist/Project-Shinbun/runtime/addons/shinbun_runtime/plugin.cfg"
 
-      - name: Upload unsigned Windows artifact for SignPath
-        id: upload-unsigned-windows
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && (startsWith(github.ref, 'refs/tags/v') || vars.SIGNPATH_SIGN_DISPATCH == 'true') }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: unsigned-windows-x64
-          path: dist/Project-Shinbun-*-windows-x64.exe
-          retention-days: 1
-
-      - name: Sign Windows executable with SignPath
-        if: ${{ steps.upload-unsigned-windows.outcome == 'success' }}
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'project-shinbun' }}
-          signing-policy-slug: ${{ startsWith(github.ref, 'refs/tags/v') && (vars.SIGNPATH_RELEASE_POLICY_SLUG || 'release-signing') || (vars.SIGNPATH_TEST_POLICY_SLUG || 'test-signing') }}
-          # Optional: add artifact-configuration-slug if using a non-default SignPath configuration.
-          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist/signed-windows
-
-      - name: Verify and stage signed Windows executable
-        if: ${{ steps.upload-unsigned-windows.outcome == 'success' }}
+      - name: Build Windows installer (Inno Setup)
         shell: pwsh
         run: |
-          $signedExe = Get-ChildItem -Path "dist/signed-windows" -Filter "*.exe" -Recurse | Select-Object -First 1
-          if (-not $signedExe) {
-            throw "No signed executable found under dist/signed-windows"
-          }
-          $sig = Get-AuthenticodeSignature -FilePath $signedExe.FullName
-          Write-Host "Signature status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject)"
-          if (-not $sig.SignerCertificate) {
-            throw "Signed executable is missing a signer certificate."
-          }
-          if ($env:GITHUB_REF -like 'refs/tags/v*') {
-            if ($sig.Status -ne 'Valid') {
-              throw "Release executable signature is not valid: $($sig.Status) ($($sig.StatusMessage))"
-            }
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($isccCmd) {
+            $iscc = $isccCmd.Source
+          } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           } else {
-            if ($sig.Status -notin @('Valid', 'UnknownError')) {
-              throw "Test-signed executable signature check failed: $($sig.Status) ($($sig.StatusMessage))"
-            }
+            throw "Inno Setup compiler (ISCC.exe) was not found."
           }
+          $appVersion = (python -c "import converter; print(converter.__version__)").Trim()
+          $appVersionQuad = (python -c "import importlib.util; s = importlib.util.spec_from_file_location('w', 'packaging/win_version_info.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print('.'.join(str(x) for x in m.parse_windows_version_tuple('$appVersion')))").Trim()
           $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
-          $target = "dist/Project-Shinbun-$tag-windows-x64.exe"
-          Copy-Item -Path $signedExe.FullName -Destination $target -Force
-          Get-Item $target | Select-Object Name, Length
+          $baseName = "Project-Shinbun-$tag-windows-x64-setup"
+          & $iscc "/DAppVersion=$appVersion" "/DAppVersionQuad=$appVersionQuad" "/DOutputBaseName=$baseName" "packaging/shinbun_installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup failed with exit code $LASTEXITCODE"
+          }
+          $installerPath = "dist/$baseName.exe"
+          if (-not (Test-Path $installerPath)) {
+            throw "Expected installer not found at $installerPath"
+          }
+          Get-Item $installerPath | Select-Object Name, Length
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v7
         with:
           name: shinbun-windows-x64
-          path: dist/Project-Shinbun-*-windows-x64.exe
+          path: dist/Project-Shinbun-*-windows-x64-setup.exe
 
   build-macos:
     name: Build macOS (arm64)
